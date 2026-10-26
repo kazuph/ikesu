@@ -1,0 +1,24 @@
+{ shopt -u extglob || setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL; } >/dev/null 2>&1 || true && { \builtin unalias -- 'unsetenv'; \builtin unset -f -- 'unsetenv'; } >/dev/null 2>&1 || true && eval 'S=/private/tmp/claude-501/sample-session/scratchpad; cd $S
+python3 - <<'"'"'EOF'"'"'
+p='"'"'/private/tmp/claude-501/sample-session/scratchpad/scripts/sample.py'"'"'
+s=open(p).read()
+R=[("width:21px;height:31px","width:33px;height:49px"),
+   ("let a=62,b=-30,s=1,drag=null","let a=0,b=0,s=1,drag=null"),
+   ('"'"'<button id="b-one" type="button">戻す</button>'"'"','"'"'<button id="b-two" type="button">広げる</button>'"'"'),
+   ("全{n}件／ドラッグで移動","全{n}件を並べた状態／ドラッグか「広げる」で移動")]
+for a,b in R:
+    assert a in s,a; s=s.replace(a,b)
+open(p,'"'"'w'"'"').write(s)
+EOF
+uv run -q python -I scripts/sample.py && python3 "$HOME/sample/validate.py" "$HOME/Downloads/見本_確認ビュー.html" | grep -E "FAIL|RESULT"
+cat > node/check.mjs <<'"'"'EOF'"'"'
+import { chromium } from '"'"'playwright'"'"';
+const f='"'"'file://'"'"'+process.env.HOME+'"'"'/Downloads/見本_確認ビュー.html'"'"';
+const b=await chromium.launch();
+for (const [w,h,js] of [[1600,900,true],[390,844,false]]) {
+ const p=await (await b.newContext({viewport:{width:w,height:h},javaScriptEnabled:js})).newPage(); await p.goto(f);
+ console.log(w,js?'"'"'js'"'"':'"'"'nojs'"'"'); await p.screenshot({path:`../out/d_${w}_${js?'"'"'js'"'"':'"'"'nojs'"'"'}.png`});
+}
+await b.close();
+EOF
+cd node && node check.mjs' && pwd -P >| /tmp/claude-4994-cwd
