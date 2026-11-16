@@ -15,6 +15,9 @@ class VoiceInputTest {
         assertTrue(SpeechSettings.endpoint("ws://linux-bench:8002").isFailure)
         assertTrue(SpeechSettings.endpoint("http://user:pass@linux-bench:8002").isFailure)
         assertTrue(SpeechSettings.endpoint("http://linux-bench:8002/?key=1").isFailure)
+        assertTrue(SpeechSettings.endpoint("http://a@linux-bench:8002").isFailure)
+        assertTrue(SpeechSettings.endpoint("http://linux-bench:8002#x").isFailure)
+        assertTrue(SpeechSettings.endpoint("http://host_name:8002").isFailure)
     }
 
     @Test fun appendKeepsTypedTextOnItsOwnLine() {
