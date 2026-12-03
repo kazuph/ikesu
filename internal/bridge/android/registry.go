@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -957,11 +958,11 @@ func (r *DecisionRegistry) submitSteps(ctx context.Context, entry *decisionEntry
 		return nil, err
 	}
 	if before.Status != "pending" {
+		if work.HasImages && slices.Contains([]string{"answered", "cancelled", "expired"}, before.Status) && r.Rich != nil {
+			_ = r.Rich.Resolve(ctx, entry.MachineID, id, before.Status, time.Now().UnixMilli())
+		}
 		r.onResolved(ctx, entry.MachineID, before)
 		if before.Status == "answered" {
-			if before.Answer != nil && before.Answer.Responder == "android" {
-				return map[string]any{"status": "answered"}, nil
-			}
 			return map[string]any{"status": "answered_elsewhere"}, nil
 		}
 		return map[string]any{"status": before.Status, "message": "判断待ちは既に終了しています"}, nil

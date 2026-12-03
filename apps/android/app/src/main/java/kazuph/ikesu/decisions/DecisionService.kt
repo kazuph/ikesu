@@ -434,6 +434,7 @@ class DecisionService : Service() {
         val sourcePrefix = DecisionState.key(source.id, "")
         val staleKeys = (old.keys.filter { it.startsWith(sourcePrefix) } + notificationIds.keys.filter { it.startsWith(sourcePrefix) }).toSet() - currentKeys
         staleKeys.forEach { key -> posted.remove(key); notificationIds.remove(key)?.let(manager::cancel) }
+        if (staleKeys.isNotEmpty()) DecisionState.pendingAnswerKeys.entries.removeAll { it.value in staleKeys }
         // A decision that is gone may ring again only if it comes back as a new one.
         alerted.removeAll { it.startsWith(sourcePrefix) && it !in currentKeys }
         val before = source.decisions

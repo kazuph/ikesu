@@ -51,7 +51,7 @@ func TestAnswerClearsResolvedEntriesWithoutWaitingForWatchEvent(t *testing.T) {
 		t.Fatalf("resolved entry leaked in Snapshot after answered_elsewhere: %d", len(after))
 	}
 
-	// 2. Already answered by android itself (e.g. missed watch event) -> returns answered AND removes entry.
+	// 2. Already answered prior to a new sequence submission -> returns answered_elsewhere AND removes entry.
 	r2 := NewDecisionRegistry("ikesu", 10*time.Minute, nil, nil, func(string) {})
 	r2.HasClients = func() bool { return true }
 	r2.GetDecisionFn = func(context.Context, string, string) (api.Decision, error) {
@@ -64,8 +64,8 @@ func TestAnswerClearsResolvedEntriesWithoutWaitingForWatchEvent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Answer failed: %v", err)
 	}
-	if res2["status"] != "answered" {
-		t.Fatalf("expected answered when responder==android, got %v", res2)
+	if res2["status"] != "answered_elsewhere" {
+		t.Fatalf("expected answered_elsewhere when already answered before new sequence, got %v", res2)
 	}
 	if after := r2.Snapshot(ctx); len(after) != 0 {
 		t.Fatalf("resolved entry leaked in Snapshot after self-answered: %d", len(after))
