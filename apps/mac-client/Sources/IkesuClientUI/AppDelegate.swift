@@ -233,12 +233,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             bridge?.sendTextToPane(paneID: paneID, text: text, completion: completion)
         }
         decisionDialogController = DecisionDialogWindowController(theme: theme)
-        decisionDialogController.onFetchSpec = { [weak self] decisionID, queueRemaining, completion in
-            self?.bridge.fetchDecisionSpec(decisionID: decisionID, queueRemaining: queueRemaining, completion: completion)
+        decisionDialogController.onFetchSpec = { [weak self] decisionID, machineID, queueRemaining, completion in
+            self?.bridge.fetchDecisionSpec(
+                decisionID: decisionID,
+                machineID: machineID,
+                queueRemaining: queueRemaining,
+                completion: completion
+            )
         }
-        decisionDialogController.onSubmitAnswer = { [weak self, weak browserPane] decisionID, optionIDs, text in
-            self?.bridge.answerDecision(decisionID: decisionID, optionIDs: optionIDs, text: text) { ok, msg in
-                self?.decisionDialogController?.setSubmissionResult(success: ok, message: msg, decisionID: decisionID)
+        decisionDialogController.onSubmitAnswer = { [weak self, weak browserPane] decisionID, machineID, optionIDs, text in
+            self?.bridge.answerDecision(decisionID: decisionID, machineID: machineID, optionIDs: optionIDs, text: text) { ok, msg in
+                self?.decisionDialogController?.setSubmissionResult(
+                    success: ok,
+                    message: msg,
+                    decisionID: decisionID,
+                    machineID: machineID
+                )
                 browserPane?.decisionBar.setSubmissionResult(success: ok, message: msg, decisionID: decisionID)
             }
         }

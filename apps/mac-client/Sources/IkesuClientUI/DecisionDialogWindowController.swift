@@ -5,44 +5,71 @@ import IkesuClientCore
 /// Presents pending decisions using the exact same canonical AppKit `DialogController`
 /// implementation as `apps/mac-dialog-decisions/dialog.swift`.
 final class DecisionDialogWindowController {
-    var onSubmitAnswer: ((_ decisionID: String, _ optionIDs: [String], _ text: String?) -> Void)?
-    var onFetchSpec: ((_ decisionID: String, _ queueRemaining: Int, _ completion: @escaping (Data?) -> Void) -> Void)?
+    var onSubmitAnswer: ((_ decisionID: String, _ machineID: String?, _ optionIDs: [String], _ text: String?) -> Void)?
+    var onFetchSpec: ((_ decisionID: String, _ machineID: String?, _ queueRemaining: Int, _ completion: @escaping (Data?, String?) -> Void) -> Void)?
     var onOpenURL: ((String) -> Void)?
 
-    private var state = DecisionDialogState()
-    private var openControllers: [String: DialogController] = [:]
-    private var loadingIDs: Set<String> = []
-    private var draftsByDecisionID: [String: [String: Any]] = [:]
+    private struct PendingKey: Hashable {
+        let machineID: String
+        let decisionID: String
+
+        var safeDirName: String {
+            let raw = "\(machineID)_\(decisionID)"
+            return raw.map { ch in
+                (ch.isASCII && (ch.isLetter || ch.isNumber || ch == "-" || ch == "_")) ? ch : "_"
+            }.reduce(into: "") { $0.append($1) }
+        }
+    }
+
+    private var pendingByKey: [PendingKey: DecisionPayload] = [:]
+    private var pendingOrder: [PendingKey] = []
+    private var openControllers: [PendingKey: DialogController] = [:]
+    private var loadingKeys: Set<PendingKey> = []
+    private var draftsByKey: [PendingKey: [String: Any]] = [:]
     private var cascadePoint = NSPoint.zero
+    private var keyMonitor: Any?
 
     init(theme: IkesuTheme = IkesuThemeLoader.palette(named: "tokyo-night")) {
         _ = theme
+        // Mirror apps/mac-dialog-decisions/main.swift key monitoring so ⌘1..⌘9, ⌘↩, Esc,
+        // and ⌘V/C/X/A/Z work identically inside Ikesu.app.
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            for controller in self.openControllers.values where !controller.closed {
+                if event.window === controller.panel {
+                    return controller.handleKey(event)
+                }
+            }
+            return event
+        }
     }
 
-    var pendingCount: Int { state.count }
+    deinit {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+        }
+    }
+
+    var pendingCount: Int { pendingOrder.count }
 
     func present(relativeTo parentWindow: NSWindow?) {
         _ = parentWindow
-        let pending = state.decisions
-        guard !pending.isEmpty else { return }
+        guard !pendingOrder.isEmpty else { return }
 
-        // Bring any already-open panels to the front first.
         var broughtAny = false
-        for decision in pending {
-            if let existing = openControllers[decision.decisionID], !existing.closed {
+        for key in pendingOrder {
+            if let existing = openControllers[key], !existing.closed {
                 existing.respond(["status": "front"])
                 broughtAny = true
             }
         }
 
-        // Open canonical mac-dialog panels for any pending decisions not yet shown.
-        let remaining = max(0, pending.count - 1)
-        for decision in pending {
-            let id = decision.decisionID
-            if openControllers[id] != nil || loadingIDs.contains(id) {
+        for key in pendingOrder {
+            guard let decision = pendingByKey[key] else { continue }
+            if openControllers[key] != nil || loadingKeys.contains(key) {
                 continue
             }
-            openPanel(for: decision, queueRemaining: remaining)
+            openPanel(for: key, decision: decision)
             broughtAny = true
         }
 
@@ -52,73 +79,99 @@ final class DecisionDialogWindowController {
     }
 
     func applyEvent(_ event: DecisionWatchEvent) {
-        state.applyEvent(event)
+        let machineID = (event.machine?.id.isEmpty == false) ? event.machine!.id : "local"
         if event.event == "machine_down" {
-            draftsByDecisionID.removeAll()
-            loadingIDs.removeAll()
-            for controller in Array(openControllers.values) {
-                controller.close()
+            let doomed = pendingOrder.filter { $0.machineID == machineID }
+            for key in doomed {
+                closeAndPurge(key: key, purgeDraftDir: false)
+                removePending(key: key)
             }
-            openControllers.removeAll()
+            refreshOpenWindowCounts()
             return
         }
-        if let d = event.decision,
-           event.event == "resolved" || event.event == "decision_resolved" || event.event == "cancelled" || event.event == "expired" || d.status != "pending" {
-            let id = d.decisionID
-            draftsByDecisionID.removeValue(forKey: id)
-            loadingIDs.remove(id)
-            if let controller = openControllers.removeValue(forKey: id) {
-                controller.close()
+        guard let d = event.decision else { return }
+        let key = PendingKey(machineID: machineID, decisionID: d.decisionID)
+
+        let isTerminal = event.event == "resolved"
+            || event.event == "decision_resolved"
+            || event.event == "cancelled"
+            || event.event == "expired"
+            || d.status != "pending"
+
+        if isTerminal {
+            removePending(key: key)
+            closeAndPurge(key: key, purgeDraftDir: true)
+        } else {
+            if pendingByKey[key] == nil {
+                pendingOrder.append(key)
             }
+            pendingByKey[key] = d
         }
         refreshOpenWindowCounts()
     }
 
-    func setSubmissionResult(success: Bool, message: String, decisionID: String) {
+    func setSubmissionResult(success: Bool, message: String, decisionID: String, machineID: String? = nil) {
+        let resolvedMachine = (machineID?.isEmpty == false) ? machineID! : "local"
+        let key = PendingKey(machineID: resolvedMachine, decisionID: decisionID)
         if success {
-            state.removeDecision(id: decisionID)
-            draftsByDecisionID.removeValue(forKey: decisionID)
-            loadingIDs.remove(decisionID)
-            if let controller = openControllers.removeValue(forKey: decisionID) {
-                controller.close()
-            }
+            removePending(key: key)
+            closeAndPurge(key: key, purgeDraftDir: true)
             refreshOpenWindowCounts()
         } else {
             let text = message.isEmpty ? "回答の送信に失敗しました。" : message
-            openControllers[decisionID]?.respond(["status": "error", "message": text])
+            openControllers[key]?.respond(["status": "error", "message": text])
         }
     }
 
-    private func openPanel(for decision: DecisionPayload, queueRemaining: Int) {
-        let id = decision.decisionID
-        loadingIDs.insert(id)
+    private func removePending(key: PendingKey) {
+        pendingByKey.removeValue(forKey: key)
+        pendingOrder.removeAll { $0 == key }
+    }
 
-        let finishWithSpecData: (Data?) -> Void = { [weak self] data in
+    private func closeAndPurge(key: PendingKey, purgeDraftDir: Bool) {
+        loadingKeys.remove(key)
+        draftsByKey.removeValue(forKey: key)
+        if let controller = openControllers.removeValue(forKey: key) {
+            // Detach onEmit before closing so close()'s saveDraft() never resurrects a resolved draft.
+            controller.onEmit = nil
+            controller.close()
+        }
+        if purgeDraftDir {
+            try? FileManager.default.removeItem(at: draftDirectoryURL(for: key))
+        }
+    }
+
+    private func openPanel(for key: PendingKey, decision: DecisionPayload) {
+        loadingKeys.insert(key)
+        let queueRemaining = max(0, openControllers.count)
+        let machineArg: String? = (key.machineID == "local") ? nil : key.machineID
+
+        let finishWithSpecData: (Data?, String?) -> Void = { [weak self] data, errorMessage in
             guard let self else { return }
-            self.loadingIDs.remove(id)
-            // Ensure decision is still pending and not already open.
-            guard self.state.decisions.contains(where: { $0.decisionID == id }),
-                  self.openControllers[id] == nil else {
+            self.loadingKeys.remove(key)
+            guard self.pendingByKey[key] != nil, self.openControllers[key] == nil else {
                 return
             }
 
-            let mergedData = self.injectDraft(into: data, decisionID: id)
-            let spec: DialogSpec
-            if let mergedData, let decoded = try? JSONDecoder().decode(DialogSpec.self, from: mergedData) {
-                spec = decoded
-            } else if let fallbackData = self.fallbackSpecData(for: decision, queueRemaining: queueRemaining),
-                      let decoded = try? JSONDecoder().decode(DialogSpec.self, from: fallbackData) {
-                spec = decoded
-            } else {
+            guard let data,
+                  let enrichedData = self.enrichSpecData(data, for: key),
+                  let spec = try? JSONDecoder().decode(DialogSpec.self, from: enrichedData) else {
+                self.presentSpecLoadError(
+                    for: key,
+                    decision: decision,
+                    message: errorMessage ?? "正規の判断待ち仕様 (decision spec) を取得できませんでした。"
+                )
                 return
             }
 
-            let controller = DialogController(spec: spec, specPath: "/tmp/ikesu-client-\(id).json")
+            let controller = DialogController(spec: spec, specPath: "/tmp/ikesu-client-\(key.safeDirName).json")
             controller.onEmit = { [weak self, weak controller] event in
                 guard let self else { return }
                 if let eventName = event["event"] as? String, eventName == "draft",
                    let draft = event["draft"] as? [String: Any] {
-                    self.draftsByDecisionID[id] = draft
+                    if self.pendingByKey[key] != nil {
+                        self.draftsByKey[key] = draft
+                    }
                     return
                 }
                 guard let result = event["result"] as? String else { return }
@@ -132,14 +185,14 @@ final class DecisionDialogWindowController {
                             text = text.isEmpty ? lines : "\(text)\n\(lines)"
                         }
                     }
-                    self.onSubmitAnswer?(id, optionIDs, text.isEmpty ? nil : text)
+                    self.onSubmitAnswer?(key.decisionID, machineArg, optionIDs, text.isEmpty ? nil : text)
                 } else if result == "later" {
                     controller?.close()
                 }
             }
             controller.onClose = { [weak self] closedController in
-                if self?.openControllers[id] === closedController {
-                    self?.openControllers.removeValue(forKey: id)
+                if self?.openControllers[key] === closedController {
+                    self?.openControllers.removeValue(forKey: key)
                 }
                 self?.refreshOpenWindowCounts()
             }
@@ -149,60 +202,60 @@ final class DecisionDialogWindowController {
                 self.cascadePoint = NSPoint(x: controller.panel.frame.minX, y: controller.panel.frame.maxY)
             }
             self.cascadePoint = controller.panel.cascadeTopLeft(from: self.cascadePoint)
-            self.openControllers[id] = controller
+            self.openControllers[key] = controller
             controller.show()
             self.refreshOpenWindowCounts()
         }
 
         if let onFetchSpec {
-            onFetchSpec(id, queueRemaining, finishWithSpecData)
+            onFetchSpec(key.decisionID, machineArg, queueRemaining, finishWithSpecData)
         } else {
-            finishWithSpecData(nil)
+            finishWithSpecData(nil, "decision spec 取得ハンドラが未設定です。")
+        }
+    }
+
+    private func presentSpecLoadError(for key: PendingKey, decision: DecisionPayload, message: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "判断待ちダイアログを開けませんでした"
+        alert.informativeText = "\(decision.title)\n\n\(message)\n確認情報が欠けた画面を防ぐため、再試行するか端末側で確認してください。"
+        alert.addButton(withTitle: "再試行")
+        alert.addButton(withTitle: "閉じる")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            if let stillPending = pendingByKey[key] {
+                openPanel(for: key, decision: stillPending)
+            }
         }
     }
 
     private func refreshOpenWindowCounts() {
-        let count = max(0, state.count - 1)
+        let openCount = openControllers.values.filter { !$0.closed }.count
+        let remaining = max(0, openCount - 1)
         for controller in openControllers.values where !controller.closed {
-            controller.respond(["status": "windows", "queue_remaining": count])
+            controller.respond(["status": "windows", "queue_remaining": remaining])
         }
     }
 
-    private func injectDraft(into data: Data?, decisionID: String) -> Data? {
-        guard let data, let draft = draftsByDecisionID[decisionID],
-              var obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            return data
-        }
-        obj["draft"] = draft
-        return try? JSONSerialization.data(withJSONObject: obj)
+    private func draftDirectoryURL(for key: PendingKey) -> URL {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return home
+            .appendingPathComponent(".local/state/ikesu/mac-client-drafts", isDirectory: true)
+            .appendingPathComponent(key.safeDirName, isDirectory: true)
     }
 
-    private func fallbackSpecData(for decision: DecisionPayload, queueRemaining: Int) -> Data? {
-        let options: [[String: Any]] = decision.options.map { opt in
-            var dict: [String: Any] = ["id": opt.id, "label": opt.label]
-            if let desc = opt.description, !desc.isEmpty {
-                dict["description"] = desc
-            }
-            return dict
+    private func enrichSpecData(_ data: Data, for key: PendingKey) -> Data? {
+        guard var obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return nil
         }
-        let project = decision.origin?.workspaceLabel ?? ""
-        let locationParts = [decision.origin?.workspaceLabel, decision.origin?.tabLabel, decision.origin?.paneID]
-            .compactMap { $0 }
-            .filter { !$0.isEmpty }
-        var obj: [String: Any] = [
-            "kind": decision.kind ?? "",
-            "window_title": project.isEmpty ? "判断待ち" : "判断待ち — \(project)",
-            "source": decision.origin?.agent.map { "🤖 \($0)" } ?? "",
-            "location": locationParts.joined(separator: " › "),
-            "title": decision.title,
-            "body": decision.body ?? "",
-            "options": options,
-            "multi_select": decision.multiSelect,
-            "allow_text": decision.allowText,
-            "queue_remaining": queueRemaining,
-            "later_label": "あとで"
-        ]
-        if let draft = draftsByDecisionID[decision.decisionID] {
+        let dir = draftDirectoryURL(for: key)
+        try? FileManager.default.createDirectory(
+            at: dir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        obj["draft_directory"] = dir.path
+        if let draft = draftsByKey[key] {
             obj["draft"] = draft
         }
         return try? JSONSerialization.data(withJSONObject: obj)
