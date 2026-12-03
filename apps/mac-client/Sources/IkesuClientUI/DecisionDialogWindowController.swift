@@ -132,8 +132,9 @@ final class DecisionDialogWindowController {
         loadingKeys.remove(key)
         draftsByKey.removeValue(forKey: key)
         if let controller = openControllers.removeValue(forKey: key) {
-            // Detach onEmit before closing so close()'s saveDraft() never resurrects a resolved draft.
-            controller.onEmit = nil
+            // Suppress all emit output (including close()'s saveDraft()) so resolved/closed
+            // dialogs never resurrect drafts or write draft contents to stdout.
+            controller.onEmit = { _ in }
             controller.close()
         }
         if purgeDraftDir {
@@ -179,10 +180,20 @@ final class DecisionDialogWindowController {
                     let optionIDs = event["option_ids"] as? [String] ?? []
                     var text = (event["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                     if let attachments = event["attachments"] as? [[String: Any]] {
-                        let paths = attachments.compactMap { $0["path"] as? String }.filter { !$0.isEmpty }
-                        if !paths.isEmpty {
-                            let lines = paths.map { "添付画像: \($0)" }.joined(separator: "\n")
-                            text = text.isEmpty ? lines : "\(text)\n\(lines)"
+                        let sourcePaths = attachments.compactMap { $0["path"] as? String }.filter { !$0.isEmpty }
+                        if !sourcePaths.isEmpty {
+                            guard key.machineID == "local" else {
+                                controller?.respond(["status": "error", "message": "別マシンへの画像添付は未対応です。テキストまたは選択肢で回答してください。"])
+                                return
+                            }
+                            do {
+                                let persisted = try self.persistAttachments(sourcePaths, for: key)
+                                let lines = persisted.map { "添付画像: \($0)" }.joined(separator: "\n")
+                                text = text.isEmpty ? lines : "\(text)\n\(lines)"
+                            } catch {
+                                controller?.respond(["status": "error", "message": "添付画像の保存に失敗しました: \(error.localizedDescription)"])
+                                return
+                            }
                         }
                     }
                     self.onSubmitAnswer?(key.decisionID, machineArg, optionIDs, text.isEmpty ? nil : text)
@@ -244,17 +255,48 @@ final class DecisionDialogWindowController {
             .appendingPathComponent(key.safeDirName, isDirectory: true)
     }
 
+    private func attachmentsDirectoryURL(for key: PendingKey) -> URL {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return home
+            .appendingPathComponent(".local/state/ikesu/mac-client-attachments", isDirectory: true)
+            .appendingPathComponent(key.safeDirName, isDirectory: true)
+    }
+
+    private func persistAttachments(_ sourcePaths: [String], for key: PendingKey) throws -> [String] {
+        let destDir = attachmentsDirectoryURL(for: key)
+        try FileManager.default.createDirectory(
+            at: destDir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        var persisted: [String] = []
+        for (idx, srcPath) in sourcePaths.enumerated() {
+            let srcURL = URL(fileURLWithPath: srcPath)
+            let name = srcURL.lastPathComponent.isEmpty ? "image-\(idx).png" : srcURL.lastPathComponent
+            let dstURL = destDir.appendingPathComponent("\(idx)-\(name)")
+            if FileManager.default.fileExists(atPath: dstURL.path) {
+                try FileManager.default.removeItem(at: dstURL)
+            }
+            try FileManager.default.copyItem(at: srcURL, to: dstURL)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dstURL.path)
+            persisted.append(dstURL.path)
+        }
+        return persisted
+    }
+
     private func enrichSpecData(_ data: Data, for key: PendingKey) -> Data? {
         guard var obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             return nil
         }
-        let dir = draftDirectoryURL(for: key)
-        try? FileManager.default.createDirectory(
-            at: dir,
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700]
-        )
-        obj["draft_directory"] = dir.path
+        if key.machineID == "local" {
+            let dir = draftDirectoryURL(for: key)
+            try? FileManager.default.createDirectory(
+                at: dir,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            obj["draft_directory"] = dir.path
+        }
         if let draft = draftsByKey[key] {
             obj["draft"] = draft
         }

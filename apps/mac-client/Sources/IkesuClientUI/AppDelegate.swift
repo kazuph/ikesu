@@ -171,7 +171,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             browserPane?.updateActiveTabPanes(panes)
         }
         bridge.onDecisionEvent = { [weak self, weak browserPane] event in
-            browserPane?.decisionBar.applyEvent(event)
+            // Inline DecisionBar handles local decisions only; multi-machine decisions are
+            // presented and answered with explicit machine IDs via DecisionDialogWindowController.
+            let isLocal = (event.machine?.id.isEmpty ?? true) || event.machine?.id == "local"
+            if isLocal {
+                browserPane?.decisionBar.applyEvent(event)
+            }
             self?.decisionDialogController?.applyEvent(event)
             self?.handleDecisionEvent(event)
         }
