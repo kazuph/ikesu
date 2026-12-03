@@ -1,403 +1,210 @@
 import AppKit
+import Foundation
 import IkesuClientCore
 
-/// Independent floating window for reviewing and answering pending decisions
-/// without opening the browser pane.
-final class DecisionDialogWindowController: NSWindowController, NSTextFieldDelegate {
+/// Presents pending decisions using the exact same canonical AppKit `DialogController`
+/// implementation as `apps/mac-dialog-decisions/dialog.swift`.
+final class DecisionDialogWindowController {
     var onSubmitAnswer: ((_ decisionID: String, _ optionIDs: [String], _ text: String?) -> Void)?
+    var onFetchSpec: ((_ decisionID: String, _ queueRemaining: Int, _ completion: @escaping (Data?) -> Void) -> Void)?
     var onOpenURL: ((String) -> Void)?
 
-    private let theme: IkesuTheme
     private var state = DecisionDialogState()
-
-    private let originBadge = NSTextField(labelWithString: "")
-    private let countLabel = NSTextField(labelWithString: "")
-    private let prevButton = NSButton(title: "◀", target: nil, action: nil)
-    private let nextButton = NSButton(title: "▶", target: nil, action: nil)
-    private let openURLButton = NSButton(title: "ブラウザで開く", target: nil, action: nil)
-    private let titleLabel = NSTextField(wrappingLabelWithString: "")
-    private let bodyScrollView = NSScrollView()
-    private let bodyTextView = NSTextView()
-    private let optionsScrollView = NSScrollView()
-    private let optionsStack = NSStackView()
-    private let textHintLabel = NSTextField(labelWithString: "自由記述（Write-in）:")
-    private let textInput = NSTextField()
-    private let errorLabel = NSTextField(wrappingLabelWithString: "")
-    private let closeButton = NSButton(title: "閉じる", target: nil, action: nil)
-    private let submitButton = NSButton(title: "回答する", target: nil, action: nil)
-    private let emptyLabel = NSTextField(labelWithString: "現在、判断待ちの質問はありません。")
-
-    private let contentStack = NSStackView()
-    private var bodyHeightConstraint: NSLayoutConstraint?
+    private var openControllers: [String: DialogController] = [:]
+    private var loadingIDs: Set<String> = []
+    private var draftsByDecisionID: [String: [String: Any]] = [:]
+    private var cascadePoint = NSPoint.zero
 
     init(theme: IkesuTheme = IkesuThemeLoader.palette(named: "tokyo-night")) {
-        self.theme = theme
-        let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 640, height: 540),
-            styleMask: [.titled, .closable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        panel.title = "判断待ちの質問"
-        panel.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
-        panel.backgroundColor = theme.surface.nsColor
-        panel.isFloatingPanel = true
-        panel.level = .floating
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        panel.minSize = NSSize(width: 460, height: 360)
-        panel.collectionBehavior = [.moveToActiveSpace]
-        super.init(window: panel)
-        setupUI(in: panel)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+        _ = theme
     }
 
     var pendingCount: Int { state.count }
 
     func present(relativeTo parentWindow: NSWindow?) {
-        guard let panel = window else { return }
-        render()
-        if !panel.isVisible {
-            if let parent = parentWindow {
-                let pf = parent.frame
-                let size = panel.frame.size
-                let x = pf.midX - size.width / 2
-                let y = pf.midY - size.height / 2
-                panel.setFrameOrigin(NSPoint(x: x, y: y))
-            } else {
-                panel.center()
+        _ = parentWindow
+        let pending = state.decisions
+        guard !pending.isEmpty else { return }
+
+        // Bring any already-open panels to the front first.
+        var broughtAny = false
+        for decision in pending {
+            if let existing = openControllers[decision.decisionID], !existing.closed {
+                existing.respond(["status": "front"])
+                broughtAny = true
             }
         }
-        NSApp.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
+
+        // Open canonical mac-dialog panels for any pending decisions not yet shown.
+        let remaining = max(0, pending.count - 1)
+        for decision in pending {
+            let id = decision.decisionID
+            if openControllers[id] != nil || loadingIDs.contains(id) {
+                continue
+            }
+            openPanel(for: decision, queueRemaining: remaining)
+            broughtAny = true
+        }
+
+        if broughtAny {
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 
     func applyEvent(_ event: DecisionWatchEvent) {
         state.applyEvent(event)
-        errorLabel.isHidden = true
-        render()
-        if state.isEmpty, let panel = window, panel.isVisible {
-            panel.orderOut(nil)
+        if event.event == "machine_down" {
+            draftsByDecisionID.removeAll()
+            loadingIDs.removeAll()
+            for controller in Array(openControllers.values) {
+                controller.close()
+            }
+            openControllers.removeAll()
+            return
         }
+        if let d = event.decision,
+           event.event == "resolved" || event.event == "decision_resolved" || event.event == "cancelled" || event.event == "expired" || d.status != "pending" {
+            let id = d.decisionID
+            draftsByDecisionID.removeValue(forKey: id)
+            loadingIDs.remove(id)
+            if let controller = openControllers.removeValue(forKey: id) {
+                controller.close()
+            }
+        }
+        refreshOpenWindowCounts()
     }
 
     func setSubmissionResult(success: Bool, message: String, decisionID: String) {
-        state.isSubmitting = false
         if success {
             state.removeDecision(id: decisionID)
-            errorLabel.isHidden = true
-            render()
-            if state.isEmpty, let panel = window, panel.isVisible {
-                panel.orderOut(nil)
+            draftsByDecisionID.removeValue(forKey: decisionID)
+            loadingIDs.remove(decisionID)
+            if let controller = openControllers.removeValue(forKey: decisionID) {
+                controller.close()
             }
+            refreshOpenWindowCounts()
         } else {
-            errorLabel.stringValue = message.isEmpty ? "回答の送信に失敗しました" : message
-            errorLabel.isHidden = false
-            updateSubmitState()
+            let text = message.isEmpty ? "回答の送信に失敗しました。" : message
+            openControllers[decisionID]?.respond(["status": "error", "message": text])
         }
     }
 
-    private func setupUI(in panel: NSPanel) {
-        let root = NSView()
-        root.wantsLayer = true
-        root.layer?.backgroundColor = theme.surface.nsColor.cgColor
-        panel.contentView = root
+    private func openPanel(for decision: DecisionPayload, queueRemaining: Int) {
+        let id = decision.decisionID
+        loadingIDs.insert(id)
 
-        contentStack.orientation = .vertical
-        contentStack.alignment = .leading
-        contentStack.spacing = 12
-        contentStack.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(contentStack)
-
-        emptyLabel.font = .systemFont(ofSize: 13)
-        emptyLabel.textColor = theme.subtle.nsColor
-        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-        emptyLabel.isHidden = true
-        root.addSubview(emptyLabel)
-
-        originBadge.font = .systemFont(ofSize: 12, weight: .bold)
-        originBadge.textColor = theme.accent.nsColor
-        originBadge.lineBreakMode = .byTruncatingTail
-        originBadge.setContentHuggingPriority(.init(1), for: .horizontal)
-        originBadge.setContentCompressionResistancePriority(.init(1), for: .horizontal)
-
-        countLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-        countLabel.textColor = theme.subtle.nsColor
-        countLabel.setContentHuggingPriority(.required, for: .horizontal)
-
-        prevButton.bezelStyle = .rounded
-        prevButton.controlSize = .small
-        prevButton.target = self
-        prevButton.action = #selector(prevDecision)
-
-        nextButton.bezelStyle = .rounded
-        nextButton.controlSize = .small
-        nextButton.target = self
-        nextButton.action = #selector(nextDecision)
-
-        openURLButton.bezelStyle = .rounded
-        openURLButton.controlSize = .small
-        openURLButton.target = self
-        openURLButton.action = #selector(openReferencedURL)
-
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
-
-        let headerRow = NSStackView(views: [originBadge, spacer, openURLButton, prevButton, countLabel, nextButton])
-        headerRow.orientation = .horizontal
-        headerRow.alignment = .centerY
-        headerRow.spacing = 6
-
-        titleLabel.font = .systemFont(ofSize: 15, weight: .bold)
-        titleLabel.textColor = theme.text.nsColor
-        titleLabel.maximumNumberOfLines = 0
-        titleLabel.lineBreakMode = .byWordWrapping
-        titleLabel.isSelectable = true
-
-        bodyTextView.isEditable = false
-        bodyTextView.isSelectable = true
-        bodyTextView.drawsBackground = true
-        bodyTextView.backgroundColor = theme.terminalBG.nsColor
-        bodyTextView.textColor = theme.text.nsColor
-        bodyTextView.font = .systemFont(ofSize: 12.5)
-        bodyTextView.textContainerInset = NSSize(width: 8, height: 8)
-        bodyTextView.isVerticallyResizable = true
-        bodyTextView.isHorizontallyResizable = false
-        bodyTextView.autoresizingMask = [.width]
-        bodyTextView.textContainer?.widthTracksTextView = true
-
-        bodyScrollView.documentView = bodyTextView
-        bodyScrollView.hasVerticalScroller = true
-        bodyScrollView.autohidesScrollers = true
-        bodyScrollView.borderType = .bezelBorder
-        bodyScrollView.drawsBackground = true
-        bodyScrollView.backgroundColor = theme.terminalBG.nsColor
-        bodyScrollView.translatesAutoresizingMaskIntoConstraints = false
-        bodyHeightConstraint = bodyScrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 120)
-        bodyHeightConstraint?.isActive = true
-
-        optionsStack.orientation = .vertical
-        optionsStack.alignment = .leading
-        optionsStack.spacing = 6
-        optionsStack.translatesAutoresizingMaskIntoConstraints = false
-
-        let optionsContainer = FlippedClipContainerView()
-        optionsContainer.translatesAutoresizingMaskIntoConstraints = false
-        optionsContainer.addSubview(optionsStack)
-        NSLayoutConstraint.activate([
-            optionsStack.topAnchor.constraint(equalTo: optionsContainer.topAnchor, constant: 2),
-            optionsStack.leadingAnchor.constraint(equalTo: optionsContainer.leadingAnchor, constant: 2),
-            optionsStack.trailingAnchor.constraint(equalTo: optionsContainer.trailingAnchor, constant: -2),
-            optionsStack.bottomAnchor.constraint(equalTo: optionsContainer.bottomAnchor, constant: -2)
-        ])
-
-        optionsScrollView.documentView = optionsContainer
-        optionsScrollView.hasVerticalScroller = true
-        optionsScrollView.autohidesScrollers = true
-        optionsScrollView.drawsBackground = false
-        optionsScrollView.borderType = .noBorder
-        optionsScrollView.translatesAutoresizingMaskIntoConstraints = false
-        optionsContainer.widthAnchor.constraint(equalTo: optionsScrollView.contentView.widthAnchor).isActive = true
-
-        textHintLabel.font = .systemFont(ofSize: 11.5, weight: .semibold)
-        textHintLabel.textColor = theme.subtle.nsColor
-
-        textInput.placeholderString = "自由記述（Write-in）で回答する場合はここに入力"
-        textInput.font = .systemFont(ofSize: 13)
-        textInput.drawsBackground = true
-        textInput.backgroundColor = theme.terminalBG.nsColor
-        textInput.textColor = theme.text.nsColor
-        textInput.delegate = self
-
-        errorLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        errorLabel.textColor = .systemRed
-        errorLabel.isHidden = true
-
-        closeButton.bezelStyle = .rounded
-        closeButton.keyEquivalent = "\u{1b}"
-        closeButton.target = self
-        closeButton.action = #selector(closeTapped)
-
-        submitButton.bezelStyle = .rounded
-        submitButton.keyEquivalent = "\r"
-        submitButton.target = self
-        submitButton.action = #selector(submitTapped)
-
-        let footerSpacer = NSView()
-        footerSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let footerRow = NSStackView(views: [errorLabel, footerSpacer, closeButton, submitButton])
-        footerRow.orientation = .horizontal
-        footerRow.alignment = .centerY
-        footerRow.spacing = 8
-
-        contentStack.addArrangedSubview(headerRow)
-        contentStack.addArrangedSubview(titleLabel)
-        contentStack.addArrangedSubview(bodyScrollView)
-        contentStack.addArrangedSubview(optionsScrollView)
-        contentStack.addArrangedSubview(textHintLabel)
-        contentStack.addArrangedSubview(textInput)
-        contentStack.addArrangedSubview(footerRow)
-
-        NSLayoutConstraint.activate([
-            contentStack.topAnchor.constraint(equalTo: root.topAnchor, constant: 16),
-            contentStack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
-            contentStack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
-            contentStack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
-
-            headerRow.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
-            titleLabel.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
-            bodyScrollView.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
-            optionsScrollView.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
-            optionsScrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 110),
-            optionsScrollView.heightAnchor.constraint(lessThanOrEqualToConstant: 220),
-            textInput.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
-            footerRow.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
-
-            emptyLabel.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-            emptyLabel.centerYAnchor.constraint(equalTo: root.centerYAnchor)
-        ])
-
-        render()
-    }
-
-    private func render() {
-        guard let d = state.currentDecision else {
-            contentStack.isHidden = true
-            emptyLabel.isHidden = false
-            window?.title = "判断待ちの質問"
-            return
-        }
-
-        contentStack.isHidden = false
-        emptyLabel.isHidden = true
-
-        var originParts: [String] = []
-        if let ws = d.origin?.workspaceLabel, !ws.isEmpty { originParts.append(ws) }
-        if let agent = d.origin?.agent, !agent.isEmpty { originParts.append(agent) }
-        if let pane = d.origin?.paneID, !pane.isEmpty { originParts.append(pane) }
-        originBadge.stringValue = originParts.isEmpty ? "判断待ち" : "判断待ち · " + originParts.joined(separator: " / ")
-        window?.title = state.count > 1 ? "判断待ちの質問 (\(state.currentIndex + 1)/\(state.count))" : "判断待ちの質問"
-
-        countLabel.stringValue = "\(state.currentIndex + 1)/\(state.count)"
-        let hasMultiple = state.count > 1
-        prevButton.isHidden = !hasMultiple
-        nextButton.isHidden = !hasMultiple
-        countLabel.isHidden = !hasMultiple
-
-        openURLButton.isHidden = (d.firstReferencedURL == nil)
-
-        titleLabel.stringValue = d.title
-
-        let bodyText = d.body?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !bodyText.isEmpty {
-            bodyTextView.string = bodyText
-            bodyScrollView.isHidden = false
-        } else {
-            bodyTextView.string = ""
-            bodyScrollView.isHidden = true
-        }
-
-        textHintLabel.isHidden = !d.allowText
-        textInput.isHidden = !d.allowText
-        if textInput.stringValue != state.draftText {
-            textInput.stringValue = state.draftText
-        }
-
-        rebuildOptionButtons(for: d)
-        updateSubmitState()
-    }
-
-    private func rebuildOptionButtons(for d: DecisionPayload) {
-        for view in optionsStack.arrangedSubviews {
-            optionsStack.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
-        optionsScrollView.isHidden = d.options.isEmpty
-        for (idx, option) in d.options.enumerated() {
-            let isSelected = state.selectedOptionIDs.contains(option.id)
-            let prefix = isSelected ? "● " : "○ "
-            let fullLabel = "\(prefix)\(idx + 1). \(option.label)"
-            let btn = NSButton(title: fullLabel, target: self, action: #selector(optionTapped(_:)))
-            btn.bezelStyle = .rounded
-            btn.alignment = .left
-            btn.lineBreakMode = .byWordWrapping
-            btn.identifier = NSUserInterfaceItemIdentifier(option.id)
-            btn.setButtonType(.pushOnPushOff)
-            btn.state = isSelected ? .on : .off
-            btn.contentTintColor = isSelected ? theme.accent.nsColor : theme.text.nsColor
-            if let desc = option.description, !desc.isEmpty {
-                btn.toolTip = desc
+        let finishWithSpecData: (Data?) -> Void = { [weak self] data in
+            guard let self else { return }
+            self.loadingIDs.remove(id)
+            // Ensure decision is still pending and not already open.
+            guard self.state.decisions.contains(where: { $0.decisionID == id }),
+                  self.openControllers[id] == nil else {
+                return
             }
-            optionsStack.addArrangedSubview(btn)
-            btn.widthAnchor.constraint(equalTo: optionsStack.widthAnchor).isActive = true
+
+            let mergedData = self.injectDraft(into: data, decisionID: id)
+            let spec: DialogSpec
+            if let mergedData, let decoded = try? JSONDecoder().decode(DialogSpec.self, from: mergedData) {
+                spec = decoded
+            } else if let fallbackData = self.fallbackSpecData(for: decision, queueRemaining: queueRemaining),
+                      let decoded = try? JSONDecoder().decode(DialogSpec.self, from: fallbackData) {
+                spec = decoded
+            } else {
+                return
+            }
+
+            let controller = DialogController(spec: spec, specPath: "/tmp/ikesu-client-\(id).json")
+            controller.onEmit = { [weak self, weak controller] event in
+                guard let self else { return }
+                if let eventName = event["event"] as? String, eventName == "draft",
+                   let draft = event["draft"] as? [String: Any] {
+                    self.draftsByDecisionID[id] = draft
+                    return
+                }
+                guard let result = event["result"] as? String else { return }
+                if result == "answer" {
+                    let optionIDs = event["option_ids"] as? [String] ?? []
+                    var text = (event["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let attachments = event["attachments"] as? [[String: Any]] {
+                        let paths = attachments.compactMap { $0["path"] as? String }.filter { !$0.isEmpty }
+                        if !paths.isEmpty {
+                            let lines = paths.map { "添付画像: \($0)" }.joined(separator: "\n")
+                            text = text.isEmpty ? lines : "\(text)\n\(lines)"
+                        }
+                    }
+                    self.onSubmitAnswer?(id, optionIDs, text.isEmpty ? nil : text)
+                } else if result == "later" {
+                    controller?.close()
+                }
+            }
+            controller.onClose = { [weak self] closedController in
+                if self?.openControllers[id] === closedController {
+                    self?.openControllers.removeValue(forKey: id)
+                }
+                self?.refreshOpenWindowCounts()
+            }
+            controller.build()
+            controller.panel.isReleasedWhenClosed = false
+            if self.openControllers.isEmpty {
+                self.cascadePoint = NSPoint(x: controller.panel.frame.minX, y: controller.panel.frame.maxY)
+            }
+            self.cascadePoint = controller.panel.cascadeTopLeft(from: self.cascadePoint)
+            self.openControllers[id] = controller
+            controller.show()
+            self.refreshOpenWindowCounts()
+        }
+
+        if let onFetchSpec {
+            onFetchSpec(id, queueRemaining, finishWithSpecData)
+        } else {
+            finishWithSpecData(nil)
         }
     }
 
-    private func updateSubmitState() {
-        submitButton.isEnabled = state.canSubmit
-        submitButton.title = state.isSubmitting ? "送信中..." : "回答する"
-    }
-
-    func controlTextDidChange(_ obj: Notification) {
-        guard let field = obj.object as? NSTextField, field === textInput else { return }
-        state.updateText(field.stringValue)
-        if let d = state.currentDecision {
-            rebuildOptionButtons(for: d)
+    private func refreshOpenWindowCounts() {
+        let count = max(0, state.count - 1)
+        for controller in openControllers.values where !controller.closed {
+            controller.respond(["status": "windows", "queue_remaining": count])
         }
-        updateSubmitState()
     }
 
-    @objc private func optionTapped(_ sender: NSButton) {
-        guard let id = sender.identifier?.rawValue else { return }
-        state.selectOption(id: id)
-        if textInput.stringValue != state.draftText {
-            textInput.stringValue = state.draftText
+    private func injectDraft(into data: Data?, decisionID: String) -> Data? {
+        guard let data, let draft = draftsByDecisionID[decisionID],
+              var obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return data
         }
-        if let d = state.currentDecision {
-            rebuildOptionButtons(for: d)
+        obj["draft"] = draft
+        return try? JSONSerialization.data(withJSONObject: obj)
+    }
+
+    private func fallbackSpecData(for decision: DecisionPayload, queueRemaining: Int) -> Data? {
+        let options: [[String: Any]] = decision.options.map { opt in
+            var dict: [String: Any] = ["id": opt.id, "label": opt.label]
+            if let desc = opt.description, !desc.isEmpty {
+                dict["description"] = desc
+            }
+            return dict
         }
-        updateSubmitState()
-    }
-
-    @objc private func prevDecision() {
-        state.selectPrevious()
-        errorLabel.isHidden = true
-        render()
-    }
-
-    @objc private func nextDecision() {
-        state.selectNext()
-        errorLabel.isHidden = true
-        render()
-    }
-
-    @objc private func openReferencedURL() {
-        guard let url = state.currentDecision?.firstReferencedURL else { return }
-        onOpenURL?(url)
-    }
-
-    @objc private func closeTapped() {
-        window?.orderOut(nil)
-    }
-
-    @objc private func submitTapped() {
-        guard let payload = state.submissionPayload() else {
-            errorLabel.stringValue = "選択肢を選ぶか自由入力してください"
-            errorLabel.isHidden = false
-            return
+        let project = decision.origin?.workspaceLabel ?? ""
+        let locationParts = [decision.origin?.workspaceLabel, decision.origin?.tabLabel, decision.origin?.paneID]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+        var obj: [String: Any] = [
+            "kind": decision.kind ?? "",
+            "window_title": project.isEmpty ? "判断待ち" : "判断待ち — \(project)",
+            "source": decision.origin?.agent.map { "🤖 \($0)" } ?? "",
+            "location": locationParts.joined(separator: " › "),
+            "title": decision.title,
+            "body": decision.body ?? "",
+            "options": options,
+            "multi_select": decision.multiSelect,
+            "allow_text": decision.allowText,
+            "queue_remaining": queueRemaining,
+            "later_label": "あとで"
+        ]
+        if let draft = draftsByDecisionID[decision.decisionID] {
+            obj["draft"] = draft
         }
-        state.isSubmitting = true
-        errorLabel.isHidden = true
-        updateSubmitState()
-        onSubmitAnswer?(payload.decisionID, payload.optionIDs, payload.text)
+        return try? JSONSerialization.data(withJSONObject: obj)
     }
-}
-
-private final class FlippedClipContainerView: NSView {
-    override var isFlipped: Bool { true }
 }

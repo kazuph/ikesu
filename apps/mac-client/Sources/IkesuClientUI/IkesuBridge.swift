@@ -527,6 +527,44 @@ final class IkesuBridge {
         )
     }
 
+    func fetchDecisionSpec(
+        decisionID: String,
+        queueRemaining: Int,
+        completion: @escaping (Data?) -> Void
+    ) {
+        let args = [
+            "--session", sessionName,
+            "decision", "spec", decisionID,
+            "--queue-remaining", "\(max(0, queueRemaining))"
+        ]
+        DispatchQueue.global(qos: .userInitiated).async { [ikesuBin] in
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: ikesuBin)
+            proc.arguments = args
+            proc.environment = Self.sanitizedChildEnvironmentDict()
+
+            let outPipe = Pipe()
+            let errPipe = Pipe()
+            proc.standardOutput = outPipe
+            proc.standardError = errPipe
+
+            do {
+                try proc.run()
+                let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+                _ = errPipe.fileHandleForReading.readDataToEndOfFile()
+                proc.waitUntilExit()
+                let result = (proc.terminationStatus == 0 && !outData.isEmpty) ? outData : nil
+                DispatchQueue.main.async {
+                    completion(result)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    completion(nil)
+                }
+            }
+        }
+    }
+
     func answerDecision(
         decisionID: String,
         optionIDs: [String],
