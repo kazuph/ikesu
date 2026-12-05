@@ -2,9 +2,9 @@ package tui
 
 import (
 	"fmt"
-	"strings"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/kazuph/ikesu/internal/api"
+	"strings"
 
 	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/input"
