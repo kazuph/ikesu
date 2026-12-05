@@ -591,11 +591,6 @@ func (a *App) activateMenu(i int) {
 			a.reloadSidebarConfig()
 		case "koi: on", "koi: off":
 			a.toggleKoi()
-		default:
-			if strings.HasPrefix(m.m.Items[i].Label, "koi theme: ") {
-				a.cycleKoiTheme()
-				return
-			}
 		case "sidebar narrow":
 			a.sidebarPreset("narrow")
 		case "sidebar normal":
@@ -621,6 +616,11 @@ func (a *App) activateMenu(i int) {
 				}
 			} else if a.upgradeHook != nil {
 				a.openUpgradeDialog()
+			}
+		default:
+			if strings.HasPrefix(m.m.Items[i].Label, "koi theme: ") {
+				a.cycleKoiTheme()
+				return
 			}
 		}
 	}
