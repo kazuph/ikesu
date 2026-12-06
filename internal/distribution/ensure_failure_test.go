@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +22,9 @@ import (
 // Exercise the installer's activation boundary with the actual CLI/server and
 // actual ensure implementation. Signature validation is a separate earlier gate.
 func TestEnsureRunFailureRollsBackActivation(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("mac-dialog bridge is macOS-only")
+	}
 	repository, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
