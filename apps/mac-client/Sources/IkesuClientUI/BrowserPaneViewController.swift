@@ -14,6 +14,34 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
     }
 }
 
+final class IkesuBrowserWebView: WKWebView {
+    static let commentSelectionMenuItemIdentifier = NSUserInterfaceItemIdentifier("ikesu.commentSelection")
+
+    var hasSelectionProvider: (() -> Bool)?
+    var onCommentSelection: (() -> Void)?
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        let menuHasCopy = menu.items.contains {
+            $0.identifier?.rawValue == "WKMenuItemIdentifierCopy"
+        }
+        guard (hasSelectionProvider?() ?? false) || menuHasCopy else { return }
+        let item = NSMenuItem(
+            title: "💬 選択部分にコメント...",
+            action: #selector(handleCommentSelectionMenuItem(_:)),
+            keyEquivalent: ""
+        )
+        item.identifier = Self.commentSelectionMenuItemIdentifier
+        item.target = self
+        menu.insertItem(NSMenuItem.separator(), at: 0)
+        menu.insertItem(item, at: 0)
+    }
+
+    @objc private func handleCommentSelectionMenuItem(_ sender: Any?) {
+        onCommentSelection?()
+    }
+}
+
 final class BrowserPaneRootView: NSView {
     var onZoomAction: ((BrowserZoomAction) -> Void)?
 
@@ -82,7 +110,34 @@ enum BrowserDownloadPolicy {
     }
 }
 
-final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, WKDownloadDelegate, WKScriptMessageHandler, NSTextFieldDelegate, NSPopoverDelegate {
+enum BrowserLinkNavigationAction: Equatable {
+    case allowInWebView
+    case loadInCurrentTab
+    case openInNewTab
+}
+
+enum BrowserLinkNavigationPolicy {
+    static func decide(
+        isLinkActivated: Bool,
+        hasTargetFrame: Bool,
+        isCommandPressed: Bool,
+        isMiddleClick: Bool,
+        isFileURL: Bool
+    ) -> BrowserLinkNavigationAction {
+        if isCommandPressed || isMiddleClick {
+            return isLinkActivated || !hasTargetFrame ? .openInNewTab : .allowInWebView
+        }
+        if !hasTargetFrame {
+            return .loadInCurrentTab
+        }
+        if isLinkActivated && isFileURL {
+            return .loadInCurrentTab
+        }
+        return .allowInWebView
+    }
+}
+
+final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, NSTextFieldDelegate, NSPopoverDelegate {
     private static let selectionHandlerName = "ikesuSelection"
 
     private let urlStore: WorkspaceURLStore
@@ -146,7 +201,6 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     private(set) var webView: WKWebView!
     let commentTray: BrowserCommentTrayView
-    let decisionBar: DecisionBarView
 
     var browserTabCount: Int {
         currentContextTabs().count
@@ -161,7 +215,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     private var selectedTargetPaneID: String?
     private var currentSelection: BrowserSelectionContext?
     private var currentSelectionViewportRect: CGRect?
+    private var webViewHasSelection = false
     private var commentPopover: NSPopover?
+    private var videoViewerOriginalURLByWebView: [ObjectIdentifier: URL] = [:]
+    private var videoViewerTempFiles: [ObjectIdentifier: URL] = [:]
     private weak var activePopoverVC: BrowserCommentPopoverViewController?
 
     var isCommentPopoverOpen: Bool {
@@ -179,7 +236,6 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         self.theme = theme
         self.initialPageZoom = BrowserZoomPolicy.clamped(initialPageZoom)
         self.commentTray = BrowserCommentTrayView(theme: theme)
-        self.decisionBar = DecisionBarView(theme: theme)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -207,8 +263,15 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             forMainFrameOnly: true
         ))
 
-        let wv = WKWebView(frame: .zero, configuration: config)
+        let wv = IkesuBrowserWebView(frame: .zero, configuration: config)
+        wv.hasSelectionProvider = { [weak self] in
+            self?.webViewHasSelection ?? false
+        }
+        wv.onCommentSelection = { [weak self] in
+            self?.openCommentDialogForSelectedTextFromContextMenu()
+        }
         wv.navigationDelegate = self
+        wv.uiDelegate = self
         wv.isInspectable = true
         wv.allowsMagnification = true
         wv.setValue(false, forKey: "drawsBackground")
@@ -704,11 +767,6 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             self?.activePopoverVC?.updateTabPanes(self?.activeTabPanes ?? [], selectedPaneID: paneID)
         }
 
-        decisionBar.translatesAutoresizingMaskIntoConstraints = false
-        decisionBar.onOpenURL = { [weak self] urlStr in
-            self?.loadURLString(urlStr)
-        }
-
         selectionCommentButton.isBordered = false
         selectionCommentButton.wantsLayer = true
         selectionCommentButton.font = .systemFont(ofSize: 11.5, weight: .semibold)
@@ -740,7 +798,6 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         root.addSubview(webViewContainer)
         root.addSubview(selectionCommentButton)
         root.addSubview(commentTray)
-        root.addSubview(decisionBar)
 
         NSLayoutConstraint.activate([
             tabBarContainer.topAnchor.constraint(equalTo: root.topAnchor, constant: 6),
@@ -785,11 +842,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
             commentTray.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             commentTray.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            commentTray.bottomAnchor.constraint(equalTo: decisionBar.topAnchor),
-
-            decisionBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            decisionBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            decisionBar.bottomAnchor.constraint(equalTo: root.bottomAnchor)
+            commentTray.bottomAnchor.constraint(equalTo: root.bottomAnchor)
         ])
 
         self.view = root
@@ -917,9 +970,36 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
         hideSelectionButton()
         if url.isFileURL {
-            tab.webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+            loadFileInWebView(url, in: tab)
         } else {
             tab.webView.load(URLRequest(url: url))
+        }
+    }
+
+    private func loadFileInWebView(_ url: URL, in tab: BrowserPageTab) {
+        let wvID = ObjectIdentifier(tab.webView)
+        if LocalDocumentRenderer.isVideoFile(url) {
+            let html = LocalDocumentRenderer.renderVideoViewerHTML(videoURL: url, title: url.lastPathComponent)
+            let tmpURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ikesu-video-viewer-\(tab.id.uuidString).html")
+            do {
+                try html.write(to: tmpURL, atomically: true, encoding: .utf8)
+                videoViewerOriginalURLByWebView[wvID] = url
+                videoViewerTempFiles[wvID] = tmpURL
+                tab.webView.loadFileURL(tmpURL, allowingReadAccessTo: URL(fileURLWithPath: "/"))
+                return
+            } catch {
+                // Fall back to direct file load if temp viewer cannot be written.
+            }
+        }
+        videoViewerOriginalURLByWebView.removeValue(forKey: wvID)
+        if let oldTmp = videoViewerTempFiles.removeValue(forKey: wvID) {
+            try? FileManager.default.removeItem(at: oldTmp)
+        }
+        if let html = LocalDocumentRenderer.renderFile(at: url) {
+            tab.webView.loadHTMLString(html, baseURL: url)
+        } else {
+            tab.webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         }
     }
 
@@ -930,6 +1010,12 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     @objc func reloadPage() {
         hideSelectionButton()
+        if let tab = activeTab(),
+           let url = URL(string: tab.urlString),
+           LocalDocumentRenderer.shouldRender(url) || LocalDocumentRenderer.isVideoFile(url) {
+            loadFileInWebView(url, in: tab)
+            return
+        }
         webView.reload()
     }
 
@@ -1099,6 +1185,15 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             presentCommentPopover(for: currentSelection)
             return
         }
+        captureSelectionAndPresentPopover(emptyMessage: "ページ上の任意の場所をクリックするか、テキストを選択してください")
+    }
+
+    func openCommentDialogForSelectedTextFromContextMenu() {
+        onRequestRefreshPanes?()
+        captureSelectionAndPresentPopover(emptyMessage: "テキストを選択してから右クリックしてください")
+    }
+
+    private func captureSelectionAndPresentPopover(emptyMessage: String) {
         webView.evaluateJavaScript("window.__ikesuCaptureSelectionNow && window.__ikesuCaptureSelectionNow()") { [weak self] result, _ in
             guard let self else { return }
             if let dict = result as? [String: Any],
@@ -1110,14 +1205,21 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             } else {
                 self.commentTray.showStatus(
                     success: false,
-                    message: "ページ上の任意の場所をクリックするか、テキストを選択してください"
+                    message: emptyMessage
                 )
             }
         }
     }
 
     private func presentCommentPopover(for selection: BrowserSelectionContext) {
-        commentPopover?.close()
+        if let previous = commentPopover {
+            previous.animates = false
+            previous.close()
+        }
+
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.delegate = self
 
         let popoverVC = BrowserCommentPopoverViewController(
             selection: selection,
@@ -1125,26 +1227,31 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             selectedPaneID: selectedTargetPaneID,
             theme: theme
         )
+        let closeThisPopover: () -> Void = { [weak self, weak popover] in
+            guard let popover else { return }
+            popover.close()
+            if self?.commentPopover === popover {
+                self?.commentPopover = nil
+                self?.activePopoverVC = nil
+            }
+        }
         popoverVC.onSelectTargetPane = { [weak self] paneID in
             self?.selectedTargetPaneID = paneID
             self?.commentTray.updateTabPanes(self?.activeTabPanes ?? [], selectedPaneID: paneID)
         }
-        popoverVC.onCancel = { [weak self] in
-            self?.commentPopover?.close()
+        popoverVC.onCancel = {
+            closeThisPopover()
         }
         popoverVC.onAddComment = { [weak self] selectionCtx, commentText in
             self?.addQueuedComment(selection: selectionCtx, commentText: commentText)
-            self?.commentPopover?.close()
+            closeThisPopover()
         }
         popoverVC.onSendNow = { [weak self] selectionCtx, commentText, targetPaneID in
-            self?.commentPopover?.close()
+            closeThisPopover()
             self?.sendSingleCommentNow(selection: selectionCtx, commentText: commentText, targetPaneID: targetPaneID)
         }
 
-        let popover = NSPopover()
-        popover.behavior = .transient
         popover.contentViewController = popoverVC
-        popover.delegate = self
 
         self.commentPopover = popover
         self.activePopoverVC = popoverVC
@@ -1155,6 +1262,11 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     func popoverDidClose(_ notification: Notification) {
+        // Ignore delayed close notifications from a replaced popover so the newly
+        // opened popover never loses its reference (which would break Cancel / Esc).
+        if let closed = notification.object as? NSPopover, closed !== commentPopover {
+            return
+        }
         commentPopover = nil
         activePopoverVC = nil
     }
@@ -1337,7 +1449,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             if let idStr = body["commentId"] as? String, let uuid = UUID(uuidString: idStr) {
                 removeQueuedComment(id: uuid)
             }
+        case "selection_state":
+            webViewHasSelection = (body["hasSelection"] as? Bool) ?? false
         case "clear":
+            webViewHasSelection = false
             hideSelectionButton()
         default:
             break
@@ -1394,10 +1509,21 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        let wvID = ObjectIdentifier(webView)
+        let effectiveURLString: String?
+        if let originalVideo = videoViewerOriginalURLByWebView[wvID],
+           let tmpViewer = videoViewerTempFiles[wvID],
+           webView.url?.standardizedFileURL == tmpViewer.standardizedFileURL {
+            effectiveURLString = originalVideo.absoluteString
+            populateBrowserVideoScenes(videoURL: originalVideo, into: webView)
+        } else {
+            effectiveURLString = webView.url?.absoluteString
+        }
+
         var finishedTab: BrowserPageTab?
         for tabs in tabsByContext.values {
             if let tab = tabs.first(where: { $0.webView === webView }) {
-                if let current = webView.url?.absoluteString, !current.isEmpty, current != "about:blank" {
+                if let current = effectiveURLString, !current.isEmpty, current != "about:blank" {
                     tab.urlString = current
                 }
                 if let pageTitle = webView.title?.trimmingCharacters(in: .whitespacesAndNewlines), !pageTitle.isEmpty {
@@ -1417,7 +1543,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         hideSelectionButton()
         syncCommentModeToWebView(webView)
         syncPinnedCommentsToWebView(webView)
-        guard let current = webView.url?.absoluteString,
+        guard let current = effectiveURLString,
               !current.isEmpty,
               current != "about:blank",
               currentContextKey == loadedContextKey else {
@@ -1431,6 +1557,34 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
+    private func populateBrowserVideoScenes(videoURL: URL, into targetWebView: WKWebView) {
+        let expectedID = ObjectIdentifier(targetWebView)
+        DispatchQueue.global(qos: .utility).async { [weak self, weak targetWebView] in
+            let scenes = VideoSceneExtractor.extract(videoURL: videoURL) { _ in }
+            var payload: [[String: Any]] = []
+            payload.reserveCapacity(scenes.count)
+            for item in scenes {
+                guard let tiff = item.image.tiffRepresentation,
+                      let rep = NSBitmapImageRep(data: tiff),
+                      let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.72]) else {
+                    continue
+                }
+                payload.append([
+                    "time": item.time,
+                    "label": VideoSceneExtractor.formatTimestamp(item.time),
+                    "dataUrl": "data:image/jpeg;base64," + jpeg.base64EncodedString()
+                ])
+            }
+            guard let jsonData = try? JSONSerialization.data(withJSONObject: payload),
+                  let jsonStr = String(data: jsonData, encoding: .utf8) else { return }
+            DispatchQueue.main.async {
+                guard let self, let targetWebView,
+                      self.videoViewerOriginalURLByWebView[expectedID] == videoURL else { return }
+                targetWebView.evaluateJavaScript("window.__ikesuSetVideoScenes && window.__ikesuSetVideoScenes(\(jsonStr))", completionHandler: nil)
+            }
+        }
+    }
+
     func webView(
         _ webView: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction,
@@ -1440,7 +1594,50 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             decisionHandler(.download)
             return
         }
-        decisionHandler(.allow)
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.allow)
+            return
+        }
+        let action = BrowserLinkNavigationPolicy.decide(
+            isLinkActivated: navigationAction.navigationType == .linkActivated,
+            hasTargetFrame: navigationAction.targetFrame != nil,
+            isCommandPressed: navigationAction.modifierFlags.contains(.command),
+            isMiddleClick: navigationAction.buttonNumber == 2,
+            isFileURL: url.isFileURL
+        )
+        switch action {
+        case .openInNewTab:
+            decisionHandler(.cancel)
+            openURL(url.absoluteString, inNewTab: true)
+        case .loadInCurrentTab:
+            decisionHandler(.cancel)
+            loadURLString(url.absoluteString)
+        case .allowInWebView:
+            decisionHandler(.allow)
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        guard let url = navigationAction.request.url else { return nil }
+        let action = BrowserLinkNavigationPolicy.decide(
+            isLinkActivated: navigationAction.navigationType == .linkActivated,
+            hasTargetFrame: false,
+            isCommandPressed: navigationAction.modifierFlags.contains(.command),
+            isMiddleClick: navigationAction.buttonNumber == 2,
+            isFileURL: url.isFileURL
+        )
+        switch action {
+        case .openInNewTab:
+            openURL(url.absoluteString, inNewTab: true)
+        case .loadInCurrentTab, .allowInWebView:
+            loadURLString(url.absoluteString)
+        }
+        return nil
     }
 
     func webView(
@@ -1948,6 +2145,18 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         if (!commentModeEnabled) return;
         if (!e.shiftKey) return;
         postSelectionOnFinish();
+      }, true);
+
+      let lastReportedHasSelection = false;
+      document.addEventListener('selectionchange', () => {
+        const sel = window.getSelection();
+        const hasSel = !!(sel && !sel.isCollapsed && (sel.toString() || '').trim().length > 0);
+        if (hasSel === lastReportedHasSelection) return;
+        lastReportedHasSelection = hasSel;
+        const handler = getHandler();
+        if (handler) {
+          handler.postMessage({ type: 'selection_state', hasSelection: hasSel });
+        }
       }, true);
 
       window.__ikesuSetCommentMode = function(enabled) {

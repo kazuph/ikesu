@@ -102,6 +102,11 @@ type mockPost struct {
 	Replies   []SlackMessage
 }
 
+type mockUpload struct {
+	FilePath string
+	ThreadTS string
+}
+
 type mockSlack struct {
 	mu           sync.Mutex
 	nextTS       int
@@ -109,6 +114,8 @@ type mockSlack struct {
 	order        []string
 	channel      string
 	repliesDelay time.Duration
+	uploads      []mockUpload
+	deletedFiles []string
 }
 
 func newMockSlack(channel string) *mockSlack {
@@ -170,11 +177,28 @@ func (m *mockSlack) PostThreadBlocks(_ context.Context, threadTS, text string, b
 	return ts, nil
 }
 
-func (m *mockSlack) UploadFileToThread(_ context.Context, filePath, _, _, _ string) (UploadResult, error) {
-	return UploadResult{OK: true, Type: "file", Channel: m.channel, Path: filePath}, nil
+func (m *mockSlack) UploadFileToThread(_ context.Context, filePath, _, _, threadTS string) (UploadResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.uploads = append(m.uploads, mockUpload{FilePath: filePath, ThreadTS: threadTS})
+	fileID := fmt.Sprintf("F%03d", len(m.uploads))
+	if p := m.posts[threadTS]; p != nil {
+		m.nextTS++
+		ts := fmt.Sprintf("1700000000.%06d", m.nextTS)
+		p.Replies = append(p.Replies, SlackMessage{
+			TS:       ts,
+			ThreadTS: threadTS,
+			BotID:    "B1",
+			Files:    []SlackFile{{ID: fileID}},
+		})
+	}
+	return UploadResult{OK: true, Type: "file", Channel: m.channel, FileID: fileID, Path: filePath}, nil
 }
 
-func (m *mockSlack) DeleteFile(_ context.Context, _ string) error {
+func (m *mockSlack) DeleteFile(_ context.Context, fileID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.deletedFiles = append(m.deletedFiles, fileID)
 	return nil
 }
 
@@ -324,6 +348,45 @@ func TestComputeNotifyPlan(t *testing.T) {
 	dec.Reach = nil
 	if p := ComputeNotifyPlan(cfg, dec, now); p == nil || p.At.UnixMilli() != 1_700_000_020_000 {
 		t.Fatalf("expected reach timeout fallback, got %+v", p)
+	}
+}
+
+func TestLocalMediaDecisionPostsWithoutFileDelivery(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	page := filepath.Join(dir, "preview.html")
+	video := filepath.Join(dir, "preview.mp4")
+	for _, path := range []string{page, video} {
+		if err := os.WriteFile(path, []byte("dummy preview"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// This daemon uses a messaging-only client; it has no file delivery API.
+	ms := newMockSlack("C1")
+	d := NewDaemon(DaemonOptions{
+		Config:       Config{StateDir: dir, PollInterval: time.Hour},
+		Slack:        ms,
+		BotUserID:    "U_BOT",
+		Clock:        newFakeClock(time.Unix(1_700_000_100, 0)),
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return &config.NotifyJSON{}, nil },
+	})
+	if err := d.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Stop()
+
+	dec := makeDecision("d-preview", api.DecisionOption{ID: "opt1", Label: "Review"})
+	body := "HTML: " + page + "\nVideo: " + video
+	dec.Body = &body
+	d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "local"}, Decision: &dec})
+
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if len(ms.order) != 1 || len(ms.posts[ms.order[0]].Blocks) == 0 {
+		t.Fatal("expected the usual Slack decision message")
 	}
 }
 
