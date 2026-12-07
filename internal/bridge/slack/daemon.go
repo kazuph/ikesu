@@ -1131,9 +1131,10 @@ func (d *Daemon) postUnseenDecision(e *slackEntry) {
 			d.finishResolvedPost(e)
 			return
 		}
-		if len(dec.Options) > 0 && owns {
-			limit := min(len(dec.Options), len(NumberEmojis))
-			d.slack.AddReactions(d.ctxOrBg(), reuse.TS, NumberEmojis[:limit])
+		if owns {
+			if emojis := d.initialReactions(e, dec); len(emojis) > 0 {
+				d.slack.AddReactions(d.ctxOrBg(), reuse.TS, emojis)
+			}
 		}
 		d.log(fmt.Sprintf("Slack 投稿を使い回し: %s (%s)", dec.DecisionID, reuse.TS))
 		return
@@ -1199,19 +1200,63 @@ func (d *Daemon) postUnseenDecision(e *slackEntry) {
 	if decChanged || len(pages) > 1 {
 		d.renderPending(e)
 	}
-	if len(dec.Options) > 0 {
-		limit := min(len(dec.Options), len(NumberEmojis))
-		d.slack.AddReactions(d.ctxOrBg(), ts, NumberEmojis[:limit])
+	if emojis := d.initialReactions(e, dec); len(emojis) > 0 {
+		d.slack.AddReactions(d.ctxOrBg(), ts, emojis)
 	}
 	d.log(fmt.Sprintf("Slack へ投稿: %s (%s)", dec.DecisionID, ts))
-	go d.attachPages(e)
+	if e.MachineID == "local" && len(dec.Attachments) > 0 {
+		go d.attachExplicit(e)
+	} else if d.cfg.AttachLocalMedia {
+		go d.attachPages(e, false)
+	}
+}
+
+func (d *Daemon) initialReactions(e *slackEntry, dec api.Decision) []string {
+	limit := min(len(dec.Options), len(NumberEmojis))
+	emojis := make([]string, 0, limit+1)
+	if limit > 0 {
+		emojis = append(emojis, NumberEmojis[:limit]...)
+	}
+	if !d.cfg.AttachLocalMedia && len(dec.Attachments) == 0 && e.MachineID == "local" && dec.Body != nil && len(AttachableMedia(*dec.Body)) > 0 {
+		emojis = append(emojis, AttachLocalMediaEmoji)
+	}
+	return emojis
+}
+
+// attachExplicit uploads files explicitly whitelisted via `ikesu decision ask --attach`.
+func (d *Daemon) attachExplicit(e *slackEntry) {
+	d.mu.Lock()
+	if e.PagesAttached || e.MachineID != "local" || e.Post == nil || len(e.Decision.Attachments) == 0 {
+		d.mu.Unlock()
+		return
+	}
+	e.PagesAttached = true
+	post := e.Post
+	paths := append([]string(nil), e.Decision.Attachments...)
+	d.mu.Unlock()
+
+	for _, file := range FilterAttachableFiles(paths) {
+		d.mu.Lock()
+		stop := e.Resolved || d.stopped || e.Post != post
+		d.mu.Unlock()
+		if stop {
+			return
+		}
+		if _, err := d.slack.UploadFileToThread(d.ctxOrBg(), file, "", "", post.TS); err != nil {
+			d.log(fmt.Sprintf("明示添付ファイルの送信に失敗 (%s): %v", filepath.Base(file), err))
+		} else {
+			d.log(fmt.Sprintf("Slack のスレッドへ明示添付ファイルを送信: %s (%s)", filepath.Base(file), post.TS))
+		}
+	}
 }
 
 // attachPages attaches local HTML pages and videos named in the decision body
-// to the decision's Slack thread, once.
-func (d *Daemon) attachPages(e *slackEntry) {
+// to the decision's Slack thread, once. When force is false, AttachLocalMedia
+// must be enabled; when force is true (human :outbox_tray: reaction), it runs
+// even when auto-upload is disabled.
+func (d *Daemon) attachPages(e *slackEntry, force bool) {
 	d.mu.Lock()
-	if e.PagesAttached || e.MachineID != "local" || e.Post == nil {
+	if (!force && !d.cfg.AttachLocalMedia) || e.PagesAttached || e.MachineID != "local" || e.Post == nil {
 		d.mu.Unlock()
 		return
 	}
@@ -2445,7 +2490,16 @@ func (d *Daemon) handleReaction(e *slackEntry, reactionName, user string, tsSec 
 	via := fmt.Sprintf("slack reaction :%s: by %s", reactionName, who)
 
 	d.mu.Lock()
-	if e.Resolved || e.AnswerPending || (e.ReactionDraft != nil && e.ReactionDraft.Closing) {
+	if e.Resolved {
+		d.mu.Unlock()
+		return
+	}
+	if reactionName == AttachLocalMediaEmoji {
+		d.mu.Unlock()
+		go d.attachPages(e, true)
+		return
+	}
+	if e.AnswerPending || (e.ReactionDraft != nil && e.ReactionDraft.Closing) {
 		d.mu.Unlock()
 		return
 	}
@@ -2718,6 +2772,12 @@ func (d *Daemon) pollEntryReactions(e *slackEntry, msg *SlackMessage) {
 		if multiSelect && r.Name == "white_check_mark" {
 			e.SeenReactions[marker] = true
 			d.mu.Unlock()
+			continue
+		}
+		if r.Name == AttachLocalMediaEmoji {
+			e.SeenReactions[marker] = true
+			d.mu.Unlock()
+			d.handleReaction(e, r.Name, firstUser, 0)
 			continue
 		}
 		idx := slices.Index(NumberEmojis, r.Name)
