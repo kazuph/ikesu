@@ -88,9 +88,9 @@ func TestBridgePluginEntrypointsExistAndParse(t *testing.T) {
 	}
 	repoRoot := filepath.Clean(filepath.Join(wd, "..", ".."))
 	cases := []struct {
-		dir       string
-		pluginID  string
-		subcmd    string
+		dir      string
+		pluginID string
+		subcmd   string
 	}{
 		{dir: filepath.Join(repoRoot, "apps", "android", "bridge"), pluginID: "kazuph.android", subcmd: "bridge android ensure"},
 		{dir: filepath.Join(repoRoot, "apps", "mac-dialog-decisions"), pluginID: "kazuph.mac-dialog-decisions", subcmd: "bridge mac-dialog ensure"},
