@@ -262,4 +262,193 @@ final class MacDialogUnificationTests: XCTestCase {
 
         controller.close()
     }
+
+    func testSubmitWhileConfirmingDoesNotBypassConfirmationSheet() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ikesu-confirm-guard-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let page1 = tmpDir.appendingPathComponent("p1.html").path
+        let page2 = tmpDir.appendingPathComponent("p2.html").path
+        let specObj: [String: Any] = [
+            "kind": "ask",
+            "window_title": "Confirm Guard Test",
+            "title": "未確認タブの確認中に二重送信しない",
+            "media_sources": [page1, page2],
+            "options": [["id": "ok", "label": "OK"]],
+            "multi_select": false,
+            "allow_text": true,
+        ]
+        let specData = try JSONSerialization.data(withJSONObject: specObj)
+        let spec = try JSONDecoder().decode(DialogSpec.self, from: specData)
+        let controller = DialogController(spec: spec, specPath: tmpDir.appendingPathComponent("spec.json").path)
+        var emittedAnswers = 0
+        controller.onEmit = { ev in
+            if ev["result"] as? String == "answer" { emittedAnswers += 1 }
+        }
+        var pendingReply: ((Bool) -> Void)?
+        var confirmCalls = 0
+        controller.confirmUnanswered = { _, reply in
+            confirmCalls += 1
+            pendingReply = reply
+        }
+        controller.embeddedInHost = true
+        controller.build()
+
+        controller.cardClicked(controller.cards[0])
+        controller.submit()
+        XCTAssertEqual(confirmCalls, 1)
+        XCTAssertTrue(controller.confirming)
+        XCTAssertEqual(emittedAnswers, 0)
+
+        // Calling submit() again while confirmation is open must NOT bypass the sheet.
+        controller.submit()
+        XCTAssertEqual(confirmCalls, 1)
+        XCTAssertFalse(controller.answerPending)
+        XCTAssertEqual(emittedAnswers, 0)
+
+        // Cancelling confirmation returns to the unanswered tab without sending.
+        pendingReply?(false)
+        XCTAssertFalse(controller.confirming)
+        XCTAssertEqual(emittedAnswers, 0)
+        XCTAssertEqual(controller.currentTab, page2)
+
+        controller.close()
+    }
+
+    func testDecisionInboxCountBadgesCenterLabelInsideCircle() throws {
+        let inbox = DecisionInboxWindow()
+        for i in 1...3 {
+            let specObj: [String: Any] = [
+                "kind": "ask",
+                "window_title": "Badge \(i)",
+                "title": "判断待ち \(i)",
+                "options": [["id": "ok", "label": "OK"]],
+                "multi_select": false,
+                "allow_text": true,
+            ]
+            let spec = try JSONDecoder().decode(DialogSpec.self, from: JSONSerialization.data(withJSONObject: specObj))
+            let c = DialogController(spec: spec, specPath: "/tmp/ikesu-badge-\(i).json")
+            c.onEmit = { _ in }
+            c.embeddedInHost = true
+            c.build()
+            inbox.add(key: "b\(i)", controller: c, selectIfEmpty: true, bringToFront: false)
+        }
+        inbox.panel.contentView?.layoutSubtreeIfNeeded()
+        let badge = inbox.countBadge
+        XCTAssertEqual(badge.text, "3")
+        XCTAssertEqual(badge.bounds.width, 18, accuracy: 1.0)
+        XCTAssertEqual(badge.bounds.height, 18, accuracy: 0.5)
+        XCTAssertEqual(badge.label.frame.midX, badge.bounds.midX, accuracy: 0.5)
+        XCTAssertEqual(badge.label.frame.midY, badge.bounds.midY, accuracy: 0.5)
+
+        inbox.toggleList()
+        inbox.foldedCountBadge.superview?.layoutSubtreeIfNeeded()
+        let folded = inbox.foldedCountBadge
+        XCTAssertFalse(folded.isHidden)
+        XCTAssertEqual(folded.text, "3")
+        XCTAssertEqual(folded.bounds.width, 18, accuracy: 1.0)
+        XCTAssertEqual(folded.bounds.height, 18, accuracy: 0.5)
+        XCTAssertEqual(folded.label.frame.midX, folded.bounds.midX, accuracy: 0.5)
+        XCTAssertEqual(folded.label.frame.midY, folded.bounds.midY, accuracy: 0.5)
+
+        for key in inbox.orderedKeys {
+            inbox.remove(key: key)
+        }
+    }
+
+    func testShortcutsCmdJKAndCtrlTabAndActiveTabExpansion() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ikesu-tabs-shortcuts-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let video = tmpDir.appendingPathComponent("場面デモ動画.mp4").path
+        let pageA = tmpDir.appendingPathComponent("案A_タブとバッジ確認.html").path
+        let pageB = tmpDir.appendingPathComponent("案B_未確認チェック用.html").path
+        let link = "https://github.com/kazuph/ikesu/pull/327"
+
+        let inbox = DecisionInboxWindow()
+        func makeController(title: String, media: [String]) throws -> DialogController {
+            let specObj: [String: Any] = [
+                "kind": "ask",
+                "window_title": title,
+                "title": title,
+                "media_sources": media,
+                "options": [["id": "ok", "label": "OK"]],
+                "multi_select": false,
+                "allow_text": true,
+            ]
+            let spec = try JSONDecoder().decode(DialogSpec.self, from: JSONSerialization.data(withJSONObject: specObj))
+            let c = DialogController(spec: spec, specPath: tmpDir.appendingPathComponent("\(title).json").path)
+            c.onEmit = { _ in }
+            c.embeddedInHost = true
+            c.build()
+            return c
+        }
+
+        let c1 = try makeController(title: "1件目", media: [video, pageA, pageB, link])
+        let c2 = try makeController(title: "2件目", media: [])
+        let c3 = try makeController(title: "3件目", media: [])
+        inbox.add(key: "d1", controller: c1, selectIfEmpty: true, bringToFront: false)
+        inbox.add(key: "d2", controller: c2, selectIfEmpty: true, bringToFront: false)
+        inbox.add(key: "d3", controller: c3, selectIfEmpty: true, bringToFront: false)
+        inbox.panel.contentView?.layoutSubtreeIfNeeded()
+
+        func keyEvent(_ ch: String, code: UInt16, mods: NSEvent.ModifierFlags) -> NSEvent {
+            NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: mods,
+                timestamp: 0,
+                windowNumber: inbox.panel.windowNumber,
+                context: nil,
+                characters: ch,
+                charactersIgnoringModifiers: ch,
+                isARepeat: false,
+                keyCode: code
+            )!
+        }
+
+        // ⌘J moves down, ⌘K moves up in the decision list.
+        XCTAssertEqual(inbox.selectedKey, "d1")
+        XCTAssertNil(inbox.handleKey(keyEvent("j", code: 38, mods: [.command])))
+        XCTAssertEqual(inbox.selectedKey, "d2")
+        XCTAssertNil(inbox.handleKey(keyEvent("j", code: 38, mods: [.command])))
+        XCTAssertEqual(inbox.selectedKey, "d3")
+        XCTAssertNil(inbox.handleKey(keyEvent("k", code: 40, mods: [.command])))
+        XCTAssertEqual(inbox.selectedKey, "d2")
+        XCTAssertNil(inbox.handleKey(keyEvent("k", code: 40, mods: [.command])))
+        XCTAssertEqual(inbox.selectedKey, "d1")
+
+        // Ctrl+Tab advances right-column content tabs; Ctrl+Shift+Tab goes back.
+        XCTAssertEqual(c1.currentTab, video)
+        XCTAssertNil(inbox.handleKey(keyEvent("\t", code: 48, mods: [.control])))
+        XCTAssertEqual(c1.currentTab, pageA)
+        XCTAssertNil(inbox.handleKey(keyEvent("\t", code: 48, mods: [.control])))
+        XCTAssertEqual(c1.currentTab, pageB)
+
+        // When tab 3 (案B_未確認チェック用.html) is selected, it must expand to fit its full title
+        // rather than getting crushed to "3 案….html", and no sibling tab may collapse to "...".
+        inbox.panel.contentView?.layoutSubtreeIfNeeded()
+        let items = c1.tabBar.items
+        XCTAssertEqual(items.count, 4)
+        let activeItem = items[2]
+        XCTAssertTrue(activeItem.selected)
+        let activeFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        let fullTextWidth = ceil((activeItem.titleLabel.stringValue as NSString).size(withAttributes: [.font: activeFont]).width)
+        XCTAssertGreaterThanOrEqual(activeItem.titleLabel.frame.width, fullTextWidth - 1)
+        for item in items {
+            XCTAssertGreaterThanOrEqual(item.frame.width, 80, "tab \(item.titleLabel.stringValue) collapsed too narrow: \(item.frame.width)")
+        }
+
+        // Ctrl+Shift+Tab goes back to pageA.
+        XCTAssertNil(inbox.handleKey(keyEvent("\u{19}", code: 48, mods: [.control, .shift])))
+        XCTAssertEqual(c1.currentTab, pageA)
+
+        for key in inbox.orderedKeys {
+            inbox.remove(key: key)
+        }
+    }
 }
