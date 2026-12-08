@@ -1,6 +1,7 @@
 package render
 
 import (
+	"image"
 	"maps"
 	"math"
 	"sort"
@@ -48,6 +49,10 @@ type KoiScene struct {
 	Active    bool
 	grouped   bool
 	motion    map[string]koiMotion
+	// covers holds the cells of UI drawn above the koi (toasts, menus,
+	// banners) in the last full composition. Animation frames subtract the
+	// same cells so a fish never alternates between hidden and shown there.
+	covers []image.Rectangle
 }
 
 func KoiAgentsFor(in Input, machines *MachineSidebar) []KoiAgent {
