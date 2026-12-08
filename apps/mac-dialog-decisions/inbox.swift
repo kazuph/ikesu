@@ -331,7 +331,7 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
     listToggle.setAccessibilityLabel(name)
     listToggle.toolTip = listHidden
       ? "判断待ちの一覧を表示します。（⌘B）"
-      : "左の判断待ちの一覧を畳んで、選んでいる判断待ちを窓いっぱいに広げます。畳んだままでも ⌘[ / ⌘] で切り替えられます。（⌘B）"
+      : "左の判断待ちの一覧を畳んで、選んでいる判断待ちを窓いっぱいに広げます。畳んだままでも ⌘J / ⌘K や ⌘[ / ⌘] で切り替えられます。（⌘B）"
     foldedCountBadge.text = "\(entries.count)"
     foldedCountBadge.isHidden = !(listHidden && entries.count > 1)
     foldedCountBadge.toolTip = "判断待ちが \(entries.count) 件あります"
@@ -355,6 +355,7 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
 
     shortcutHintLabel.font = NSFont.systemFont(ofSize: 11)
     shortcutHintLabel.textColor = .tertiaryLabelColor
+    shortcutHintLabel.toolTip = "⌘J / ⌘K、⌘[ / ⌘]、⌥↑ / ⌥↓ で判断待ちを切り替え"
     shortcutHintLabel.translatesAutoresizingMaskIntoConstraints = false
     shortcutHintLabel.isHidden = true
 
@@ -569,14 +570,16 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
       return nil
     }
     if entries.count > 1 {
-      // ⌘[ / ⌘] or ⌥↑ / ⌥↓ switch between pending decisions.
-      if mods == [.command], event.charactersIgnoringModifiers == "[" {
-        selectRelative(-1)
-        return nil
-      }
-      if mods == [.command], event.charactersIgnoringModifiers == "]" {
-        selectRelative(1)
-        return nil
+      // ⌘J / ⌘K, ⌘[ / ⌘], or ⌥↑ / ⌥↓ switch between pending decisions.
+      if mods == [.command], let ch = event.charactersIgnoringModifiers?.lowercased() {
+        if ch == "j" || ch == "]" {
+          selectRelative(1)
+          return nil
+        }
+        if ch == "k" || ch == "[" {
+          selectRelative(-1)
+          return nil
+        }
       }
       if mods == [.option], event.keyCode == 126 { // Up arrow
         selectRelative(-1)

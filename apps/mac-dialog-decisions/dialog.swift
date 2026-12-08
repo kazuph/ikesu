@@ -952,6 +952,11 @@ final class DialogController: NSObject, NSWindowDelegate {
       event.keyCode == 30 || event.keyCode == 33 {                   // ⌘⇧] ⌘⇧[
       stepTab(event.keyCode == 30 ? 1 : -1); return nil
     }
+    if tabKeys.count > 1, event.keyCode == 48 {                      // ^⇥ / ^⇧⇥
+      let tabMods = event.modifierFlags.intersection([.command, .shift, .control, .option])
+      if tabMods == [.control] { stepTab(1); return nil }
+      if tabMods == [.control, .shift] { stepTab(-1); return nil }
+    }
     // Space plays or pauses the video, unless it belongs to what has the
     // keyboard: text being typed, or a focused button.
     if event.keyCode == 49, event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
@@ -1667,8 +1672,13 @@ final class MediaTabItem: NSView {
   private let underline = NSView()
   private var tracking: NSTrackingArea?
   private var hovering = false { didSet { refreshAppearance() } }
-  var selected = false { didSet { refreshAppearance() } }
-  var pending = false { didSet { dot.isHidden = !pending } }
+  private var dotLeading: NSLayoutConstraint!
+  private var dotWidth: NSLayoutConstraint!
+  private var minWidth: NSLayoutConstraint!
+  private var maxWidth: NSLayoutConstraint!
+  var compactWhenUnselected = false { didSet { refreshSizing() } }
+  var selected = false { didSet { refreshAppearance(); refreshSizing() } }
+  var pending = false { didSet { dot.isHidden = !pending; refreshSizing() } }
 
   init(key: String) {
     self.key = key
@@ -1679,6 +1689,7 @@ final class MediaTabItem: NSView {
     translatesAutoresizingMaskIntoConstraints = false
     titleLabel.lineBreakMode = .byTruncatingMiddle
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
+    titleLabel.setContentHuggingPriority(.required, for: .horizontal)
     titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     dot.wantsLayer = true
     dot.layer?.cornerRadius = 4
@@ -1688,22 +1699,48 @@ final class MediaTabItem: NSView {
     underline.wantsLayer = true
     underline.translatesAutoresizingMaskIntoConstraints = false
     addSubview(titleLabel); addSubview(dot); addSubview(underline)
+    dotLeading = dot.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 0)
+    dotWidth = dot.widthAnchor.constraint(equalToConstant: 0)
+    minWidth = widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
+    maxWidth = widthAnchor.constraint(lessThanOrEqualToConstant: 260)
     NSLayoutConstraint.activate([
-      titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+      titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
       titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-      dot.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 7),
-      dot.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+      dotLeading,
+      dot.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
       dot.centerYAnchor.constraint(equalTo: centerYAnchor),
-      dot.widthAnchor.constraint(equalToConstant: 8), dot.heightAnchor.constraint(equalToConstant: 8),
+      dotWidth, dot.heightAnchor.constraint(equalToConstant: 8),
       underline.leadingAnchor.constraint(equalTo: leadingAnchor), underline.trailingAnchor.constraint(equalTo: trailingAnchor),
       underline.bottomAnchor.constraint(equalTo: bottomAnchor), underline.heightAnchor.constraint(equalToConstant: 2),
-      widthAnchor.constraint(lessThanOrEqualToConstant: 260),
+      minWidth, maxWidth,
     ])
     setAccessibilityElement(true)
     setAccessibilityRole(.radioButton)
     refreshAppearance()
+    refreshSizing()
   }
   required init?(coder: NSCoder) { fatalError() }
+
+  func setTitle(_ title: String) {
+    titleLabel.stringValue = title
+    refreshSizing()
+  }
+
+  private func refreshSizing() {
+    dotLeading.constant = pending ? 6 : 0
+    dotWidth.constant = pending ? 8 : 0
+    // The selected tab resists compression and expands to show its full name;
+    // unselected tabs stay compact yet keep a readable floor so none collapse to "...".
+    titleLabel.setContentCompressionResistancePriority(selected ? .defaultHigh : .defaultLow, for: .horizontal)
+    setContentCompressionResistancePriority(selected ? .defaultHigh : .defaultLow, for: .horizontal)
+    let font = NSFont.systemFont(ofSize: 13, weight: selected ? .semibold : .regular)
+    let textWidth = ceil((titleLabel.stringValue as NSString).size(withAttributes: [.font: font]).width) + 4
+    let chrome: CGFloat = 20 + (pending ? 14 : 0)
+    let natural = textWidth + chrome
+    let cap: CGFloat = selected ? 380 : (compactWhenUnselected ? 168 : 260)
+    maxWidth.constant = cap
+    minWidth.constant = selected ? min(natural, cap) : min(natural, 104)
+  }
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func updateTrackingAreas() {
@@ -1735,6 +1772,17 @@ final class MediaTabItem: NSView {
   }
 }
 
+final class TabStripScrollView: NSScrollView {
+  override func scrollWheel(with event: NSEvent) {
+    let delta = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
+    guard let doc = documentView, doc.frame.width > contentView.bounds.width + 0.5 else { return }
+    let maxX = max(0, doc.frame.width - contentView.bounds.width)
+    let next = min(maxX, max(0, contentView.bounds.origin.x - delta))
+    contentView.scroll(to: NSPoint(x: next, y: 0))
+    reflectScrolledClipView(contentView)
+  }
+}
+
 final class MediaTabBar: NSView {
   static let others = "\u{0}others"   // the tab that lists images and links
   struct Tab {
@@ -1745,8 +1793,9 @@ final class MediaTabBar: NSView {
   // Folds the body beside the column. Lit while the body is shown.
   let foldButton = FirstClickButton(title: "", target: nil, action: nil)
   private(set) var items: [MediaTabItem] = []
+  private let tabScroll = TabStripScrollView()
   private let strip = NSStackView()
-  private let hint = NSTextField(labelWithString: "⌘⇧[ / ⌘⇧]")
+  private let hint = NSTextField(labelWithString: "^⇥")
   private let rule = NSBox()
 
   init() {
@@ -1755,10 +1804,34 @@ final class MediaTabBar: NSView {
     strip.alignment = .bottom
     strip.spacing = 2
     strip.translatesAutoresizingMaskIntoConstraints = false
+    let doc = NSView()
+    doc.translatesAutoresizingMaskIntoConstraints = false
+    doc.addSubview(strip)
+    NSLayoutConstraint.activate([
+      strip.leadingAnchor.constraint(equalTo: doc.leadingAnchor),
+      strip.trailingAnchor.constraint(equalTo: doc.trailingAnchor),
+      strip.topAnchor.constraint(equalTo: doc.topAnchor),
+      strip.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
+    ])
+    tabScroll.translatesAutoresizingMaskIntoConstraints = false
+    tabScroll.drawsBackground = false
+    tabScroll.hasHorizontalScroller = false
+    tabScroll.hasVerticalScroller = false
+    tabScroll.documentView = doc
+    let fitStrip = doc.widthAnchor.constraint(lessThanOrEqualTo: tabScroll.contentView.widthAnchor)
+    // Stronger than unselected tabs' compression resistance (250) so they
+    // shrink to fit before overflowing, yet weaker than the selected tab (750)
+    // and every tab's readable floor (1000) so overflow scrolls horizontally.
+    fitStrip.priority = NSLayoutConstraint.Priority(300)
+    NSLayoutConstraint.activate([
+      doc.heightAnchor.constraint(equalTo: tabScroll.contentView.heightAnchor),
+      fitStrip,
+    ])
     hint.font = NSFont.systemFont(ofSize: 11)
     hint.textColor = .tertiaryLabelColor
-    hint.toolTip = "⌘⇧] で次のタブ、⌘⇧[ で前のタブ"
+    hint.toolTip = "Ctrl+Tab / ⌘⇧] で次のタブ、Ctrl+Shift+Tab / ⌘⇧[ で前のタブ"
     hint.translatesAutoresizingMaskIntoConstraints = false
+    hint.setContentHuggingPriority(.required, for: .horizontal)
     hint.setContentCompressionResistancePriority(.required, for: .horizontal)
     rule.boxType = .separator
     rule.translatesAutoresizingMaskIntoConstraints = false
@@ -1772,18 +1845,18 @@ final class MediaTabBar: NSView {
     foldButton.action = #selector(fold)
     foldButton.translatesAutoresizingMaskIntoConstraints = false
     showFold(bodyHidden: false)
-    addSubview(rule); addSubview(strip); addSubview(hint); addSubview(foldButton)
+    addSubview(rule); addSubview(tabScroll); addSubview(hint); addSubview(foldButton)
     NSLayoutConstraint.activate([
       heightAnchor.constraint(equalToConstant: 38),
       foldButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-      foldButton.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
+      foldButton.centerYAnchor.constraint(equalTo: tabScroll.centerYAnchor),
       foldButton.widthAnchor.constraint(equalToConstant: 26), foldButton.heightAnchor.constraint(equalToConstant: 24),
-      strip.leadingAnchor.constraint(equalTo: foldButton.trailingAnchor, constant: 6),
-      strip.bottomAnchor.constraint(equalTo: rule.topAnchor),
-      strip.heightAnchor.constraint(equalToConstant: 30),
-      strip.trailingAnchor.constraint(lessThanOrEqualTo: hint.leadingAnchor, constant: -10),
-      hint.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-      hint.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
+      tabScroll.leadingAnchor.constraint(equalTo: foldButton.trailingAnchor, constant: 6),
+      tabScroll.bottomAnchor.constraint(equalTo: rule.topAnchor),
+      tabScroll.heightAnchor.constraint(equalToConstant: 30),
+      tabScroll.trailingAnchor.constraint(equalTo: hint.leadingAnchor, constant: -8),
+      hint.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+      hint.centerYAnchor.constraint(equalTo: tabScroll.centerYAnchor),
       rule.leadingAnchor.constraint(equalTo: leadingAnchor), rule.trailingAnchor.constraint(equalTo: trailingAnchor),
       rule.bottomAnchor.constraint(equalTo: bottomAnchor),
     ])
@@ -1813,12 +1886,18 @@ final class MediaTabBar: NSView {
         return item
       }
     }
+    let compact = tabs.count >= 3
     for (item, tab) in zip(items, tabs) {
-      item.titleLabel.stringValue = tab.title
+      item.compactWhenUnselected = compact
       item.selected = tab.selected
       item.pending = tab.pending
+      item.setTitle(tab.title)
       item.toolTip = tab.toolTip
       item.setAccessibilityLabel(tab.title + (tab.pending ? "（未確認）" : ""))
+    }
+    if let active = items.first(where: { $0.selected }) {
+      layoutSubtreeIfNeeded()
+      active.scrollToVisible(active.bounds.insetBy(dx: -16, dy: 0))
     }
   }
 }
