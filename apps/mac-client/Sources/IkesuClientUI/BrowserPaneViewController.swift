@@ -169,6 +169,14 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
+    private struct ClosedBrowserTab {
+        let urlString: String
+        let title: String
+        let insertionIndex: Int
+    }
+
+    private static let maxClosedTabsPerContext = 25
+
     struct BrowserPinnedComment: Equatable {
         let comment: BrowserReviewComment
         var isSent: Bool
@@ -196,6 +204,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     private var tabsByContext: [String: [BrowserPageTab]] = [:]
     private var activeTabIndexByContext: [String: Int] = [:]
+    private var closedTabsByContext: [String: [ClosedBrowserTab]] = [:]
     private var faviconCache: [String: NSImage] = [:]
     private var activeDownloads: [ObjectIdentifier: URL] = [:]
 
@@ -210,6 +219,15 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         currentContextTabs().map(\.urlString)
     }
 
+    var hasClosedTabsInCurrentContext: Bool {
+        !(closedTabsByContext[contextBucketKey()] ?? []).isEmpty
+    }
+
+    var isOnlyBlankTabInCurrentContext: Bool {
+        let tabs = currentContextTabs()
+        return tabs.count == 1 && tabs[0].urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private(set) var queuedComments: [BrowserReviewComment] = []
     private(set) var activeTabPanes: [TabPaneTarget] = []
     private var selectedTargetPaneID: String?
@@ -219,6 +237,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     private var commentPopover: NSPopover?
     private var videoViewerOriginalURLByWebView: [ObjectIdentifier: URL] = [:]
     private var videoViewerTempFiles: [ObjectIdentifier: URL] = [:]
+    private var renderedDocOriginalURLByWebView: [ObjectIdentifier: URL] = [:]
+    private var renderedDocTempFiles: [ObjectIdentifier: URL] = [:]
     private weak var activePopoverVC: BrowserCommentPopoverViewController?
 
     var isCommentPopoverOpen: Bool {
@@ -533,7 +553,13 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     @objc private func newBrowserTabTapped() {
+        openNewBlankTab()
+    }
+
+    func openNewBlankTab() {
         let key = contextBucketKey()
+        hideSelectionButton()
+        commentPopover?.close()
         let wv = makeWebView()
         let tab = BrowserPageTab(webView: wv)
         var tabs = tabsByContext[key] ?? []
@@ -544,6 +570,36 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         showActiveTab()
         loadWelcomePage()
         focusURLBar()
+    }
+
+    @discardableResult
+    func reopenLastClosedTab() -> Bool {
+        let key = contextBucketKey()
+        guard var history = closedTabsByContext[key], let closed = history.popLast() else {
+            return false
+        }
+        closedTabsByContext[key] = history
+        hideSelectionButton()
+        commentPopover?.close()
+
+        var tabs = tabsByContext[key] ?? []
+        if tabs.count == 1 && tabs[0].urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            tabs[0].title = closed.title
+            activeTabIndexByContext[key] = 0
+            showActiveTab()
+            loadURLString(closed.urlString)
+            return true
+        }
+
+        let restoredTab = BrowserPageTab(urlString: closed.urlString, title: closed.title, webView: makeWebView())
+        let insertionIndex = min(max(closed.insertionIndex, 0), tabs.count)
+        tabs.insert(restoredTab, at: insertionIndex)
+        tabsByContext[key] = tabs
+        activeTabIndexByContext[key] = insertionIndex
+        attachWebView(restoredTab.webView)
+        showActiveTab()
+        loadURLString(closed.urlString)
+        return true
     }
 
     func selectBrowserTab(at index: Int) {
@@ -559,10 +615,39 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
+    @discardableResult
+    func closeActiveBrowserTab() -> Bool {
+        let key = contextBucketKey()
+        guard let tabs = tabsByContext[key], !tabs.isEmpty else { return false }
+        let idx = min(max(activeTabIndexByContext[key] ?? 0, 0), tabs.count - 1)
+        closeBrowserTab(at: idx)
+        return true
+    }
+
     func closeBrowserTab(at index: Int) {
         let key = contextBucketKey()
         guard var tabs = tabsByContext[key], index >= 0, index < tabs.count else { return }
+        hideSelectionButton()
+        commentPopover?.close()
         let removed = tabs.remove(at: index)
+        let closedURL = removed.urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !closedURL.isEmpty {
+            var history = closedTabsByContext[key] ?? []
+            history.append(ClosedBrowserTab(urlString: closedURL, title: removed.title, insertionIndex: index))
+            if history.count > Self.maxClosedTabsPerContext {
+                history.removeFirst(history.count - Self.maxClosedTabsPerContext)
+            }
+            closedTabsByContext[key] = history
+        }
+        let removedID = ObjectIdentifier(removed.webView)
+        videoViewerOriginalURLByWebView.removeValue(forKey: removedID)
+        if let tmpFile = videoViewerTempFiles.removeValue(forKey: removedID) {
+            try? FileManager.default.removeItem(at: tmpFile)
+        }
+        renderedDocOriginalURLByWebView.removeValue(forKey: removedID)
+        if let tmpDoc = renderedDocTempFiles.removeValue(forKey: removedID) {
+            try? FileManager.default.removeItem(at: tmpDoc)
+        }
         removed.webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.selectionHandlerName)
         removed.webView.removeFromSuperview()
         if tabs.isEmpty {
@@ -585,6 +670,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             activeTabIndexByContext[key] = tabs.count - 1
         }
         showActiveTab()
+        if let ctxKey = currentContextKey, let remainingURL = activeTab()?.urlString, !remainingURL.isEmpty {
+            onContextURLChanged?(ctxKey, remainingURL)
+        }
     }
 
     override func loadView() {
@@ -996,8 +1084,23 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         if let oldTmp = videoViewerTempFiles.removeValue(forKey: wvID) {
             try? FileManager.default.removeItem(at: oldTmp)
         }
+        renderedDocOriginalURLByWebView.removeValue(forKey: wvID)
+        if let oldDocTmp = renderedDocTempFiles.removeValue(forKey: wvID) {
+            try? FileManager.default.removeItem(at: oldDocTmp)
+        }
         if let html = LocalDocumentRenderer.renderFile(at: url) {
-            tab.webView.loadHTMLString(html, baseURL: url)
+            // Load via a temporary file URL with read access so WKWebView allows local file://
+            // images referenced from Markdown (loadHTMLString blocks local file resources).
+            let tmpURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ikesu-doc-viewer-\(tab.id.uuidString).html")
+            do {
+                try html.write(to: tmpURL, atomically: true, encoding: .utf8)
+                renderedDocOriginalURLByWebView[wvID] = url
+                renderedDocTempFiles[wvID] = tmpURL
+                tab.webView.loadFileURL(tmpURL, allowingReadAccessTo: URL(fileURLWithPath: "/"))
+            } catch {
+                tab.webView.loadHTMLString(html, baseURL: url)
+            }
         } else {
             tab.webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         }
@@ -1006,6 +1109,13 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     func focusURLBar() {
         view.window?.makeFirstResponder(urlField)
         urlField.selectText(nil)
+        if view.window?.firstResponder !== urlField && view.window?.firstResponder !== urlField.currentEditor() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.view.window?.makeFirstResponder(self.urlField)
+                self.urlField.selectText(nil)
+            }
+        }
     }
 
     @objc func reloadPage() {
@@ -1040,7 +1150,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     @objc private func openInExternalBrowser() {
-        if let current = webView.url {
+        let wvID = ObjectIdentifier(webView)
+        if let original = videoViewerOriginalURLByWebView[wvID] ?? renderedDocOriginalURLByWebView[wvID] {
+            NSWorkspace.shared.open(original)
+        } else if let current = webView.url {
             NSWorkspace.shared.open(current)
         } else if let normalized = URLNormalizer.normalize(urlField.stringValue), let url = URL(string: normalized) {
             NSWorkspace.shared.open(url)
@@ -1516,6 +1629,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
            webView.url?.standardizedFileURL == tmpViewer.standardizedFileURL {
             effectiveURLString = originalVideo.absoluteString
             populateBrowserVideoScenes(videoURL: originalVideo, into: webView)
+        } else if let originalDoc = renderedDocOriginalURLByWebView[wvID],
+                  let tmpDoc = renderedDocTempFiles[wvID],
+                  webView.url?.standardizedFileURL == tmpDoc.standardizedFileURL {
+            effectiveURLString = originalDoc.absoluteString
         } else {
             effectiveURLString = webView.url?.absoluteString
         }

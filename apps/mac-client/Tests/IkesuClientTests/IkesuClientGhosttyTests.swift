@@ -142,6 +142,22 @@ final class IkesuClientGhosttyTests: XCTestCase {
         )
         XCTAssertEqual(topLeft.x, 125.5, accuracy: 0.001)
         XCTAssertEqual(topLeft.y, 200.0, accuracy: 0.001)
+
+        // Dragging or releasing outside the terminal bounds clamps to the edge so libghostty
+        // still delivers mouse release events when the pointer exits into the side browser.
+        let clampedRight = GhosttyMouseCoordinate.clampedTopLeftPoint(
+            localPoint: CGPoint(x: 920.0, y: -40.0),
+            boundsSize: CGSize(width: 800.0, height: 600.0)
+        )
+        XCTAssertEqual(clampedRight.x, 799.0, accuracy: 0.001)
+        XCTAssertEqual(clampedRight.y, 599.0, accuracy: 0.001)
+
+        let clampedLeftTop = GhosttyMouseCoordinate.clampedTopLeftPoint(
+            localPoint: CGPoint(x: -25.0, y: 650.0),
+            boundsSize: CGSize(width: 800.0, height: 600.0)
+        )
+        XCTAssertEqual(clampedLeftTop.x, 0.0, accuracy: 0.001)
+        XCTAssertEqual(clampedLeftTop.y, 0.0, accuracy: 0.001)
     }
 
     func testLaunchOptionsParsesEngine() {
@@ -200,5 +216,47 @@ final class IkesuClientGhosttyTests: XCTestCase {
         XCTAssertEqual(env.result.workspaces.first?.workspaceID, "s102")
         XCTAssertEqual(env.result.workspaces.first?.activeTabID, "s102:t530")
         wait(for: [serverDone], timeout: 2.0)
+    }
+
+    func testGhosttySurfaceEnvOverridesAndOverlayIncludeDesktopAppFlag() {
+        let base = ["PATH": "/usr/bin", "HOME": "/Users/test"]
+        let childEnv = ["PATH=/usr/bin", "HOME=/Users/test", "IKESU_DESKTOP_APP=1"]
+        let overrides = GhosttySurfaceEnvVars.extractOverrides(from: childEnv, base: base)
+        XCTAssertEqual(overrides, ["IKESU_DESKTOP_APP": "1"])
+
+        let overlay = GhosttyConfigOverlayBuilder.build(
+            theme: IkesuThemeLoader.palette(named: "tokyo-night"),
+            executable: "/Users/test/.local/bin/ikesu",
+            args: ["--session", "default"],
+            extraEnv: overrides
+        )
+        XCTAssertTrue(overlay.contains("env = IKESU_DESKTOP_APP=1"))
+    }
+
+    func testDesktopNotificationPayloadParsesPaneAndMachineMetadataCleanly() {
+        let local = DesktopNotificationPayload.parse(
+            title: "[ikesu:pane=p5] 6 monocorp-jp-テスト",
+            body: "完了しました"
+        )
+        XCTAssertEqual(local.title, "6 monocorp-jp-テスト")
+        XCTAssertEqual(local.body, "完了しました")
+        XCTAssertEqual(local.paneID, "p5")
+        XCTAssertNil(local.machineID)
+
+        let remote = DesktopNotificationPayload.parse(
+            title: "[ikesu:pane=p12,machine=mini] 2 herdr",
+            body: "done"
+        )
+        XCTAssertEqual(remote.title, "2 herdr")
+        XCTAssertEqual(remote.paneID, "p12")
+        XCTAssertEqual(remote.machineID, "mini")
+
+        let plain = DesktopNotificationPayload.parse(
+            title: "通常のタイトル",
+            body: "本文"
+        )
+        XCTAssertEqual(plain.title, "通常のタイトル")
+        XCTAssertNil(plain.paneID)
+        XCTAssertNil(plain.machineID)
     }
 }
