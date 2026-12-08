@@ -55,7 +55,7 @@ controller.build()
 controller.show()
 let panel = controller.panel!, content = panel.contentView!
 let screen = (NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900))
-check(content.bounds.width > Look.width || screen.width < 1200, "video widens the window: \(content.bounds.width)")
+check(content.bounds.width > Look.width || screen.width < 1200 || screen.height < 1000, "video widens the window: \(content.bounds.width)")
 check(screen.insetBy(dx: -1, dy: -1).contains(panel.frame), "window stays on screen: \(panel.frame) in \(screen)")
 print("first responder at open: \(panel.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
 

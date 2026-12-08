@@ -262,4 +262,99 @@ final class MacDialogUnificationTests: XCTestCase {
 
         controller.close()
     }
+
+    func testSubmitWhileConfirmingDoesNotBypassConfirmationSheet() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ikesu-confirm-guard-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let page1 = tmpDir.appendingPathComponent("p1.html").path
+        let page2 = tmpDir.appendingPathComponent("p2.html").path
+        let specObj: [String: Any] = [
+            "kind": "ask",
+            "window_title": "Confirm Guard Test",
+            "title": "未確認タブの確認中に二重送信しない",
+            "media_sources": [page1, page2],
+            "options": [["id": "ok", "label": "OK"]],
+            "multi_select": false,
+            "allow_text": true,
+        ]
+        let specData = try JSONSerialization.data(withJSONObject: specObj)
+        let spec = try JSONDecoder().decode(DialogSpec.self, from: specData)
+        let controller = DialogController(spec: spec, specPath: tmpDir.appendingPathComponent("spec.json").path)
+        var emittedAnswers = 0
+        controller.onEmit = { ev in
+            if ev["result"] as? String == "answer" { emittedAnswers += 1 }
+        }
+        var pendingReply: ((Bool) -> Void)?
+        var confirmCalls = 0
+        controller.confirmUnanswered = { _, reply in
+            confirmCalls += 1
+            pendingReply = reply
+        }
+        controller.embeddedInHost = true
+        controller.build()
+
+        controller.cardClicked(controller.cards[0])
+        controller.submit()
+        XCTAssertEqual(confirmCalls, 1)
+        XCTAssertTrue(controller.confirming)
+        XCTAssertEqual(emittedAnswers, 0)
+
+        // Calling submit() again while confirmation is open must NOT bypass the sheet.
+        controller.submit()
+        XCTAssertEqual(confirmCalls, 1)
+        XCTAssertFalse(controller.answerPending)
+        XCTAssertEqual(emittedAnswers, 0)
+
+        // Cancelling confirmation returns to the unanswered tab without sending.
+        pendingReply?(false)
+        XCTAssertFalse(controller.confirming)
+        XCTAssertEqual(emittedAnswers, 0)
+        XCTAssertEqual(controller.currentTab, page2)
+
+        controller.close()
+    }
+
+    func testDecisionInboxCountBadgesCenterLabelInsideCircle() throws {
+        let inbox = DecisionInboxWindow()
+        for i in 1...3 {
+            let specObj: [String: Any] = [
+                "kind": "ask",
+                "window_title": "Badge \(i)",
+                "title": "判断待ち \(i)",
+                "options": [["id": "ok", "label": "OK"]],
+                "multi_select": false,
+                "allow_text": true,
+            ]
+            let spec = try JSONDecoder().decode(DialogSpec.self, from: JSONSerialization.data(withJSONObject: specObj))
+            let c = DialogController(spec: spec, specPath: "/tmp/ikesu-badge-\(i).json")
+            c.onEmit = { _ in }
+            c.embeddedInHost = true
+            c.build()
+            inbox.add(key: "b\(i)", controller: c, selectIfEmpty: true, bringToFront: false)
+        }
+        inbox.panel.contentView?.layoutSubtreeIfNeeded()
+        let badge = inbox.countBadge
+        XCTAssertEqual(badge.text, "3")
+        XCTAssertEqual(badge.bounds.width, 18, accuracy: 1.0)
+        XCTAssertEqual(badge.bounds.height, 18, accuracy: 0.5)
+        XCTAssertEqual(badge.label.frame.midX, badge.bounds.midX, accuracy: 0.5)
+        XCTAssertEqual(badge.label.frame.midY, badge.bounds.midY, accuracy: 0.5)
+
+        inbox.toggleList()
+        inbox.foldedCountBadge.superview?.layoutSubtreeIfNeeded()
+        let folded = inbox.foldedCountBadge
+        XCTAssertFalse(folded.isHidden)
+        XCTAssertEqual(folded.text, "3")
+        XCTAssertEqual(folded.bounds.width, 18, accuracy: 1.0)
+        XCTAssertEqual(folded.bounds.height, 18, accuracy: 0.5)
+        XCTAssertEqual(folded.label.frame.midX, folded.bounds.midX, accuracy: 0.5)
+        XCTAssertEqual(folded.label.frame.midY, folded.bounds.midY, accuracy: 0.5)
+
+        for key in inbox.orderedKeys {
+            inbox.remove(key: key)
+        }
+    }
 }

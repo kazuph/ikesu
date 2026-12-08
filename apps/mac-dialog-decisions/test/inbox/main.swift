@@ -61,9 +61,13 @@ check(inbox.handleKey(key("x", 7)) != nil, "a key nobody took goes on")
 
 // Typing ends on a click elsewhere or on Esc; the window and the text stay.
 func click(at point: NSPoint) {
-  for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-    panel.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)!)
-  }
+  let now = ProcessInfo.processInfo.systemUptime
+  let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: now, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+  let up = NSEvent.mouseEvent(with: .leftMouseUp, location: point, modifierFlags: [], timestamp: now, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0)!
+  // Queue leftMouseUp before dispatching leftMouseDown so NSTextView's modal
+  // drag-tracking loop consumes it instead of waiting forever for hardware input.
+  app.postEvent(up, atStart: false)
+  panel.sendEvent(down)
 }
 let typing = first.textView!
 typing.string = "直す所"
