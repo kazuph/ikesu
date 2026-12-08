@@ -357,4 +357,98 @@ final class MacDialogUnificationTests: XCTestCase {
             inbox.remove(key: key)
         }
     }
+
+    func testShortcutsCmdJKAndCtrlTabAndActiveTabExpansion() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ikesu-tabs-shortcuts-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let video = tmpDir.appendingPathComponent("場面デモ動画.mp4").path
+        let pageA = tmpDir.appendingPathComponent("案A_タブとバッジ確認.html").path
+        let pageB = tmpDir.appendingPathComponent("案B_未確認チェック用.html").path
+        let link = "https://github.com/kazuph/ikesu/pull/327"
+
+        let inbox = DecisionInboxWindow()
+        func makeController(title: String, media: [String]) throws -> DialogController {
+            let specObj: [String: Any] = [
+                "kind": "ask",
+                "window_title": title,
+                "title": title,
+                "media_sources": media,
+                "options": [["id": "ok", "label": "OK"]],
+                "multi_select": false,
+                "allow_text": true,
+            ]
+            let spec = try JSONDecoder().decode(DialogSpec.self, from: JSONSerialization.data(withJSONObject: specObj))
+            let c = DialogController(spec: spec, specPath: tmpDir.appendingPathComponent("\(title).json").path)
+            c.onEmit = { _ in }
+            c.embeddedInHost = true
+            c.build()
+            return c
+        }
+
+        let c1 = try makeController(title: "1件目", media: [video, pageA, pageB, link])
+        let c2 = try makeController(title: "2件目", media: [])
+        let c3 = try makeController(title: "3件目", media: [])
+        inbox.add(key: "d1", controller: c1, selectIfEmpty: true, bringToFront: false)
+        inbox.add(key: "d2", controller: c2, selectIfEmpty: true, bringToFront: false)
+        inbox.add(key: "d3", controller: c3, selectIfEmpty: true, bringToFront: false)
+        inbox.panel.contentView?.layoutSubtreeIfNeeded()
+
+        func keyEvent(_ ch: String, code: UInt16, mods: NSEvent.ModifierFlags) -> NSEvent {
+            NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: mods,
+                timestamp: 0,
+                windowNumber: inbox.panel.windowNumber,
+                context: nil,
+                characters: ch,
+                charactersIgnoringModifiers: ch,
+                isARepeat: false,
+                keyCode: code
+            )!
+        }
+
+        // ⌘J moves down, ⌘K moves up in the decision list.
+        XCTAssertEqual(inbox.selectedKey, "d1")
+        XCTAssertNil(inbox.handleKey(keyEvent("j", code: 38, mods: [.command])))
+        XCTAssertEqual(inbox.selectedKey, "d2")
+        XCTAssertNil(inbox.handleKey(keyEvent("j", code: 38, mods: [.command])))
+        XCTAssertEqual(inbox.selectedKey, "d3")
+        XCTAssertNil(inbox.handleKey(keyEvent("k", code: 40, mods: [.command])))
+        XCTAssertEqual(inbox.selectedKey, "d2")
+        XCTAssertNil(inbox.handleKey(keyEvent("k", code: 40, mods: [.command])))
+        XCTAssertEqual(inbox.selectedKey, "d1")
+
+        // Ctrl+Tab advances right-column content tabs; Ctrl+Shift+Tab goes back.
+        XCTAssertEqual(c1.currentTab, video)
+        XCTAssertNil(inbox.handleKey(keyEvent("\t", code: 48, mods: [.control])))
+        XCTAssertEqual(c1.currentTab, pageA)
+        XCTAssertNil(inbox.handleKey(keyEvent("\t", code: 48, mods: [.control])))
+        XCTAssertEqual(c1.currentTab, pageB)
+
+        // When tab 3 (案B_未確認チェック用.html) is selected, it must expand to fit its full title
+        // rather than getting crushed to "3 案….html", and no sibling tab may collapse to "...".
+        inbox.panel.contentView?.layoutSubtreeIfNeeded()
+        let items = c1.tabBar.items
+        XCTAssertEqual(items.count, 4)
+        let activeItem = items[2]
+        XCTAssertTrue(activeItem.selected)
+        let activeFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        let fullTextWidth = ceil((activeItem.titleLabel.stringValue as NSString).size(withAttributes: [.font: activeFont]).width)
+        XCTAssertGreaterThanOrEqual(activeItem.titleLabel.frame.width, fullTextWidth - 1)
+        for item in items {
+            XCTAssertGreaterThanOrEqual(item.frame.width, 80, "tab \(item.titleLabel.stringValue) collapsed too narrow: \(item.frame.width)")
+        }
+
+        // Ctrl+Shift+Tab goes back to pageA.
+        XCTAssertNil(inbox.handleKey(keyEvent("\u{19}", code: 48, mods: [.control, .shift])))
+        XCTAssertEqual(c1.currentTab, pageA)
+
+        for key in inbox.orderedKeys {
+            inbox.remove(key: key)
+        }
+    }
 }
