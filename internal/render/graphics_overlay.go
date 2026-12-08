@@ -38,7 +38,60 @@ func (f *Frame) coverGraphicsRects(covers []image.Rectangle) {
 	f.coverGraphicsLayers(covers, image.Rectangle{}, 0)
 }
 
+// koiCovers lists the cells of UI drawn above the koi pond and bands. The
+// same cells are kept in the scene so koi-only animation frames hide the
+// same parts as the full composition did.
+func koiCovers(in Input, out *Output) []image.Rectangle {
+	f := out.Frame
+	var rects []image.Rectangle
+	if in.ServerUI {
+		rects = graphicsCovers(in, out)
+		if in.State.PopupVisible() {
+			r := in.State.PopupRect()
+			rects = append(rects, image.Rect(r.X, r.Y, r.X+r.W, r.Y+r.H))
+		}
+	} else if in.Menu != nil || in.Dialog != nil || in.Help != nil || in.Settings != nil || in.Navigator != nil || in.Approval != nil {
+		return []image.Rectangle{image.Rect(0, 0, f.W, f.H)}
+	} else {
+		for _, r := range []layout.Rect{out.ToastRect, out.ConfigWarningRect} {
+			rects = append(rects, image.Rect(r.X, r.Y, r.X+r.W, r.Y+r.H))
+		}
+	}
+	var covers []image.Rectangle
+	for _, r := range rects {
+		if !r.Empty() {
+			covers = append(covers, r)
+		}
+	}
+	return covers
+}
+
+// coverInputGraphics hides graphics under overlays. Koi are redrawn with the
+// covers at pixel precision; other graphics are cropped by cells.
 func coverInputGraphics(in Input, out *Output) {
+	f := out.Frame
+	covers := koiCovers(in, out)
+	f.KoiScene.covers = covers
+	var koi []Graphic
+	regular := make([]Graphic, 0, len(f.Graphics))
+	for _, g := range f.Graphics {
+		if g.Koi {
+			koi = append(koi, g)
+		} else {
+			regular = append(regular, g)
+		}
+	}
+	f.Graphics = regular
+	if in.KoiKitty && len(covers) > 0 {
+		redrawn := &Frame{}
+		drawKoiGraphics(redrawn, f.KoiScene, in)
+		koi = redrawn.Graphics
+	}
+	coverRegularGraphics(in, out)
+	f.Graphics = append(f.Graphics, koi...)
+}
+
+func coverRegularGraphics(in Input, out *Output) {
 	if !in.ServerUI {
 		if in.Menu != nil || in.Dialog != nil || in.Help != nil || in.Settings != nil || in.Navigator != nil || in.Approval != nil {
 			for _, g := range out.Frame.Graphics {
