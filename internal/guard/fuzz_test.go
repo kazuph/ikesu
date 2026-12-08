@@ -22,6 +22,9 @@ func FuzzShellLine(f *testing.F) {
 		"cat <<EOF\nhi\nEOF",
 		"trap 'echo bye' EXIT; eval \"$cmd\"",
 		"arr=(1 2 3); echo ${arr[@]}",
+		// Found by CI: a quoted value followed by more of the same word.
+		"KEY=\"\"0",
+		"00000 00'Authorization: Bearer x\"0@000000000\"",
 	} {
 		f.Add(seed)
 	}
