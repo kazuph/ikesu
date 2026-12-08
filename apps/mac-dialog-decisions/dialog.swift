@@ -762,7 +762,8 @@ final class DialogController: NSObject, NSWindowDelegate {
       return
     }
     let left = unansweredTabs()
-    if left.isEmpty || answerPending || confirming { answer(ids: ids); return }
+    if confirming { return }
+    if left.isEmpty || answerPending { answer(ids: ids); return }
     confirming = true
     confirmUnanswered(left.map { $0.note }) { [weak self] send in
       guard let self, !self.closed else { return }
@@ -2247,8 +2248,7 @@ extension DialogController {
       // The comment button goes up into the tools row, at its right end, so
       // it is not squeezed between the status line and the scene strip.
       if let tools = mediaToolRows[source] {
-        timeline.commentButton.removeFromSuperview()
-        tools.addArrangedSubview(timeline.commentButton)
+        tools.addArrangedSubview(timeline.detachCommentButton())
       }
       timeline.widthAnchor.constraint(equalTo: under.widthAnchor).isActive = true
       loadVideoScenes(url: url, into: timeline)
@@ -2432,6 +2432,7 @@ enum VideoSceneExtractor {
     proc.arguments = args
     proc.qualityOfService = .utility
     let errPipe = Pipe()
+    proc.standardInput = FileHandle.nullDevice
     proc.standardOutput = FileHandle.nullDevice
     proc.standardError = errPipe
     registerProcess(proc)
@@ -2863,6 +2864,7 @@ final class VideoSceneTimelineView: NSView, NSPopoverDelegate {
 
   private let loadingSpinner = NSProgressIndicator()
   private let statusLabel = NSTextField(labelWithString: "シーン変化を抽出中…")
+  private let headerRow = NSStackView()
   let commentButton = FirstClickButton(title: "💬 コメント", target: nil, action: nil)
   private let scrollView = HorizontalTimelineScrollView()
   private let stripStack = NSStackView()
@@ -2895,7 +2897,9 @@ final class VideoSceneTimelineView: NSView, NSPopoverDelegate {
     commentButton.setContentHuggingPriority(.required, for: .horizontal)
     commentButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-    let headerRow = NSStackView(views: [loadingSpinner, statusLabel, NSView(), commentButton])
+    for view in [loadingSpinner, statusLabel, NSView(), commentButton] as [NSView] {
+      headerRow.addArrangedSubview(view)
+    }
     headerRow.orientation = .horizontal
     headerRow.alignment = .centerY
     headerRow.spacing = 8
@@ -2942,6 +2946,12 @@ final class VideoSceneTimelineView: NSView, NSPopoverDelegate {
   }
 
   required init?(coder: NSCoder) { fatalError() }
+
+  func detachCommentButton() -> NSButton {
+    headerRow.removeArrangedSubview(commentButton)
+    commentButton.removeFromSuperview()
+    return commentButton
+  }
 
   func setScenes(_ newScenes: [VideoSceneItem]) {
     loadingSpinner.stopAnimation(nil)

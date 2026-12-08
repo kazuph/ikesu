@@ -160,6 +160,62 @@ final class DecisionInboxRowView: NSView {
   }
 }
 
+/// Circular / pill count badge that centers its numeric label inside the
+/// rounded background (a plain NSTextField forced taller than its font draws
+/// text top-aligned, shifting the digit off-center inside the circle).
+final class CountBadgeView: NSView {
+  let label = NSTextField(labelWithString: "")
+
+  var text: String {
+    get { label.stringValue }
+    set { label.stringValue = newValue }
+  }
+
+  init(diameter: CGFloat, fontSize: CGFloat = 11) {
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = diameter / 2
+    translatesAutoresizingMaskIntoConstraints = false
+
+    label.font = NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold)
+    label.textColor = .white
+    label.alignment = .center
+    label.lineBreakMode = .byClipping
+    label.translatesAutoresizingMaskIntoConstraints = false
+    label.setContentHuggingPriority(.required, for: .horizontal)
+    label.setContentCompressionResistancePriority(.required, for: .horizontal)
+    setContentHuggingPriority(.required, for: .horizontal)
+    setContentCompressionResistancePriority(.required, for: .horizontal)
+    addSubview(label)
+
+    let preferredWidth = widthAnchor.constraint(equalToConstant: diameter)
+    preferredWidth.priority = .defaultHigh
+    NSLayoutConstraint.activate([
+      heightAnchor.constraint(equalToConstant: diameter),
+      widthAnchor.constraint(greaterThanOrEqualToConstant: diameter),
+      preferredWidth,
+      label.centerXAnchor.constraint(equalTo: centerXAnchor),
+      label.centerYAnchor.constraint(equalTo: centerYAnchor),
+      label.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 3),
+      label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -3),
+    ])
+    refreshAppearance()
+  }
+
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    refreshAppearance()
+  }
+
+  private func refreshAppearance() {
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      layer?.backgroundColor = Look.accent.cgColor
+    }
+  }
+}
+
 final class DecisionInboxWindow: NSObject, NSWindowDelegate {
   static let sidebarWidth: CGFloat = 264
 
@@ -175,7 +231,7 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
   let panel: KeyPanel
   private let sidebarContainer = NSView()
   private let headerTitleLabel = NSTextField(labelWithString: "判断待ち")
-  private let countBadgeLabel = NSTextField(labelWithString: "0")
+  let countBadge = CountBadgeView(diameter: 18)
   private let shortcutHintLabel = NSTextField(labelWithString: "⌘[ / ⌘]")
   private let listStack = NSStackView()
   private let listScroll = NSScrollView()
@@ -187,7 +243,7 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
   // Its switch is the sidebar icon at the left end of the title bar, lit
   // while the list is shown; folded, the number waiting stands beside it.
   let listToggle = FirstClickButton(title: "", target: nil, action: nil)
-  private let foldedCountLabel = NSTextField(labelWithString: "")
+  let foldedCountBadge = CountBadgeView(diameter: 18)
   private(set) var listHidden = false
   private var listShown: [NSLayoutConstraint] = []
   private var listFolded: [NSLayoutConstraint] = []
@@ -233,25 +289,16 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
     listToggle.target = self
     listToggle.action = #selector(toggleList)
     listToggle.translatesAutoresizingMaskIntoConstraints = false
-    foldedCountLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
-    foldedCountLabel.textColor = .white
-    foldedCountLabel.alignment = .center
-    foldedCountLabel.wantsLayer = true
-    foldedCountLabel.layer?.cornerRadius = 8
-    foldedCountLabel.layer?.backgroundColor = Look.accent.cgColor
-    foldedCountLabel.translatesAutoresizingMaskIntoConstraints = false
-    foldedCountLabel.isHidden = true
+    foldedCountBadge.isHidden = true
     let holder = NSView(frame: NSRect(x: 0, y: 0, width: 64, height: 28))
     holder.addSubview(listToggle)
-    holder.addSubview(foldedCountLabel)
+    holder.addSubview(foldedCountBadge)
     NSLayoutConstraint.activate([
       listToggle.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 6),
       listToggle.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
       listToggle.widthAnchor.constraint(equalToConstant: 28), listToggle.heightAnchor.constraint(equalToConstant: 24),
-      foldedCountLabel.leadingAnchor.constraint(equalTo: listToggle.trailingAnchor, constant: 2),
-      foldedCountLabel.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
-      foldedCountLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 18),
-      foldedCountLabel.heightAnchor.constraint(equalToConstant: 16),
+      foldedCountBadge.leadingAnchor.constraint(equalTo: listToggle.trailingAnchor, constant: 2),
+      foldedCountBadge.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
     ])
     let bar = NSTitlebarAccessoryViewController()
     bar.view = holder
@@ -285,9 +332,9 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
     listToggle.toolTip = listHidden
       ? "判断待ちの一覧を表示します。（⌘B）"
       : "左の判断待ちの一覧を畳んで、選んでいる判断待ちを窓いっぱいに広げます。畳んだままでも ⌘[ / ⌘] で切り替えられます。（⌘B）"
-    foldedCountLabel.stringValue = "\(entries.count)"
-    foldedCountLabel.isHidden = !(listHidden && entries.count > 1)
-    foldedCountLabel.toolTip = "判断待ちが \(entries.count) 件あります"
+    foldedCountBadge.text = "\(entries.count)"
+    foldedCountBadge.isHidden = !(listHidden && entries.count > 1)
+    foldedCountBadge.toolTip = "判断待ちが \(entries.count) 件あります"
   }
 
   private func buildLayout() {
@@ -304,20 +351,14 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
     headerTitleLabel.textColor = .labelColor
     headerTitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-    countBadgeLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
-    countBadgeLabel.textColor = .white
-    countBadgeLabel.alignment = .center
-    countBadgeLabel.wantsLayer = true
-    countBadgeLabel.layer?.cornerRadius = 9
-    countBadgeLabel.layer?.backgroundColor = Look.accent.cgColor
-    countBadgeLabel.translatesAutoresizingMaskIntoConstraints = false
+    countBadge.text = "0"
 
     shortcutHintLabel.font = NSFont.systemFont(ofSize: 11)
     shortcutHintLabel.textColor = .tertiaryLabelColor
     shortcutHintLabel.translatesAutoresizingMaskIntoConstraints = false
     shortcutHintLabel.isHidden = true
 
-    let headerRow = NSStackView(views: [headerTitleLabel, countBadgeLabel, NSView(), shortcutHintLabel])
+    let headerRow = NSStackView(views: [headerTitleLabel, countBadge, NSView(), shortcutHintLabel])
     headerRow.orientation = .horizontal
     headerRow.alignment = .centerY
     headerRow.spacing = 6
@@ -355,9 +396,6 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
     sidebarContainer.addSubview(listScroll)
 
     NSLayoutConstraint.activate([
-      countBadgeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 20),
-      countBadgeLabel.heightAnchor.constraint(equalToConstant: 18),
-
       headerRow.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
       headerRow.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor),
       headerRow.topAnchor.constraint(equalTo: sidebarContainer.topAnchor),
@@ -586,7 +624,7 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
   }
 
   private func refreshHeaderAndTitle() {
-    countBadgeLabel.stringValue = "\(entries.count)"
+    countBadge.text = "\(entries.count)"
     refreshListToggle()
     shortcutHintLabel.isHidden = entries.count <= 1
     if let selected = selectedController {
