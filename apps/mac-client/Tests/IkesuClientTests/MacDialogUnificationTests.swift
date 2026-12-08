@@ -316,4 +316,45 @@ final class MacDialogUnificationTests: XCTestCase {
 
         controller.close()
     }
+
+    func testDecisionInboxCountBadgesCenterLabelInsideCircle() throws {
+        let inbox = DecisionInboxWindow()
+        for i in 1...3 {
+            let specObj: [String: Any] = [
+                "kind": "ask",
+                "window_title": "Badge \(i)",
+                "title": "判断待ち \(i)",
+                "options": [["id": "ok", "label": "OK"]],
+                "multi_select": false,
+                "allow_text": true,
+            ]
+            let spec = try JSONDecoder().decode(DialogSpec.self, from: JSONSerialization.data(withJSONObject: specObj))
+            let c = DialogController(spec: spec, specPath: "/tmp/ikesu-badge-\(i).json")
+            c.onEmit = { _ in }
+            c.embeddedInHost = true
+            c.build()
+            inbox.add(key: "b\(i)", controller: c, selectIfEmpty: true, bringToFront: false)
+        }
+        inbox.panel.contentView?.layoutSubtreeIfNeeded()
+        let badge = inbox.countBadge
+        XCTAssertEqual(badge.text, "3")
+        XCTAssertEqual(badge.bounds.width, 18, accuracy: 1.0)
+        XCTAssertEqual(badge.bounds.height, 18, accuracy: 0.5)
+        XCTAssertEqual(badge.label.frame.midX, badge.bounds.midX, accuracy: 0.5)
+        XCTAssertEqual(badge.label.frame.midY, badge.bounds.midY, accuracy: 0.5)
+
+        inbox.toggleList()
+        inbox.foldedCountBadge.superview?.layoutSubtreeIfNeeded()
+        let folded = inbox.foldedCountBadge
+        XCTAssertFalse(folded.isHidden)
+        XCTAssertEqual(folded.text, "3")
+        XCTAssertEqual(folded.bounds.width, 18, accuracy: 1.0)
+        XCTAssertEqual(folded.bounds.height, 18, accuracy: 0.5)
+        XCTAssertEqual(folded.label.frame.midX, folded.bounds.midX, accuracy: 0.5)
+        XCTAssertEqual(folded.label.frame.midY, folded.bounds.midY, accuracy: 0.5)
+
+        for key in inbox.orderedKeys {
+            inbox.remove(key: key)
+        }
+    }
 }
