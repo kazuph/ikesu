@@ -76,6 +76,18 @@ func TestEnsureGenerationPrunesExpiredGenerations(t *testing.T) {
 	if err := os.Symlink(neighbor, link); err != nil {
 		t.Fatal(err)
 	}
+	// The kernel stamps files from a coarse clock that can trail time.Now() by
+	// a few milliseconds on Linux. Read that clock through a probe file so the
+	// retirement time is compared with a time from the same source.
+	probe := filepath.Join(t.TempDir(), "clock")
+	if err := os.WriteFile(probe, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	probeInfo, err := os.Stat(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stampedAfter := probeInfo.ModTime()
 	// A policy update makes the previously published manifest stale.
 	a.Config.Mode = "record"
 	current, err := a.ensureGeneration(shell, true)
@@ -108,7 +120,7 @@ func TestEnsureGenerationPrunesExpiredGenerations(t *testing.T) {
 		}
 	}
 	retired, err := os.Stat(previous)
-	if err != nil || retired.ModTime().Before(now) {
+	if err != nil || retired.ModTime().Before(stampedAfter) {
 		t.Fatalf("previous generation did not get a retirement time: %v, %v", retired, err)
 	}
 	// Independently verify the exemption for current even with an old mtime.
