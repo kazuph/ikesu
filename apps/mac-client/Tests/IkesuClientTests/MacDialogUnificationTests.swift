@@ -1,3 +1,4 @@
+import AVKit
 import Foundation
 import XCTest
 @testable import IkesuClientCore
@@ -450,5 +451,161 @@ final class MacDialogUnificationTests: XCTestCase {
         for key in inbox.orderedKeys {
             inbox.remove(key: key)
         }
+    }
+
+    @MainActor
+    func testRemoteVideoURLDoesNotCreateEmptyTabAndPromotesOnlyWhenLoaded() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ikesu-remote-mp4-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let localVideo = tmpDir.appendingPathComponent("satella-nb3-comic.mp4")
+        try Data([0x00, 0x00, 0x00, 0x18]).write(to: localVideo)
+        let missingLocal = tmpDir.appendingPathComponent("missing.mp4").path
+        let remoteVideo = "https://air-3.tail5f04b.ts.net:8891/satella-nb3/satella-nb3-comic.mp4"
+        let checkURL = "https://air-3.tail5f04b.ts.net:8891/satella-nb3/kokai_check.html"
+
+        let specObj: [String: Any] = [
+            "kind": "agent_prompt",
+            "window_title": "Remote + Local Video Test",
+            "title": "Question 1/1",
+            "body": "動画直リンク: \(remoteVideo)\n確認ページ: \(checkURL)\nローカル: \(localVideo.path)",
+            "media_sources": [remoteVideo, checkURL, localVideo.path, missingLocal],
+            "options": [["id": "1", "label": "公開する"]],
+            "multi_select": false,
+            "allow_text": true,
+        ]
+        let spec = try JSONDecoder().decode(DialogSpec.self, from: JSONSerialization.data(withJSONObject: specObj))
+        let controller = DialogController(spec: spec, specPath: tmpDir.appendingPathComponent("spec.json").path)
+        controller.onEmit = { _ in }
+        controller.embeddedInHost = true
+        controller.build()
+
+        // Before hydration: remoteVideo must stay in otherSources (never an empty tab 1).
+        XCTAssertEqual(controller.fillSources, [localVideo.path, missingLocal])
+        XCTAssertEqual(controller.currentTab, localVideo.path)
+        XCTAssertTrue(controller.otherSources.contains(remoteVideo))
+        XCTAssertTrue(controller.otherSources.contains(checkURL))
+
+        // Hydrating removes missingLocal cleanly and leaves only the playable local video + 画像・リンク.
+        DecisionDialogWindowController.hydrateLocalRichMedia(controller: controller, isLocalMachine: true)
+        XCTAssertEqual(controller.fillSources, [localVideo.path])
+        XCTAssertEqual(controller.tabKeys, [localVideo.path, MediaTabBar.others])
+        XCTAssertEqual(controller.currentTab, localVideo.path)
+        XCTAssertEqual(controller.videoViews.count, 1)
+
+        // A rich_error for the skipped Tailscale URL must not create an empty tab or clobber statusLabel.
+        controller.respond([
+            "status": "rich_error",
+            "source": remoteVideo,
+            "message": "動画を表示できません: 公開ネットワーク以外のアドレスには接続しません",
+        ])
+        XCTAssertEqual(controller.fillSources, [localVideo.path])
+        XCTAssertEqual(controller.statusLabel.stringValue, "")
+
+        // If a remote HTTP video actually succeeds (public URL in standalone mac-dialog), it promotes cleanly.
+        controller.respond([
+            "status": "rich_video",
+            "source": remoteVideo,
+            "path": localVideo.path,
+        ])
+        XCTAssertEqual(controller.fillSources, [localVideo.path, remoteVideo])
+        XCTAssertFalse(controller.otherSources.contains(remoteVideo))
+        XCTAssertEqual(controller.videoViews.count, 2)
+
+        controller.close()
+    }
+
+    @MainActor
+    func testRemoteMachineDecisionDemotesUnreadableLocalTabsInIkesuApp() throws {
+        let specObj: [String: Any] = [
+            "kind": "agent_prompt",
+            "window_title": "Remote Machine Test",
+            "title": "mini 側の動画確認",
+            "media_sources": ["/Users/kazuph/remote-only/demo.mp4", "https://example.com/ref"],
+            "options": [["id": "1", "label": "OK"]],
+            "multi_select": false,
+            "allow_text": true,
+        ]
+        let spec = try JSONDecoder().decode(DialogSpec.self, from: JSONSerialization.data(withJSONObject: specObj))
+        let controller = DialogController(spec: spec, specPath: "/tmp/ikesu-remote-machine-spec.json")
+        controller.onEmit = { _ in }
+        controller.embeddedInHost = true
+        controller.build()
+
+        DecisionDialogWindowController.hydrateLocalRichMedia(controller: controller, isLocalMachine: false)
+        XCTAssertTrue(controller.fillSources.isEmpty)
+        XCTAssertTrue(controller.tabKeys.isEmpty)
+        XCTAssertTrue(controller.tabBar.isHidden)
+        XCTAssertTrue(controller.otherSources.contains("/Users/kazuph/remote-only/demo.mp4"))
+
+        controller.close()
+    }
+
+    @MainActor
+    func testVideoFullscreenButtonOpensAndRestoresPlayerCleanly() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ikesu-fs-video-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let localVideo = tmpDir.appendingPathComponent("short.mp4")
+        try Data([0x00, 0x00, 0x00, 0x18]).write(to: localVideo)
+
+        let specObj: [String: Any] = [
+            "kind": "agent_prompt",
+            "window_title": "Fullscreen Video Test",
+            "title": "全画面テスト",
+            "media_sources": [localVideo.path],
+            "options": [["id": "1", "label": "OK"]],
+            "multi_select": false,
+            "allow_text": true,
+        ]
+        let spec = try JSONDecoder().decode(DialogSpec.self, from: JSONSerialization.data(withJSONObject: specObj))
+        let controller = DialogController(spec: spec, specPath: tmpDir.appendingPathComponent("spec.json").path)
+        controller.onEmit = { _ in }
+        controller.embeddedInHost = true
+        controller.build()
+
+        let fsButton = try XCTUnwrap(controller.videoFullscreenButtons[localVideo.path])
+        XCTAssertEqual(fsButton.title, "全画面")
+        XCTAssertFalse(fsButton.isEnabled, "fullscreen button stays disabled until rich_video loads")
+
+        DecisionDialogWindowController.hydrateLocalRichMedia(controller: controller, isLocalMachine: true)
+        XCTAssertTrue(fsButton.isEnabled)
+        let inlineAV = try XCTUnwrap(controller.videoViewsBySource[localVideo.path] as? AVPlayerView)
+        let originalPlayer = try XCTUnwrap(inlineAV.player)
+
+        // Open fullscreen: transfers live AVPlayer to fullscreen window without duplicating player.
+        controller.toggleVideoFullscreen(fsButton)
+        let session = try XCTUnwrap(controller.fullscreenVideoSession)
+        XCTAssertEqual(session.source, localVideo.path)
+        XCTAssertTrue(session.fsPlayerView?.player === originalPlayer)
+        XCTAssertNil(inlineAV.player)
+        XCTAssertGreaterThan(session.window.level.rawValue, NSWindow.Level.mainMenu.rawValue)
+
+        // Pressing Esc exits fullscreen and restores AVPlayer back to inline player view.
+        let esc = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: session.window.windowNumber,
+            context: nil,
+            characters: "\u{1B}",
+            charactersIgnoringModifiers: "\u{1B}",
+            isARepeat: false,
+            keyCode: 53
+        )!
+        XCTAssertEqual(session.window.onKeyDown?(esc), true)
+        XCTAssertNil(controller.fullscreenVideoSession)
+        XCTAssertTrue(inlineAV.player === originalPlayer)
+
+        // Opening fullscreen and closing controller cleans up fullscreen session automatically.
+        controller.openVideoFullscreen(source: localVideo.path)
+        XCTAssertNotNil(controller.fullscreenVideoSession)
+        controller.close()
+        XCTAssertNil(controller.fullscreenVideoSession)
     }
 }
