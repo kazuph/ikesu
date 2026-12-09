@@ -20,6 +20,7 @@ type screenPromptHub struct {
 	flows           map[int]*screenAnswerFlow
 	watches         map[int]*screenPromptWatch
 	transcripts     map[int]*claudeTranscriptScan
+	agyTranscripts  map[int]*agyTranscriptScan
 	late            map[string]*lateCodexQuestion
 	verifying       map[string]*lateCodexQuestion
 	claudeRestore   map[string]int
@@ -46,9 +47,11 @@ type screenPromptWatch struct {
 	codexChecked        bool
 	codexStateResult    <-chan codexStateResult
 	transcriptDeadline  time.Time
+	agyDeadline         time.Time
 	permissionDeadline  time.Time
 	signature           string
 	transcriptID        string
+	agyIdentity         string
 	displayParams       *api.DecisionCreateParams
 	decisionID          string
 	prompt              *screenprompt.Prompt
@@ -181,6 +184,7 @@ func (h *screenPromptHub) scan(s *Server) {
 			transcriptScreen = w.prompt
 		}
 		transcriptID, display, transcriptOK, transcriptPending, transcriptUnverified, transcriptResolved := s.pollClaudeTranscript(pid, transcriptScreen)
+		agyID, agyDisplay, agyOK, agyPending := s.pollAgyTranscript(pid, p)
 		if transcriptResolved {
 			if w != nil {
 				if w.transcriptID != "" && w.transcriptID == transcriptID {
@@ -312,6 +316,17 @@ func (h *screenPromptHub) scan(s *Server) {
 				w.lastMatched = true
 				w.mismatches = 0
 				w.prompt = p
+				if agyOK {
+					if w.decisionID != "" && w.agyIdentity == "" {
+						if store, err := s.db(); err == nil {
+							if err := store.BindScreenQuestion(w.decisionID, fmtPaneID(pid), agyID); err != nil {
+								s.app.SetConfigWarning("screen question identity: " + err.Error())
+							}
+						}
+					}
+					w.agyIdentity = agyID
+					w.displayParams = &agyDisplay
+				}
 				s.applyCapturedPreviews(w)
 				if w.preview != nil {
 					s.stepPreviewScan(pid, w, p)
@@ -322,6 +337,9 @@ func (h *screenPromptHub) scan(s *Server) {
 						continue
 					}
 					if s.waitClaudeQuestion(pid, w, transcriptOK, transcriptPending, transcriptUnverified) {
+						continue
+					}
+					if s.waitAgyQuestion(pid, w, agyOK, agyPending) {
 						continue
 					}
 					s.beginScreenPrompt(pid, w)
@@ -350,14 +368,23 @@ func (h *screenPromptHub) scan(s *Server) {
 			if s.isClaudeQuestion(pid, p) {
 				w.transcriptDeadline = time.Now().Add(claudeTranscriptWait)
 			}
+			if p.AgyQuestion && s.hasAgySession(pid) {
+				w.agyDeadline = time.Now().Add(agyTranscriptWait)
+			}
 			if transcriptOK {
 				w.transcriptID, w.displayParams = transcriptID, &display
+			}
+			if agyOK {
+				w.agyIdentity, w.displayParams = agyID, &agyDisplay
 			}
 			h.watches[pid] = w
 			if s.waitCodexBinding(pid, w) {
 				continue
 			}
 			if s.waitClaudeQuestion(pid, w, transcriptOK, transcriptPending, transcriptUnverified) {
+				continue
+			}
+			if s.waitAgyQuestion(pid, w, agyOK, agyPending) {
 				continue
 			}
 			s.beginScreenPrompt(pid, w)
@@ -411,6 +438,18 @@ func (s *Server) reuseScreenPrompt(pid int, w *screenPromptWatch) bool {
 		}
 		return false
 	}
+	if w.agyIdentity != "" {
+		d, found, err := store.ScreenQuestionDecision(fmtPaneID(pid), w.agyIdentity)
+		if err != nil {
+			s.app.SetConfigWarning("screen question lookup: " + err.Error())
+			return false
+		}
+		if found {
+			w.decisionID = d.DecisionID
+			s.updateScreenPrompt(w)
+			return true
+		}
+	}
 	pending, err := store.Decisions("pending")
 	if err != nil {
 		return false
@@ -430,6 +469,12 @@ func (s *Server) reuseScreenPrompt(pid int, w *screenPromptWatch) bool {
 	for _, d := range pending {
 		if d.Origin != nil && d.Origin.Reason == "screen_prompt" && d.Origin.PaneID == fmtPaneID(pid) && screenprompt.FromDecision(d) == w.signature {
 			w.decisionID = d.DecisionID
+			if w.agyIdentity != "" {
+				if err := store.BindScreenQuestion(d.DecisionID, fmtPaneID(pid), w.agyIdentity); err != nil {
+					s.app.SetConfigWarning("screen question identity: " + err.Error())
+				}
+				s.updateScreenPrompt(w)
+			}
 			return true
 		}
 	}
@@ -549,6 +594,8 @@ func (s *Server) createScreenPrompt(pid int, w *screenPromptWatch) {
 		d, err = store.CreateScreenDecision(p, time.Now(), fmtPaneID(pid), w.codex.identity)
 	} else if w.transcriptID != "" {
 		d, err = store.CreateScreenDecision(p, time.Now(), fmtPaneID(pid), w.transcriptID)
+	} else if w.agyIdentity != "" {
+		d, err = store.CreateScreenDecision(p, time.Now(), fmtPaneID(pid), w.agyIdentity)
 	} else {
 		d, err = store.CreateDecision(p, time.Now())
 	}
