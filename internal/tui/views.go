@@ -192,6 +192,7 @@ func (a *App) drawAt(started time.Time) {
 		RightSidebarPanel:   a.sidebarPanel(sidebarplugin.Right),
 		RestoreFailures:     a.restoreWarnings,
 		ServerUI:            a.serverUI,
+		LocalFileLinks:      !a.serverUI && a.viewerContext == nil,
 		PanePalette:         a.panePalette,
 		TabScroll:           a.tabScroll,
 		TabScrollManual:     a.tabScrollManual && wsID == a.tabViewWorkspace && tabID == a.tabViewActive && a.st.TabBarArea().W == a.tabViewWidth,

@@ -193,3 +193,14 @@ public struct DesktopNotificationPayload: Equatable {
         )
     }
 }
+
+/// Text shown in the hover pill for a terminal link. ikesu sends file paths as
+/// percent-encoded file:// links; show the readable path instead.
+public enum HoveredLinkDisplay {
+    public static func text(for link: String) -> String {
+        if link.hasPrefix("file://"), let url = URL(string: link), url.isFileURL, !url.path.isEmpty {
+            return url.path
+        }
+        return link.removingPercentEncoding ?? link
+    }
+}

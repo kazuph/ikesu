@@ -80,6 +80,7 @@ func (m *machineClient) paint() error {
 		in.Koi = m.settings.config.KoiEnabled()
 	}
 	in.KoiKitty = m.koiKitty
+	in.LocalFileLinks = m.active == "local"
 	m.mouse.Geometry(m.size)
 	in.KoiCellW, in.KoiCellH = m.mouse.cellW, m.mouse.cellH
 	if in.KoiCellW <= 0 || in.KoiCellH <= 0 {
