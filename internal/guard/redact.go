@@ -22,14 +22,28 @@ var secretPatterns = []*regexp.Regexp{
 // RedactSecrets masks recognized secrets without parsing shell syntax.
 // Masking can join what remains around a secret into a new match (a bearer
 // token cut at a quote, followed by "@host"), so it repeats until the text no
-// longer changes; a few passes always reach that point.
+// longer changes.
 func RedactSecrets(text string) string {
-	for range 8 {
+	return redactUntilStable(text, redactPasses)
+}
+
+const redactPasses = 8
+
+// unstableRedaction replaces a whole text that still changed after the last
+// pass. Bounding the passes keeps the work bounded, and a fixed mask keeps
+// RedactSecrets idempotent: no pattern matches it.
+const unstableRedaction = "***"
+
+func redactUntilStable(text string, passes int) string {
+	for range passes {
 		next := maskSpans(text, secretSpans(text))
 		if next == text {
-			break
+			return text
 		}
 		text = next
+	}
+	if maskSpans(text, secretSpans(text)) != text {
+		return unstableRedaction
 	}
 	return text
 }
