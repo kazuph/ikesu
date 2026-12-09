@@ -376,6 +376,31 @@ final class FlippedView: NSView {
   override var isFlipped: Bool { true }
 }
 
+enum ChoiceLook {
+  static let perRow = 4
+  static let minBody: CGFloat = 160 // question text kept visible above many options
+}
+
+// Option cards past one row: as tall as the cards need, up to `cap`; the
+// rest scrolls inside, so the bottom bar keeps its buttons on screen.
+final class ChoiceScrollView: NSScrollView {
+  var cap: CGFloat = .greatestFiniteMagnitude {
+    didSet { if cap != oldValue { invalidateIntrinsicContentSize() } }
+  }
+  private var lastHeight: CGFloat = -1
+  override var intrinsicContentSize: NSSize {
+    NSSize(width: NSView.noIntrinsicMetric, height: min(documentView?.frame.height ?? 0, cap))
+  }
+  override func layout() {
+    super.layout()
+    let height = documentView?.frame.height ?? 0
+    if abs(height - lastHeight) > 0.5 {
+      lastHeight = height
+      invalidateIntrinsicContentSize()
+    }
+  }
+}
+
 // One option: number, label, description and preview in a clickable card.
 final class OptionCard: NSView {
   let option: DialogOption
@@ -575,6 +600,7 @@ final class DialogController: NSObject, NSWindowDelegate {
   // The left column (question and body) can be folded away so the media
   // column takes the whole width; the answer bar stays.
   var bodyScroll: NSScrollView?
+  var choiceScroll: ChoiceScrollView?
   var bodyHidden = false
   var bodyJoin: NSLayoutConstraint?          // body's right edge meets the media column
   var bodyFolded: [NSLayoutConstraint] = []  // media column from the left edge; body keeps its width
@@ -905,6 +931,11 @@ final class DialogController: NSObject, NSWindowDelegate {
     return false
   }
 
+  // At least one row of cards stays visible, but never more than a third of the window.
+  func choiceFloor(_ budget: CGFloat) -> CGFloat {
+    min(cards.first.map { $0.frame.height } ?? 0, budget / 3)
+  }
+
   func cardClicked(_ card: OptionCard) {
     // Selecting never sends: a panel that appears under the pointer while the
     // user is busy elsewhere must not turn a stray click into an answer.
@@ -916,6 +947,8 @@ final class DialogController: NSObject, NSWindowDelegate {
       let clear = card.checked
       for other in cards { other.checked = !clear && other === card }
     }
+    // ⌘1〜⌘9 can pick a card scrolled out of the capped option area.
+    if choiceScroll != nil { card.scrollToVisible(card.bounds) }
     refreshSubmit()
     saveDraft()
   }
@@ -1317,12 +1350,22 @@ final class DialogController: NSObject, NSWindowDelegate {
       full(grid)
     }
 
-    let fixedChoices = NSStackView()
-    fixedChoices.orientation = .horizontal
-    fixedChoices.alignment = .top
-    fixedChoices.distribution = .fillEqually
-    fixedChoices.spacing = 8
-    fixedChoices.translatesAutoresizingMaskIntoConstraints = false
+    // Up to four options share one row. More wrap into rows of four inside a
+    // scroll area whose height is capped when sizing the window, so many
+    // options never push the window (and its buttons) below the screen.
+    let wrapChoices = spec.options.count > ChoiceLook.perRow
+    var choiceRows: [NSStackView] = []
+    func choiceRow() -> NSStackView {
+      let row = NSStackView()
+      row.orientation = .horizontal
+      row.alignment = .top
+      row.distribution = .fillEqually
+      row.spacing = 8
+      row.translatesAutoresizingMaskIntoConstraints = false
+      choiceRows.append(row)
+      return row
+    }
+    let fixedChoices = choiceRow()
     if !spec.options.isEmpty {
       let hint = spec.kind == "command_guard"
         ? "⌘1〜⌘\(min(spec.options.count, 9)) で選んで ⌘↩ で送信。選んだだけでは送りません。"
@@ -1334,11 +1377,47 @@ final class DialogController: NSObject, NSWindowDelegate {
         let card = OptionCard(option: option, index: i, multi: spec.multi_select)
         card.onClick = { [weak self] c in self?.cardClicked(c) }
         cards.append(card)
-        fixedChoices.addArrangedSubview(card)
-        if let first = cards.first, first !== card {
+        if wrapChoices && i > 0 && i % ChoiceLook.perRow == 0 { _ = choiceRow() }
+        choiceRows[choiceRows.count - 1].addArrangedSubview(card)
+        if !wrapChoices, let first = cards.first, first !== card {
           card.heightAnchor.constraint(equalTo: first.heightAnchor).isActive = true
         }
       }
+      // Pad the last row so every column keeps the same width.
+      if wrapChoices, let last = choiceRows.last {
+        for _ in last.arrangedSubviews.count..<ChoiceLook.perRow { last.addArrangedSubview(NSView()) }
+      }
+    }
+    var choicesView: NSView = fixedChoices
+    if wrapChoices {
+      let grid = NSStackView(views: choiceRows)
+      grid.orientation = .vertical
+      grid.alignment = .leading
+      grid.spacing = 8
+      grid.translatesAutoresizingMaskIntoConstraints = false
+      for row in choiceRows { row.widthAnchor.constraint(equalTo: grid.widthAnchor).isActive = true }
+      // Equal heights only once every row shares the grid as an ancestor.
+      for card in cards.dropFirst() { card.heightAnchor.constraint(equalTo: cards[0].heightAnchor).isActive = true }
+      let flipped = FlippedView()
+      flipped.translatesAutoresizingMaskIntoConstraints = false
+      flipped.addSubview(grid)
+      let scroll = ChoiceScrollView()
+      scroll.translatesAutoresizingMaskIntoConstraints = false
+      scroll.hasVerticalScroller = true
+      scroll.autohidesScrollers = true
+      scroll.drawsBackground = false
+      scroll.documentView = flipped
+      NSLayoutConstraint.activate([
+        grid.topAnchor.constraint(equalTo: flipped.topAnchor),
+        grid.leadingAnchor.constraint(equalTo: flipped.leadingAnchor),
+        grid.trailingAnchor.constraint(equalTo: flipped.trailingAnchor),
+        grid.bottomAnchor.constraint(equalTo: flipped.bottomAnchor),
+        flipped.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+        flipped.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+        flipped.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+      ])
+      choiceScroll = scroll
+      choicesView = scroll
     }
 
     // Scrollable body so a long premise never pushes the buttons off screen.
@@ -1362,8 +1441,8 @@ final class DialogController: NSObject, NSWindowDelegate {
     bottom.edgeInsets = NSEdgeInsets(top: 12, left: Look.pad, bottom: 16, right: Look.pad)
 
     if !cards.isEmpty {
-      bottom.addArrangedSubview(fixedChoices)
-      fixedChoices.widthAnchor.constraint(equalTo: bottom.widthAnchor, constant: -2 * Look.pad).isActive = true
+      bottom.addArrangedSubview(choicesView)
+      choicesView.widthAnchor.constraint(equalTo: bottom.widthAnchor, constant: -2 * Look.pad).isActive = true
     }
     if spec.allow_text {
       let caption = label(spec.options.isEmpty
@@ -1491,9 +1570,19 @@ final class DialogController: NSObject, NSWindowDelegate {
     // Size: as tall as the content needs at the real width, capped to 85% of
     // the screen (the premise scrolls; the buttons never leave the window).
     root.layoutSubtreeIfNeeded()
+    let chromeHeight = panel.frame.height - panel.contentLayoutRect.height
+    if let choices = choiceScroll {
+      // The second pass lets the scroll area adopt the cards' laid-out height.
+      root.layoutSubtreeIfNeeded()
+      let others = bottom.fittingSize.height - choices.intrinsicContentSize.height
+      let budget = wide
+        ? screen.height - VideoLook.margin - chromeHeight
+        : min(screen.height * 0.85, Look.width * 0.85)
+      choices.cap = max(choiceFloor(budget), budget - others - ChoiceLook.minBody - 2)
+      root.layoutSubtreeIfNeeded()
+    }
     var contentHeight = stack.fittingSize.height + 32
     var bottomHeight = bottom.fittingSize.height
-    let chromeHeight = panel.frame.height - panel.contentLayoutRect.height
     var height = min(max(contentHeight + bottomHeight + 2, Look.width * 0.6), screen.height * 0.85, Look.width * 0.85)
     if hasVideo {
       // The video has to fit above the fixed bottom bar: narrow it (and the
@@ -1519,6 +1608,16 @@ final class DialogController: NSObject, NSWindowDelegate {
       panel.minSize.height = max(panel.minSize.height, bottomHeight + chromeHeight)
     }
     panel.setContentSize(NSSize(width: width, height: height))
+    if let choices = choiceScroll, let body = bodyScroll {
+      // The estimate above uses fitting sizes; measure the real layout and
+      // give any shortfall of the question area back from the option area.
+      root.layoutSubtreeIfNeeded()
+      let short = ChoiceLook.minBody - body.frame.height
+      if short > 0.5 && choices.frame.height + 0.5 < (choices.documentView?.frame.height ?? 0) {
+        choices.cap = max(choiceFloor(height), choices.frame.height - short)
+        root.layoutSubtreeIfNeeded()
+      }
+    }
     panel.center()
     let top = wide ? min(60, max(10, (screen.height - panel.frame.height) / 2)) : 60
     panel.setFrameTopLeftPoint(NSPoint(x: panel.frame.minX, y: screen.maxY - top))
