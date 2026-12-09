@@ -222,7 +222,25 @@ var filePath = regexp.MustCompile(`(?:~/|/)[\p{L}\p{M}\p{N}_\-.~/+@%=#&$*:,()\[\
 // web links already in spans, keeping the result ordered by Start.
 func appendFilePathLinks(spans []weblink.Span, text []byte) []weblink.Span {
 	webs := len(spans)
-	for _, match := range filePath.FindAllIndex(text, -1) {
+	// Search only the text outside web links: a long URL is full of path
+	// characters, and scanning it again would slow every paint.
+	var matches [][]int
+	from := 0
+	for i := 0; i <= webs; i++ {
+		to := len(text)
+		if i < webs {
+			to = spans[i].Start
+		}
+		if to > from && bytes.IndexByte(text[from:to], '/') >= 0 {
+			for _, m := range filePath.FindAllIndex(text[from:to], -1) {
+				matches = append(matches, []int{from + m[0], from + m[1]})
+			}
+		}
+		if i < webs {
+			from = max(from, spans[i].End)
+		}
+	}
+	for _, match := range matches {
 		start := match[0]
 		if start > 0 {
 			prev, _ := utf8.DecodeLastRune(text[:start])
