@@ -49,6 +49,14 @@ func presentQuestion(p *Prompt) {
 	p.Params.Body = &body
 }
 
+// PresentParams applies the canonical long-question heading/body presentation
+// (first paragraph as Title, full text in Body when longer than the threshold).
+func PresentParams(params api.DecisionCreateParams) api.DecisionCreateParams {
+	tmp := Prompt{Params: params}
+	presentQuestion(&tmp)
+	return tmp.Params
+}
+
 // Summarized decisions persist the full question in body. Paragraph breaks
 // and frame-only rows must not change the identity used by delivery/reuse.
 func questionIdentity(params api.DecisionCreateParams) string {
