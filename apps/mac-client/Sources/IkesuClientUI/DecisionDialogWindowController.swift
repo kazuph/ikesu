@@ -303,11 +303,22 @@ final class DecisionDialogWindowController {
     /// so `Ikesu.app` renders the exact same rich media previews, scene timelines, and
     /// embedded HTML comment tools as the standalone `mac-dialog` bridge.
     static func hydrateLocalRichMedia(controller: DialogController, isLocalMachine: Bool) {
-        guard isLocalMachine, let sources = controller.spec.media_sources, !sources.isEmpty else { return }
+        guard let sources = controller.spec.media_sources, !sources.isEmpty else { return }
+        guard isLocalMachine else {
+            for source in sources where source.hasPrefix("/") && (isVideoSource(source) || isPageSource(source)) {
+                controller.respond(["status": "rich_error", "source": source, "message": ""])
+            }
+            return
+        }
         let imageExts: Set<String> = ["png", "jpg", "jpeg", "gif", "webp"]
         for source in sources where source.hasPrefix("/") {
             var st = stat()
-            guard stat(source, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { continue }
+            guard stat(source, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
+                if isVideoSource(source) || isPageSource(source) {
+                    controller.respond(["status": "rich_error", "source": source, "message": ""])
+                }
+                continue
+            }
             if isVideoSource(source) {
                 controller.respond(["status": "rich_video", "source": source, "path": source])
             } else if isPageSource(source) {
