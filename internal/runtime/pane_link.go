@@ -2,8 +2,12 @@ package runtime
 
 import (
 	"bytes"
+	"net/url"
+	"os"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/vt"
@@ -145,13 +149,16 @@ func (p *Pane) webLinksLocked(top, height, width int) []weblink.Span {
 				}
 			}
 		}
-		if bytes.Contains(text, []byte("://")) {
+		if bytes.IndexByte(text, '/') >= 0 {
 			var matches []weblink.Span // Start and End are byte offsets in text.
-			for _, match := range webURL.FindAllIndex(text, -1) {
-				if url := trimWebURL(string(text[match[0]:match[1]])); weblink.Valid(url) {
-					matches = append(matches, weblink.Span{Start: match[0], End: match[0] + len(url), URL: url})
+			if bytes.Contains(text, []byte("://")) {
+				for _, match := range webURL.FindAllIndex(text, -1) {
+					if url := trimWebURL(string(text[match[0]:match[1]])); weblink.Valid(url) {
+						matches = append(matches, weblink.Span{Start: match[0], End: match[0] + len(url), URL: url})
+					}
 				}
 			}
+			matches = appendFilePathLinks(matches, text)
 			offset, match := 0, 0
 			for y := start; y < stop && match < len(matches); y++ {
 				for x, n := 0, textWidth(y); x < n && match < len(matches); x++ {
@@ -204,4 +211,66 @@ func trimWebURL(raw string) string {
 		raw = raw[:len(raw)-1]
 	}
 	return raw
+}
+
+// filePath finds absolute (or home-relative) paths in plain text, including
+// non-ASCII file names. A host that opens file:// links (Ikesu.app) can then
+// treat the whole path as one link, even across a soft wrap.
+var filePath = regexp.MustCompile(`(?:~/|/)[\p{L}\p{M}\p{N}_\-.~/+@%=#&$*:,()\[\]]+`)
+
+// appendFilePathLinks adds file:// spans for paths that do not overlap the
+// web links already in spans, keeping the result ordered by Start.
+func appendFilePathLinks(spans []weblink.Span, text []byte) []weblink.Span {
+	webs := len(spans)
+	for _, match := range filePath.FindAllIndex(text, -1) {
+		start := match[0]
+		if start > 0 {
+			prev, _ := utf8.DecodeLastRune(text[:start])
+			if unicode.IsLetter(prev) || unicode.IsDigit(prev) || strings.ContainsRune(":/.~-_%\\", prev) {
+				continue
+			}
+		}
+		raw := trimWebURL(strings.TrimRight(string(text[start:match[1]]), ".,:"))
+		raw = strings.TrimRight(raw, ".,:")
+		if len(raw) < 2 || strings.HasPrefix(raw, "//") || raw == "~/" {
+			continue
+		}
+		end := start + len(raw)
+		overlaps := false
+		for _, web := range spans[:webs] {
+			if start < web.End && web.Start < end {
+				overlaps = true
+				break
+			}
+		}
+		if link := fileLink(raw); link != "" && !overlaps {
+			spans = append(spans, weblink.Span{Start: start, End: end, URL: link})
+		}
+	}
+	if len(spans) > webs {
+		// Merge by Start so the cell walk can advance through one list.
+		merged := make([]weblink.Span, 0, len(spans))
+		a, b := spans[:webs], spans[webs:]
+		for len(a) > 0 || len(b) > 0 {
+			if len(b) == 0 || len(a) > 0 && a[0].Start < b[0].Start {
+				merged, a = append(merged, a[0]), a[1:]
+			} else {
+				merged, b = append(merged, b[0]), b[1:]
+			}
+		}
+		spans = merged
+	}
+	return spans
+}
+
+// fileLink returns the percent-encoded file:// URL for a path.
+func fileLink(path string) string {
+	if strings.HasPrefix(path, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			return ""
+		}
+		path = strings.TrimRight(home, "/") + path[1:]
+	}
+	return (&url.URL{Scheme: "file", Path: path}).String()
 }
