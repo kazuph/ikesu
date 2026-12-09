@@ -31,6 +31,9 @@ func mobileTestViewer(t *testing.T, a *App, cols, rows int) *Viewer {
 func TestMobileViewerAutoFitsOnOpenResizeSwitchTapAndRestoresDesktopOnDetach(t *testing.T) {
 	teststate.Lock(t)
 	a := sizeOwnerRuntimeApp(t)
+	// A login shell may redraw its prompt after a resize and erase the
+	// reflowed line this test inspects; cat keeps the screen as written.
+	a.sup.SetShell("/bin/cat", "non_login")
 	cfg, err := config.Decode([]byte("[keys]\nswitch_workspace = \"alt+1..9\"\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +80,7 @@ func TestMobileViewerAutoFitsOnOpenResizeSwitchTapAndRestoresDesktopOnDetach(t *
 		t.Fatalf("expected mobile pane width in [50,67], got %v", mobileOpenSize)
 	}
 	// Verify the wide line reflowed cleanly without losing the right tail.
-	if screen := pA.ScreenText(); !strings.Contains(screen, wideTail) {
+	if screen := pA.ScreenText(); !strings.Contains(strings.ReplaceAll(screen, "\n", ""), wideTail) {
 		t.Fatalf("expected reflowed mobile screen to contain %q, got:\n%s", wideTail, screen)
 	}
 

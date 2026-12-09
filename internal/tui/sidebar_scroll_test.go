@@ -48,7 +48,7 @@ func TestG2IndependentPanelWheelThumbDragAndCollapse(t *testing.T) {
 		if !a.sidebarScrollbarPress(uv.Mouse{X: x, Y: panel.Rect.Y, Button: uv.MouseLeft}) {
 			t.Fatal("missing scrollbar hit")
 		}
-		a.sidebarScrollbarMouse(input.Event{Kind: input.KindMouseMotion, Mouse: uv.Mouse{X: x, Y: panel.Rect.Y + panel.Rect.H - 1}})
+		a.sidebarScrollbarMouse(input.Event{Kind: input.KindMouseMotion, Mouse: uv.Mouse{X: x, Y: panel.Rect.Y + panel.Rect.H - 1, Button: uv.MouseLeft}})
 		a.sidebarScrollbarMouse(input.Event{Kind: input.KindMouseRelease})
 		if a.sidebarBar != nil {
 			t.Fatal("drag leaked")
