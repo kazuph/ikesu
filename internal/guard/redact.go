@@ -12,8 +12,7 @@ import (
 )
 
 // Group 1 is the secret. Matching only affects display and persisted records.
-// A KEY= value runs to the end of its shell word (KEY='x'y is all secret), so a
-// masked line has nothing left for a second pass to find.
+// A KEY= value runs to the end of its shell word (KEY='x'y is all secret).
 var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)Authorization\s*:\s*Bearer\s+["']?([^\s"']+)`),
 	regexp.MustCompile(`\b((?:sk-|xox[bp]-|ghp_|github_pat_|AKIA)[A-Za-z0-9_-]+)`),
