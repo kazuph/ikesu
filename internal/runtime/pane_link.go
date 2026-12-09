@@ -2,8 +2,12 @@ package runtime
 
 import (
 	"bytes"
+	"net/url"
+	"os"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/vt"
@@ -145,13 +149,16 @@ func (p *Pane) webLinksLocked(top, height, width int) []weblink.Span {
 				}
 			}
 		}
-		if bytes.Contains(text, []byte("://")) {
+		if bytes.IndexByte(text, '/') >= 0 {
 			var matches []weblink.Span // Start and End are byte offsets in text.
-			for _, match := range webURL.FindAllIndex(text, -1) {
-				if url := trimWebURL(string(text[match[0]:match[1]])); weblink.Valid(url) {
-					matches = append(matches, weblink.Span{Start: match[0], End: match[0] + len(url), URL: url})
+			if bytes.Contains(text, []byte("://")) {
+				for _, match := range webURL.FindAllIndex(text, -1) {
+					if url := trimWebURL(string(text[match[0]:match[1]])); weblink.Valid(url) {
+						matches = append(matches, weblink.Span{Start: match[0], End: match[0] + len(url), URL: url})
+					}
 				}
 			}
+			matches = appendFilePathLinks(matches, text)
 			offset, match := 0, 0
 			for y := start; y < stop && match < len(matches); y++ {
 				for x, n := 0, textWidth(y); x < n && match < len(matches); x++ {
@@ -204,4 +211,109 @@ func trimWebURL(raw string) string {
 		raw = raw[:len(raw)-1]
 	}
 	return raw
+}
+
+// filePath finds absolute (or home-relative) paths in plain text, including
+// non-ASCII file names. A host that opens file:// links (Ikesu.app) can then
+// treat the whole path as one link, even across a soft wrap.
+var filePath = regexp.MustCompile(`(?:~/|/)[\p{L}\p{M}\p{N}_\-.~/+@%=#&$*:,!()\[\]（）]+`)
+
+// appendFilePathLinks adds file:// spans for paths that do not overlap the
+// web links already in spans, keeping the result ordered by Start.
+func appendFilePathLinks(spans []weblink.Span, text []byte) []weblink.Span {
+	webs := len(spans)
+	// Search only the text outside web links: a long URL is full of path
+	// characters, and scanning it again would slow every paint.
+	var matches [][]int // each holds the match and the end of its non-web segment
+	from := 0
+	for i := 0; i <= webs; i++ {
+		to := len(text)
+		if i < webs {
+			to = spans[i].Start
+		}
+		if to > from && bytes.IndexByte(text[from:to], '/') >= 0 {
+			for _, m := range filePath.FindAllIndex(text[from:to], -1) {
+				matches = append(matches, []int{from + m[0], from + m[1], to})
+			}
+		}
+		if i < webs {
+			from = max(from, spans[i].End)
+		}
+	}
+	for _, match := range matches {
+		start := match[0]
+		var opener rune
+		if start > 0 {
+			prev, _ := utf8.DecodeLastRune(text[:start])
+			// A path starts the text, follows a space, or opens a bracket or quote.
+			if !unicode.IsSpace(prev) && !strings.ContainsRune(pathOpeners, prev) {
+				continue
+			}
+			opener = prev
+		}
+		raw := string(text[start:match[1]])
+		quoted := false
+		if closer, ok := pathQuotes[opener]; ok {
+			// A quoted path may contain spaces: take it up to the closing quote,
+			// within the same stretch of text between web links.
+			if i := strings.IndexRune(string(text[start:match[2]]), closer); i > 0 && !bytes.ContainsAny(text[start:start+i], "\r\n") {
+				raw, quoted = string(text[start:start+i]), true
+			}
+		}
+		if !quoted {
+			raw = trimPath(raw)
+		}
+		if len(raw) < 2 || strings.HasPrefix(raw, "//") || raw == "~/" {
+			continue
+		}
+		if link := fileLink(raw); link != "" {
+			spans = append(spans, weblink.Span{Start: start, End: start + len(raw), URL: link})
+		}
+	}
+	if len(spans) > webs {
+		// Merge by Start so the cell walk can advance through one list.
+		merged := make([]weblink.Span, 0, len(spans))
+		a, b := spans[:webs], spans[webs:]
+		for len(a) > 0 || len(b) > 0 {
+			if len(b) == 0 || len(a) > 0 && a[0].Start < b[0].Start {
+				merged, a = append(merged, a[0]), a[1:]
+			} else {
+				merged, b = append(merged, b[0]), b[1:]
+			}
+		}
+		spans = merged
+	}
+	return spans
+}
+
+// pathOpeners may directly precede a path; pathQuotes close a quoted path.
+const pathOpeners = "\"'`([{<「『（【="
+
+var pathQuotes = map[rune]rune{'"': '"', '\'': '\'', '`': '`', '「': '」', '『': '』'}
+
+// trimPath drops sentence punctuation and unpaired closing brackets
+// (ASCII or full-width) from the end of a detected path.
+func trimPath(raw string) string {
+	for {
+		before := raw
+		raw = strings.TrimRight(trimWebURL(raw), ".,:!")
+		if strings.HasSuffix(raw, "）") && strings.Count(raw, "）") > strings.Count(raw, "（") {
+			raw = strings.TrimSuffix(raw, "）")
+		}
+		if raw == before {
+			return raw
+		}
+	}
+}
+
+// fileLink returns the percent-encoded file:// URL for a path.
+func fileLink(path string) string {
+	if strings.HasPrefix(path, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			return ""
+		}
+		path = strings.TrimRight(home, "/") + path[1:]
+	}
+	return (&url.URL{Scheme: "file", Path: path}).String()
 }
