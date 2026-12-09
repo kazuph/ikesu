@@ -28,6 +28,7 @@ func TestAppendFilePathLinks(t *testing.T) {
 		{"「/tmp/a b.txt」を見て", []string{"/tmp/a b.txt"}},
 		{"/tmp/報告（最終）.pdf と （/tmp/x.txt）", []string{"/tmp/報告（最終）.pdf", "/tmp/x.txt"}},
 		{"dir!/child and a:/b", nil},
+		{"\"/tmp/完成!\" と OUT=/tmp/資料.html --output=/tmp/b.txt", []string{"/tmp/完成!", "/tmp/資料.html", "/tmp/b.txt"}},
 	}
 	for _, c := range cases {
 		web := []weblink.Span(nil)
@@ -55,6 +56,14 @@ func TestAppendFilePathLinks(t *testing.T) {
 		if strings.Join(paths, "|") != strings.Join(c.want, "|") {
 			t.Fatalf("%q: paths = %q, want %q", c.text, paths, c.want)
 		}
+	}
+	// A quote that closes after a web link must not swallow it.
+	text := "「/tmp/a と https://example.org/x を参照」"
+	at := strings.Index(text, "https://")
+	web := weblink.Span{Start: at, End: at + len("https://example.org/x"), URL: "https://example.org/x"}
+	got := appendFilePathLinks([]weblink.Span{web}, []byte(text))
+	if len(got) != 2 || got[0].URL != fileLink("/tmp/a") || got[1] != web {
+		t.Fatalf("quoted path across a web link: %+v", got)
 	}
 	if got := fileLink(jp); !strings.HasPrefix(got, "file:///Users/me/Downloads/ISUCON13%E7%AC%AC") {
 		t.Fatalf("fileLink not percent-encoded: %q", got)

@@ -224,7 +224,7 @@ func appendFilePathLinks(spans []weblink.Span, text []byte) []weblink.Span {
 	webs := len(spans)
 	// Search only the text outside web links: a long URL is full of path
 	// characters, and scanning it again would slow every paint.
-	var matches [][]int
+	var matches [][]int // each holds the match and the end of its non-web segment
 	from := 0
 	for i := 0; i <= webs; i++ {
 		to := len(text)
@@ -233,7 +233,7 @@ func appendFilePathLinks(spans []weblink.Span, text []byte) []weblink.Span {
 		}
 		if to > from && bytes.IndexByte(text[from:to], '/') >= 0 {
 			for _, m := range filePath.FindAllIndex(text[from:to], -1) {
-				matches = append(matches, []int{from + m[0], from + m[1]})
+				matches = append(matches, []int{from + m[0], from + m[1], to})
 			}
 		}
 		if i < webs {
@@ -252,13 +252,17 @@ func appendFilePathLinks(spans []weblink.Span, text []byte) []weblink.Span {
 			opener = prev
 		}
 		raw := string(text[start:match[1]])
+		quoted := false
 		if closer, ok := pathQuotes[opener]; ok {
-			// A quoted path may contain spaces: take it up to the closing quote.
-			if i := strings.IndexRune(string(text[start:]), closer); i > 0 && !bytes.ContainsAny(text[start:start+i], "\r\n") {
-				raw = string(text[start : start+i])
+			// A quoted path may contain spaces: take it up to the closing quote,
+			// within the same stretch of text between web links.
+			if i := strings.IndexRune(string(text[start:match[2]]), closer); i > 0 && !bytes.ContainsAny(text[start:start+i], "\r\n") {
+				raw, quoted = string(text[start:start+i]), true
 			}
 		}
-		raw = trimPath(raw)
+		if !quoted {
+			raw = trimPath(raw)
+		}
 		if len(raw) < 2 || strings.HasPrefix(raw, "//") || raw == "~/" {
 			continue
 		}
@@ -283,7 +287,7 @@ func appendFilePathLinks(spans []weblink.Span, text []byte) []weblink.Span {
 }
 
 // pathOpeners may directly precede a path; pathQuotes close a quoted path.
-const pathOpeners = "\"'`([{<「『（【"
+const pathOpeners = "\"'`([{<「『（【="
 
 var pathQuotes = map[rune]rune{'"': '"', '\'': '\'', '`': '`', '「': '」', '『': '』'}
 
