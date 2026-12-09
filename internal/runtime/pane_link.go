@@ -216,7 +216,7 @@ func trimWebURL(raw string) string {
 // filePath finds absolute (or home-relative) paths in plain text, including
 // non-ASCII file names. A host that opens file:// links (Ikesu.app) can then
 // treat the whole path as one link, even across a soft wrap.
-var filePath = regexp.MustCompile(`(?:~/|/)[\p{L}\p{M}\p{N}_\-.~/+@%=#&$*:,()\[\]]+`)
+var filePath = regexp.MustCompile(`(?:~/|/)[\p{L}\p{M}\p{N}_\-.~/+@%=#&$*:,!()\[\]（）]+`)
 
 // appendFilePathLinks adds file:// spans for paths that do not overlap the
 // web links already in spans, keeping the result ordered by Start.
@@ -242,27 +242,28 @@ func appendFilePathLinks(spans []weblink.Span, text []byte) []weblink.Span {
 	}
 	for _, match := range matches {
 		start := match[0]
+		var opener rune
 		if start > 0 {
 			prev, _ := utf8.DecodeLastRune(text[:start])
-			if unicode.IsLetter(prev) || unicode.IsDigit(prev) || strings.ContainsRune(":/.~-_%\\", prev) {
+			// A path starts the text, follows a space, or opens a bracket or quote.
+			if !unicode.IsSpace(prev) && !strings.ContainsRune(pathOpeners, prev) {
 				continue
 			}
+			opener = prev
 		}
-		raw := trimWebURL(strings.TrimRight(string(text[start:match[1]]), ".,:"))
-		raw = strings.TrimRight(raw, ".,:")
+		raw := string(text[start:match[1]])
+		if closer, ok := pathQuotes[opener]; ok {
+			// A quoted path may contain spaces: take it up to the closing quote.
+			if i := strings.IndexRune(string(text[start:]), closer); i > 0 && !bytes.ContainsAny(text[start:start+i], "\r\n") {
+				raw = string(text[start : start+i])
+			}
+		}
+		raw = trimPath(raw)
 		if len(raw) < 2 || strings.HasPrefix(raw, "//") || raw == "~/" {
 			continue
 		}
-		end := start + len(raw)
-		overlaps := false
-		for _, web := range spans[:webs] {
-			if start < web.End && web.Start < end {
-				overlaps = true
-				break
-			}
-		}
-		if link := fileLink(raw); link != "" && !overlaps {
-			spans = append(spans, weblink.Span{Start: start, End: end, URL: link})
+		if link := fileLink(raw); link != "" {
+			spans = append(spans, weblink.Span{Start: start, End: start + len(raw), URL: link})
 		}
 	}
 	if len(spans) > webs {
@@ -279,6 +280,26 @@ func appendFilePathLinks(spans []weblink.Span, text []byte) []weblink.Span {
 		spans = merged
 	}
 	return spans
+}
+
+// pathOpeners may directly precede a path; pathQuotes close a quoted path.
+const pathOpeners = "\"'`([{<「『（【"
+
+var pathQuotes = map[rune]rune{'"': '"', '\'': '\'', '`': '`', '「': '」', '『': '』'}
+
+// trimPath drops sentence punctuation and unpaired closing brackets
+// (ASCII or full-width) from the end of a detected path.
+func trimPath(raw string) string {
+	for {
+		before := raw
+		raw = strings.TrimRight(trimWebURL(raw), ".,:!")
+		if strings.HasSuffix(raw, "）") && strings.Count(raw, "）") > strings.Count(raw, "（") {
+			raw = strings.TrimSuffix(raw, "）")
+		}
+		if raw == before {
+			return raw
+		}
+	}
 }
 
 // fileLink returns the percent-encoded file:// URL for a path.

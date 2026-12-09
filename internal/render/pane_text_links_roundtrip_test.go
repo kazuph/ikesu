@@ -40,7 +40,7 @@ func TestLinkifiedWideRowsRoundTrip(t *testing.T) {
 			f.Text(0, y, "───│", uv.Style{})
 		}
 		f.CopyGrid(4, 0, snap.Grid)
-		linkifyPaneText(f, snap, 4, 0, 10, 2)
+		linkifyPaneText(f, snap, 4, 0, 10, 2, true)
 		return f
 	}
 	e := &Encoder{}

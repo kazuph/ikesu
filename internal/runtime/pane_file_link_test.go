@@ -24,6 +24,10 @@ func TestAppendFilePathLinks(t *testing.T) {
 		{"https://example.com/a/b and /etc/hosts", []string{"/etc/hosts"}},
 		{"relative a/b and ./c and http:/x", nil},
 		{"just / alone and //double", nil},
+		{"open \"/tmp/確認 資料.html\" now", []string{"/tmp/確認 資料.html"}},
+		{"「/tmp/a b.txt」を見て", []string{"/tmp/a b.txt"}},
+		{"/tmp/報告（最終）.pdf と （/tmp/x.txt）", []string{"/tmp/報告（最終）.pdf", "/tmp/x.txt"}},
+		{"dir!/child and a:/b", nil},
 	}
 	for _, c := range cases {
 		web := []weblink.Span(nil)

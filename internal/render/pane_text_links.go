@@ -18,12 +18,13 @@ var LinkifyPaneText = os.Getenv("IKESU_DESKTOP_APP") == "1"
 
 // linkifyPaneText applies the pane's detected link spans to cells that have
 // no hyperlink of their own. x, y, w, h is the pane's inner area in f.
-func linkifyPaneText(f *Frame, snap *PaneSnap, x, y, w, h int) {
+// files allows file:// links, which name files on the machine running ikesu.
+func linkifyPaneText(f *Frame, snap *PaneSnap, x, y, w, h int, files bool) {
 	if !LinkifyPaneText || snap == nil || snap.Viewport.Links == nil {
 		return
 	}
 	for _, span := range snap.Viewport.Links.Menu {
-		if span.Row < 0 || span.Row >= h || !hostLinkTarget(span.URL) {
+		if span.Row < 0 || span.Row >= h || !hostLinkTarget(span.URL, files) {
 			continue
 		}
 		fy := y + span.Row
@@ -43,8 +44,8 @@ func linkifyPaneText(f *Frame, snap *PaneSnap, x, y, w, h int) {
 	}
 }
 
-func hostLinkTarget(url string) bool {
-	return strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "file:///")
+func hostLinkTarget(url string, files bool) bool {
+	return strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "http://") || files && strings.HasPrefix(url, "file:///")
 }
 
 // hostLinkID names the link in OSC 8 ids. Each row gets its own id (the

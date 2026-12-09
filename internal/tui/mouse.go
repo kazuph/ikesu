@@ -774,10 +774,11 @@ func (a *App) rightClickPass(m uv.Mouse) bool {
 	return err == nil && m.Mod == chord.Key.Mod
 }
 
-// releasedOutside reports a plain hover motion during a drag: the button was
+// releasedOutside reports a hover motion during a drag: the button was
 // released where the host did not report it (outside the terminal), so the
-// drag must end. A motion that still carries a modifier is kept as part of
-// the drag, as some hosts report modifier-held drag motion without a button.
+// drag must end. A Shift-held motion stays in the drag because hosts may
+// report a Shift drag without its button; other modifiers do not, so a return
+// with Alt or Ctrl held still ends a drag released outside.
 func releasedOutside(ev input.Event) bool {
-	return ev.Kind == input.KindMouseMotion && ev.Mouse.Button == uv.MouseNone && ev.Mouse.Mod == 0
+	return ev.Kind == input.KindMouseMotion && ev.Mouse.Button == uv.MouseNone && ev.Mouse.Mod&uv.ModShift == 0
 }

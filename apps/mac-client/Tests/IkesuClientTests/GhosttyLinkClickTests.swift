@@ -139,14 +139,17 @@ final class GhosttyLinkClickTests: XCTestCase {
                 if let url = view.hoveredLinkURL, found[url] == nil { found[url] = p; print("LINKTEST2 hover row=\(row) col=\(col) url=\(url)") }
             }
         }
-        for (url, p) in found where url.contains("ISUCON") {
+        for (url, p) in found where url.hasPrefix("file://") {
             view.mouseDown(with: mouse(.leftMouseDown, p, [.command], window))
             view.mouseUp(with: mouse(.leftMouseUp, p, [.command], window))
             spin(0.5)
         }
         print("LINKTEST2 opened=\(opened)")
-        XCTAssertTrue(found.keys.contains { $0.contains("ISUCON13") }, "path not hoverable through ikesu")
-        XCTAssertTrue(opened.contains { $0.0.contains("ISUCON13") }, "path not opened through ikesu")
+        // The pane shell prints IKESU_LINKTEST_PATH; ikesu must hand over the whole path.
+        let path = env["IKESU_LINKTEST_PATH"] ?? "/Users/me/Downloads/ISUCON13第3弾の宣伝ショート4本の確認資料.html"
+        let expected = "file://" + (path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path)
+        XCTAssertNotNil(found[expected], "whole path not hoverable through ikesu: \(found.keys)")
+        XCTAssertTrue(opened.contains { $0.0 == expected }, "whole path not opened through ikesu: \(opened)")
         // Quit the no-session ikesu cleanly.
         view.terminateSurface()
         spin(0.5)

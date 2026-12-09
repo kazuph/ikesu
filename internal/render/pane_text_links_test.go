@@ -23,13 +23,19 @@ func TestLinkifyPaneTextMarksDetectedLinksOnly(t *testing.T) {
 	f.Cells[1*10+1+4].Link = uv.NewLink("https://own.test/") // explicit OSC 8 from the pane
 
 	LinkifyPaneText = false
-	linkifyPaneText(f, snap, 1, 0, 8, 2)
+	linkifyPaneText(f, snap, 1, 0, 8, 2, true)
 	if f.Cells[3].Link.URL != "" {
 		t.Fatal("linkified while disabled")
 	}
 
 	LinkifyPaneText = true
-	linkifyPaneText(f, snap, 1, 0, 8, 2)
+	// A remote machine's pane: its paths name remote files, web links stay.
+	remote := NewFrame(10, 3)
+	linkifyPaneText(remote, snap, 1, 0, 8, 2, false)
+	if remote.Cells[3].Link.URL != "" || remote.Cells[1*10+5].Link.URL != "https://own.test/" {
+		t.Fatalf("remote pane links: file=%+v web=%+v", remote.Cells[3].Link, remote.Cells[1*10+5].Link)
+	}
+	linkifyPaneText(f, snap, 1, 0, 8, 2, true)
 	for _, at := range [][2]int{{3, 0}, {6, 0}, {1, 1}, {3, 1}} {
 		id := "id=" + hostLinkID(file) + "-" + strconv.Itoa(at[1])
 		if c := f.Cells[at[1]*10+at[0]]; c.Link.URL != file || c.Link.Params != id {
