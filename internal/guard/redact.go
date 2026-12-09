@@ -20,7 +20,19 @@ var secretPatterns = []*regexp.Regexp{
 }
 
 // RedactSecrets masks recognized secrets without parsing shell syntax.
-func RedactSecrets(text string) string { return maskSpans(text, secretSpans(text)) }
+// Masking can join what remains around a secret into a new match (a bearer
+// token cut at a quote, followed by "@host"), so it repeats until the text no
+// longer changes; a few passes always reach that point.
+func RedactSecrets(text string) string {
+	for range 8 {
+		next := maskSpans(text, secretSpans(text))
+		if next == text {
+			break
+		}
+		text = next
+	}
+	return text
+}
 
 type secretSpan struct{ start, end int }
 
