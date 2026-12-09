@@ -26,7 +26,9 @@ func (a *App) fillPaneGrid(snap *render.PaneSnap, p *runtime.Pane, off int, inne
 	cw, ch := p.CellPixels()
 	benchstage.Values("panegrid.materialized", h*w, 0)
 	var g [][]uv.Cell
-	menuLinks := p.WithViewport(off, h, w, a.viewerContext != nil, !a.sidebarConfig.UI.NativeMenus, func(e *vt.Emulator, top int) {
+	// Collect links even with native menus: Ikesu.app turns them into host
+	// hyperlinks (render.LinkifyPaneText); the pane menu checks the setting itself.
+	menuLinks := p.WithViewport(off, h, w, a.viewerContext != nil, true, func(e *vt.Emulator, top int) {
 		sb := e.ScrollbackLen()
 		eh := e.Height()
 		// A URL may continue past the right edge of a narrower viewer.

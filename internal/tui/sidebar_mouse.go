@@ -102,7 +102,7 @@ func (a *App) sidebarGestureMouseAt(ev input.Event, now time.Time) {
 		return
 	}
 	m := ev.Mouse
-	if ev.Kind == input.KindMouseMotion && m.Button == uv.MouseNone {
+	if releasedOutside(ev) {
 		a.sidebarGesture = nil
 		if g.divider {
 			a.finishSidebarDivider(g, now)
