@@ -43,6 +43,9 @@ func screenDisplayParams(w *screenPromptWatch) api.DecisionCreateParams {
 	if w.displayParams != nil {
 		params.Title = w.displayParams.Title
 		params.Body = w.displayParams.Body
+		if w.displayParams.QuestionLabel != nil {
+			params.QuestionLabel = w.displayParams.QuestionLabel
+		}
 		params.Options = append([]api.DecisionOption(nil), w.prompt.Params.Options...)
 		for i := range params.Options {
 			if i < len(w.displayParams.Options) {

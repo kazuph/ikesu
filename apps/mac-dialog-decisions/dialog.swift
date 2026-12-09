@@ -530,6 +530,9 @@ final class DialogController: NSObject, NSWindowDelegate {
   var webVideos: [WKWebView] = []
   var videoDocuments: [URL] = []
   var videoViews: [NSView] = []
+  var videoViewsBySource: [String: NSView] = [:]
+  var videoFullscreenButtons: [String: NSButton] = [:]
+  var fullscreenVideoSession: VideoFullscreenSession?
   var videoTimelines: [ObjectIdentifier: VideoSceneTimelineView] = [:]
   var videoOrder: [String] = []
   var videoComments: [String: [VideoSceneComment]] = [:]
@@ -730,6 +733,7 @@ final class DialogController: NSObject, NSWindowDelegate {
   func close() {
     if closed { return }
     closed = true
+    closeVideoFullscreen()
     imageWork.cancelAllOperations()
     for proc in sceneProcesses where proc.isRunning { proc.terminate() }
     sceneProcesses.removeAll()
@@ -812,7 +816,7 @@ final class DialogController: NSObject, NSWindowDelegate {
     if currentTab == nil || !keys.contains(currentTab!) { currentTab = keys[0] }
     let current = currentTab!
     tabSeen.insert(current)
-    if previous != nil && previous != current { pauseVideos() }
+    if previous != nil && previous != current { closeVideoFullscreen(); pauseVideos() }
     if let fit = mediaFits[current], let video = videoViews.first(where: { $0.isDescendant(of: fit.view) }) { lastVideo = video }
     refreshTabs()
   }
@@ -1926,6 +1930,47 @@ final class ScrollThroughPlayerView: AVPlayerView {
   }
 }
 
+final class VideoFullscreenWindow: NSWindow {
+  var onKeyDown: ((NSEvent) -> Bool)?
+  var onCancel: (() -> Void)?
+  override var canBecomeKey: Bool { true }
+  override var canBecomeMain: Bool { true }
+  override func sendEvent(_ event: NSEvent) {
+    if event.type == .keyDown, onKeyDown?(event) == true { return }
+    super.sendEvent(event)
+  }
+  override func cancelOperation(_ sender: Any?) {
+    onCancel?()
+  }
+}
+
+final class VideoFullscreenSession {
+  let source: String
+  let window: VideoFullscreenWindow
+  weak var inlinePlayerView: AVPlayerView?
+  let player: AVPlayer?
+  let fsPlayerView: AVPlayerView?
+  weak var webVideo: WKWebView?
+  weak var webHostFrame: NSView?
+  init(
+    source: String,
+    window: VideoFullscreenWindow,
+    inlinePlayerView: AVPlayerView? = nil,
+    player: AVPlayer? = nil,
+    fsPlayerView: AVPlayerView? = nil,
+    webVideo: WKWebView? = nil,
+    webHostFrame: NSView? = nil
+  ) {
+    self.source = source
+    self.window = window
+    self.inlinePlayerView = inlinePlayerView
+    self.player = player
+    self.fsPlayerView = fsPlayerView
+    self.webVideo = webVideo
+    self.webHostFrame = webHostFrame
+  }
+}
+
 final class SourceOpenButton: NSButton {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   var source: URL?
@@ -2181,7 +2226,7 @@ extension DialogController {
     caption.widthAnchor.constraint(equalTo: card.widthAnchor).isActive = true
     mediaCaptions[source] = caption
     mediaCards[source] = card
-    if isVideoSource(source) || isPageSource(source) { fill(source, video: isVideoSource(source)) } else { otherSources.append(source) }
+    if (isVideoSource(source) && source.hasPrefix("/")) || isPageSource(source) { fill(source, video: isVideoSource(source)) } else { otherSources.append(source) }
     selectTab(nil)
     return card
   }
@@ -2200,19 +2245,34 @@ extension DialogController {
     button.bezelStyle = .rounded; button.controlSize = .small; button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
     button.source = source.hasPrefix("/") ? URL(fileURLWithPath: source) : URL(string: source)
     // The panel's players stop first so the sound does not play twice.
-    button.open = { [weak self] in if video { self?.pauseVideos() }; _ = self?.openLink($0) }
+    button.open = { [weak self] in if video { self?.closeVideoFullscreen(); self?.pauseVideos() }; _ = self?.openLink($0) }
     button.target = button; button.action = #selector(SourceOpenButton.press)
     button.toolTip = !video ? "元のファイルを既定のブラウザで開きます。ブラウザで選んだ内容は回答に入りません。"
       : source.hasPrefix("/") ? "元のファイルを既定のアプリで開きます。" : "元の URL を既定のブラウザで開きます。"
     button.setContentHuggingPriority(.required, for: .horizontal)
     button.setContentCompressionResistancePriority(.required, for: .horizontal)
+    tools.addArrangedSubview(button)
+    if video {
+      let fsButton = NSButton(title: "全画面", target: self, action: #selector(toggleVideoFullscreen(_:)))
+      fsButton.image = NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: "全画面")
+      fsButton.imagePosition = .imageLeading
+      fsButton.bezelStyle = .rounded
+      fsButton.controlSize = .small
+      fsButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+      fsButton.toolTip = "動画を全画面で再生します（Esc で終了）。"
+      fsButton.identifier = NSUserInterfaceItemIdentifier(source)
+      fsButton.isEnabled = videoViewsBySource[source] != nil
+      fsButton.setContentHuggingPriority(.required, for: .horizontal)
+      fsButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+      tools.addArrangedSubview(fsButton)
+      videoFullscreenButtons[source] = fsButton
+    }
     let note = label(video ? "space で再生・停止、← → で場面を移ります。" : "", size: NSFont.smallSystemFontSize, color: .secondaryLabelColor, selectable: false)
     note.lineBreakMode = .byTruncatingTail
     note.maximumNumberOfLines = 1
     note.cell?.wraps = false
     note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     note.setContentHuggingPriority(.defaultLow, for: .horizontal)
-    tools.addArrangedSubview(button)
     tools.addArrangedSubview(note)
     let footer = NSStackView(views: [tools])
     footer.orientation = .vertical; footer.alignment = .leading; footer.spacing = 6
@@ -2250,9 +2310,192 @@ extension DialogController {
     for child in view.subviews { connectMediaLinks(child) }
   }
 
+  func demoteFailedFill(_ source: String) {
+    guard fillSources.contains(source), mediaFits[source] == nil else { return }
+    if bodyHidden && fillSources.count == 1 { toggleBody() }
+    fillSources.removeAll { $0 == source }
+    tabSeen.remove(source)
+    if let footer = mediaFooters.removeValue(forKey: source) {
+      mediaFooter.removeArrangedSubview(footer)
+      footer.removeFromSuperview()
+    }
+    mediaToolRows.removeValue(forKey: source)
+    videoFullscreenButtons.removeValue(forKey: source)
+    videoViewsBySource.removeValue(forKey: source)
+    pageChoiceLabels.removeValue(forKey: source)
+    pageOrder.removeAll { $0 == source }
+    if !otherSources.contains(source) { otherSources.append(source) }
+    if currentTab == source { currentTab = nil }
+    selectTab(nil)
+  }
+
+  @objc func toggleVideoFullscreen(_ sender: NSButton) {
+    guard let source = sender.identifier?.rawValue, !source.isEmpty else { return }
+    openVideoFullscreen(source: source)
+  }
+
+  func openVideoFullscreen(source: String) {
+    guard !closed, let video = videoViewsBySource[source] else { return }
+    if let existing = fullscreenVideoSession {
+      let same = existing.source == source
+      closeVideoFullscreen()
+      if same { return }
+    }
+    let hostWindow = rootView?.window ?? activeWindow
+    let screen = hostWindow?.screen ?? NSScreen.main ?? NSScreen.screens.first
+    let rect = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let fsWindow = VideoFullscreenWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
+    fsWindow.backgroundColor = .black
+    fsWindow.isOpaque = true
+    fsWindow.hasShadow = false
+    fsWindow.isReleasedWhenClosed = false
+    fsWindow.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
+    fsWindow.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+
+    let container = NSView(frame: NSRect(origin: .zero, size: rect.size))
+    container.wantsLayer = true
+    container.layer?.backgroundColor = NSColor.black.cgColor
+    fsWindow.contentView = container
+
+    var session: VideoFullscreenSession?
+    if let inlineAV = video as? AVPlayerView, let player = inlineAV.player {
+      inlineAV.player = nil
+      let fsAV = AVPlayerView()
+      fsAV.translatesAutoresizingMaskIntoConstraints = false
+      fsAV.controlsStyle = .floating
+      fsAV.videoGravity = .resizeAspect
+      fsAV.player = player
+      container.addSubview(fsAV)
+      NSLayoutConstraint.activate([
+        fsAV.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+        fsAV.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+        fsAV.topAnchor.constraint(equalTo: container.topAnchor),
+        fsAV.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+      ])
+      session = VideoFullscreenSession(source: source, window: fsWindow, inlinePlayerView: inlineAV, player: player, fsPlayerView: fsAV)
+    } else if let web = video as? WKWebView, let hostFrame = web.superview {
+      web.removeFromSuperview()
+      container.addSubview(web)
+      NSLayoutConstraint.activate([
+        web.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+        web.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+        web.topAnchor.constraint(equalTo: container.topAnchor),
+        web.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+      ])
+      session = VideoFullscreenSession(source: source, window: fsWindow, webVideo: web, webHostFrame: hostFrame)
+    }
+    guard let activeSession = session else { return }
+
+    let exitBtn = NSButton(title: "全画面を終了 (Esc)", target: self, action: #selector(exitVideoFullscreenAction))
+    exitBtn.translatesAutoresizingMaskIntoConstraints = false
+    exitBtn.image = NSImage(systemSymbolName: "arrow.down.right.and.arrow.up.left", accessibilityDescription: "全画面を終了")
+    exitBtn.imagePosition = .imageLeading
+    exitBtn.isBordered = false
+    exitBtn.wantsLayer = true
+    exitBtn.contentTintColor = .white
+    exitBtn.font = .systemFont(ofSize: 13, weight: .medium)
+    exitBtn.attributedTitle = NSAttributedString(
+      string: " 全画面を終了 (Esc)",
+      attributes: [.foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 13, weight: .medium)]
+    )
+    exitBtn.layer?.backgroundColor = NSColor(calibratedWhite: 0.12, alpha: 0.82).cgColor
+    exitBtn.layer?.cornerRadius = 8
+    exitBtn.layer?.borderWidth = 1
+    exitBtn.layer?.borderColor = NSColor(calibratedWhite: 1.0, alpha: 0.24).cgColor
+    container.addSubview(exitBtn)
+    NSLayoutConstraint.activate([
+      exitBtn.topAnchor.constraint(equalTo: container.topAnchor, constant: 18),
+      exitBtn.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
+      exitBtn.heightAnchor.constraint(equalToConstant: 32),
+      exitBtn.widthAnchor.constraint(greaterThanOrEqualToConstant: 168),
+    ])
+
+    fsWindow.onCancel = { [weak self] in self?.closeVideoFullscreen() }
+    fsWindow.onKeyDown = { [weak self, weak activeSession] event in
+      guard let self, let activeSession else { return false }
+      let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+      if event.keyCode == 53 || (mods == [.command] && event.keyCode == 13) { // Esc or ⌘W
+        self.closeVideoFullscreen()
+        return true
+      }
+      if event.keyCode == 49 && mods.isEmpty { // Space
+        if !event.isARepeat {
+          if let player = activeSession.player {
+            if player.timeControlStatus == .paused {
+              if let item = player.currentItem, item.duration.isNumeric, item.currentTime() >= item.duration { player.seek(to: .zero) }
+              player.play()
+            } else {
+              player.pause()
+            }
+          } else if let web = activeSession.webVideo {
+            web.evaluateJavaScript("(function(){var v=document.querySelector('video');if(!v)return;if(v.paused){if(v.ended)v.currentTime=0;v.play()}else{v.pause()}})()", completionHandler: nil)
+          }
+        }
+        return true
+      }
+      if (event.keyCode == 123 || event.keyCode == 124) && mods.isEmpty { // ← / →
+        let delta: Double = event.keyCode == 124 ? 5.0 : -5.0
+        if let player = activeSession.player {
+          let cur = player.currentTime().seconds
+          let target = CMTime(seconds: max(0, (cur.isFinite ? cur : 0) + delta), preferredTimescale: 600)
+          player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+        } else if let web = activeSession.webVideo {
+          web.evaluateJavaScript("(function(){var v=document.querySelector('video');if(v)v.currentTime=Math.max(0,(v.currentTime||0)+\(delta))})()", completionHandler: nil)
+        }
+        return true
+      }
+      return false
+    }
+
+    fullscreenVideoSession = activeSession
+    NSApp.activate(ignoringOtherApps: true)
+    fsWindow.makeKeyAndOrderFront(nil)
+  }
+
+  @objc func exitVideoFullscreenAction() {
+    closeVideoFullscreen()
+  }
+
+  func closeVideoFullscreen() {
+    guard let session = fullscreenVideoSession else { return }
+    fullscreenVideoSession = nil
+    if let inlineAV = session.inlinePlayerView, let player = session.player {
+      session.fsPlayerView?.player = nil
+      inlineAV.player = player
+    } else if let web = session.webVideo, let hostFrame = session.webHostFrame {
+      web.removeFromSuperview()
+      hostFrame.addSubview(web)
+      let wide = web.widthAnchor.constraint(equalTo: hostFrame.widthAnchor)
+      wide.priority = NSLayoutConstraint.Priority(rawValue: NSLayoutConstraint.Priority.windowSizeStayPut.rawValue - 10)
+      NSLayoutConstraint.activate([
+        web.centerXAnchor.constraint(equalTo: hostFrame.centerXAnchor),
+        web.centerYAnchor.constraint(equalTo: hostFrame.centerYAnchor),
+        web.heightAnchor.constraint(equalTo: web.widthAnchor, multiplier: 9.0 / 16.0),
+        web.widthAnchor.constraint(lessThanOrEqualTo: hostFrame.widthAnchor),
+        web.heightAnchor.constraint(lessThanOrEqualTo: hostFrame.heightAnchor),
+        wide,
+      ])
+    }
+    session.window.orderOut(nil)
+    session.window.close()
+    if !closed {
+      (rootView?.window ?? activeWindow)?.makeKeyAndOrderFront(nil)
+    }
+  }
+
   func receiveRich(_ message: [String: Any]) {
     guard !closed, let status = message["status"] as? String else { return }
-    if status == "rich_error" { statusLabel.stringValue = message["message"] as? String ?? "メディアを表示できません。"; return }
+    if status == "rich_error" {
+      let source = message["source"] as? String ?? message["url"] as? String ?? ""
+      let wasFilled = !source.isEmpty && fillSources.contains(source)
+      if !source.isEmpty { demoteFailedFill(source) }
+      if let text = message["message"] as? String, !text.isEmpty {
+        if wasFilled || fillSources.isEmpty { statusLabel.stringValue = text }
+      } else if fillSources.isEmpty && source.isEmpty {
+        statusLabel.stringValue = "メディアを表示できません。"
+      }
+      return
+    }
     let source = message["source"] as? String ?? message["url"] as? String ?? ""
     let group = mediaCard(source)
     if status == "rich_card", let title = message["title"] as? String {
@@ -2288,6 +2531,8 @@ extension DialogController {
       }
       video.translatesAutoresizingMaskIntoConstraints = false
       videoViews.append(video)
+      videoViewsBySource[source] = video
+      videoFullscreenButtons[source]?.isEnabled = true
       // The video keeps 16:9 inside a box as tall as the column has room for.
       let frame = NSView()
       frame.translatesAutoresizingMaskIntoConstraints = false
