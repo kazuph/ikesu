@@ -38,6 +38,24 @@ func spec(_ fields: [String: Any]) -> DialogSpec {
   input.merge(fields) { _, new in new }
   return try! JSONDecoder().decode(DialogSpec.self, from: JSONSerialization.data(withJSONObject: input))
 }
+// The icons over a view's top-right corner: there, icon-only, and the
+// topmost view where they are, so a click reaches them and not the media.
+func iconsOnCorner(_ buttons: [NSButton], of target: NSView, in content: NSView) -> Bool {
+  let corner = target.convert(target.bounds, to: nil)
+  return buttons.allSatisfy { button in
+    let rect = button.convert(button.bounds, to: nil)
+    let mid = content.convert(NSPoint(x: rect.midX, y: rect.midY), from: nil)
+    var hit = content.hitTest(mid)
+    while let view = hit, view !== button { hit = view.superview }
+    return button.title.isEmpty && button.image != nil && corner.contains(rect)
+      && corner.maxX - rect.maxX < 60 && corner.maxY - rect.maxY < 40 && hit === button
+  }
+}
+func snapshot(_ view: NSView, _ name: String) {
+  guard let dir = ProcessInfo.processInfo.environment["IKESU_DIALOG_SNAPSHOT"], let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+  view.cacheDisplay(in: view.bounds, to: rep)
+  try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir + "/" + name + ".png"))
+}
 func links(_ view: NSView) -> [String] {
   var out: [String] = []
   if let field = view as? RichTextLabel, let storage = field.textStorage {
@@ -80,8 +98,10 @@ content.layoutSubtreeIfNeeded(); pump(0.3)
 // Tabs: the two images and nothing for the link.
 check(controller.tabKeys == [wide, tall], "tabs are the images only: \(controller.tabKeys)")
 check(!controller.tabBar.isHidden && controller.tabBar.items.count == 2, "tab bar shows both images: \(controller.tabBar.items.map(\.titleLabel.stringValue))")
-check(!controller.mediaFooter.isHidden && controller.mediaToolRows[wide].map { $0.arrangedSubviews.compactMap { $0 as? NSButton }.count } == 5, "tools row under the image: open, zoom out, fit, zoom in, full screen")
+check(!controller.mediaFooter.isHidden && controller.mediaToolRows[wide].map { $0.arrangedSubviews.compactMap { $0 as? NSButton }.count } == 3, "tools row under the image: zoom out, fit, zoom in")
 check(controller.imageFullscreenButtons[wide]?.isEnabled == true, "full screen button enabled once loaded")
+check(iconsOnCorner([controller.openButtons[wide]!, controller.imageFullscreenButtons[wide]!], of: controller.imageViewsBySource[wide]!, in: content), "open and full screen are icons over the image's top-right corner")
+snapshot(content, "image")
 check(controller.mediaCards["https://example.com/reference"]?.isHidden == true, "link card is not shown beside image tabs")
 check(content.bounds.width > Look.width, "images widen the window like a video: \(content.bounds.width)")
 let zoom = controller.imageViewsBySource[wide]!
