@@ -228,6 +228,8 @@ class ScreenActivity : Activity() {
     private lateinit var offlineBannerButton: TextView
     private lateinit var view: TerminalCanvas
     private lateinit var status: TextView
+    /** Right of the PC's name up to 🔔: the shown space's name, smaller and on two lines when it is long. */
+    private lateinit var spaceLabel: TextView
     /** Top right: 🔔 and how many decisions wait. A tap goes to the decisions; the 🖥️ there comes back. */
     private lateinit var bell: TextView
     private val changes = object : android.content.BroadcastReceiver() { override fun onReceive(c: Context?, i: Intent?) { markBell(); refresh() } }
@@ -239,6 +241,18 @@ class ScreenActivity : Activity() {
         val all = DecisionState.sources.values
         source?.let { if (it in DecisionState.sources) return it }
         return (all.firstOrNull { it.connected && it.operable } ?: all.firstOrNull { it.connected } ?: all.firstOrNull())?.id
+    }
+
+    /** With a space name, the PC's name keeps to its own width (at most about half the row) and the name gets the
+     *  rest up to 🔔. Without one, the header is laid out as before: the status line has the whole middle. */
+    private fun showSpace(name: String) {
+        val shown = if (name.isEmpty()) View.GONE else View.VISIBLE
+        if (spaceLabel.text.toString() == name && spaceLabel.visibility == shown) return
+        spaceLabel.text = name
+        spaceLabel.contentDescription = if (name.isEmpty()) null else "スペース $name"
+        spaceLabel.visibility = shown
+        if (name.isEmpty()) status.maxWidth = Int.MAX_VALUE
+        status.layoutParams = if (name.isEmpty()) LinearLayout.LayoutParams(0, -2, 1f) else LinearLayout.LayoutParams(-2, -2)
     }
 
     private fun setStatusText(base: String) {
@@ -352,6 +366,10 @@ class ScreenActivity : Activity() {
     /** ikesu's menus and dialogs, shown as Android lists and dialogs (its ui.native_menus signal). */
     private var scanner = NativeUiScanner()
     private var paneLayout: TerminalPaneLayout? = null
+        set(value) {
+            field = value
+            if (::spaceLabel.isInitialized) showSpace(value?.space.orEmpty())
+        }
     private var native: AlertDialog? = null
     private var nativeShown: String? = null
     /** A menu row being chosen one step at a time (see MenuKeys.step), found again by its words in each new signal. */
@@ -393,6 +411,13 @@ class ScreenActivity : Activity() {
         }
         markBell()
         status = TextView(this).apply { text = formatScreenHeaderLabel(name, DecisionState.sources.size); setOnClickListener { choosePc() }; setTextColor(GREEN); textSize = 18f; setPadding((12 * dp).toInt(), (6 * dp).toInt(), (20 * dp).toInt(), (6 * dp).toInt()) }
+        // As tall as the buttons beside it, so the header keeps its height: a long name gets smaller, then a second line.
+        spaceLabel = TextView(this).apply {
+            setTextColor(Color.WHITE); gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; includeFontPadding = false
+            setAutoSizeTextTypeUniformWithConfiguration(9, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+            visibility = View.GONE; setPadding(0, 0, (6 * dp).toInt(), 0)
+        }
 
         // The owner's Termux layout (dotfiles/.termux/termux.properties), plus ⇧, ⌘, the ikesu prefix, voice, files and the keyboard.
         val rows = listOf(
@@ -419,7 +444,35 @@ class ScreenActivity : Activity() {
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK)
-            addView(LinearLayout(this@ScreenActivity).apply {
+            // With a space name the PC's name takes its own width, but never the room ≡, 🔔 and ⚙ need: it may use
+            // all the row they leave, as before, so a name that does not fit on one line wraps (and the header
+            // grows) exactly as it did without a space name, and the space name then gets no room.
+            addView(object : LinearLayout(this@ScreenActivity) {
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    if (spaceLabel.visibility == View.VISIBLE) {
+                        val unspecified = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+                        var fixed = paddingLeft + paddingRight
+                        for (i in 0 until childCount) {
+                            val child = getChildAt(i)
+                            if (child === status || child.visibility == View.GONE) continue
+                            val lp = child.layoutParams as LayoutParams
+                            if (child !== spaceLabel) {
+                                child.measure(unspecified, unspecified)
+                                fixed += if (lp.width > 0) lp.width else child.measuredWidth
+                            }
+                            fixed += lp.leftMargin + lp.rightMargin
+                        }
+                        val room = maxOf(0, MeasureSpec.getSize(widthMeasureSpec) - fixed)
+                        if (status.maxWidth != room) status.maxWidth = room
+                    }
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                    // A sliver of a name is noise: it shows only when a few characters fit.
+                    // A short name that fits whole at the smallest size still shows.
+                    val smallest = android.text.TextPaint(spaceLabel.paint).apply { textSize = 9 * resources.displayMetrics.scaledDensity }
+                    val whole = smallest.measureText(spaceLabel.text.toString()) + spaceLabel.paddingLeft + spaceLabel.paddingRight
+                    spaceLabel.alpha = if (spaceLabel.measuredWidth < minOf(48 * resources.displayMetrics.density, whole)) 0f else 1f
+                }
+            }.apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 // The PC's ikesu hides its spaces list on the phone (the PC side sets this up); ≡ shows and hides it (F12).
                 addView(TextView(this@ScreenActivity).apply {
@@ -428,6 +481,7 @@ class ScreenActivity : Activity() {
                     setOnClickListener { send(SIDEBAR_KEY) }
                 }, LinearLayout.LayoutParams((48 * dp).toInt(), (40 * dp).toInt()).apply { setMargins((8 * dp).toInt(), (2 * dp).toInt(), 0, (2 * dp).toInt()) })
                 addView(status, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(spaceLabel, LinearLayout.LayoutParams(0, (40 * dp).toInt(), 1f).apply { setMargins(0, (2 * dp).toInt(), 0, (2 * dp).toInt()) })
                 addView(bell, LinearLayout.LayoutParams(-2, (40 * dp).toInt()).apply { setMargins(0, (2 * dp).toInt(), (6 * dp).toInt(), (2 * dp).toInt()) })
                 addView(gear, LinearLayout.LayoutParams(-2, (40 * dp).toInt()).apply { setMargins(0, (2 * dp).toInt(), (8 * dp).toInt(), (2 * dp).toInt()) })
             }, LinearLayout.LayoutParams(-1, -2))
@@ -1076,6 +1130,8 @@ class ScreenActivity : Activity() {
                 if (isFinishing) return
                 closeNative(); choosing = null; answeredInput = null; view.removeCallbacks(choiceTimeout)
                 screenId = -1; supportsScreenReply = false; opening = false; openingFrom = null; wanted = null
+                // The last screen stays readable, but its space is no longer the one shown on the PC.
+                showSpace("")
                 askedUnlock = false
                 refresh()
             }
