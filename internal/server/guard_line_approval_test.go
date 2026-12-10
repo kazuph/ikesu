@@ -376,3 +376,54 @@ func TestRevokeGuardExecutionKeepsEarlierDayApproval(t *testing.T) {
 		t.Fatal("earlier day approval was removed")
 	}
 }
+
+// claim の無い確認（guard exec の rm など）でも、その確認の「1日許可」を消せる。ペインの外の確認は
+// ペインが空。返事を待っている確認は消せない（承認を素通りさせない）。
+func TestRevokeGuardExecutionWithoutClaims(t *testing.T) {
+	s := newLineServer(t)
+	owner, peer := startOwner(t)
+	pending := answeredDecision(t, s, "pending")
+	bindOwner(t, s, pending, owner.Process.Pid, "")
+	if s.revokeGuardExecution(peer, api.GuardRevokeParams{DecisionID: pending.DecisionID, PaneID: "p1"}) {
+		t.Fatal("pending decision was revoked")
+	}
+	if _, ok := s.decisions.guardBindings[pending.DecisionID]; !ok {
+		t.Fatal("refused revoke removed the binding")
+	}
+	d := answeredDecision(t, s, "approve")
+	bindOwner(t, s, d, owner.Process.Pid, "")
+	root, cwd := t.TempDir(), t.TempDir()
+	added, err := guard.RecordDayApproval(root, cwd)
+	if err != nil || !added {
+		t.Fatal(added, err)
+	}
+	s.noteGuardDayApproval(d.DecisionID, root, cwd, added)
+	if !s.revokeGuardExecution(peer, api.GuardRevokeParams{DecisionID: d.DecisionID, PaneID: "p1"}) {
+		t.Fatal("binding without claims could not be revoked")
+	}
+	if again, _ := guard.RecordDayApproval(root, cwd); !again {
+		t.Fatal("day approval was kept")
+	}
+}
+
+// guard exec の claim の無い確認も束になる（無効にするため）。claim が無いので何も通さない。
+func TestGuardExecBindsWithoutClaims(t *testing.T) {
+	s := newLineServer(t)
+	_, peer := startOwnerWithTestPeer(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := guardProcArgs
+	defer func() { guardProcArgs = saved }()
+	guardProcArgs = func(int) []string { return []string{exe, "guard", "exec", "--", "rm", "x"} }
+	d := answeredDecision(t, s, "pending")
+	s.bindGuardExecution(peer, api.DecisionCreateParams{Kind: "command_guard", Origin: &api.DecisionOrigin{PaneID: "p1"}}, d)
+	b, ok := s.decisions.guardBindings[d.DecisionID]
+	if !ok || b.Owner != peer || len(b.Claims) != 0 {
+		t.Fatalf("binding=%+v ok=%v", b, ok)
+	}
+	if s.guardExecutionApproved(peer, api.GuardApprovedParams{GuardExecutionClaim: api.GuardExecutionClaim{Rule: "rm-paths"}, PaneID: "p1"}) {
+		t.Fatal("binding without claims approved an empty claim")
+	}
+}

@@ -66,7 +66,9 @@ func validClaimHash(hash string) bool {
 }
 
 func (s *Server) bindGuardExecution(peer int, params api.DecisionCreateParams, decision api.Decision) {
-	if peer <= 1 || params.Kind != "command_guard" || params.Origin == nil || params.GuardExecution == nil && len(params.GuardExecutions) == 0 {
+	// claim の無い確認も束にする（承認のあとで中身が変わったとき、その確認の「1日許可」で
+	// サーバーが書いた許可を消せるように）。claim が無い束は、何も通さない。
+	if peer <= 1 || params.Kind != "command_guard" || params.Origin == nil {
 		return
 	}
 	var claims []api.GuardExecutionClaim
@@ -223,13 +225,24 @@ func (s *Server) noteGuardDayApproval(id, root, cwd string, added bool) {
 // guard の持ち主（またはその子孫）だけ。この判断待ちで新しく書いた1日許可も消す。
 func (s *Server) revokeGuardExecution(peer int, params api.GuardRevokeParams) bool {
 	binding, ok := s.decisions.guardBindings[params.DecisionID]
-	if !ok || params.PaneID != binding.Pane || guardAncestors(peer)[binding.Owner] != binding.ProcessStart {
+	// ペインの外の確認は、サーバーがペインを空にしている。
+	if !ok || binding.Pane != "" && params.PaneID != binding.Pane || guardAncestors(peer)[binding.Owner] != binding.ProcessStart {
+		return false
+	}
+	// 無効にできるのは、承認された確認だけ（返事を待つ間に消して、承認を素通りさせない）。
+	store, err := s.db()
+	if err != nil {
+		return false
+	}
+	d, err := store.Decision(params.DecisionID)
+	if err != nil || d.Status != "answered" || d.Answer == nil || d.Answer.OptionID == nil || (*d.Answer.OptionID != "approve" && *d.Answer.OptionID != "day_allow") {
 		return false
 	}
 	delete(s.decisions.guardBindings, params.DecisionID)
 	if binding.DayRoot != "" {
 		if err := guard.RevokeDayApproval(binding.DayRoot, binding.DayCwd); err != nil {
 			fmt.Fprintln(os.Stderr, "ikesu guard day approval revoke:", err)
+			return false
 		}
 	}
 	return true
