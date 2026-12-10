@@ -188,7 +188,7 @@ func lastOption(opts []string, names ...string) string {
 // showPath は承認画面に出す名前。改行などの制御文字があれば、行を偽れないよう引用符で囲む。
 func showPath(p string) string {
 	for _, r := range p {
-		if r < 0x20 || r == 0x7f || r == 0x2028 || r == 0x2029 || r == 0x85 {
+		if r != ' ' && !strconv.IsPrint(r) {
 			return strconv.Quote(p)
 		}
 	}
