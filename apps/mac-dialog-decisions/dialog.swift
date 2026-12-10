@@ -2926,8 +2926,8 @@ extension DialogController {
           videoDocuments.append(document); webVideos.append(web)
         } catch {
           // Without a player the original can still be opened elsewhere:
-          // the icons go over the card instead of the video.
-          pinOverlay(source, over: group, in: group)
+          // the icons take a line of their own on the card.
+          if let overlay = mediaOverlays[source] { overlay.removeFromSuperview(); group.addArrangedSubview(overlay) }
           statusLabel.stringValue = "動画を表示できません: " + error.localizedDescription; return
         }
         video = web

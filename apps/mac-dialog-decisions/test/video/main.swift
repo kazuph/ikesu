@@ -195,7 +195,16 @@ controller.respond(["status": "rich_video", "source": webm, "path": webm])
 pump(0.3)
 try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: readOnly)
 check(controller.videoViewsBySource[webm] == nil && controller.statusLabel.stringValue.contains("動画を表示できません"), "the WebM player page could not be written: \(controller.statusLabel.stringValue)")
-check(controller.openButtons[webm].map { $0.isDescendant(of: controller.mediaCards[webm]!) } == true, "its open icon is still on its card")
+controller.tabBar.items.first { $0.key == webm }?.onSelect?(webm)
+pump(0.3); content.layoutSubtreeIfNeeded()
+let webmOpen = controller.openButtons[webm]!
+let webmRect = webmOpen.convert(webmOpen.bounds, to: nil)
+var webmHit = content.hitTest(content.convert(NSPoint(x: webmRect.midX, y: webmRect.midY), from: nil))
+while let hit = webmHit, hit !== webmOpen { webmHit = hit.superview }
+check(controller.currentTab == webm && !webmOpen.isHiddenOrHasHiddenAncestor && webmRect.width > 10 && webmRect.height > 10 && webmHit === webmOpen, "its open icon is shown on its tab and takes a click: \(webmRect)")
+opened = []
+webmOpen.press()
+check(opened == [URL(fileURLWithPath: webm)], "it opens the original WebM: \(opened)")
 print("VIDEO_PANEL_PASS window=\(content.bounds.width)x\(content.bounds.height) video=\(view.frame.width)x\(view.frame.height) screen=\(screen.width)x\(screen.height)")
 controller.close()
 exit(0)
