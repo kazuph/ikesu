@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -200,9 +201,20 @@ func TestMatchRepoOnlyFallsBackForOldRows(t *testing.T) {
 		{"src", logEntry{Repo: &empty, Cwd: "/home/me/src/tmp"}, false}, // 新しい行でリポジトリの外
 		{"src", logEntry{Cwd: "/home/me/src/tmp"}, true},                // 古い行
 		{"/w/app", logEntry{Repo: &empty, Cwd: "/w/app/y"}, true},
+		{"/", logEntry{Repo: &empty, Cwd: "/w/app/y"}, true},
 	} {
 		if got := matchRepo(tc.want, tc.e); got != tc.ok {
 			t.Errorf("matchRepo(%q, %+v)=%v", tc.want, tc.e, got)
 		}
+	}
+}
+
+func TestValidLogVerdictsStopped(t *testing.T) {
+	t.Parallel()
+	if got := ValidLogVerdicts(true, true); slices.Contains(got, OutcomeApprove) || !slices.Contains(got, OutcomeNoReason) {
+		t.Fatalf("stopped verdicts=%v", got)
+	}
+	if got := ValidLogVerdicts(true, false); !slices.Contains(got, OutcomeWaitFailed) {
+		t.Fatalf("asks verdicts=%v", got)
 	}
 }

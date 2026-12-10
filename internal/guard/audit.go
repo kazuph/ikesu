@@ -317,6 +317,8 @@ func BuildAudit(o AuditOptions) (*AuditReport, error) {
 		rep.Notes = append(rep.Notes, o.ServerNote)
 	}
 	seen := map[string]bool{}
+	// 返事を待つ間に通信が切れた行は、サーバーに残った本当の答えがあればそちらに置き換える。
+	waitFailed := map[string]int{}
 	var all []AskRecord
 	for _, r := range o.Asks {
 		// 人に聞かずに止めた block・deny は見直しの束に入れない（ikesu guard log --stopped で見る）。
@@ -324,7 +326,11 @@ func BuildAudit(o AuditOptions) (*AuditReport, error) {
 			continue
 		}
 		if r.DecisionID != "" {
-			seen[r.DecisionID] = true
+			if r.Outcome == OutcomeWaitFailed {
+				waitFailed[r.DecisionID] = len(all)
+			} else {
+				seen[r.DecisionID] = true
+			}
 		}
 		all = append(all, r)
 	}
@@ -334,6 +340,10 @@ func BuildAudit(o AuditOptions) (*AuditReport, error) {
 			continue
 		}
 		seen[r.DecisionID] = true
+		if i, ok := waitFailed[r.DecisionID]; ok {
+			all[i] = r
+			continue
+		}
 		all = append(all, r)
 	}
 	sort.SliceStable(all, func(a, b int) bool { return all[a].TSEpoch < all[b].TSEpoch })

@@ -109,6 +109,9 @@ func matchRepo(want string, e logEntry) bool {
 	}
 	if filepath.IsAbs(want) {
 		want = filepath.Clean(want)
+		if want == string(filepath.Separator) {
+			return repo != "" || e.Cwd != ""
+		}
 		for _, p := range []string{repo, e.Cwd} {
 			if p != "" && (p == want || strings.HasPrefix(p, want+string(filepath.Separator))) {
 				return true
@@ -122,8 +125,11 @@ func matchRepo(want string, e logEntry) bool {
 	return slices.Contains(strings.Split(filepath.ToSlash(e.Cwd), "/"), want)
 }
 
-// ValidLogVerdicts は --verdict に書ける値。asks は asks.jsonl（--asks・--stopped）のとき。
-func ValidLogVerdicts(asks bool) []string {
+// ValidLogVerdicts は --verdict に書ける値。asks は asks.jsonl（--asks）、stopped は人に聞かずに止めたもの（--stopped）のとき。
+func ValidLogVerdicts(asks, stopped bool) []string {
+	if stopped {
+		return []string{OutcomeBlocked, OutcomeDenied, OutcomeNoReason, OutcomeNoServer}
+	}
 	if asks {
 		return []string{OutcomeL1Allow, OutcomeApprove, OutcomeDayAllow, OutcomeReject, OutcomeExpired, OutcomeCancelled, OutcomeWaitFailed, OutcomeBlocked, OutcomeDenied, OutcomeNoReason, OutcomeNoServer}
 	}
@@ -136,9 +142,9 @@ func (q LogQuery) filtered() bool {
 }
 
 // mayMatch は JSON を読む前の安いふるい。--grep の文字が行のどこにも無ければ一致しない。
-// JSON で書き換わる文字（引用符・バックスラッシュ・<>&・制御文字）を含むときはふるわない。
+// JSON で書き換わる文字（引用符・バックスラッシュ・<>&・制御文字・U+2028/U+2029）を含むときはふるわない。
 func (q LogQuery) mayMatch(raw []byte) bool {
-	if q.Grep == "" || strings.ContainsAny(q.Grep, "\"\\<>&") || strings.IndexFunc(q.Grep, func(r rune) bool { return r < 0x20 }) >= 0 {
+	if q.Grep == "" || strings.ContainsAny(q.Grep, "\"\\<>&") || strings.IndexFunc(q.Grep, func(r rune) bool { return r < 0x20 || r == 0x2028 || r == 0x2029 }) >= 0 {
 		return true
 	}
 	return bytes.Contains(bytes.ToLower(raw), []byte(strings.ToLower(q.Grep)))
@@ -358,6 +364,12 @@ func followLog(ctx context.Context, path string, q LogQuery, w io.Writer, curren
 				// 古い方の残りを読み切ってから乗り換える。
 				if err := drain(); err != nil {
 					return err
+				}
+				// 古い方の最後に改行の無い行が残っていれば、その行として出してから乗り換える。
+				// （書き込みは1回の追記で行ごと入るので、ここに残るのは壊れた行だけ。
+				// 1回の見回りの間に2回切り替わると、間の世代は読めない。256MB ごとなので実際には起きない。）
+				if len(fragment) > 0 {
+					emit(nil)
 				}
 				if f, err := os.Open(path); err == nil {
 					if current != nil {

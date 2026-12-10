@@ -27,6 +27,9 @@ func TestParseLogSince(t *testing.T) {
 		{"2026-12-01T00:00:00Z", time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC).Unix(), true},
 		{"1796000000", 1796000000, true},
 		{"999999999999999h", 0, false},
+		{"3000000h", 0, false}, // 掛け算であふれて未来の時刻にならない
+		{"5124096h", 0, false},
+		{"87840h", now.Add(-87840 * time.Hour).Unix(), true},
 		{"0m", 0, false},
 		{"soon", 0, false},
 	} {

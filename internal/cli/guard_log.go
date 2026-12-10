@@ -115,7 +115,7 @@ func (r *runner) guardLog(root string, a []string) int {
 			q.SinceEpoch = epoch
 		}
 	}
-	valid := guard.ValidLogVerdicts(q.Asks || q.Stopped)
+	valid := guard.ValidLogVerdicts(q.Asks, q.Stopped)
 	for _, v := range q.Verdicts {
 		if !slices.Contains(valid, v) {
 			return usageErr(r, "--verdict に書ける値は "+strings.Join(valid, "・")+" です: "+v)

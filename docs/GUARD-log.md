@@ -16,7 +16,7 @@ guard は判定と、人に聞いた結果を2つのファイルに残します�
 - `decision_latency_ms`（asks.jsonl）: 判断待ちが最初に画面に出てから答えるまでの時間。画面に出た記録が無いときは、判断待ちを作ってから答えるまで。`shown_on` は画面に出た送り先。
 - `detail`（asks.jsonl）: 止めたときにエージェントへ返した理由の補足。
 
-`blocked`・`denied` は `ikesu guard audit` の束には入れません（`ikesu guard log --stopped` で見ます）。
+`blocked`・`denied` は `ikesu guard audit` の束には入れません（`ikesu guard log --stopped` で見ます）。`wait_failed` は人に聞いたものなので `--stopped` には出ず、`--asks` で見ます。`ikesu guard audit` では、サーバーに残った本当の答え（承認・却下・期限切れ）があればそちらで数えます。
 
 ## `ikesu guard log`
 
@@ -27,7 +27,7 @@ ikesu guard log [--lines N] [--json] [--follow] [--asks | --stopped]
 
 - 既定は `decisions.jsonl`。`--asks` は `asks.jsonl`、`--stopped` は人に聞かずに止めたものだけ。
 - `--grep` はコマンド・申請文・判定理由・規則・回答・補足を、大文字小文字を区別せずに探します。
-- `--verdict` は判定（allow・ask・block・deny）、`--asks` と `--stopped` のときは `outcome`。
+- `--verdict` は判定（allow・ask・block・deny）、`--asks` のときは `outcome`、`--stopped` のときは止めた4種（blocked・denied・no_reason・no_server）。
 - `--verdict` に書けない値はエラーにします。
 - `--repo` は `.`・`..`・`/` を含む値ならそのフォルダの下（絶対パスにします）、名前ならそのフォルダ名のリポジトリ。`repo` 項目そのものが無い古い行だけは `cwd` の途中のフォルダ名で見ます。git wt の worktree は worktree のフォルダ名で見ます。
 - `--json` は1行1件の JSON をそのまま出します。`--follow` は追記を待って出し続け、ログが回されても新しいファイルを読み続けます。
