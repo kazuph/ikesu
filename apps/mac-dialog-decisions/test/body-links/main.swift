@@ -24,7 +24,8 @@ DispatchQueue.main.async {
   content.layoutSubtreeIfNeeded()
   let text=labels(content).first {$0.string==body}!
   func click(_ index:Int) {
-    if index==sources.count+1 { controller.close();exit(0) }
+    // Links get no tab of their own any more: the body's links are the way in.
+    if index==sources.count { controller.close();exit(0) }
     // Restore the previous frontmost app so deactivation can complete.
     // Check every 50 ms and retry activation once per second.
     func waitUntilInactive(_ attempts:Int) {
@@ -38,8 +39,6 @@ DispatchQueue.main.async {
     }
     func performClick() {
     let source=index<sources.count ? sources[index] : website
-    // The website's card is listed behind the "images and links" tab.
-    if index==sources.count { controller.selectTab(MediaTabBar.others); content.layoutSubtreeIfNeeded() }
     let target=index<sources.count ? text : labels(controller.mediaCards[website]!).first {$0.string==website}!
     precondition(!panel.isKeyWindow && !NSApp.isActive,"click must start with panel behind")
     let range=(target.string as NSString).range(of:source)
@@ -49,7 +48,7 @@ DispatchQueue.main.async {
     let rect=manager.boundingRect(forGlyphRange:glyph,in:container)
     let point=target.convert(NSPoint(x:rect.midX+target.textContainerOrigin.x,y:rect.midY+target.textContainerOrigin.y),to:nil)
     let hit=content.hitTest(content.convert(point,from:nil))!
-    precondition(hit===target && hit.acceptsFirstMouse(for:nil),"link must accept first mouse")
+    precondition(hit===target && hit.acceptsFirstMouse(for:nil),"link must accept first mouse: hit \(type(of:hit)) \(hit.frame) target \(target.frame) point \(point) source \(source)")
     let down=NSEvent.mouseEvent(with:.leftMouseDown,location:point,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:panel.windowNumber,context:nil,eventNumber:index*2+1,clickCount:1,pressure:1)!
     let up=NSEvent.mouseEvent(with:.leftMouseUp,location:point,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:panel.windowNumber,context:nil,eventNumber:index*2+2,clickCount:1,pressure:0)!
     // Posting mouse-down can replace its position with the current cursor position.

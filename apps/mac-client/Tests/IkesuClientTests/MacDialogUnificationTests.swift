@@ -488,10 +488,10 @@ final class MacDialogUnificationTests: XCTestCase {
         XCTAssertTrue(controller.otherSources.contains(remoteVideo))
         XCTAssertTrue(controller.otherSources.contains(checkURL))
 
-        // Hydrating removes missingLocal cleanly and leaves only the playable local video + 画像・リンク.
+        // Hydrating removes missingLocal cleanly and leaves only the playable local video (links get no tab).
         DecisionDialogWindowController.hydrateLocalRichMedia(controller: controller, isLocalMachine: true)
         XCTAssertEqual(controller.fillSources, [localVideo.path])
-        XCTAssertEqual(controller.tabKeys, [localVideo.path, MediaTabBar.others])
+        XCTAssertEqual(controller.tabKeys, [localVideo.path])
         XCTAssertEqual(controller.currentTab, localVideo.path)
         XCTAssertEqual(controller.videoViews.count, 1)
 

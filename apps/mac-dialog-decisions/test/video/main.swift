@@ -106,8 +106,9 @@ pump(0.4)
 check(player.timeControlStatus == .paused, "Space pauses the video")
 
 // The video takes the column, and its tools (the scene strip and the button)
-// stay in a row fixed under it. The link is listed behind a tab of its own.
-check(!controller.tabBar.isHidden && controller.tabBar.items.map(\.titleLabel.stringValue) == ["1  " + (video as NSString).lastPathComponent, "2  画像・リンク"], "video and link tabs: \(controller.tabBar.items.map(\.titleLabel.stringValue))")
+// stay in a row fixed under it. The link gets no tab: it opens from the body.
+check(!controller.tabBar.isHidden && controller.tabBar.items.map(\.titleLabel.stringValue) == [(video as NSString).lastPathComponent], "only the video has a tab: \(controller.tabBar.items.map(\.titleLabel.stringValue))")
+check(controller.mediaCards["https://example.com/reference"]?.isHidden != false, "the link card is not shown beside the video")
 check(controller.tabBar.items[0].selected && !controller.tabBar.items.contains { $0.pending } && controller.unansweredTabs().isEmpty, "one video leaves nothing to ask about")
 check(plain.tabBar.isHidden && plain.mediaFooter.isHidden, "no video, no tabs and no tools row")
 let strip = controller.videoTimelines[ObjectIdentifier(view)]!
@@ -148,8 +149,8 @@ content.layoutSubtreeIfNeeded()
 check(controller.videoViews.count == 2, "second player")
 let second = controller.videoViews[1]
 let tabs = controller.tabBar
-check(tabs.items.count == 3 && tabs.items[0].selected && !tabs.items[1].selected && tabs.items[2].key == MediaTabBar.others, "the second video gets a tab before the links, the first stays shown")
-check(tabs.items[1].pending && !tabs.items[0].pending && !tabs.items[2].pending, "the video not opened yet is marked")
+check(tabs.items.count == 2 && tabs.items[0].selected && !tabs.items[1].selected, "the second video gets a tab, the first stays shown")
+check(tabs.items[1].pending && !tabs.items[0].pending, "the video not opened yet is marked")
 check(controller.unansweredTabs().map(\.note) == ["2 " + (other as NSString).lastPathComponent + "（まだ開いていません）"], "it is what an answer would ask about: \(controller.unansweredTabs())")
 check(!view.isHiddenOrHasHiddenAncestor && second.isHiddenOrHasHiddenAncestor, "only the first video is shown")
 check(inside(tabs, content) && inside(view, column.contentView), "tab bar and video fit without scrolling: \(view.frame)")
