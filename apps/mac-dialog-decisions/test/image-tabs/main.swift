@@ -125,15 +125,20 @@ if let shot {
   controller.selectTab(wide); content.layoutSubtreeIfNeeded(); pump(0.5)
   // Drawn from the views, so no screen recording permission is needed; the
   // window's own background is not part of the views, so it is filled in.
-  let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds)!
-  content.cacheDisplay(in: content.bounds, to: rep)
-  let out = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: rep.pixelsWide, pixelsHigh: rep.pixelsHigh, bitsPerSample: 8, samplesPerPixel: 4,
+  // The window server's copy needs the screen recording permission, which a
+  // test over SSH does not have, so the frame view's layers are rendered.
+  let frameView = content.superview ?? content
+  frameView.wantsLayer = true
+  frameView.layoutSubtreeIfNeeded(); frameView.displayIfNeeded(); pump(0.3)
+  let size = frameView.bounds.size
+  let out = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height), bitsPerSample: 8, samplesPerPixel: 4,
     hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
   NSGraphicsContext.saveGraphicsState()
-  NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: out)
+  let context = NSGraphicsContext(bitmapImageRep: out)!
+  NSGraphicsContext.current = context
   NSColor(calibratedWhite: 0.16, alpha: 1).setFill()
-  NSRect(x: 0, y: 0, width: rep.pixelsWide, height: rep.pixelsHigh).fill()
-  rep.draw(in: NSRect(x: 0, y: 0, width: rep.pixelsWide, height: rep.pixelsHigh))
+  NSRect(origin: .zero, size: size).fill()
+  frameView.layer!.render(in: context.cgContext)
   NSGraphicsContext.restoreGraphicsState()
   try! out.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: shot))
 }

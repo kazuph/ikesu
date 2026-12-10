@@ -2502,7 +2502,7 @@ extension DialogController {
         return tool
       }
       _ = tool("minus.magnifyingglass", "", "縮小（⌘-）", #selector(zoomImageOut(_:)))
-      _ = tool("arrow.up.left.and.down.right.magnifyingglass", "", "全体を表示（⌘0）", #selector(zoomImageToFit(_:)))
+      _ = tool("rectangle.arrowtriangle.2.inward", "全体", "全体を表示（⌘0）", #selector(zoomImageToFit(_:)))
       _ = tool("plus.magnifyingglass", "", "拡大（⌘+）", #selector(zoomImageIn(_:)))
       let fsButton = tool("arrow.up.left.and.arrow.down.right", "全画面", "画像を全画面で表示します（Esc で終了）。", #selector(toggleImageFullscreen(_:)))
       fsButton.isEnabled = imageViewsBySource[source] != nil
