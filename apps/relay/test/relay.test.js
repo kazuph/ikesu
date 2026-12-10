@@ -58,8 +58,7 @@ async function appOf(room, device = rnd(16)) {
   return connect(`/v1/app/${b64u(room)}/${b64u(device)}`, await tag(enc.encode("app"), room, device));
 }
 
-async function pairOf(room) {
-  const pid = rnd(16);
+async function pairOf(room, pid = rnd(16)) {
   const exp = Math.floor(Date.now() / 1000) + 300;
   return connect(`/v1/pair/${b64u(room)}/${b64u(pid)}/${exp}`, await tag(enc.encode("pair"), room, pid, u64(exp)));
 }
@@ -201,6 +200,73 @@ describe("上限と切断", () => {
     const fresh = await appOf(room, device);
     expect(fresh.res.status).toBe(101);
     expect((await b.next())[0]).toBe(0x01);
+  });
+
+  it("枠が埋まっていても、同じ端末の新しい接続は、その端末の古い接続を切って入る", async () => {
+    // スマホ4台（= MAX_APPS）で、1台の唯一の接続が半開きになった場合（docs/formal/relay-slots の new-four-phones）。
+    // accept しない WebSocket は close に応えないので、回線が切れて接続を忘れたスマホの代わりになる。
+    const room = newRoom();
+    const b = await bridgeOf(room);
+    const lost = rnd(16);
+    const res = await SELF.fetch(`https://relay.test/v1/app/${b64u(room)}/${b64u(lost)}`, {
+      headers: { Upgrade: "websocket", Authorization: `IKESU-RELAY ${await tag(enc.encode("app"), room, lost)}` },
+    });
+    expect(res.status).toBe(101);
+    const lostId = (await b.next()).slice(1, 17);
+    const others = [];
+    for (let i = 0; i < 3; i++) {
+      const a = await appOf(room);
+      expect(a.res.status).toBe(101);
+      others.push({ a, id: (await b.next()).slice(1, 17) });
+    }
+    // 別の端末は、これまでどおり断る。
+    expect((await appOf(room)).res.status).toBe(429);
+
+    const back = await appOf(room, lost);
+    expect(back.res.status).toBe(101);
+    // bridge には古い接続の close が先に届き、その後に新しい接続の open が届く。
+    expect(await b.next()).toEqual(cat([0x03], lostId));
+    const open = await b.next();
+    expect(open[0]).toBe(0x01);
+    expect(hex(open.slice(18, 34))).toBe(hex(lost));
+    const backId = open.slice(1, 17);
+    expect(hex(backId)).not.toBe(hex(lostId));
+
+    // ほかの端末の接続には触らない。
+    for (const { a, id } of others) {
+      b.ws.send(cat([0x02], id, marker));
+      expect(await a.next()).toEqual(marker);
+    }
+    b.ws.send(cat([0x02], backId, marker));
+    expect(await back.next()).toEqual(marker);
+    // 埋まったままなので、別の端末はまだ断る。
+    expect((await appOf(room)).res.status).toBe(429);
+  });
+
+  it("枠に空きがあるときは、同じ端末の古い接続を中継では切らない（bridge の判断に任せる）", async () => {
+    const room = newRoom();
+    const b = await bridgeOf(room);
+    const device = rnd(16);
+    const first = await appOf(room, device);
+    const firstId = (await b.next()).slice(1, 17);
+    const second = await appOf(room, device);
+    expect(second.res.status).toBe(101);
+    expect((await b.next())[0]).toBe(0x01);
+    first.ws.send(marker);
+    expect(await b.next()).toEqual(cat([0x02], firstId, marker));
+  });
+
+  it("pair の接続は、同じ枠の入れ替えの対象にならない", async () => {
+    const room = newRoom();
+    const b = await bridgeOf(room);
+    const pid = rnd(16);
+    for (let i = 0; i < 4; i++) {
+      expect((await pairOf(room, pid)).res.status).toBe(101);
+      await b.next();
+    }
+    // 同じ pairing ID の pair も、同じ16バイトを端末 ID にした app も、入れ替えずに断る。
+    expect((await pairOf(room, pid)).res.status).toBe(429);
+    expect((await appOf(room, pid)).res.status).toBe(429);
   });
 
   it("65,535 バイトは通り、65,536 バイトで切られる", async () => {
@@ -353,14 +419,16 @@ describe("端末の許可一覧", () => {
     const room = newRoom();
     const bridge = await bridgeOf(room);
     const a = rnd(16), b = rnd(16);
-    await publishAllow(room, bridge, allowFrame(a));
+    const c = rnd(16);
+    await publishAllow(room, bridge, allowFrame(a, c));
     expect((await appOf(room, a)).res.status).toBe(101);
     expect((await appOf(room, b)).res.status).toBe(403);
     for (let i = 1; i < 4; i++) expect((await appOf(room, a)).res.status).toBe(101);
     const rejected = await appOf(room, b);
     expect(rejected.res.status).toBe(403);
     expect(await rejected.res.text()).toBe("device not allowed");
-    expect((await appOf(room, a)).res.status).toBe(429);
+    // 一覧内でも別の端末は枠で断る（同じ端末 a なら古い接続と入れ替わる）。
+    expect((await appOf(room, c)).res.status).toBe(429);
   });
 
   it("R5 一覧から外した app だけを切り、CLOSE は1回で枠が空く", async () => {
@@ -375,7 +443,8 @@ describe("端末の許可一覧", () => {
     const revokedId = (await bridge.next()).slice(1, 17);
     const pair = await pairOf(room);
     const pairId = (await bridge.next()).slice(1, 17);
-    expect((await appOf(room, a)).res.status).toBe(429);
+    // 一覧が届く前なので別の端末も通る段階だが、枠は埋まっている（a なら入れ替わるので別の端末で確かめる）。
+    expect((await appOf(room, rnd(16))).res.status).toBe(429);
 
     bridge.ws.send(allowFrame(a));
     expect(await revoked.waitClose()).toBe(1008);
