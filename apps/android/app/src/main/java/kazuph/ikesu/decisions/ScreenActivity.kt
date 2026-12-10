@@ -467,7 +467,10 @@ class ScreenActivity : Activity() {
                     }
                     super.onMeasure(widthMeasureSpec, heightMeasureSpec)
                     // A sliver of a name is noise: it shows only when a few characters fit.
-                    spaceLabel.alpha = if (spaceLabel.measuredWidth < 48 * resources.displayMetrics.density) 0f else 1f
+                    // A short name that fits whole at the smallest size still shows.
+                    val smallest = android.text.TextPaint(spaceLabel.paint).apply { textSize = 9 * resources.displayMetrics.scaledDensity }
+                    val whole = smallest.measureText(spaceLabel.text.toString()) + spaceLabel.paddingLeft + spaceLabel.paddingRight
+                    spaceLabel.alpha = if (spaceLabel.measuredWidth < minOf(48 * resources.displayMetrics.density, whole)) 0f else 1f
                 }
             }.apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
