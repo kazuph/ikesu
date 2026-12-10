@@ -12,7 +12,7 @@ guard は判定と、人に聞いた結果を2つのファイルに残します�
 - `request_reason`: エージェントの申請文（`AI_GUARD_REQUEST_REASON`）。伏せ字処理済みで、環境変数の秘密の値（名前に TOKEN・KEY・SECRET・PASSWORD などを含む8文字以上の値）は `$名前` に置き換えます。申請文は自由な文章なので、決まった形（`KEY=値`・`Authorization: Bearer`・`sk-` など）に合わない秘密は残ることがあります。
 - `repo`: cwd を含むリポジトリ。リポジトリの外なら空です（この版からは空でも項目を書きます）。
 - `asked_human`（asks.jsonl）: 人に判断待ちを出したか。`false` は、人に聞かずに通した・止めたもの。この版より前の行には項目がありません。
-- `outcome`（asks.jsonl）: `approve`・`day_allow`・`reject`・`expired`・`cancelled`・`l1_allow` に加えて、人に聞かずに止めた `blocked`・`denied`・`no_reason`（申請文なし・日本語でない）・`no_server`（判断待ちのサーバーに接続できない）。`wait_failed` は判断待ちを作った後、返事を待つ間に通信が切れたもの（人の画面に出た可能性があるので `asked_human` は true）。`changed_after_approval` は、人が承認したが、承認画面で見せた rm・mv の対象が承認のあとで変わっていた（作り直し・中身の変更・消えた・現れた）ので実行しなかったもの。
+- `outcome`（asks.jsonl）: `approve`・`day_allow`・`reject`・`expired`・`cancelled`・`l1_allow` に加えて、人に聞かずに止めた `blocked`・`denied`・`no_reason`（申請文なし・日本語でない）・`no_server`（判断待ちのサーバーに接続できない）。`wait_failed` は判断待ちを作った後、返事を待つ間に通信が切れたもの（人の画面に出た可能性があるので `asked_human` は true）。`changed_after_approval` は、人が承認したが、承認画面で見せた rm・mv の対象やスクリプトの中身が承認のあとで変わっていた（作り直し・中身の変更・消えた・現れた）ので実行しなかったもの。
 - `decision_latency_ms`（asks.jsonl）: 判断待ちが最初に画面に出てから答えるまでの時間。画面に出た記録が無いときは、判断待ちを作ってから答えるまで。`shown_on` は画面に出た送り先。
 - `detail`（asks.jsonl）: 止めたときにエージェントへ返した理由の補足。
 
