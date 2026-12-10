@@ -2545,27 +2545,31 @@ extension DialogController {
     }
   }
 
+  // URL media are linked at once. A local media path is linked by
+  // connectFileLinks once the file is known to be there (never for a saved
+  // machine, whose paths are not files on this Mac).
   func connectMediaLinks(_ view: NSView) {
     if let field = view as? RichTextLabel {
       field.delegate = self
-      let text=field.string as NSString
-      // A saved machine's path is not a file on this Mac.
-      let remote = !(spec.machine ?? "").isEmpty
-      for source in spec.media_sources ?? [] where !source.hasPrefix("/") || !remote {
-        var candidates=[source]
-        if source.hasPrefix("/") {let encoded=URL(fileURLWithPath:source).path(percentEncoded:true);if encoded != source {candidates.append(encoded)}}
-        for candidate in candidates {
-          var offset=0
-          while offset<text.length {
-            let range=text.range(of:candidate,options:[],range:NSRange(location:offset,length:text.length-offset))
-            if range.location==NSNotFound {break}
-            field.textStorage?.addAttribute(.link,value:source,range:range)
-            offset=NSMaxRange(range)
-          }
-        }
-      }
+      for source in spec.media_sources ?? [] where !source.hasPrefix("/") { addSourceLinks(field, source) }
     }
     for child in view.subviews { connectMediaLinks(child) }
+  }
+
+  // Links every place the text names source, also in its %-encoded form.
+  func addSourceLinks(_ field: RichTextLabel, _ source: String) {
+    let text=field.string as NSString
+    var candidates=[source]
+    if source.hasPrefix("/") {let encoded=URL(fileURLWithPath:source).path(percentEncoded:true);if encoded != source {candidates.append(encoded)}}
+    for candidate in candidates {
+      var offset=0
+      while offset<text.length {
+        let range=text.range(of:candidate,options:[],range:NSRange(location:offset,length:text.length-offset))
+        if range.location==NSNotFound {break}
+        field.textStorage?.addAttribute(.link,value:source,range:range)
+        offset=NSMaxRange(range)
+      }
+    }
   }
 
   func demoteFailedFill(_ source: String) {
@@ -3034,7 +3038,7 @@ extension DialogController {
   // layout works (JIS types + with ⇧;): a factor, nil for "fit", or no zoom.
   func zoomStep(_ event: NSEvent) -> CGFloat?? {
     switch event.charactersIgnoringModifiers ?? "" {
-    case "+", "=", ";": return .some(1.25)
+    case "+", "=": return .some(1.25)
     case "-", "_": return .some(0.8)
     case "0": return .some(nil)
     default: return nil
@@ -3065,14 +3069,17 @@ extension DialogController {
     collect(view)
     guard !fields.isEmpty else { return }
     pendingFileLinks += 1
+    let media = (spec.media_sources ?? []).filter { $0.hasPrefix("/") }
     imageWork.addOperation { [weak self] in
       let found = fields.map { fileLinkRanges($0.text) }
+      let present = media.filter { FileManager.default.fileExists(atPath: $0) }
       DispatchQueue.main.async {
         guard let self else { return }
         self.pendingFileLinks -= 1
         guard !self.closed else { return }
         for (field, links) in zip(fields, found) {
           guard let label = field.view, label.string == field.text, let storage = label.textStorage else { continue }
+          for source in present { self.addSourceLinks(label, source) }
           for (range, path) in links {
             var web = false
             storage.enumerateAttribute(.link, in: range) { value, _, stop in

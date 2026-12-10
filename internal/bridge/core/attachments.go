@@ -1178,7 +1178,13 @@ func (r *RichService) Load(ctx context.Context, spec DialogSpec, machineID strin
 					return
 				}
 			}
-			file, err := r.cacheBytes(data, ".image")
+			// The copy keeps the image's own extension, so the default app
+			// opens it ("Open in another app" uses it for a saved machine).
+			ext := ".image"
+			if detected, verr := ValidateImageBytes(data); verr == nil {
+				ext = detected
+			}
+			file, err := r.cacheBytes(data, ext)
 			if err != nil {
 				if ctx.Err() == nil {
 					safePublish(map[string]any{

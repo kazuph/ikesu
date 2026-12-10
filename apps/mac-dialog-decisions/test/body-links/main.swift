@@ -7,6 +7,8 @@ app.finishLaunching()
 let root=CommandLine.arguments[1]
 let image=root+"/image.png", video=root+"/video.mp4", website="https://example.com/link"
 let sources=[website,image,video]
+// A local media path is linked once the file is known to be there.
+for path in [image, video] { FileManager.default.createFile(atPath:path, contents:Data("x".utf8)) }
 let body=sources.joined(separator:"\n")
 let input:[String:Any]=["window_title":"本文リンク試験", "title":"リンク", "body":body,
   "options":[],"allow_text":false,"multi_select":false,"media_sources":sources]
@@ -64,6 +66,8 @@ DispatchQueue.main.async {
     }
     waitUntilInactive(200)
   }
-  click(0)
+  // Local paths are linked after their files are looked up off the main thread.
+  func start() { if controller.pendingFileLinks > 0 { DispatchQueue.main.asyncAfter(deadline:.now()+0.05) { start() } } else { click(0) } }
+  start()
 }
 app.run()

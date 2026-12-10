@@ -122,6 +122,16 @@ check(controller.handleImageFullscreenKey(NSEvent.keyEvent(with: .keyDown, locat
 pump(0.2)
 check(controller.fullscreenImageSession == nil && !session!.window.isVisible, "Esc ends full screen")
 
+// A local media path is linked only when its file is there.
+let gone = root + "/無くなった.png"
+let missingMedia = DialogController(spec: spec(["body": "参照 \(gone) を確認", "media_sources": [gone]]), specPath: root + "/gone.json")
+missingMedia.build()
+check(waitFor(5) { missingMedia.pendingFileLinks == 0 }, "missing media looked up")
+check(!links(missingMedia.panel.contentView!).contains(gone), "a missing local media path is not a link")
+missingMedia.close()
+// The default app is found for a PNG copy (the extension the copies keep).
+check(NSWorkspace.shared.urlForApplication(toOpen: URL(fileURLWithPath: wide)) != nil, "a .png opens with a default app")
+
 // Local file paths in the text are links that open with the default app
 // (looked up off the main thread, so wait for them).
 check(waitFor(5) { controller.pendingFileLinks == 0 }, "file links resolved")
