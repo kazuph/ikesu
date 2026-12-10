@@ -67,12 +67,14 @@ export class Room extends DurableObject {
     }
 
     if (this.liveApps().length >= MAX_APPS && role === 1) {
-      // 枠が埋まっていても、同じ端末からの新しい接続なら、その端末の古い接続を切って入れる。
+      // 枠が埋まっていても、同じ端末からの新しい接続なら、その端末の古い接続をすべて切って入れる。
       // 回線が切れたスマホの接続は中継に残り続ける（半開き）。bridge は同じ端末の新しい接続が
       // 認証された時に古いものを切るが、新しい接続が 429 で断られるとその機会が来ない。
       // スマホが4台（= MAX_APPS）だと、その1台は中継の接続のタイムアウトまで戻れなくなる
-      // （docs/formal/relay-slots の new-four-phones）。同じ端末の接続は bridge が1本しか残さないので、
-      // ここで古い方を切っても、生きている別の端末の接続には触らない。
+      // （docs/formal/relay-slots の new-four-phones）。認証済みの接続は bridge が端末ごとに1本しか
+      // 残さないので、ここで切るのはその端末自身の接続だけで、別の端末の接続には触らない。
+      // 割り切り: ここはタグの照合だけで切る（Noise の認証の前）。その端末のタグを持つ者は、
+      // その端末の接続を切れる。ただしタグの持ち主は以前から枠を埋めて全端末を断らせることができた。
       for (const a of this.liveApps()) {
         const old = a.deserializeAttachment();
         if (old?.role === 1 && old.peer === peer) this.dropApp(a, 1000, "replaced by newer connection", true);
