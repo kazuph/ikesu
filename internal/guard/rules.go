@@ -44,9 +44,11 @@ func (c Config) Commands() []string {
 }
 
 type Input struct {
-	VerifiedOutside      *Marker                   `json:"-"`
-	ApprovedInvocation   func(string, string) bool `json:"-"`
-	ShellParentDirenv    func() (string, string)   `json:"-"`
+	VerifiedOutside    *Marker                   `json:"-"`
+	ApprovedInvocation func(string, string) bool `json:"-"`
+	// RevokeApproval は、承認のあとで中身が変わった判断待ち（id）の承認をサーバーで無効にする。
+	RevokeApproval       func(string) bool       `json:"-"`
+	ShellParentDirenv    func() (string, string) `json:"-"`
 	runtimeLine          bool
 	trapRegistration     bool
 	trapBody             bool

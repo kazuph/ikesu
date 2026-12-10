@@ -118,18 +118,7 @@ func (r *runner) guardCommand(a []string) int {
 		if !active {
 			return api.Decision{}, fmt.Errorf("承認先の目印がありません")
 		}
-		next := *r
-		getenv := next.o.getenv
-		next.o.Explicit = false
-		next.o.Getenv = func(key string) string {
-			if key == "IKESU_SOCKET_PATH_EXPLICIT" {
-				return "1"
-			}
-			if key == "IKESU_SOCKET_PATH" {
-				return marker.Socket
-			}
-			return getenv(key)
-		}
+		next := r.viaMarker(marker.Socket)
 		decision, err := next.guardAwait(p, timeout)
 		if err != nil || identity == nil {
 			return decision, err
@@ -149,18 +138,7 @@ func (r *runner) guardCommand(a []string) int {
 		if err != nil || !active {
 			return false
 		}
-		next := *r
-		getenv := next.o.getenv
-		next.o.Explicit = false
-		next.o.Getenv = func(key string) string {
-			if key == "IKESU_SOCKET_PATH_EXPLICIT" {
-				return "1"
-			}
-			if key == "IKESU_SOCKET_PATH" {
-				return marker.Socket
-			}
-			return getenv(key)
-		}
+		next := r.viaMarker(marker.Socket)
 		data, err := next.request("cli:guard:approved", api.MethodDecisionGuardApproved, api.GuardApprovedParams{GuardExecutionClaim: api.GuardExecutionClaim{CommandHash: hash, Rule: rule}, PaneID: marker.Pane})
 		if err != nil {
 			return false
@@ -171,6 +149,24 @@ func (r *runner) guardCommand(a []string) int {
 		}
 		var result api.GuardApprovedResult
 		return json.Unmarshal(response.Result, &result) == nil && result.Approved
+	}
+
+	i.RevokeApproval = func(id string) bool {
+		marker, active, err := guard.ReadMarker(i)
+		if err != nil || !active || id == "" {
+			return false
+		}
+		next := r.viaMarker(marker.Socket)
+		data, err := next.request("cli:guard:revoke", api.MethodDecisionGuardRevoke, api.GuardRevokeParams{DecisionID: id, PaneID: marker.Pane})
+		if err != nil {
+			return false
+		}
+		var response api.Response
+		if json.Unmarshal(data, &response) != nil || response.Err != nil {
+			return false
+		}
+		var result api.GuardRevokeResult
+		return json.Unmarshal(response.Result, &result) == nil && result.Revoked
 	}
 
 	writeJSON := func(v any) int {
@@ -414,4 +410,22 @@ func (r *runner) guardStateRoot() string {
 		return api.StateDir()
 	}
 	return api.SessionDir(session)
+}
+
+// viaMarker は、guard の目印にあるソケットへ話す runner（サーバーだけ引き継いだ後でも、その
+// ペインのサーバーへ届くように）。
+func (r *runner) viaMarker(socket string) runner {
+	next := *r
+	getenv := next.o.getenv
+	next.o.Explicit = false
+	next.o.Getenv = func(key string) string {
+		if key == "IKESU_SOCKET_PATH_EXPLICIT" {
+			return "1"
+		}
+		if key == "IKESU_SOCKET_PATH" {
+			return socket
+		}
+		return getenv(key)
+	}
+	return next
 }
