@@ -21,6 +21,25 @@ func inside(_ view: NSView, _ container: NSView) -> Bool {
   container.bounds.insetBy(dx: -0.5, dy: -0.5).contains(view.convert(view.bounds, to: container))
 }
 
+// The icons over a view's top-right corner: there, icon-only, and the
+// topmost view where they are, so a click reaches them and not the media.
+func iconsOnCorner(_ buttons: [NSButton], of target: NSView, in content: NSView) -> Bool {
+  let corner = target.convert(target.bounds, to: nil)
+  return buttons.allSatisfy { button in
+    let rect = button.convert(button.bounds, to: nil)
+    let mid = content.convert(NSPoint(x: rect.midX, y: rect.midY), from: nil)
+    var hit = content.hitTest(mid)
+    while let view = hit, view !== button { hit = view.superview }
+    return button.title.isEmpty && button.image != nil && corner.contains(rect)
+      && corner.maxX - rect.maxX < 60 && corner.maxY - rect.maxY < 40 && hit === button
+  }
+}
+func snapshot(_ view: NSView, _ name: String) {
+  guard let dir = ProcessInfo.processInfo.environment["IKESU_DIALOG_SNAPSHOT"], let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+  view.cacheDisplay(in: view.bounds, to: rep)
+  try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir + "/" + name + ".png"))
+}
+
 // Widths: the target on a wide screen, less beside the text column on a
 // narrow one, and less again when the room above the bottom bar is short.
 check(videoWidth(screen: NSSize(width: 1512, height: 944)) == 900, "wide screen shows 900pt")
@@ -123,8 +142,9 @@ while commentBtn.isHidden && Date() < wait { pump(0.2) }
 content.layoutSubtreeIfNeeded()
 let toolsRow = controller.mediaToolRows[video]!
 check(!commentBtn.isHidden && commentBtn.title.contains("コメント") && commentBtn.superview === toolsRow && !commentBtn.isDescendant(of: strip), "comment button sits in the tools row: \(commentBtn.title)")
-let openInRow = buttons(toolsRow).first { $0.title == "別のアプリで開く" }!
-check(abs(commentBtn.convert(commentBtn.bounds, to: content).midY - openInRow.convert(openInRow.bounds, to: content).midY) < 4 && commentBtn.convert(commentBtn.bounds, to: content).minY > strip.convert(strip.bounds, to: content).maxY - 1, "it is level with the open button, above the scene strip")
+check(commentBtn.convert(commentBtn.bounds, to: content).minY > strip.convert(strip.bounds, to: content).maxY - 1, "it is above the scene strip")
+check(!buttons(toolsRow).contains { $0 is SourceOpenButton || $0 === controller.videoFullscreenButtons[video] }, "open and full screen are not in the tools row")
+snapshot(content, "video")
 check(abs(commentBtn.convert(commentBtn.bounds, to: content).maxX - toolsRow.convert(toolsRow.bounds, to: content).maxX) < 2, "at the right end of the row: \(commentBtn.frame) in \(toolsRow.frame) views=\(toolsRow.arrangedSubviews.map { $0.frame })")
 check(column.documentView!.frame.height <= column.contentView.bounds.height + 1, "the column does not scroll: \(column.documentView!.frame.height) in \(column.contentView.bounds.height)")
 // The button in the tools row hands the original file to its own app and stops the panel's player.
@@ -132,7 +152,7 @@ func openButton(_ view: NSView) -> SourceOpenButton? { (view as? SourceOpenButto
 var opened: [URL] = []
 controller.openLink = { opened.append($0); return true }
 guard let openBtn = openButton(content) else { fputs("FAIL: no open button on the video card\n", stderr); exit(1) }
-check(openBtn.title == "別のアプリで開く" && inside(openBtn, controller.mediaFooter) && inside(openBtn, content), "open button is in the tools row")
+check(iconsOnCorner([openBtn, controller.videoFullscreenButtons[video]!], of: view, in: content) && openBtn.accessibilityLabel() == "別のアプリで開く", "open and full screen are icons over the video's top-right corner")
 _ = controller.handleKey(space())
 pump(0.6)
 check(player.timeControlStatus != .paused, "playing before the button")

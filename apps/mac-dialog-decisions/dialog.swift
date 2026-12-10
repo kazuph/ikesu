@@ -578,6 +578,8 @@ final class DialogController: NSObject, NSWindowDelegate {
   var openButtons: [String: SourceOpenButton] = [:]
   var pendingFileLinks = 0
   var imageFullscreenButtons: [String: NSButton] = [:]
+  // Open-elsewhere and full-screen, as icons over the top-right corner of a video or image.
+  var mediaOverlays: [String: NSView] = [:]
   var fullscreenImageSession: ImageFullscreenSession?
   var pageViews: [WKWebView] = []
   var pageBox: CGFloat = 0
@@ -2569,8 +2571,12 @@ extension DialogController {
     let tools = NSStackView()
     tools.orientation = .horizontal; tools.alignment = .centerY; tools.spacing = 8
     tools.distribution = .fill   // the note takes the slack, so what follows it sits at the right end
-    let button = SourceOpenButton(title: page ? "ブラウザで開く" : "別のアプリで開く", target: nil, action: nil)
-    button.bezelStyle = .rounded; button.controlSize = .small; button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+    let button = SourceOpenButton(title: page ? "ブラウザで開く" : "", target: nil, action: nil)
+    if page {
+      button.bezelStyle = .rounded; button.controlSize = .small; button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+    } else {
+      overlayIcon(button, "arrow.up.forward.app", "別のアプリで開く")
+    }
     button.source = source.hasPrefix("/") ? URL(fileURLWithPath: source) : URL(string: source)
     // The panel's players stop first so the sound does not play twice.
     button.open = { [weak self] in if video { self?.closeVideoFullscreen(); self?.pauseVideos() }; _ = self?.openLink($0) }
@@ -2582,24 +2588,32 @@ extension DialogController {
       : source.hasPrefix("/") ? "元のファイルを既定のアプリで開きます。" : "元の URL を既定のブラウザで開きます。"
     button.setContentHuggingPriority(.required, for: .horizontal)
     button.setContentCompressionResistancePriority(.required, for: .horizontal)
-    tools.addArrangedSubview(button)
-    if video {
-      let fsButton = NSButton(title: "全画面", target: self, action: #selector(toggleVideoFullscreen(_:)))
-      fsButton.image = NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: "全画面")
-      fsButton.imagePosition = .imageLeading
-      fsButton.bezelStyle = .rounded
-      fsButton.controlSize = .small
-      fsButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-      fsButton.toolTip = "動画を全画面で再生します（Esc で終了）。"
+    if page { tools.addArrangedSubview(button) }
+    if video || image {
+      let fsButton = NSButton(title: "", target: self, action: video ? #selector(toggleVideoFullscreen(_:)) : #selector(toggleImageFullscreen(_:)))
+      overlayIcon(fsButton, "arrow.down.left.and.arrow.up.right", "全画面")
+      fsButton.toolTip = video ? "動画を全画面で再生します（Esc で終了）。" : "画像を全画面で表示します（Esc で終了）。"
       fsButton.identifier = NSUserInterfaceItemIdentifier(source)
-      fsButton.isEnabled = videoViewsBySource[source] != nil
-      fsButton.setContentHuggingPriority(.required, for: .horizontal)
-      fsButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-      tools.addArrangedSubview(fsButton)
-      videoFullscreenButtons[source] = fsButton
+      fsButton.isEnabled = (video ? videoViewsBySource[source] : imageViewsBySource[source]) != nil
+      if video { videoFullscreenButtons[source] = fsButton } else { imageFullscreenButtons[source] = fsButton }
+      let icons = NSStackView(views: [button, fsButton])
+      icons.orientation = .horizontal; icons.spacing = 2
+      icons.edgeInsets = NSEdgeInsets(top: 2, left: 4, bottom: 2, right: 4)
+      let overlay = NSVisualEffectView()
+      overlay.material = .hudWindow; overlay.blendingMode = .withinWindow; overlay.state = .active
+      overlay.appearance = NSAppearance(named: .darkAqua)
+      overlay.wantsLayer = true; overlay.layer?.cornerRadius = 6; overlay.layer?.masksToBounds = true
+      overlay.translatesAutoresizingMaskIntoConstraints = false
+      icons.translatesAutoresizingMaskIntoConstraints = false
+      overlay.addSubview(icons)
+      NSLayoutConstraint.activate([
+        icons.leadingAnchor.constraint(equalTo: overlay.leadingAnchor), icons.trailingAnchor.constraint(equalTo: overlay.trailingAnchor),
+        icons.topAnchor.constraint(equalTo: overlay.topAnchor), icons.bottomAnchor.constraint(equalTo: overlay.bottomAnchor),
+      ])
+      mediaOverlays[source] = overlay
     }
     if image {
-      // The same tools as a video's: zoom out, fit, zoom in, full screen.
+      // Zoom out, fit, zoom in. Open and full screen sit over the image, as over a video.
       func tool(_ symbol: String, _ title: String, _ tip: String, _ action: Selector) -> NSButton {
         let tool = NSButton(title: title, target: self, action: action)
         tool.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
@@ -2616,9 +2630,6 @@ extension DialogController {
       _ = tool("minus.magnifyingglass", "", "縮小（⌘-）", #selector(zoomImageOut(_:)))
       _ = tool("rectangle.arrowtriangle.2.inward", "全体", "全体を表示（⌘0）", #selector(zoomImageToFit(_:)))
       _ = tool("plus.magnifyingglass", "", "拡大（⌘+）", #selector(zoomImageIn(_:)))
-      let fsButton = tool("arrow.up.left.and.arrow.down.right", "全画面", "画像を全画面で表示します（Esc で終了）。", #selector(toggleImageFullscreen(_:)))
-      fsButton.isEnabled = imageViewsBySource[source] != nil
-      imageFullscreenButtons[source] = fsButton
     }
     let noteText = video ? "space で再生・停止、← → で場面を移ります。"
       : image ? "⌘+ ⌘- で拡大・縮小、⌘0 で全体、← → でほかの画像。画像内の秘密は伏せ字になりません。" : ""
@@ -2685,11 +2696,40 @@ extension DialogController {
     videoViewsBySource.removeValue(forKey: source)
     imageFullscreenButtons.removeValue(forKey: source)
     imageViewsBySource.removeValue(forKey: source)
+    mediaOverlays.removeValue(forKey: source)?.removeFromSuperview()
     pageChoiceLabels.removeValue(forKey: source)
     pageOrder.removeAll { $0 == source }
     if !otherSources.contains(source) { otherSources.append(source) }
     if currentTab == source { currentTab = nil }
     selectTab(nil)
+  }
+
+  // An icon-only button for the corner of a video or image; its name is
+  // read out and shown as its tooltip until a longer tooltip is set.
+  func overlayIcon(_ button: NSButton, _ symbol: String, _ name: String) {
+    button.title = ""
+    button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: name)?
+      .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .medium))
+    button.imagePosition = .imageOnly
+    button.isBordered = false
+    button.contentTintColor = .white
+    button.setAccessibilityLabel(name)
+    button.toolTip = name
+    button.translatesAutoresizingMaskIntoConstraints = false
+    button.widthAnchor.constraint(equalToConstant: 26).isActive = true
+    button.heightAnchor.constraint(equalToConstant: 24).isActive = true
+  }
+
+  // Puts the source's icons over the top-right corner of target. host is a
+  // view that holds target and draws the icons above it.
+  func pinOverlay(_ source: String, over target: NSView, in host: NSView) {
+    guard let overlay = mediaOverlays[source] else { return }
+    overlay.removeFromSuperview()
+    host.addSubview(overlay, positioned: .above, relativeTo: nil)
+    NSLayoutConstraint.activate([
+      overlay.topAnchor.constraint(equalTo: target.topAnchor, constant: 8),
+      overlay.trailingAnchor.constraint(equalTo: target.trailingAnchor, constant: -8),
+    ])
   }
 
   @objc func toggleVideoFullscreen(_ sender: NSButton) {
@@ -2751,7 +2791,7 @@ extension DialogController {
 
     let exitBtn = NSButton(title: "全画面を終了 (Esc)", target: self, action: #selector(exitVideoFullscreenAction))
     exitBtn.translatesAutoresizingMaskIntoConstraints = false
-    exitBtn.image = NSImage(systemSymbolName: "arrow.down.right.and.arrow.up.left", accessibilityDescription: "全画面を終了")
+    exitBtn.image = NSImage(systemSymbolName: "arrow.up.right.and.arrow.down.left", accessibilityDescription: "全画面を終了")
     exitBtn.imagePosition = .imageLeading
     exitBtn.isBordered = false
     exitBtn.wantsLayer = true
@@ -2827,16 +2867,11 @@ extension DialogController {
       inlineAV.player = player
     } else if let web = session.webVideo, let hostFrame = session.webHostFrame {
       web.removeFromSuperview()
-      hostFrame.addSubview(web)
-      let wide = web.widthAnchor.constraint(equalTo: hostFrame.widthAnchor)
-      wide.priority = NSLayoutConstraint.Priority(rawValue: NSLayoutConstraint.Priority.windowSizeStayPut.rawValue - 10)
+      // Back on its 16:9 stage, under the icons.
+      hostFrame.addSubview(web, positioned: .below, relativeTo: nil)
       NSLayoutConstraint.activate([
-        web.centerXAnchor.constraint(equalTo: hostFrame.centerXAnchor),
-        web.centerYAnchor.constraint(equalTo: hostFrame.centerYAnchor),
-        web.heightAnchor.constraint(equalTo: web.widthAnchor, multiplier: 9.0 / 16.0),
-        web.widthAnchor.constraint(lessThanOrEqualTo: hostFrame.widthAnchor),
-        web.heightAnchor.constraint(lessThanOrEqualTo: hostFrame.heightAnchor),
-        wide,
+        web.leadingAnchor.constraint(equalTo: hostFrame.leadingAnchor), web.trailingAnchor.constraint(equalTo: hostFrame.trailingAnchor),
+        web.topAnchor.constraint(equalTo: hostFrame.topAnchor), web.bottomAnchor.constraint(equalTo: hostFrame.bottomAnchor),
       ])
     }
     session.window.orderOut(nil)
@@ -2903,22 +2938,31 @@ extension DialogController {
       videoViewsBySource[source] = video
       videoFullscreenButtons[source]?.isEnabled = true
       // The video keeps 16:9 inside a box as tall as the column has room for.
+      // It sits on a stage of its own size, which also holds the icons over
+      // its top-right corner and keeps them there while the video is away in
+      // full screen.
       let frame = NSView()
       frame.translatesAutoresizingMaskIntoConstraints = false
-      frame.addSubview(video)
+      let stage = NSView()
+      stage.translatesAutoresizingMaskIntoConstraints = false
+      frame.addSubview(stage)
+      stage.addSubview(video)
       group.addArrangedSubview(frame)
       let span = richScroll.frame.width - 24
       let tall = frame.heightAnchor.constraint(equalToConstant: ((span > 0 ? span : VideoLook.target) * 9 / 16).rounded(.down))
-      let wide = video.widthAnchor.constraint(equalTo: frame.widthAnchor)
+      let wide = stage.widthAnchor.constraint(equalTo: frame.widthAnchor)
       // Weaker than the window keeping its size: a column wider than the
       // video can use leaves room beside it, it does not narrow the window.
       wide.priority = NSLayoutConstraint.Priority(rawValue: NSLayoutConstraint.Priority.windowSizeStayPut.rawValue - 10)
       NSLayoutConstraint.activate([
         frame.widthAnchor.constraint(equalTo: group.widthAnchor), tall,
-        video.centerXAnchor.constraint(equalTo: frame.centerXAnchor), video.centerYAnchor.constraint(equalTo: frame.centerYAnchor),
-        video.heightAnchor.constraint(equalTo: video.widthAnchor, multiplier: 9.0 / 16.0),
-        video.widthAnchor.constraint(lessThanOrEqualTo: frame.widthAnchor), video.heightAnchor.constraint(lessThanOrEqualTo: frame.heightAnchor), wide,
+        stage.centerXAnchor.constraint(equalTo: frame.centerXAnchor), stage.centerYAnchor.constraint(equalTo: frame.centerYAnchor),
+        stage.heightAnchor.constraint(equalTo: stage.widthAnchor, multiplier: 9.0 / 16.0),
+        stage.widthAnchor.constraint(lessThanOrEqualTo: frame.widthAnchor), stage.heightAnchor.constraint(lessThanOrEqualTo: frame.heightAnchor), wide,
+        video.leadingAnchor.constraint(equalTo: stage.leadingAnchor), video.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
+        video.topAnchor.constraint(equalTo: stage.topAnchor), video.bottomAnchor.constraint(equalTo: stage.bottomAnchor),
       ])
+      pinOverlay(source, over: stage, in: stage)
       mediaFits[source] = MediaFit(view: frame, height: tall, floor: 120)
       let videoName = source.hasPrefix("/") ? (source as NSString).lastPathComponent : source
       let timeline = VideoSceneTimelineView(videoName: videoName)
@@ -2999,6 +3043,7 @@ extension DialogController {
           let zoom = ZoomImageView(image: bitmap.image)
           zoom.onDoubleClick = { [weak self] in self?.openImageFullscreen(source: source) }
           group.addArrangedSubview(zoom)
+          self.pinOverlay(source, over: zoom, in: group)
           let span = self.richScroll.frame.width - 24
           let tall = zoom.heightAnchor.constraint(equalToConstant: ((span > 0 ? span : VideoLook.target) * 9 / 16).rounded(.down))
           NSLayoutConstraint.activate([zoom.widthAnchor.constraint(equalTo: group.widthAnchor), tall])
@@ -3073,7 +3118,7 @@ extension DialogController {
     ])
     let exitBtn = NSButton(title: "全画面を終了 (Esc)", target: self, action: #selector(exitImageFullscreenAction))
     exitBtn.translatesAutoresizingMaskIntoConstraints = false
-    exitBtn.image = NSImage(systemSymbolName: "arrow.down.right.and.arrow.up.left", accessibilityDescription: "全画面を終了")
+    exitBtn.image = NSImage(systemSymbolName: "arrow.up.right.and.arrow.down.left", accessibilityDescription: "全画面を終了")
     exitBtn.imagePosition = .imageLeading
     exitBtn.isBordered = false
     exitBtn.wantsLayer = true
