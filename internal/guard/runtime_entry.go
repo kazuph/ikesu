@@ -261,7 +261,10 @@ func RejectStartup(i Input, failure error, output io.Writer) {
 		return
 	}
 	root := filepath.Dir(guardDirectory(i))
-	if err := Log(root, i, marker, result("block", rule, failure.Error()), "startup"); err != nil {
+	stopped := result("block", rule, failure.Error())
+	if err := Log(root, i, marker, stopped, "startup"); err != nil {
 		fmt.Fprintln(output, "guard log:", err)
 	}
+	// 人に聞かずに止めたものとして asks.jsonl にも残す（ikesu guard log --stopped で見る）。
+	recordAsk(root, i, marker, stopped, "startup", i.Line(), OutcomeBlocked, nil, time.Now(), failure.Error(), output)
 }

@@ -1,7 +1,6 @@
 package guard
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -148,27 +147,22 @@ type AuditOptions struct {
 	Env        map[string]string
 }
 
-// ReadAsks は asks.jsonl を読む。ファイルが無ければ空。
+// ReadAsks は asks.jsonl（回した1世代前の asks.jsonl.1 も含め、古い順）を読む。ファイルが無ければ空。
 func ReadAsks(path string, sinceEpoch int64) ([]AskRecord, error) {
-	f, err := os.Open(path)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
+	files, err := openDecisionLogFiles(path)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer closeLogFiles(files)
 	var out []AskRecord
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 16<<20)
-	for sc.Scan() {
+	_, err = walkLogLines(files, 0, func(line []byte) bool {
 		var r AskRecord
-		if json.Unmarshal(sc.Bytes(), &r) != nil || r.TSEpoch < sinceEpoch {
-			continue
+		if json.Unmarshal(line, &r) == nil && r.TSEpoch >= sinceEpoch {
+			out = append(out, r)
 		}
-		out = append(out, r)
-	}
-	return out, sc.Err()
+		return false
+	})
+	return out, err
 }
 
 var titleRule = regexp.MustCompile(`（規則: ([^）]*)）\s*$`)
@@ -225,6 +219,7 @@ func DecisionAsk(d api.Decision) (AskRecord, bool) {
 		}
 	}
 	r.Repo = repoOf(r.Cwd)
+	r.AskedHuman = boolPtr(true)
 	return r, true
 }
 
@@ -322,13 +317,20 @@ func BuildAudit(o AuditOptions) (*AuditReport, error) {
 		rep.Notes = append(rep.Notes, o.ServerNote)
 	}
 	seen := map[string]bool{}
+	// 返事を待つ間に通信が切れた行は、サーバーに残った本当の答えがあればそちらに置き換える。
+	waitFailed := map[string]int{}
 	var all []AskRecord
 	for _, r := range o.Asks {
-		if r.TSEpoch < sinceEpoch {
+		// 人に聞かずに止めた block・deny は見直しの束に入れない（ikesu guard log --stopped で見る）。
+		if r.TSEpoch < sinceEpoch || r.Outcome == OutcomeBlocked || r.Outcome == OutcomeDenied {
 			continue
 		}
 		if r.DecisionID != "" {
-			seen[r.DecisionID] = true
+			if r.Outcome == OutcomeWaitFailed {
+				waitFailed[r.DecisionID] = len(all)
+			} else {
+				seen[r.DecisionID] = true
+			}
 		}
 		all = append(all, r)
 	}
@@ -338,6 +340,10 @@ func BuildAudit(o AuditOptions) (*AuditReport, error) {
 			continue
 		}
 		seen[r.DecisionID] = true
+		if i, ok := waitFailed[r.DecisionID]; ok {
+			all[i] = r
+			continue
+		}
 		all = append(all, r)
 	}
 	sort.SliceStable(all, func(a, b int) bool { return all[a].TSEpoch < all[b].TSEpoch })
@@ -555,7 +561,7 @@ func fmtWait(ms int64) string {
 	return fmt.Sprintf("%.1f分", float64(ms)/60000)
 }
 
-var outcomeOrder = []string{OutcomeL1Allow, OutcomeApprove, OutcomeDayAllow, OutcomeReject, OutcomeExpired, OutcomeCancelled, OutcomeNoReason, OutcomeNoServer}
+var outcomeOrder = []string{OutcomeL1Allow, OutcomeApprove, OutcomeDayAllow, OutcomeReject, OutcomeExpired, OutcomeCancelled, OutcomeNoReason, OutcomeNoServer, OutcomeWaitFailed}
 
 func outcomeText(m map[string]int) string {
 	var parts []string
