@@ -2160,6 +2160,17 @@ func fileLinkRanges(_ text: String, exists: (String) -> Bool = { FileManager.def
       let prev = ns.substring(with: NSRange(location: range.location - 1, length: 1))
       guard prev.rangeOfCharacter(from: .whitespacesAndNewlines) != nil || "\"'`([{<「『（【=:：".contains(prev) else { continue }
     }
+    // A quoted path may contain spaces: take it up to the closing quote.
+    if range.location > 0, let closer = ["\"": "\"", "'": "'", "`": "`", "「": "」", "『": "』"][ns.substring(with: NSRange(location: range.location - 1, length: 1))] {
+      let rest = NSRange(location: range.location, length: ns.length - range.location)
+      let end = ns.range(of: closer, options: [], range: rest)
+      if end.location != NSNotFound {
+        let quoted = NSRange(location: range.location, length: end.location - range.location)
+        let path = ns.substring(with: quoted)
+        let full = path.hasPrefix("~/") ? NSHomeDirectory() + path.dropFirst() : path
+        if !path.contains("\n"), path.count > 1, exists(full) { out.append((quoted, full)); continue }
+      }
+    }
     var path = ns.substring(with: range)
     while let last = path.last {
       if ".,!".contains(last) { path.removeLast(); continue }
