@@ -2319,7 +2319,7 @@ func richBitmap(_ data: Data, attachment: Bool = false, full: Bool = false) thro
     width > 0, height > 0, width <= 8000, height <= 8000,
     let type = CGImageSourceGetType(source), let ext = UTType(type as String)?.preferredFilenameExtension,
     ["png", "jpg", "jpeg", "gif", "webp"].contains(ext.lowercased()),
-    let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: full ? max(width, height) : 640, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary)
+    let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: full ? min(max(width, height), 4096) : 640, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary)
     else { throw NSError(domain: "ikesu", code: 1, userInfo: [NSLocalizedDescriptionKey: "画像の形式・容量・縦横8000画素の上限を確認してください。"] ) }
   return RichBitmap(image: NSImage(cgImage: image, size: .zero), width: width, height: height, ext: ext)
 }
