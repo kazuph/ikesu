@@ -1,7 +1,6 @@
 package guard
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -148,27 +147,22 @@ type AuditOptions struct {
 	Env        map[string]string
 }
 
-// ReadAsks は asks.jsonl を読む。ファイルが無ければ空。
+// ReadAsks は asks.jsonl（回した1世代前の asks.jsonl.1 も含め、古い順）を読む。ファイルが無ければ空。
 func ReadAsks(path string, sinceEpoch int64) ([]AskRecord, error) {
-	f, err := os.Open(path)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
+	files, err := openDecisionLogFiles(path)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer closeLogFiles(files)
 	var out []AskRecord
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 16<<20)
-	for sc.Scan() {
+	_, err = walkLogLines(files, 0, func(line []byte) bool {
 		var r AskRecord
-		if json.Unmarshal(sc.Bytes(), &r) != nil || r.TSEpoch < sinceEpoch {
-			continue
+		if json.Unmarshal(line, &r) == nil && r.TSEpoch >= sinceEpoch {
+			out = append(out, r)
 		}
-		out = append(out, r)
-	}
-	return out, sc.Err()
+		return false
+	})
+	return out, err
 }
 
 var titleRule = regexp.MustCompile(`（規則: ([^）]*)）\s*$`)
@@ -324,7 +318,8 @@ func BuildAudit(o AuditOptions) (*AuditReport, error) {
 	seen := map[string]bool{}
 	var all []AskRecord
 	for _, r := range o.Asks {
-		if r.TSEpoch < sinceEpoch {
+		// 人に聞かずに止めた block・deny は見直しの束に入れない（ikesu guard log --stopped で見る）。
+		if r.TSEpoch < sinceEpoch || r.Outcome == OutcomeBlocked || r.Outcome == OutcomeDenied {
 			continue
 		}
 		if r.DecisionID != "" {

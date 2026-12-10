@@ -141,9 +141,11 @@ func authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 	m, active, e := ReadMarker(i)
 	if e != nil {
 		fmt.Fprintln(errOut, "❌ 実行を停止しました:", e)
-		if logErr := Log(root, i, m, result("block", "guard-marker", e.Error()), via); logErr != nil {
+		stopped := result("block", "guard-marker", e.Error())
+		if logErr := Log(root, i, m, stopped, via); logErr != nil {
 			fmt.Fprintln(errOut, "guard log:", logErr)
 		}
+		recordAsk(root, i, m, stopped, via, approvalCommand(i), OutcomeBlocked, nil, time.Now(), e.Error(), errOut)
 		return false
 	}
 	if !active {
@@ -187,7 +189,7 @@ func authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 				fmt.Fprintln(errOut, "guard log:", e)
 				return false
 			}
-			recordAsk(root, i, m, v, via, approvalCommand(i), OutcomeL1Allow, nil, time.Now(), errOut)
+			recordAsk(root, i, m, v, via, approvalCommand(i), OutcomeL1Allow, nil, time.Now(), "", errOut)
 		}
 		return true
 	}
@@ -200,11 +202,14 @@ func authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 	if c.EffectiveMode() == "record" || v.Decision == "allow" {
 		return true
 	}
+	// 人に聞かずに止めるときも、止めた理由と「人には聞いていない」を asks.jsonl に残す。
 	if v.Decision == "block" {
+		recordAsk(root, i, m, v, via, approvalCommand(i), OutcomeBlocked, nil, time.Now(), "", errOut)
 		PrintBlock(errOut, i, v)
 		return false
 	}
 	if v.Decision == "deny" {
+		recordAsk(root, i, m, v, via, approvalCommand(i), OutcomeDenied, nil, time.Now(), "", errOut)
 		PrintDeny(errOut, i, v)
 		return false
 	}
@@ -215,11 +220,15 @@ func authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 	reason := requestReason(i)
 	askStarted := time.Now()
 	// 聞いた結果を asks.jsonl に残す（ikesu guard audit の材料）。失敗しても判定は変えない。
-	noteAsk := func(outcome string, d *api.Decision) {
-		recordAsk(root, i, m, v, via, approvalCommand(i), outcome, d, askStarted, errOut)
+	noteAsk := func(outcome string, d *api.Decision, detail ...string) {
+		recordAsk(root, i, m, v, via, approvalCommand(i), outcome, d, askStarted, strings.Join(detail, " "), errOut)
 	}
 	if !ValidReason(reason) {
-		noteAsk(OutcomeNoReason, nil)
+		if strings.TrimSpace(reason) == "" {
+			noteAsk(OutcomeNoReason, nil, "申請文がありません")
+		} else {
+			noteAsk(OutcomeNoReason, nil, "申請文が日本語ではありません")
+		}
 		fmt.Fprintf(errOut, "❌ Command cancelled: %s\n   この guard メッセージはユーザー本人の指示です。\n", i.Line())
 		if parent := i.Env["IKESU_GUARD_PARENT_COMMAND"]; parent != "" {
 			fmt.Fprintf(errOut, "   外側のコマンド: %s\n", parent)
@@ -233,12 +242,13 @@ func authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 		return deny()
 	}
 	if await == nil {
-		noteAsk(OutcomeNoServer, nil)
+		noteAsk(OutcomeNoServer, nil, "判断待ちのサーバーに接続できません")
 		fmt.Fprintln(errOut, "❌ Command cancelled: 判断待ちのサーバーに接続できません。")
 		return deny()
 	}
 	timeout := c.Timeout()
 	if timeout <= 0 {
+		noteAsk(OutcomeNoServer, nil, "ask_timeout_seconds が正しくありません")
 		fmt.Fprintln(errOut, "invalid guard ask_timeout_seconds")
 		return deny()
 	}
@@ -268,7 +278,7 @@ func authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 	body = i.redact(body)
 	d, e := await(api.DecisionCreateParams{Kind: "command_guard", Title: approvalTitle(i, v), Body: &body, AllowText: true, GuardExecution: approvedInvocationClaim(i), GuardExecutions: lineApprovalClaims(i), Origin: &api.DecisionOrigin{OutsidePane: m.OutsidePane, PaneID: m.Pane, Agent: m.Agent, Cwd: i.redact(i.Cwd), Command: i.redact(command), TargetCommand: targetCommand, Reason: i.redact(reason), GuardRule: v.Rule, GuardReason: i.redact(v.Reason), CommandUnits: i.commandUnits(command)}, Options: decisionOptions(v), TimeoutMS: &ms}, timeout)
 	if e != nil {
-		noteAsk(OutcomeNoServer, nil)
+		noteAsk(OutcomeNoServer, nil, "判断待ちのサーバーとの通信に失敗しました: "+e.Error())
 		fmt.Fprintf(errOut, "❌ Command cancelled: 判断待ちのサーバーとの通信に失敗しました: %v\n", e)
 		return deny()
 	}
