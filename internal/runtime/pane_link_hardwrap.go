@@ -25,12 +25,19 @@ type linkLine struct {
 // pathRun is the path text that starts a continuation line.
 var pathRun = regexp.MustCompile(`^` + filePathChars + `+`)
 
+// pathKindFunc reports whether a path is known yet, and if so whether it
+// exists and is a directory.
+type pathKindFunc func(path string) (known, exists, dir bool)
+
 // joinHardWrappedPaths joins a file path that reaches the end of its line with
-// the path text that starts the next lines (after their indent), when the
-// joined path exists and the path on the first line alone does not (or is a
-// directory). Only an existing file decides the join, so prose that happens
-// to follow a path on the next line is never glued to it.
-func joinHardWrappedPaths(lines []linkLine) {
+// the path text that starts the next indented lines, when the joined path
+// exists and the first line alone does not (or is a directory). Only an
+// existing file decides the join, so prose that follows a path on the next
+// line is never glued to it, and a path that starts a line and exists on its
+// own stays its own link. A path whose existence is not known yet is left
+// apart; kind arranges a repaint once it is.
+func joinHardWrappedPaths(lines []linkLine, kind pathKindFunc) {
+	type part struct{ line, start, end int }
 	continuation := map[[2]int]bool{}
 	for i := range lines {
 		for k := 0; k < len(lines[i].matches); k++ {
@@ -47,39 +54,73 @@ func joinHardWrappedPaths(lines []linkLine) {
 			if headEnd < m.End || len(bytes.TrimRight(text[headEnd:], " ")) != 0 {
 				continue
 			}
-			head := string(text[m.Start:m.End])
+			// Judge the first line by what it shows: "/a/report." is not
+			// "/a/report" when the next line continues it with "pdf".
 			joined := string(text[m.Start:headEnd])
-			type part struct{ line, start, end int }
-			var parts []part
+			if known, exists, dir := kind(joined); !known || exists && !dir {
+				continue
+			}
+			var parts, bestParts []part
+			best := ""
 			for j := i + 1; j < len(lines) && j <= i+hardWrapLines; j++ {
 				next := lines[j].text
 				indent := len(next) - len(bytes.TrimLeft(next, " "))
+				if indent == 0 {
+					break // wrapped output is indented; a flush line is its own
+				}
 				run := pathRun.Find(next[indent:])
 				if len(run) == 0 {
 					break
 				}
+				if run[0] == '/' || bytes.HasPrefix(run, []byte("~/")) {
+					// A line that starts with a path of its own (a list of
+					// paths) keeps it, unless that path does not exist.
+					known, exists, _ := kind(trimPath(string(run)))
+					if !known {
+						bestParts = nil
+						break
+					}
+					if exists {
+						break
+					}
+				}
 				joined += string(run)
 				parts = append(parts, part{j, indent, indent + len(run)})
 				candidate := trimPath(joined)
-				if rest := len(candidate) - (headEnd - m.Start); rest > 0 && joinedPathWins(head, candidate) {
-					url := fileLink(candidate)
-					lines[i].matches[k] = weblink.Span{Start: m.Start, End: headEnd, URL: url}
-					for _, p := range parts[:len(parts)-1] {
-						rest -= p.end - p.start
-					}
-					for n, p := range parts {
-						end := p.end
-						if n == len(parts)-1 {
-							end = p.start + rest
-						}
-						lines[p.line].matches = replaceSpans(lines[p.line].matches, weblink.Span{Start: p.start, End: end, URL: url})
-						continuation[[2]int{p.line, p.start}] = true
-					}
+				known, exists, dir := kind(candidate)
+				if !known {
+					bestParts = nil
 					break
+				}
+				if exists {
+					best, bestParts = candidate, append([]part(nil), parts...)
+					if !dir {
+						break
+					}
 				}
 				if len(bytes.TrimRight(next[indent+len(run):], " ")) != 0 {
 					break
 				}
+			}
+			if len(bestParts) == 0 {
+				continue
+			}
+			rest := len(best) - (headEnd - m.Start)
+			for _, p := range bestParts[:len(bestParts)-1] {
+				rest -= p.end - p.start
+			}
+			if last := bestParts[len(bestParts)-1]; rest <= 0 || rest > last.end-last.start {
+				continue
+			}
+			url := fileLink(best)
+			lines[i].matches[k] = weblink.Span{Start: m.Start, End: headEnd, URL: url}
+			for n, p := range bestParts {
+				end := p.end
+				if n == len(bestParts)-1 {
+					end = p.start + rest
+				}
+				lines[p.line].matches = replaceSpans(lines[p.line].matches, weblink.Span{Start: p.start, End: end, URL: url})
+				continuation[[2]int{p.line, p.start}] = true
 			}
 		}
 	}
@@ -104,47 +145,63 @@ func replaceSpans(spans []weblink.Span, span weblink.Span) []weblink.Span {
 	return out
 }
 
-func joinedPathWins(head, joined string) bool {
-	if exists, _ := pathKind(joined); !exists {
-		return false
-	}
-	exists, dir := pathKind(head)
-	return !exists || dir
-}
-
-// pathKind reports whether path exists and is a directory. Results are kept
-// briefly because a paint can ask about the same few paths many times.
-func pathKind(path string) (exists, dir bool) {
+// pathKindAsync answers from a cache and never touches the file system
+// itself: a paint holds the pane lock, and a stat on a hung network mount
+// would stall it. A missing or stale entry is looked up in the background
+// (a few at a time), and changed is called when the answer changes, so the
+// pane repaints with the joined link.
+func pathKindAsync(path string, changed func()) (known, exists, dir bool) {
 	path = expandHome(path)
 	if path == "" {
-		return false, false
+		return true, false, false
 	}
 	now := time.Now()
 	pathKindMu.Lock()
 	r, ok := pathKindCache[path]
-	pathKindMu.Unlock()
-	if ok && now.Sub(r.at) < pathKindTTL {
-		return r.exists, r.dir
+	stale := !ok || now.Sub(r.at) >= pathKindTTL
+	start := stale && !pathKindPending[path]
+	if start {
+		select {
+		case pathKindSlots <- struct{}{}:
+			pathKindPending[path] = true
+		default:
+			start = false // all lookups busy (a hung mount?): retry on a later paint
+		}
 	}
-	info, err := os.Stat(path)
-	r = pathKindResult{exists: err == nil, dir: err == nil && info.IsDir(), at: now}
+	pathKindMu.Unlock()
+	if start {
+		go lookUpPathKind(path, ok, r, changed)
+	}
+	return ok, r.exists, r.dir
+}
+
+func lookUpPathKind(path string, had bool, old pathKindResult, changed func()) {
+	info, err := pathStat(path)
+	r := pathKindResult{exists: err == nil, dir: err == nil && info.IsDir(), at: time.Now()}
 	pathKindMu.Lock()
 	if len(pathKindCache) >= 512 {
 		clear(pathKindCache)
 	}
 	pathKindCache[path] = r
+	delete(pathKindPending, path)
 	pathKindMu.Unlock()
-	return r.exists, r.dir
+	<-pathKindSlots
+	if changed != nil && (!had || old.exists != r.exists || old.dir != r.dir) {
+		changed()
+	}
 }
 
 const pathKindTTL = 2 * time.Second
 
 type pathKindResult struct {
 	exists, dir bool
-	at          time.Time
+	at          time.Time // when the lookup finished
 }
 
 var (
-	pathKindMu    sync.Mutex
-	pathKindCache = map[string]pathKindResult{}
+	pathStat        = os.Stat
+	pathKindSlots   = make(chan struct{}, 4)
+	pathKindMu      sync.Mutex
+	pathKindCache   = map[string]pathKindResult{}
+	pathKindPending = map[string]bool{}
 )

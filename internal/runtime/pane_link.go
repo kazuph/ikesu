@@ -183,7 +183,7 @@ func (p *Pane) webLinksLocked(top, height, width int) []weblink.Span {
 		lines = append(lines, line)
 		start = stop
 	}
-	joinHardWrappedPaths(lines)
+	joinHardWrappedPaths(lines, func(path string) (bool, bool, bool) { return pathKindAsync(path, p.notifyChanged) })
 	for _, line := range lines {
 		matches := line.matches // Start and End are byte offsets in line.text.
 		offset, match := 0, 0
