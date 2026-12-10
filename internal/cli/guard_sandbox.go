@@ -1,9 +1,13 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"os/exec"
 	"strconv"
+	"strings"
 
 	"github.com/kazuph/ikesu/internal/sandbox"
 )
@@ -17,9 +21,13 @@ func (r *runner) guardSandbox(a []string) int {
 		fmt.Fprintln(r.errOut(), err)
 		return 1
 	}
-	p := sandbox.Policy{Write: sandbox.DefaultWrite(cwd), Protect: sandbox.DefaultProtect(cwd)}
+	p := sandbox.Policy{Write: sandbox.DefaultWrite(cwd), Protect: sandbox.DefaultProtect(cwd), Keep: sandbox.DefaultKeep(cwd)}
+	var extra []string
 	for len(a) > 0 && a[0] != "--" {
 		switch a[0] {
+		case "--help", "-h":
+			fmt.Fprintln(r.out(), "ikesu guard sandbox [--write DIR]... [--net] [--port N]... -- <cmd> [args...]")
+			return 0
 		case "--net":
 			p.Network, a = true, a[1:]
 			continue
@@ -28,7 +36,7 @@ func (r *runner) guardSandbox(a []string) int {
 				return usageErr(r, "guard sandbox "+a[0]+" requires a value")
 			}
 			if a[0] == "--write" {
-				p.Write = append(p.Write, a[1])
+				extra = append(extra, a[1])
 			} else {
 				n, err := strconv.ParseUint(a[1], 10, 16)
 				if err != nil || n == 0 {
@@ -44,7 +52,15 @@ func (r *runner) guardSandbox(a []string) int {
 	if len(a) < 2 {
 		return usageErr(r, "guard sandbox requires -- <cmd>")
 	}
+	if missing := sandbox.MissingWrite(extra); len(missing) > 0 {
+		return usageErr(r, "guard sandbox --write: フォルダがありません: "+strings.Join(missing, ", "))
+	}
+	p.Write = append(p.Write, extra...)
 	err = sandbox.Exec(p, a[1:], os.Environ())
-	fmt.Fprintln(r.errOut(), "guard sandbox:", err)
-	return 1
+	fmt.Fprintf(r.errOut(), "guard sandbox: %s: %v\n", a[1], err)
+	// シェルと同じく、見つからなければ 127、走らせられなければ 126。
+	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
+		return 127
+	}
+	return 126
 }

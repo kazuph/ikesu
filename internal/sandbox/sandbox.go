@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -21,48 +22,67 @@ type Policy struct {
 	Network bool
 	// Ports は Network が false でも接続してよい TCP のポート（Linux だけ。macOS は localhost を通す）。
 	Ports []uint16
-	// Protect は Write の中でも書かせない場所（macOS だけ。Landlock は許す決まりしか書けないため、
-	// Linux では守れない）。.git の hooks と config を書き換えると、箱の外で走る git に仕掛けを
-	// 残せるため。
+	// Protect は Write の中でも書かせない場所とその下（macOS だけ。Landlock は許す決まりしか
+	// 書けないため、Linux では守れない）。
 	Protect []string
+	// Keep は、名前を変えたり置き換えたりさせない場所（その下は書ける。macOS だけ）。
+	Keep []string
 }
 
 // ErrUnsupported は、この OS（またはカーネル）では箱を作れないこと。
 var ErrUnsupported = errors.New("この環境では箱（sandbox）を作れません")
 
 // DefaultWrite は、既定で書き込んでよいフォルダ。作業ツリー（cwd を含む git の作業ツリー。
-// 無ければ cwd）、git worktree の共有の .git、一時フォルダ、ユーザーのキャッシュ（go build などの
-// キャッシュ。箱の中でもビルドと試験を走らせるため）。
+// 無ければ cwd）、git worktree の .git と共有の .git、一時フォルダ、go build のキャッシュ
+// （箱の中でもビルドと試験を走らせるため）。一時フォルダとキャッシュは環境変数（TMPDIR・
+// XDG_CACHE_HOME）では広げられないよう、決まった場所だけにする。
 func DefaultWrite(cwd string) []string {
 	tree := Worktree(cwd)
 	out := append([]string{tree}, GitDirs(tree)...)
-	out = append(out, os.TempDir())
-	if cache, err := os.UserCacheDir(); err == nil {
-		out = append(out, cache)
+	out = append(out, tempDirs()...)
+	if home, err := os.UserHomeDir(); err == nil {
+		out = append(out, goBuildCache(home))
 	}
 	return out
 }
 
 // DefaultProtect は、作業ツリーの .git（と git worktree の .git・共有の .git）の hooks と config。
+// これらを書き換えると、箱の外で走る git に仕掛けを残せる。
 func DefaultProtect(cwd string) []string {
-	tree := Worktree(cwd)
-	dirs := GitDirs(tree)
-	if fi, err := os.Stat(filepath.Join(tree, ".git")); err == nil && fi.IsDir() {
-		dirs = append(dirs, filepath.Join(tree, ".git"))
-	}
 	var out []string
-	for _, d := range dirs {
-		out = append(out, filepath.Join(d, "hooks"), filepath.Join(d, "config"))
+	for _, d := range gitDirsWithOwn(Worktree(cwd)) {
+		out = append(out, filepath.Join(d, "hooks"), filepath.Join(d, "config"), filepath.Join(d, "config.worktree"))
 	}
 	return out
 }
 
+// DefaultKeep は、名前を変えたり置き換えたりさせない場所（中は書ける）。作業ツリーの .git と、
+// それが指す .git。置き換えると、守った hooks の代わりに偽の .git を指させられるため。
+func DefaultKeep(cwd string) []string {
+	tree := Worktree(cwd)
+	return append([]string{filepath.Join(tree, ".git")}, GitDirs(tree)...)
+}
+
+func gitDirsWithOwn(tree string) []string {
+	dirs := GitDirs(tree)
+	if fi, err := os.Lstat(filepath.Join(tree, ".git")); err == nil && fi.IsDir() {
+		dirs = append(dirs, filepath.Join(tree, ".git"))
+	}
+	return dirs
+}
+
 // GitDirs は、作業ツリーの .git がファイル（git worktree で作った作業ツリー）のとき、その指す
-// .git の場所と、共有の .git（commondir）。commit などはそこへ書くため。
+// .git の場所と、共有の .git。commit などはそこへ書くため。.git のファイルは作業ツリーの中にあり、
+// 箱の中から書き換えられるので、git が作ったとおりの形（指す先の gitdir が逆にこの作業ツリーを指し、
+// 指す先が共有の .git の worktrees/<名前> である）のときだけ信じる。
 func GitDirs(tree string) []string {
-	b, err := os.ReadFile(filepath.Join(tree, ".git"))
+	own := filepath.Join(tree, ".git")
+	if fi, err := os.Lstat(own); err != nil || !fi.Mode().IsRegular() {
+		return nil
+	}
+	b, err := os.ReadFile(own)
 	if err != nil {
-		return nil // .git がフォルダ（作業ツリーの中）か、無い。
+		return nil
 	}
 	line := strings.TrimSpace(string(b))
 	if !strings.HasPrefix(line, "gitdir:") {
@@ -72,13 +92,56 @@ func GitDirs(tree string) []string {
 	if !filepath.IsAbs(dir) {
 		dir = filepath.Join(tree, dir)
 	}
-	out := []string{filepath.Clean(dir)}
-	if c, err := os.ReadFile(filepath.Join(dir, "commondir")); err == nil {
-		common := strings.TrimSpace(string(c))
-		if !filepath.IsAbs(common) {
-			common = filepath.Join(dir, common)
+	dir = filepath.Clean(dir)
+	back, err := os.ReadFile(filepath.Join(dir, "gitdir"))
+	if err != nil {
+		return nil
+	}
+	backPath := strings.TrimSpace(string(back))
+	if !filepath.IsAbs(backPath) {
+		backPath = filepath.Join(dir, backPath)
+	}
+	if !samePath(backPath, own) {
+		return nil
+	}
+	c, err := os.ReadFile(filepath.Join(dir, "commondir"))
+	if err != nil {
+		return nil
+	}
+	common := strings.TrimSpace(string(c))
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(dir, common)
+	}
+	common = filepath.Clean(common)
+	if filepath.Base(filepath.Dir(dir)) != "worktrees" || !samePath(filepath.Dir(filepath.Dir(dir)), common) {
+		return nil
+	}
+	return []string{dir, common}
+}
+
+// samePath は、2つのパスが同じ場所か（symlink をたどって比べる）。
+func samePath(a, b string) bool {
+	ra, err1 := filepath.EvalSymlinks(a)
+	rb, err2 := filepath.EvalSymlinks(b)
+	return err1 == nil && err2 == nil && ra == rb
+}
+
+// goBuildCache は go build のキャッシュ（GOCACHE を決めていないときの場所）。
+func goBuildCache(home string) string {
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(home, "Library", "Caches", "go-build")
+	}
+	return filepath.Join(home, ".cache", "go-build")
+}
+
+// tempDirs は一時フォルダ。/tmp と、macOS ではユーザーごとの一時フォルダ（/var/folders の下の
+// ときだけ）。TMPDIR をほかへ向けても広がらない。
+func tempDirs() []string {
+	out := []string{"/tmp"}
+	if runtime.GOOS == "darwin" {
+		if t := os.Getenv("TMPDIR"); strings.HasPrefix(t, "/var/folders/") || strings.HasPrefix(t, "/private/var/folders/") {
+			out = append(out, t)
 		}
-		out = append(out, filepath.Clean(common))
 	}
 	return out
 }
@@ -95,6 +158,17 @@ func Worktree(cwd string) string {
 		}
 		dir = parent
 	}
+}
+
+// MissingWrite は、書き込んでよいフォルダのうち、無いもの（指定の誤りを知らせるため）。
+func MissingWrite(paths []string) []string {
+	var out []string
+	for _, p := range paths {
+		if len(realPaths([]string{p})) == 0 {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // realPaths は、書き込んでよいフォルダを実際のパスにする（macOS の /tmp → /private/tmp など）。

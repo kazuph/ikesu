@@ -32,10 +32,13 @@ func TestProfileProtect(t *testing.T) {
 		t.Fatal(err)
 	}
 	real, _ := filepath.EvalSymlinks(dir)
-	p := Profile(Policy{Write: []string{dir}, Protect: DefaultProtect(dir)})
+	p := Profile(Policy{Write: []string{dir}, Protect: DefaultProtect(dir), Keep: DefaultKeep(dir)})
+	if !strings.Contains(p, "(literal "+sbplString(filepath.Join(real, ".git"))+")") || !strings.Contains(p, `(literal "/dev/ptmx")`) {
+		t.Errorf(".git そのものか /dev/ptmx が無い:\n%s", p)
+	}
 	deny := strings.LastIndex(p, "(deny file-write*")
 	allow := strings.Index(p, "(allow file-write*")
-	for _, want := range []string{filepath.Join(real, ".git", "hooks"), filepath.Join(real, ".git", "config")} {
+	for _, want := range []string{filepath.Join(real, ".git", "hooks"), filepath.Join(real, ".git", "config"), filepath.Join(real, ".git", "config.worktree")} {
 		if i := strings.Index(p, sbplString(want)); i < deny || deny < allow {
 			t.Errorf("%s を許す決まりの後で止めていない:\n%s", want, p)
 		}
@@ -43,27 +46,59 @@ func TestProfileProtect(t *testing.T) {
 }
 
 func TestDefaultWriteLinkedWorktree(t *testing.T) {
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	common := filepath.Join(root, "main", ".git")
 	gitdir := filepath.Join(common, "worktrees", "wt")
 	tree := filepath.Join(root, "wt")
-	for _, d := range []string{gitdir, filepath.Join(tree, "sub")} {
+	outside := filepath.Join(root, "outside")
+	for _, d := range []string{gitdir, filepath.Join(tree, "sub"), outside} {
 		if err := os.MkdirAll(d, 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(tree, ".git"), []byte("gitdir: "+gitdir+"\n"), 0600); err != nil {
-		t.Fatal(err)
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(filepath.Join(gitdir, "commondir"), []byte("../..\n"), 0600); err != nil {
-		t.Fatal(err)
+	write(filepath.Join(tree, ".git"), "gitdir: "+gitdir+"\n")
+	write(filepath.Join(gitdir, "commondir"), "../..\n")
+	// 指す先が逆にこの作業ツリーを指していなければ信じない。
+	if got := GitDirs(tree); got != nil {
+		t.Fatalf("逆の印が無いのに信じた: %q", got)
 	}
+	write(filepath.Join(gitdir, "gitdir"), filepath.Join(tree, ".git")+"\n")
 	w := DefaultWrite(filepath.Join(tree, "sub"))
 	if len(w) < 3 || w[0] != tree || w[1] != gitdir || w[2] != common {
 		t.Fatalf("DefaultWrite = %q", w)
 	}
 	pr := DefaultProtect(tree)
-	if len(pr) != 4 || pr[0] != filepath.Join(gitdir, "hooks") || pr[3] != filepath.Join(common, "config") {
+	if len(pr) != 6 || pr[0] != filepath.Join(gitdir, "hooks") || pr[4] != filepath.Join(common, "config") {
 		t.Fatalf("DefaultProtect = %q", pr)
+	}
+	if k := DefaultKeep(tree); len(k) != 3 || k[0] != filepath.Join(tree, ".git") {
+		t.Fatalf("DefaultKeep = %q", k)
+	}
+	// 箱の中から .git を外のフォルダへ向け直しても、次の箱で外は書けない。
+	write(filepath.Join(outside, "commondir"), "..\n")
+	write(filepath.Join(tree, ".git"), "gitdir: "+outside+"\n")
+	if got := GitDirs(tree); got != nil {
+		t.Fatalf("書き換えた .git を信じた: %q", got)
+	}
+	// 共有の .git の worktrees/<名前> でない場所を指すものも信じない。
+	write(filepath.Join(outside, "gitdir"), filepath.Join(tree, ".git")+"\n")
+	if got := GitDirs(tree); got != nil {
+		t.Fatalf("形の違う .git を信じた: %q", got)
+	}
+	// TMPDIR を外へ向けても一時フォルダは広がらない。
+	t.Setenv("TMPDIR", outside)
+	for _, d := range DefaultWrite(tree) {
+		if d == outside {
+			t.Fatalf("TMPDIR で広がった: %q", DefaultWrite(tree))
+		}
 	}
 }

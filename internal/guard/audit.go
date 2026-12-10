@@ -35,7 +35,7 @@ var auditRuleKinds = map[string]string{
 	"shell-line": KindUnjudged, "shell-script": KindUnjudged,
 	"guard-boundary": KindBoundary, "ownership": KindBoundary,
 	"d1-sql-write": KindOutward, "git-alias": KindBoundary,
-	"dangerous": KindDelete, "wide-scan": KindOther,
+	"dangerous": KindDelete, "wide-scan": KindOther, "sandbox-widen": KindBoundary,
 }
 
 // RuleKind は規則名の種類。unresolved 系は判定不能。

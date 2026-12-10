@@ -81,21 +81,33 @@ func EstimateSandbox(asks []AskRecord) SandboxEstimate {
 	return e
 }
 
-// ClassifySandbox は1件の確認を、箱の中ならどうなるかで分類する。
+// ClassifySandbox は1件の確認を、箱の中ならどうなるかで分類する。迷うものは「今までどおり聞く」
+// 側に倒す（見積もりを楽観にしないため）。
 func ClassifySandbox(a AskRecord) string {
-	kind := RuleKind(a.Rule)
-	switch {
-	case kind == KindOutward || a.Dest != "" && a.Dest != DestEmulator:
+	if RuleKind(a.Rule) == KindOutward || a.Dest != "" && a.Dest != DestEmulator {
 		return SandboxOutward
-	case kind == KindUnjudged:
+	}
+	file, err := syntax.NewParser().Parse(strings.NewReader(a.Command), "")
+	if err == nil && usesNetwork(file) {
+		return SandboxOutward
+	}
+	// 箱は作業ツリーを書かせる。リポジトリの外で走った行は、箱が何を守るか決まらない。
+	if a.Repo == "" || a.Cwd == "" || !insideDir(a.Repo, a.Cwd) {
+		return SandboxOutside
+	}
+	if err == nil && leavesDir(file) {
+		return SandboxOutside
+	}
+	switch {
+	case RuleKind(a.Rule) == KindUnjudged:
 		return SandboxOpaque
 	case a.Rule == "rm-paths" || a.Rule == "mv-paths":
-		return classifyWrites(a)
-	case localGitRules[a.Rule]:
-		if a.Repo != "" && insideDir(a.Repo, a.Cwd) {
-			return SandboxInside
+		if err != nil {
+			return SandboxOpaque
 		}
-		return SandboxOutside
+		return classifyWrites(a, file)
+	case localGitRules[a.Rule]:
+		return SandboxInside
 	}
 	return SandboxOther
 }
@@ -103,21 +115,92 @@ func ClassifySandbox(a AskRecord) string {
 // writeCommands は、引数のパスを書き換える（消す・動かす・作る）コマンド。
 var writeCommands = map[string]bool{"rm": true, "rmdir": true, "mv": true, "trash": true, "rimraf": true, "cp": true, "ln": true, "touch": true, "tee": true, "mkdir": true, "truncate": true, "install": true}
 
-// classifyWrites は、行の中の書き込み先が全部作業ツリーの中かを見る。展開を含む書き込み先は、
-// 箱の中なら箱が決めるので「中身を読めない」にする。~ と作業ツリーの外の絶対パスは外。
-func classifyWrites(a AskRecord) string {
-	if a.Repo == "" || a.Cwd == "" || !insideDir(a.Repo, a.Cwd) {
-		return SandboxOutside
+// quietCommands は、何も書かないコマンド。rm・mv の行にこれら以外があれば、行き先を確かめられない。
+var quietCommands = map[string]bool{"echo": true, "printf": true, "true": true, "false": true, ":": true, "test": true, "[": true, "ls": true, "pwd": true}
+
+// networkCommands は外と通信するコマンド。箱の中では通らず、結局聞くことになる。
+var networkCommands = map[string]bool{"curl": true, "wget": true, "ssh": true, "scp": true, "sftp": true, "rsync": true, "nc": true, "ncat": true, "telnet": true, "ftp": true, "gh": true}
+
+// networkSubcommands は、そのサブコマンドなら外と通信するもの。
+var networkSubcommands = map[string]map[string]bool{
+	"git":  {"push": true, "pull": true, "fetch": true, "clone": true, "ls-remote": true},
+	"npm":  {"install": true, "i": true, "ci": true, "add": true, "publish": true, "update": true},
+	"pnpm": {"install": true, "i": true, "add": true, "publish": true, "update": true},
+	"yarn": {"install": true, "add": true, "publish": true},
+	"bun":  {"install": true, "i": true, "add": true},
+	"pip":  {"install": true}, "pip3": {"install": true},
+}
+
+func callName(n *syntax.CallExpr) (string, bool) {
+	if len(n.Args) == 0 {
+		return "", false
 	}
-	file, err := syntax.NewParser().Parse(strings.NewReader(a.Command), "")
-	if err != nil {
-		return SandboxOpaque
-	}
-	result, found := SandboxInside, false
-	check := func(w *syntax.Word) {
-		path, ok := literalWord(w)
+	name, ok := literalWord(n.Args[0])
+	return filepath.Base(name), ok
+}
+
+func usesNetwork(file *syntax.File) bool {
+	found := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if n, ok := node.(*syntax.CallExpr); ok {
+			if name, ok := callName(n); ok {
+				if networkCommands[name] {
+					found = true
+				}
+				if subs := networkSubcommands[name]; subs != nil {
+					for _, w := range n.Args[1:] {
+						if text := wordText(w); !strings.HasPrefix(text, "-") {
+							found = found || subs[text]
+							break
+						}
+					}
+				}
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+// leavesDir は、行がよそのフォルダで動くか（cd・pushd、git -C・--git-dir・--work-tree、
+// GIT_DIR・GIT_WORK_TREE）。記録の cwd につないだ相対パスが当てにならない。
+func leavesDir(file *syntax.File) bool {
+	found := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		n, ok := node.(*syntax.CallExpr)
 		if !ok {
-			if strings.HasPrefix(wordText(w), "~") || strings.Contains(wordText(w), "$HOME") {
+			return !found
+		}
+		for _, as := range n.Assigns {
+			if as.Name != nil && (as.Name.Value == "GIT_DIR" || as.Name.Value == "GIT_WORK_TREE") {
+				found = true
+			}
+		}
+		name, _ := callName(n)
+		switch name {
+		case "cd", "pushd", "popd", "chdir":
+			found = true
+		case "git":
+			for _, w := range n.Args[1:] {
+				text := wordText(w)
+				if text == "-C" || strings.HasPrefix(text, "--git-dir") || strings.HasPrefix(text, "--work-tree") {
+					found = true
+				}
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+// classifyWrites は、rm・mv の行の書き込み先が全部箱の書いてよい場所（作業ツリーの中と /tmp）かを見る。
+// 行き先が展開で決まるものは、箱の中なら箱が決めるので「中身を読めない」にする。ただし `/`・`~` で
+// 始まるもの、HOME を使うものは外。書き込むかわからないコマンドが同じ行にあれば「そのほか」。
+func classifyWrites(a AskRecord, file *syntax.File) string {
+	result, found := SandboxInside, false
+	check := func(w *syntax.Word, text string, literal bool) {
+		if !literal {
+			if strings.HasPrefix(text, "/") || strings.HasPrefix(text, "~") || strings.Contains(text, "HOME") {
 				result = SandboxOutside
 			} else if result == SandboxInside {
 				result = SandboxOpaque
@@ -125,6 +208,7 @@ func classifyWrites(a AskRecord) string {
 			return
 		}
 		found = true
+		path := text
 		if strings.HasPrefix(path, "~") {
 			result = SandboxOutside
 			return
@@ -132,24 +216,36 @@ func classifyWrites(a AskRecord) string {
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(a.Cwd, path)
 		}
-		if !insideDir(a.Repo, path) {
+		if !insideDir(a.Repo, path) && !insideDir("/tmp", path) {
 			result = SandboxOutside
 		}
 	}
+	checkWord := func(w *syntax.Word) {
+		path, ok := literalWord(w)
+		if !ok {
+			path = wordText(w)
+		}
+		check(w, path, ok)
+	}
+	other := false
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch n := node.(type) {
 		case *syntax.Redirect:
-			if n.Op == syntax.RdrOut || n.Op == syntax.AppOut || n.Op == syntax.RdrAll || n.Op == syntax.AppAll || n.Op == syntax.ClbOut {
+			switch n.Op {
+			case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.ClbOut, syntax.DplOut, syntax.RdrInOut:
 				if n.Word != nil && !descriptorTarget(wordText(n.Word)) && wordText(n.Word) != "/dev/null" {
-					check(n.Word)
+					checkWord(n.Word)
 				}
 			}
 		case *syntax.CallExpr:
 			if len(n.Args) == 0 {
 				return true
 			}
-			name, ok := literalWord(n.Args[0])
-			if !ok || !writeCommands[filepath.Base(name)] {
+			name, ok := callName(n)
+			if !ok || !writeCommands[name] {
+				if !ok || !quietCommands[name] {
+					other = true
+				}
 				return true
 			}
 			options := true
@@ -160,13 +256,24 @@ func classifyWrites(a AskRecord) string {
 					continue
 				}
 				if options && strings.HasPrefix(text, "-") {
+					// --target-directory=/etc のような、= の後の値も行き先として見る。
+					if _, value, ok := strings.Cut(text, "="); ok && value != "" {
+						literal := !strings.ContainsAny(value, "$`*?[{")
+						check(w, value, literal)
+					}
 					continue
 				}
-				check(w)
+				checkWord(w)
 			}
 		}
 		return true
 	})
+	if result == SandboxOutside {
+		return SandboxOutside
+	}
+	if other {
+		return SandboxOther
+	}
 	if !found && result == SandboxInside {
 		// 書き込み先を1つも読めなかった。
 		return SandboxOpaque
