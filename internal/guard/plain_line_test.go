@@ -249,7 +249,7 @@ func TestSetsKeyword(t *testing.T) {
 		want bool
 	}{
 		{[]string{"-so", "keyword"}, true}, {[]string{"-o", "-s", "keyword"}, true}, {[]string{"-os", "pipefail", "KEYWORD"}, true},
-		{[]string{"-uo", "keyword"}, false}, {[]string{"-s", "keyword"}, false}, {[]string{"-so", "pipefail"}, false},
+		{[]string{"-uo", "keyword"}, false}, {[]string{"-s", "keyword"}, false}, {[]string{"-so", "pipefail"}, false}, {[]string{"-o", "keyword"}, false}, {[]string{"-qo", "keyword"}, false},
 	} {
 		if got := shoptSetsKeyword(tc.args); got != tc.want {
 			t.Errorf("shopt %v: got %v want %v", tc.args, got, tc.want)

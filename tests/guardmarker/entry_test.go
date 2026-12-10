@@ -310,6 +310,12 @@ func TestPlainLineStopEndsShell(t *testing.T) {
 		}{
 			{"stopped", "rm TARGET", false},
 			{"allowed", "git status", true},
+			// サブシェル・パイプライン・関数の中の近道の行で止めても、そこまでのサブシェルごと止まる。
+			{"nested-subshell", "( ( rm TARGET ); echo inner > INNER )", false},
+			{"pipe-in-function", "d() { rm TARGET | cat; echo inner > INNER; }\nd | cat", false},
+			{"group-pipe", "{ rm TARGET; echo inner > INNER; } | cat", false},
+			{"command-substitution", "f() { rm TARGET; echo inner > INNER; }\nx=$(f)", false},
+			{"background", "{ rm TARGET; echo inner > INNER; } &\nwait", false},
 		} {
 			t.Run(filepath.Base(shell)+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
@@ -318,8 +324,9 @@ func TestPlainLineStopEndsShell(t *testing.T) {
 					t.Fatal(e)
 				}
 				after := filepath.Join(a.Root, "after")
+				inner := filepath.Join(a.Root, "inner")
 				script := filepath.Join(a.Root, "stop.sh")
-				body := strings.ReplaceAll(tc.line, "TARGET", target) + "\necho continued > " + after + "\n"
+				body := strings.NewReplacer("TARGET", target, "INNER", inner).Replace(tc.line) + "\necho continued > " + after + "\n"
 				if e := os.WriteFile(script, []byte(body), 0600); e != nil {
 					t.Fatal(e)
 				}
@@ -333,6 +340,9 @@ func TestPlainLineStopEndsShell(t *testing.T) {
 				_, e := os.Stat(after)
 				if ran := e == nil; ran != tc.continues {
 					t.Fatalf("next line ran=%v, want %v: %s", ran, tc.continues, b)
+				}
+				if _, e := os.Stat(inner); e == nil {
+					t.Fatalf("止めた後のサブシェルの続きが走った: %s", b)
 				}
 			})
 		}

@@ -28,7 +28,7 @@ func TestExecStdoutID(t *testing.T) {
 	}
 }
 
-// 止めるシェルは、この guard exec の親か親の親だけ。
+// 止めるのは、この guard exec から親をたどって見つかったシェルだけ。
 func TestStopGuardedShellOnlyAncestors(t *testing.T) {
 	if parentOf(os.Getpid()) != os.Getppid() {
 		t.Fatalf("parentOf(self) = %d, want %d", parentOf(os.Getpid()), os.Getppid())

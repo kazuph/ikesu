@@ -80,18 +80,29 @@ func execStdoutID(a []string, env string) string {
 }
 
 // stopGuardedShell は、行の判定を省いた行の包み関数から渡されたシェル（IKESU_GUARD_STOP_SHELL）を
-// 止める。行の判定で止めたときにシェルごと止めるのと同じにする。止めるのは、この guard exec の親か
-// 親の親（bash の包み関数は ( … ) の中から呼ぶ）のときだけ。
+// 止める。行の判定で止めたときにシェルごと止めるのと同じにする。この guard exec から上へ親を
+// たどり、そのシェルが見つかったときだけ、そこまでの途中のプロセス（パイプラインや ( … ) の
+// サブシェル。どれもそのシェルが fork したもの）とそのシェルを止める。見つからなければ何もしない。
 func stopGuardedShell(value string) {
-	pid, err := strconv.Atoi(value)
-	if err != nil || pid <= 1 {
+	target, err := strconv.Atoi(value)
+	if err != nil || target <= 1 {
 		return
 	}
-	parent := os.Getppid()
-	if pid != parent && pid != parentOf(parent) {
-		return
+	var chain []int
+	for cur, depth := os.Getppid(), 0; cur > 1 && depth < 32; depth++ {
+		chain = append(chain, cur)
+		if cur == target {
+			for _, pid := range chain {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+			return
+		}
+		next := parentOf(cur)
+		if next == cur {
+			return
+		}
+		cur = next
 	}
-	_ = syscall.Kill(pid, syscall.SIGKILL)
 }
 
 // parentOf は pid の親の PID（分からなければ 0）。
