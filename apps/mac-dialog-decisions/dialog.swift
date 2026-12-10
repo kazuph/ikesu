@@ -2549,9 +2549,9 @@ extension DialogController {
     if let field = view as? RichTextLabel {
       field.delegate = self
       let text=field.string as NSString
-      // A saved machine's path is not a file on this Mac; a local one must be there.
+      // A saved machine's path is not a file on this Mac.
       let remote = !(spec.machine ?? "").isEmpty
-      for source in spec.media_sources ?? [] where !source.hasPrefix("/") || (!remote && FileManager.default.fileExists(atPath: source)) {
+      for source in spec.media_sources ?? [] where !source.hasPrefix("/") || !remote {
         var candidates=[source]
         if source.hasPrefix("/") {let encoded=URL(fileURLWithPath:source).path(percentEncoded:true);if encoded != source {candidates.append(encoded)}}
         for candidate in candidates {

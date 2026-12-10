@@ -58,11 +58,10 @@ let missing = root + "/無い.txt"
 let sample = "見て \(memo.replacingOccurrences(of: " ", with: "_"))、 「\(wide)」と \(missing) と https://example.com/x/y"
 let found = fileLinkRanges(sample).map(\.path)
 check(found == [wide], "file links: \(found)")
-let bang = root + "/report!", plainReport = root + "/report"
-try! "!".write(toFile: bang, atomically: true, encoding: .utf8)
-try! "plain".write(toFile: plainReport, atomically: true, encoding: .utf8)
-check(fileLinkRanges("見て \(bang)").map(\.path) == [bang], "a real name ending in ! is kept whole")
-check(fileLinkRanges("見て \(plainReport)!").map(\.path) == [plainReport], "a sentence's ! is not part of the path")
+let bang = root + "/report!", plainReport = root + "/report", other = root + "/other"
+for path in [bang, plainReport, other] { try! "x".write(toFile: path, atomically: true, encoding: .utf8) }
+check(fileLinkRanges("見て \(bang)").map(\.path) == [bang], "a real name ending in ! is kept whole, even when the shorter name exists")
+check(fileLinkRanges("見て \(other)!").map(\.path) == [other], "a sentence's ! is not part of the path")
 check(isImageSource("/a/b.PNG") && isImageSource("https://x.test/a.webp?x=1") && !isImageSource("/a/b.mp4"), "image sources")
 
 let body = "差し替えた画像です。\n画像: \(wide)\n縦長: \(tall)\nメモは「\(memo)」、無いのは \(missing)\n参考 https://example.com/reference"
