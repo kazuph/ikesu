@@ -346,7 +346,7 @@ func (a *App) setScrollOff(pid, off int) {
 // keeping the initial grab offset inside the thumb (SPEC G6).
 func (a *App) sbMouse(ev input.Event) {
 	m := ev.Mouse
-	if ev.Kind == input.KindMouseRelease || (ev.Kind == input.KindMouseMotion && m.Button == uv.MouseNone) {
+	if ev.Kind == input.KindMouseRelease || releasedOutside(ev) {
 		a.showPaneScrollbar(a.sb.pane)
 		a.sb = nil
 		return
@@ -600,7 +600,7 @@ func (a *App) hostScroll(pid, scrollN int, up bool) {
 // sepMouse updates the ratio while a split border is dragged.
 func (a *App) sepMouse(ev input.Event) {
 	m := ev.Mouse
-	if ev.Kind == input.KindMouseMotion && m.Button == uv.MouseNone {
+	if releasedOutside(ev) {
 		a.sep = nil
 		return
 	}
@@ -625,7 +625,7 @@ func (a *App) sepMouse(ev input.Event) {
 // selMouse updates/finishes the drag selection.
 func (a *App) selMouse(ev input.Event) {
 	m := ev.Mouse
-	if ev.Kind == input.KindMouseMotion && m.Button == uv.MouseNone {
+	if releasedOutside(ev) {
 		a.finishSelection()
 		return
 	}
@@ -772,4 +772,13 @@ func (a *App) rightClickPass(m uv.Mouse) bool {
 	}
 	chord, err := config.ParseChord(spec + "+x")
 	return err == nil && m.Mod == chord.Key.Mod
+}
+
+// releasedOutside reports a hover motion during a drag: the button was
+// released where the host did not report it (outside the terminal), so the
+// drag must end. A Shift-held motion stays in the drag because hosts may
+// report a Shift drag without its button; other modifiers do not, so a return
+// with Alt or Ctrl held still ends a drag released outside.
+func releasedOutside(ev input.Event) bool {
+	return ev.Kind == input.KindMouseMotion && ev.Mouse.Button == uv.MouseNone && ev.Mouse.Mod&uv.ModShift == 0
 }

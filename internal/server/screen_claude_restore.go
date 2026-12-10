@@ -122,7 +122,7 @@ func restoredUnidentifiedClaudeQuestion(pane *runtime.Pane, expected string, pro
 	var found *session.ClaudeQuestion
 	for i := range questions {
 		q := &questions[i]
-		if q.StartedAt.IsZero() || q.StartedAt.Before(start) || q.StartedAt.UnixMilli() >= d.CreatedUnixMS || (q.Answered && (q.AnsweredAt.IsZero() || q.AnsweredAt.UnixMilli() <= d.CreatedUnixMS)) || !matchClaudeQuestion(p, *q) {
+		if q.StartedAt.IsZero() || q.StartedAt.Before(start) || q.StartedAt.UnixMilli() >= d.CreatedUnixMS || (q.Answered && (q.AnsweredAt.IsZero() || q.AnsweredAt.UnixMilli() <= d.CreatedUnixMS)) || !matchClaudeQuestionShown(p, *q, false) {
 			continue
 		}
 		if found != nil {
@@ -139,7 +139,7 @@ func restoredUnidentifiedClaudeQuestion(pane *runtime.Pane, expected string, pro
 	}
 	visible := screenprompt.Parse("claude", pane.DetectionScreenLines())
 	for _, next := range questions {
-		if next.ToolID != found.ToolID && !next.StartedAt.IsZero() && next.StartedAt.UnixMilli() > d.CreatedUnixMS && matchClaudeQuestion(visible, next) {
+		if next.ToolID != found.ToolID && !next.StartedAt.IsZero() && next.StartedAt.UnixMilli() > d.CreatedUnixMS && laterQuestionShown(visible, next) {
 			return string(identity), true
 		}
 	}
@@ -397,9 +397,17 @@ func restoredClaudeAnswered(pane *runtime.Pane, expected, tool string, index int
 	}
 	visible := screenprompt.Parse("claude", pane.DetectionScreenLines())
 	for _, next := range questions {
-		if next.ToolID != tool && next.StartedAt.After(previous.StartedAt) && matchClaudeQuestion(visible, next) {
+		if next.ToolID != tool && next.StartedAt.After(previous.StartedAt) && laterQuestionShown(visible, next) {
 			return true
 		}
 	}
 	return false
+}
+
+// laterQuestionShown reports whether the screen shows a later question, which
+// would mean a restored one was answered. Closing a decision needs the screen
+// to be plainly that question: a "…" standing for left-out text may hide a
+// question that only begins the same way.
+func laterQuestionShown(visible *screenprompt.Prompt, next session.ClaudeQuestion) bool {
+	return matchClaudeQuestionShown(visible, next, false)
 }

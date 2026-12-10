@@ -112,7 +112,7 @@ func (a *App) sidebarScrollbarPress(m uv.Mouse) bool {
 }
 
 func (a *App) sidebarScrollbarMouse(ev input.Event) {
-	if ev.Kind == input.KindMouseRelease || (ev.Kind == input.KindMouseMotion && ev.Mouse.Button == uv.MouseNone) {
+	if ev.Kind == input.KindMouseRelease || releasedOutside(ev) {
 		a.sidebarBar = nil
 		return
 	}

@@ -151,3 +151,20 @@ func TestSidebarResizeRoundTripStaysDragAndSavesReleasedWidth(t *testing.T) {
 		}
 	}
 }
+
+func TestReleasedOutsideKeepsOnlyShiftDrags(t *testing.T) {
+	motion := func(mod uv.KeyMod) input.Event {
+		return input.Event{Kind: input.KindMouseMotion, Mouse: uv.Mouse{X: 3, Y: 4, Mod: mod}}
+	}
+	if !releasedOutside(motion(0)) || !releasedOutside(motion(uv.ModAlt)) || !releasedOutside(motion(uv.ModCtrl)) {
+		t.Fatal("a hover motion after an outside release must end the drag")
+	}
+	if releasedOutside(motion(uv.ModShift)) || releasedOutside(motion(uv.ModShift|uv.ModAlt)) {
+		t.Fatal("a Shift drag reported without its button must continue")
+	}
+	held := motion(0)
+	held.Mouse.Button = uv.MouseLeft
+	if releasedOutside(held) {
+		t.Fatal("a motion with the button held is part of the drag")
+	}
+}
