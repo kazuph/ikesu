@@ -117,8 +117,9 @@ func Identify(procName, argv0 string) string {
 
 // AgentIDs returns all canonical manifest ids, sorted — for `ikesu detect`.
 func AgentIDs() []string {
-	ids := make([]string, len(manifests))
-	for i, m := range manifests {
+	all := allManifests()
+	ids := make([]string, len(all))
+	for i, m := range all {
 		ids[i] = m.id
 	}
 	return ids
@@ -139,7 +140,7 @@ func normalizedLookupName(name string) string {
 // lookupAgent maps a normalized process name to a canonical manifest id,
 // covering the manifest aliases field.
 func lookupAgent(name string) string {
-	for _, m := range manifests {
+	for _, m := range allManifests() {
 		if m.id == name {
 			return m.id
 		}

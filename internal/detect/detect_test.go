@@ -3,13 +3,13 @@ package detect
 import "testing"
 
 func TestAllManifestsLoadWithoutWarnings(t *testing.T) {
-	if len(LoadWarnings) != 0 {
-		t.Fatalf("load warnings: %v", LoadWarnings)
+	if len(LoadWarnings()) != 0 {
+		t.Fatalf("load warnings: %v", LoadWarnings())
 	}
-	if got := len(manifests); got != 22 {
+	if got := len(allManifests()); got != 22 {
 		t.Fatalf("manifests = %d, want 22", got)
 	}
-	for _, m := range manifests {
+	for _, m := range allManifests() {
 		if manifestFor(m.id) == nil {
 			t.Fatalf("manifestFor(%q) failed", m.id)
 		}

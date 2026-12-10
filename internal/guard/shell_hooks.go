@@ -108,7 +108,7 @@ _ikesu_guard_debug() {
    # names are shell functions. Both values only add checks.
    case "${2-}:$1" in force:*|*trap*) builtin export IKESU_GUARD_SHELL_FUNCTIONS="$(_ikesu_guard_user_functions)";; esac
    [[ ${2-} != force ]] || builtin export IKESU_GUARD_TRAP_BODY=1
-%s   %s guard line --via bash-debug --shell-pid "$$" -- "$1"
+%s   %s guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" -- "$1"
   ) || { builtin kill -s KILL "$$"; exit 1; }
  fi
  return 0
@@ -178,8 +178,8 @@ TRAPDEBUG() {
   case "${ZSH_DEBUG_CMD-}" in
   # A line that registers a trap, or that may define, alias or remove a name
   # a registered trap calls, is judged with the functions and the traps.
-  *trap*|*TRAP*|*functions*|*' () '*|*alias*|*unset*|*unfunction*|*disable*|*enable*|*hash*) _ikesu_guard_zfuncs; _ikesu_guard_ztraps; IKESU_GUARD_SHELL_FUNCTIONS=$_ikesu_guard_zf IKESU_GUARD_TRAPS=$_ikesu_guard_trap_list %s guard line --via zsh-debug -- "${ZSH_DEBUG_CMD-}" || exit $?;;
-  *) %s guard line --via zsh-debug -- "${ZSH_DEBUG_CMD-}" || exit $?;;
+  *trap*|*TRAP*|*functions*|*' () '*|*alias*|*unset*|*unfunction*|*disable*|*enable*|*hash*) _ikesu_guard_zfuncs; _ikesu_guard_ztraps; IKESU_GUARD_SHELL_FUNCTIONS=$_ikesu_guard_zf IKESU_GUARD_TRAPS=$_ikesu_guard_trap_list %s guard line --via zsh-debug --stdout-id "${_ikesu_guard_stdout_id-}" -- "${ZSH_DEBUG_CMD-}" || exit $?;;
+  *) %s guard line --via zsh-debug --stdout-id "${_ikesu_guard_stdout_id-}" -- "${ZSH_DEBUG_CMD-}" || exit $?;;
   esac
  fi
  return 0

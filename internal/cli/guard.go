@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"github.com/kazuph/ikesu/internal/api"
@@ -13,6 +14,48 @@ import (
 )
 
 func (r *runner) guardCLI(a []string) int {
+	if len(a) > 0 && a[0] == "line" {
+		// 実行時の見張りから呼ばれる guard line は、標準エラーが捨てられていても止めた理由が
+		// 届くよう、本人確認の失敗なども含めて StopOutput を通して書く。
+		stop := guard.NewStopOutput(r.errOut(), r.out(), lineStdoutID(a[1:]))
+		inner := &runner{o: r.o}
+		inner.o.Stderr = stop
+		code := inner.guardCommand(a)
+		stop.Finish(code != 0)
+		return code
+	}
+	if len(a) > 1 && a[0] == "refresh" && a[1] == "--stdout-fd" {
+		// 起動ファイルが渡した記述子（シェルの起動時の標準出力）の FDIdentity を、
+		// 世代のあとの行に添える。
+		id := guard.NoStdoutIdentity
+		if len(a) > 2 {
+			if fd, err := strconv.Atoi(a[2]); err == nil && fd > 2 {
+				id = guard.FDIdentityOf(fd)
+			}
+		}
+		var gen bytes.Buffer
+		inner := &runner{o: r.o}
+		inner.o.Stdout = &gen
+		code := inner.guardCommand([]string{"refresh"})
+		if code == 0 {
+			fmt.Fprint(r.out(), gen.String()+"\n"+id)
+		}
+		return code
+	}
+	return r.guardCommand(a)
+}
+
+// lineStdoutID は guard line の引数のうち、-- より前の --stdout-id の値。
+func lineStdoutID(a []string) string {
+	for k := 0; k+1 < len(a) && a[k] != "--"; k++ {
+		if a[k] == "--stdout-id" {
+			return a[k+1]
+		}
+	}
+	return guard.NoStdoutIdentity
+}
+
+func (r *runner) guardCommand(a []string) int {
 	if len(a) == 0 || a[0] == "--help" || a[0] == "-h" {
 		fmt.Fprintln(r.out(), "ikesu guard exec -- <cmd> [args...]\nikesu guard line -- <command line>\nikesu guard claude-prefix -- <command line>\nikesu guard check -- <cmd> [args...] [--cwd DIR] [--launch-dir DIR]\nikesu guard log [--lines N] [--json]\nikesu guard compare [--guard-log PATH] [--ai-guard-log PATH] [--window SEC] [--since EPOCH]\nikesu guard audit [--since 7d] [--json] [--html PATH] [--top N] [--replay]\nikesu guard status")
 		return 0
@@ -259,7 +302,7 @@ func (r *runner) guardCLI(a []string) int {
 			a = a[1:]
 			continue
 		}
-		option := flag == "--cwd" || flag == "--launch-dir" || flag == "--launch-cwd" || flag == "--via" || flag == "--shell-pid" && sub == "line"
+		option := flag == "--cwd" || flag == "--launch-dir" || flag == "--launch-cwd" || flag == "--via" || (flag == "--shell-pid" || flag == "--stdout-id") && sub == "line"
 		if option && (sub == "check" || !after) {
 			if len(a) < 2 {
 				return usageErr(r, "guard option requires a value")
