@@ -51,8 +51,8 @@ func runBoxed(t *testing.T, dir, script string, env ...string) (string, error) {
 }
 
 func TestLandlockWrites(t *testing.T) {
-	if ABI() < 1 {
-		t.Skip("Landlock が使えない")
+	if ABI() < 4 || auditArch == 0 {
+		t.Skip("通信を止める箱が作れない（Landlock の版 4 と seccomp が要る）")
 	}
 	t.Parallel()
 	inside, outside := t.TempDir(), t.TempDir()
@@ -218,12 +218,16 @@ func TestSeccompAndScopes(t *testing.T) {
 	udpPort := strconv.Itoa(udp.LocalAddr().(*net.UDPAddr).Port)
 	tcpPort := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
 	denied := [][2]string{{"udp", udpPort}, {"mptcp", tcpPort}, {"uring", ""}, {"tiocsti", ""}}
+	// seccomp で止めたものは EACCES になる（カーネルの設定で TIOCSTI が元から使えないときの EIO などと見分ける）。
 	if ABI() >= 6 {
 		denied = append(denied, [2]string{"abstract", "ikesu-sandbox-test-" + strconv.Itoa(os.Getpid())}, [2]string{"signal", strconv.Itoa(sleeper.Process.Pid)})
 	}
 	for _, c := range denied {
-		if out, err := runAction(t, dir, c[0], c[1]); err == nil || !strings.Contains(out, "denied") {
+		out, err := runAction(t, dir, c[0], c[1])
+		if err == nil || !strings.Contains(out, "denied") {
 			t.Errorf("%s が通った: %v %s", c[0], err, out)
+		} else if c[0] != "abstract" && c[0] != "signal" && !strings.Contains(out, unix.EACCES.Error()) {
+			t.Errorf("%s が seccomp の EACCES で止まっていない: %s", c[0], out)
 		}
 	}
 	for _, c := range [][2]string{{"unix", ""}, {"listen", ""}} {
@@ -235,7 +239,7 @@ func TestSeccompAndScopes(t *testing.T) {
 	if out, err := runAction(t, dir, "udp", udpPort, "IKESU_SANDBOX_TEST_NET=1"); err != nil {
 		t.Errorf("--net で UDP が止まった: %v %s", err, out)
 	}
-	if out, err := runAction(t, dir, "tiocsti", "", "IKESU_SANDBOX_TEST_NET=1"); err == nil {
+	if out, err := runAction(t, dir, "tiocsti", "", "IKESU_SANDBOX_TEST_NET=1"); err == nil || !strings.Contains(out, unix.EACCES.Error()) {
 		t.Errorf("--net で TIOCSTI が通った: %s", out)
 	}
 }
@@ -258,8 +262,12 @@ func TestLandlockTruncate(t *testing.T) {
 
 func TestSeccompProgramJumps(t *testing.T) {
 	t.Parallel()
-	for _, net := range []bool{false, true} {
-		code, err := seccompProgram(unix.AUDIT_ARCH_X86_64, net)
+	for _, c := range []struct {
+		arch uint32
+		net  bool
+	}{{unix.AUDIT_ARCH_X86_64, false}, {unix.AUDIT_ARCH_X86_64, true}, {unix.AUDIT_ARCH_AARCH64, true}} {
+		net := c.net
+		code, err := seccompProgram(c.arch, net)
 		if err != nil || len(code) == 0 || code[len(code)-1].K != retDeny {
 			t.Fatalf("net=%v: %v %v", net, err, code)
 		}

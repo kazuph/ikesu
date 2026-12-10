@@ -252,9 +252,9 @@ func classifyRules(c Config, i Input) Verdict {
 	if has([]string{"ikesu", "herdr"}, cmd) && wildcard(a) {
 		return result("block", "wildcard", "宛先 '*' は --room を付けても room 内に限定されず、全agentへ一斉配信されます。これは承認では解除できません。")
 	}
-	if cmd == "ikesu" && arg(a, 0) == "guard" && arg(a, 1) == "sandbox" {
-		if inner, widen := sandboxInner(a[2:]); widen != "" {
-			return askAt("sandbox-widen", "箱を広げる "+widen+" を付けた ikesu guard sandbox は、箱の中のコマンドを外への通信や作業ツリーの外への書き込みに使えるため承認が必要です。", TierL3, DestUnknown)
+	if rest, ok := sandboxArgs(cmd, a); ok {
+		if inner, widen := sandboxInner(rest); widen != "" {
+			return askAt("sandbox-widen", "箱を広げる "+widen+" を付けた ikesu guard sandbox は、箱の中のコマンドを外への通信（--port N はどのホストの N 番へも）や作業ツリーの外への書き込みに使えるため承認が必要です。", TierL3, DestUnknown)
 		} else if len(inner) > 0 {
 			// 箱の中のコマンドも、箱の外と同じく判定する（包むだけで判定を抜けられないように）。
 			in := i
@@ -803,6 +803,32 @@ func envName(s string, exact bool) string {
 		}
 	}
 	return "unknown"
+}
+
+// sandboxArgs は、ikesu の前置きの指定（--session・--machine・--no-session）を飛ばして、
+// `ikesu guard sandbox` ならその後ろの引数を返す。
+func sandboxArgs(cmd string, a []string) ([]string, bool) {
+	if filepath.Base(cmd) != "ikesu" {
+		return nil, false
+	}
+	for len(a) > 0 {
+		switch {
+		case a[0] == "--session" || a[0] == "--machine":
+			if len(a) < 2 {
+				return nil, false
+			}
+			a = a[2:]
+			continue
+		case strings.HasPrefix(a[0], "--session=") || strings.HasPrefix(a[0], "--machine=") || a[0] == "--no-session":
+			a = a[1:]
+			continue
+		}
+		break
+	}
+	if len(a) >= 2 && a[0] == "guard" && a[1] == "sandbox" {
+		return a[2:], true
+	}
+	return nil, false
 }
 
 // sandboxInner は `ikesu guard sandbox` の引数から、箱の中のコマンドと、箱を広げる指定

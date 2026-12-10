@@ -41,17 +41,29 @@ func DefaultWrite(cwd string) []string {
 	out := append([]string{tree}, GitDirs(tree)...)
 	out = append(out, tempDirs()...)
 	if home, err := os.UserHomeDir(); err == nil {
-		out = append(out, goBuildCache(home))
+		// HOME は箱を呼ぶ側が決められる。symlink を含まない、自分のフォルダのときだけ使う
+		// （/tmp の中に作った symlink で外へ向けられないように）。
+		cache := filepath.Clean(goBuildCache(home))
+		if real, ok := ownDir(cache); ok && real == cache {
+			out = append(out, cache)
+		}
 	}
 	return out
 }
 
-// DefaultProtect は、作業ツリーの .git（と git worktree の .git・共有の .git）の hooks と config。
-// これらを書き換えると、箱の外で走る git に仕掛けを残せる。
+// DefaultProtect は、作業ツリーの .git（と git worktree の .git・共有の .git）のうち、書き換えると
+// 箱の外で走る git に仕掛けを残せるもの: hooks・config・config.worktree、ほかの .git を指させる
+// commondir と、git worktree の gitdir・commondir、サブモジュールの .git（modules）。
 func DefaultProtect(cwd string) []string {
 	var out []string
 	for _, d := range gitDirsWithOwn(Worktree(cwd)) {
-		out = append(out, filepath.Join(d, "hooks"), filepath.Join(d, "config"), filepath.Join(d, "config.worktree"))
+		for _, name := range []string{"hooks", "config", "config.worktree", "commondir", "modules"} {
+			out = append(out, filepath.Join(d, name))
+		}
+		links, _ := filepath.Glob(filepath.Join(d, "worktrees", "*"))
+		for _, link := range links {
+			out = append(out, filepath.Join(link, "commondir"), filepath.Join(link, "gitdir"), filepath.Join(link, "config.worktree"))
+		}
 	}
 	return out
 }
@@ -139,8 +151,10 @@ func goBuildCache(home string) string {
 func tempDirs() []string {
 	out := []string{"/tmp"}
 	if runtime.GOOS == "darwin" {
-		if t := os.Getenv("TMPDIR"); strings.HasPrefix(t, "/var/folders/") || strings.HasPrefix(t, "/private/var/folders/") {
-			out = append(out, t)
+		// 実際の場所が /private/var/folders の下の、自分のフォルダのときだけ（.. や symlink で外へ
+		// 向けられないように）。
+		if real, ok := ownDir(os.Getenv("TMPDIR")); ok && strings.HasPrefix(real, "/private/var/folders/") {
+			out = append(out, real)
 		}
 	}
 	return out
