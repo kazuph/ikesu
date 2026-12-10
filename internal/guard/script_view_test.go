@@ -26,6 +26,8 @@ func TestAuthorizeLineScriptContentBoundToApproval(t *testing.T) {
 	}
 	i := Input{Cwd: work, Env: env}
 	i.Env["AI_GUARD_REQUEST_REASON"] = "古い出力を消すため"
+	var revoked []string
+	i.RevokeApproval = func(id string) bool { revoked = append(revoked, id); return true }
 	approve := "approve"
 	var body string
 	answer := func(mutate func()) Await {
@@ -46,14 +48,18 @@ func TestAuthorizeLineScriptContentBoundToApproval(t *testing.T) {
 	if !strings.Contains(body, "スクリプトの中身") || !strings.Contains(body, "   1  echo start") || !strings.Contains(body, "（2 行・sha256 ") {
 		t.Fatalf("body=%q", body)
 	}
+	if len(revoked) != 0 {
+		t.Fatalf("unchanged approval was revoked: %v", revoked)
+	}
 	out.Reset()
 	if AuthorizeLine(Config{}, root, i, "bash clean.sh", &out, answer(func() {
 		_ = os.WriteFile(script, []byte("echo start\nrm -rf "+work+"\n"), 0o644)
 	})) {
 		t.Fatal("changed script ran")
 	}
-	if !strings.Contains(out.String(), "承認のあとで対象が変わりました") {
-		t.Fatalf("out=%s", out.String())
+	// 中身が変わった承認は無効にし、もう一度打てば確認を出し直す。
+	if !strings.Contains(out.String(), "承認のあとで対象が変わりました") || !strings.Contains(out.String(), "この承認は無効にしました") || len(revoked) != 1 || revoked[0] != "d1" {
+		t.Fatalf("revoked=%v out=%s", revoked, out.String())
 	}
 	asks := readAskLines(t, root)
 	if last := asks[len(asks)-1]; last.Outcome != OutcomeChangedAfterApproval {
