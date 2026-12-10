@@ -81,6 +81,14 @@ func TestScriptsTextCapsAndEscapes(t *testing.T) {
 	if strings.Contains(got, "abcdef123456") || strings.Count(got, "--- /s.sh") != 1 {
 		t.Fatalf("secret or duplicate:\n%s", got)
 	}
+	// 伏せた行には * を付け、伏せたことを必ず書く（伏せ字の形がコードと読めることもあるため）。
+	if !strings.Contains(got, "   1* export API_TOKEN=***") || !strings.Contains(got, "   2  echo") || !strings.Contains(got, "* の行は秘密らしい値を *** にしました") {
+		t.Fatalf("mask mark missing:\n%s", got)
+	}
+	plain := []byte("echo hi\n")
+	if got := scriptsText([]scriptSeen{{name: "/p.sh", sum: sha256.Sum256(plain), data: plain}}); strings.Contains(got, "*") {
+		t.Fatalf("mark without mask:\n%s", got)
+	}
 }
 
 // 秘密らしい値は、コマンドとして動くことのない、はっきりした形だけ伏せる。コードは隠さない。
