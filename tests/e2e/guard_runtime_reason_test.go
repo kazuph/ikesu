@@ -327,6 +327,16 @@ func TestRuntimeReasonFromOriginalEnvironment(t *testing.T) {
 								t.Log("outer approval reused for exact argv; decisions=1 after=present")
 								return
 							}
+							if strings.HasPrefix(tc.name, "approved-") && !binaryCase {
+								// 承認を待つ間にスクリプトを書き換えたので、承認画面で見せた中身と違い、外側ごと実行しない。
+								if err := <-done; err == nil {
+									t.Fatal("rewritten script ran after approval", output.String())
+								}
+								if !strings.Contains(output.String(), "承認のあとで対象が変わりました") {
+									t.Fatal("changed-after-approval message missing", output.String())
+								}
+								goto checked
+							}
 							outerID := decision.DecisionID
 							s.waitRuntimeReasonState("runtime decision after outer approval", 5*time.Second, func(string) bool {
 								select {
@@ -349,6 +359,7 @@ func TestRuntimeReasonFromOriginalEnvironment(t *testing.T) {
 						if err := <-done; err == nil {
 							t.Fatal("rejected runtime command succeeded")
 						}
+					checked:
 					} else {
 						if err := cmd.Run(); err == nil {
 							t.Fatal("missing original reason allowed script")

@@ -39,6 +39,7 @@ type impactTarget struct {
 type commandImpact struct {
 	lines   []string
 	targets []impactTarget
+	scripts []scriptSeen // 行の判定で読んだスクリプト（中身が変わっていないかを見る）
 }
 
 func snapshotTarget(path string) impactTarget {
@@ -68,7 +69,7 @@ func (c commandImpact) changed() []string {
 			out = append(out, showPath(t.path))
 		}
 	}
-	return out
+	return append(out, changedScripts(c.scripts)...)
 }
 
 // text は承認画面の本文に足す文。何も分からなければ空。
