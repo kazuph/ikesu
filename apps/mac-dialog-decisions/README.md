@@ -129,6 +129,13 @@ env -u DEVELOPER_DIR swiftc apps/mac-dialog-decisions/{dialog,preview,unicode-wi
 /tmp/ikesu-panel-layout /absolute/path/to/test-spec.json /absolute/path/to/panel.png
 ```
 
+選択肢が5つ以上のときは、1行4つで折り返して並べる。選択肢の欄は、本文の欄を約160pt残せる高さまで伸び、それを超える分は欄の中でスクロールする。窓と送信ボタンは画面の外に出ない。⌘1〜⌘9 やクリックで選んだカードは、見える位置までスクロールする。4つまでは従来どおり横一列に並べる。確かめる試験（`IKESU_MANY_OPTIONS_CAPTURE=1` を付けると窓を撮る）:
+
+```sh
+env -u DEVELOPER_DIR swiftc apps/mac-dialog-decisions/{dialog,inbox,host,preview,unicode-width}.swift apps/mac-dialog-decisions/test/many-options/main.swift -o /tmp/ikesu-panel-many-options
+/tmp/ikesu-panel-many-options /absolute/path/to/output-dir
+```
+
 動画の窓（幅・音あり・停止・space・パスの非表示）は `test/video.test.mjs` が実パネルと実 AVPlayer で確かめる。`IKESU_VIDEO_EVIDENCE=/absolute/path/to/panel.png` を付けると再生中の窓を撮る。手元の動画で見る時:
 
 ```sh

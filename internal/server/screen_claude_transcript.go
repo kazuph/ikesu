@@ -32,6 +32,17 @@ func claudeQuestionPresentation(p api.DecisionCreateParams, q session.ClaudeQues
 }
 
 func matchClaudeQuestion(p *screenprompt.Prompt, q session.ClaudeQuestion) bool {
+	return matchClaudeQuestionShown(p, q, true)
+}
+
+// matchClaudeQuestionShown matches the screen against a transcript question.
+// cut lets a "…" on screen stand for text Claude Code left out; without it
+// the screen must be a plain part of the question.
+func matchClaudeQuestionShown(p *screenprompt.Prompt, q session.ClaudeQuestion, cut bool) bool {
+	contains := strings.Contains
+	if cut {
+		contains = containsShown
+	}
 	if p == nil || p.CodexQuestion || p.MCPServer != "" || p.Params.Kind != "agent_prompt" || p.Params.MultiSelect != q.Multi || len(p.Params.Options) != len(q.Options) || q.Question == "" {
 		return false
 	}
@@ -50,10 +61,10 @@ func matchClaudeQuestion(p *screenprompt.Prompt, q session.ClaudeQuestion) bool 
 	if screenTitle == "" && (!p.Truncated && !strings.HasPrefix(p.Params.Title, screenprompt.TruncatedNotice) || body == "") {
 		return false
 	}
-	if screenTitle != "" && !strings.Contains(whole, screenTitle) {
+	if screenTitle != "" && !contains(whole, screenTitle) {
 		return false
 	}
-	if body != "" && !strings.Contains(whole, body) {
+	if body != "" && !contains(whole, body) {
 		return false
 	}
 	for i, option := range p.Params.Options {
@@ -63,10 +74,32 @@ func matchClaudeQuestion(p *screenprompt.Prompt, q session.ClaudeQuestion) bool 
 		}
 		if option.Description != nil {
 			description := compactQuestion(*option.Description)
-			if description != "" && !strings.Contains(compactQuestion(q.Options[i].Description), description) {
+			if description != "" && !contains(compactQuestion(q.Options[i].Description), description) {
 				return false
 			}
 		}
+	}
+	return true
+}
+
+// containsShown reports whether text shown on screen comes from whole.
+// Claude Code 2.1.340 cuts a long question short with "…" (the rest is
+// hidden), so each piece it shows must be in whole, in order.
+func containsShown(whole, shown string) bool {
+	// A screen showing only "…" says nothing about which question it is.
+	if strings.Trim(shown, "…") == "" {
+		return false
+	}
+	at := 0
+	for _, piece := range strings.Split(shown, "…") {
+		if piece == "" {
+			continue
+		}
+		i := strings.Index(whole[at:], piece)
+		if i < 0 {
+			return false
+		}
+		at += i + len(piece)
 	}
 	return true
 }
@@ -104,7 +137,9 @@ func chooseClaudeQuestion(p *screenprompt.Prompt, questions []session.ClaudeQues
 		if questions[i].Answered {
 			// Only a shared tail and the options matched: an earlier question may end the same way.
 			// That is not proof the question on screen was answered, so it stays a decision.
-			if !onlyTailVisible(p) {
+			// Nor is a match that needed a "…" to stand for left-out text: an earlier question
+			// may begin the same way.
+			if !onlyTailVisible(p) && matchClaudeQuestionShown(p, questions[i], false) {
 				resolvedMatch = true
 			}
 			continue
@@ -198,7 +233,7 @@ func readClaudeTranscriptQuestions(pane *runtime.Pane, p *screenprompt.Prompt, a
 		if resolvedMatch {
 			var resolved *session.ClaudeQuestion
 			for i := range questions {
-				if !questions[i].Answered || !matchClaudeQuestion(p, questions[i]) {
+				if !questions[i].Answered || !matchClaudeQuestionShown(p, questions[i], false) {
 					continue
 				}
 				if resolved != nil {
