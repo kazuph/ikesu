@@ -13,6 +13,13 @@ func TestRedactSecretsMasksWholeShellWord(t *testing.T) {
 		{`PASSWORD=plain next`, `PASSWORD=*** next`},
 		{`KEY="unterminated`, `KEY="unterminated`},
 		{`KEY="$HOME"`, `KEY="$HOME"`},
+		// KEY= inside a quoted argument ends at its closing quote, so the
+		// commands after it stay in the record.
+		{`echo "TOKEN=abc"; rm -rf /; echo "done"`, `echo "TOKEN=***"; rm -rf /; echo "done"`},
+		{`curl -H "X-API_KEY=abc" https://e.com -d "payload here"`, `curl -H "X-API_KEY=***" https://e.com -d "payload here"`},
+		{"export \"API_KEY=abc\"\nrm -rf /tmp/x\necho \"ok\"", "export \"API_KEY=***\"\nrm -rf /tmp/x\necho \"ok\""},
+		{`echo 'PASSWORD=pw' "next"`, `echo 'PASSWORD=***' "next"`},
+		{`echo "it's" KEY='x'y`, `echo "it's" KEY=***`},
 	} {
 		once := RedactSecrets(tc.in)
 		if once != tc.want {

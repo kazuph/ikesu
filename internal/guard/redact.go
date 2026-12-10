@@ -49,12 +49,47 @@ func redactUntilStable(text string, passes int) string {
 	return text
 }
 
+// keyValuePattern is the index of the KEY= pattern in secretPatterns.
+const keyValuePattern = 2
+
+// openQuoteAt returns the quote character that is open at offset in text, or 0.
+// It follows shell quoting only far enough to tell whether a KEY= starts
+// inside a quoted string: a backslash escapes the next byte outside single
+// quotes, and a quote of the other kind is literal inside a quoted string.
+func openQuoteAt(text string, offset int) byte {
+	var open byte
+	for i := 0; i < offset; i++ {
+		switch c := text[i]; {
+		case c == '\\' && open != '\'':
+			i++
+		case open == 0 && (c == '"' || c == '\''):
+			open = c
+		case c == open:
+			open = 0
+		}
+	}
+	return open
+}
+
 type secretSpan struct{ start, end int }
 
 func secretSpans(text string) []secretSpan {
 	var spans []secretSpan
-	for _, pattern := range secretPatterns {
+	for n, pattern := range secretPatterns {
 		for _, m := range pattern.FindAllStringSubmatchIndex(text, -1) {
+			if n == keyValuePattern {
+				// KEY= inside a quoted string ends at that string's closing
+				// quote; reading on would treat the next quoted argument as
+				// part of the value and hide the commands in between.
+				if quote := openQuoteAt(text, m[0]); quote != 0 {
+					if cut := strings.IndexByte(text[m[2]:m[3]], quote); cut >= 0 {
+						m[3] = m[2] + cut
+					}
+					if m[3] == m[2] {
+						continue
+					}
+				}
+			}
 			value := strings.Trim(text[m[2]:m[3]], "\"'")
 			if environmentReference.MatchString(value) || m[2] > 0 && text[m[2]-1] == '$' && environmentName.MatchString(value) {
 				continue
