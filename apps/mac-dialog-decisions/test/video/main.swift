@@ -21,6 +21,25 @@ func inside(_ view: NSView, _ container: NSView) -> Bool {
   container.bounds.insetBy(dx: -0.5, dy: -0.5).contains(view.convert(view.bounds, to: container))
 }
 
+// The icons over a view's top-right corner: there, icon-only, and the
+// topmost view where they are, so a click reaches them and not the media.
+func iconsOnCorner(_ buttons: [NSButton], of target: NSView, in content: NSView) -> Bool {
+  let corner = target.convert(target.bounds, to: nil)
+  return buttons.allSatisfy { button in
+    let rect = button.convert(button.bounds, to: nil)
+    let mid = content.convert(NSPoint(x: rect.midX, y: rect.midY), from: nil)
+    var hit = content.hitTest(mid)
+    while let view = hit, view !== button { hit = view.superview }
+    return button.title.isEmpty && button.image != nil && corner.contains(rect)
+      && corner.maxX - rect.maxX < 60 && corner.maxY - rect.maxY < 40 && hit === button
+  }
+}
+func snapshot(_ view: NSView, _ name: String) {
+  guard let dir = ProcessInfo.processInfo.environment["IKESU_DIALOG_SNAPSHOT"], let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+  view.cacheDisplay(in: view.bounds, to: rep)
+  try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir + "/" + name + ".png"))
+}
+
 // Widths: the target on a wide screen, less beside the text column on a
 // narrow one, and less again when the room above the bottom bar is short.
 check(videoWidth(screen: NSSize(width: 1512, height: 944)) == 900, "wide screen shows 900pt")
@@ -114,8 +133,7 @@ check(plain.tabBar.isHidden && plain.mediaFooter.isHidden, "no video, no tabs an
 let strip = controller.videoTimelines[ObjectIdentifier(view)]!
 check(!controller.mediaFooter.isHidden && inside(strip, controller.mediaFooter) && inside(strip, content), "scene strip is fixed under the column: \(strip.frame)")
 let column = controller.richScroll
-// The comment button is in the tools row, level with the open button, not
-// down beside the scene strip.
+// The comment button is in the tools row, not down beside the scene strip.
 func buttons(_ view: NSView) -> [NSButton] { ((view as? NSButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons) }
 let commentBtn = strip.commentButton
 let wait = Date(timeIntervalSinceNow: 20)
@@ -123,16 +141,17 @@ while commentBtn.isHidden && Date() < wait { pump(0.2) }
 content.layoutSubtreeIfNeeded()
 let toolsRow = controller.mediaToolRows[video]!
 check(!commentBtn.isHidden && commentBtn.title.contains("コメント") && commentBtn.superview === toolsRow && !commentBtn.isDescendant(of: strip), "comment button sits in the tools row: \(commentBtn.title)")
-let openInRow = buttons(toolsRow).first { $0.title == "別のアプリで開く" }!
-check(abs(commentBtn.convert(commentBtn.bounds, to: content).midY - openInRow.convert(openInRow.bounds, to: content).midY) < 4 && commentBtn.convert(commentBtn.bounds, to: content).minY > strip.convert(strip.bounds, to: content).maxY - 1, "it is level with the open button, above the scene strip")
+check(commentBtn.convert(commentBtn.bounds, to: content).minY > strip.convert(strip.bounds, to: content).maxY - 1, "it is above the scene strip")
+check(!buttons(toolsRow).contains { $0 is SourceOpenButton || $0 === controller.videoFullscreenButtons[video] }, "open and full screen are not in the tools row")
+snapshot(content, "video")
 check(abs(commentBtn.convert(commentBtn.bounds, to: content).maxX - toolsRow.convert(toolsRow.bounds, to: content).maxX) < 2, "at the right end of the row: \(commentBtn.frame) in \(toolsRow.frame) views=\(toolsRow.arrangedSubviews.map { $0.frame })")
 check(column.documentView!.frame.height <= column.contentView.bounds.height + 1, "the column does not scroll: \(column.documentView!.frame.height) in \(column.contentView.bounds.height)")
-// The button in the tools row hands the original file to its own app and stops the panel's player.
+// The open icon over the video hands the original file to its own app and stops the panel's player.
 func openButton(_ view: NSView) -> SourceOpenButton? { (view as? SourceOpenButton) ?? view.subviews.lazy.compactMap(openButton).first }
 var opened: [URL] = []
 controller.openLink = { opened.append($0); return true }
 guard let openBtn = openButton(content) else { fputs("FAIL: no open button on the video card\n", stderr); exit(1) }
-check(openBtn.title == "別のアプリで開く" && inside(openBtn, controller.mediaFooter) && inside(openBtn, content), "open button is in the tools row")
+check(iconsOnCorner([openBtn, controller.videoFullscreenButtons[video]!], of: view, in: content) && openBtn.accessibilityLabel() == "別のアプリで開く", "open and full screen are icons over the video's top-right corner")
 _ = controller.handleKey(space())
 pump(0.6)
 check(player.timeControlStatus != .paused, "playing before the button")
@@ -166,6 +185,26 @@ check(strip.isHiddenOrHasHiddenAncestor && !secondStrip.isHiddenOrHasHiddenAnces
 _ = controller.handleKey(space())
 pump(0.6)
 check(controller.players[1].timeControlStatus != .paused && controller.players[0].timeControlStatus == .paused, "Space plays the shown video: \(controller.players.map { $0.timeControlStatus.rawValue })")
+// A WebM whose folder cannot take the player page still keeps its open icon.
+let readOnly = root + "/read-only"
+try? FileManager.default.createDirectory(atPath: readOnly, withIntermediateDirectories: true)
+let webm = readOnly + "/clip.webm"
+try! Data([0x1a, 0x45, 0xdf, 0xa3]).write(to: URL(fileURLWithPath: webm))
+try! FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: readOnly)
+controller.respond(["status": "rich_video", "source": webm, "path": webm])
+pump(0.3)
+try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: readOnly)
+check(controller.videoViewsBySource[webm] == nil && controller.statusLabel.stringValue.contains("動画を表示できません"), "the WebM player page could not be written: \(controller.statusLabel.stringValue)")
+controller.tabBar.items.first { $0.key == webm }?.onSelect?(webm)
+pump(0.3); content.layoutSubtreeIfNeeded()
+let webmOpen = controller.openButtons[webm]!
+let webmRect = webmOpen.convert(webmOpen.bounds, to: nil)
+var webmHit = content.hitTest(content.convert(NSPoint(x: webmRect.midX, y: webmRect.midY), from: nil))
+while let hit = webmHit, hit !== webmOpen { webmHit = hit.superview }
+check(controller.currentTab == webm && !webmOpen.isHiddenOrHasHiddenAncestor && webmRect.width > 10 && webmRect.height > 10 && webmHit === webmOpen, "its open icon is shown on its tab and takes a click: \(webmRect)")
+opened = []
+webmOpen.press()
+check(opened == [URL(fileURLWithPath: webm)], "it opens the original WebM: \(opened)")
 print("VIDEO_PANEL_PASS window=\(content.bounds.width)x\(content.bounds.height) video=\(view.frame.width)x\(view.frame.height) screen=\(screen.width)x\(screen.height)")
 controller.close()
 exit(0)
