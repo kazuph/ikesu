@@ -133,8 +133,7 @@ check(plain.tabBar.isHidden && plain.mediaFooter.isHidden, "no video, no tabs an
 let strip = controller.videoTimelines[ObjectIdentifier(view)]!
 check(!controller.mediaFooter.isHidden && inside(strip, controller.mediaFooter) && inside(strip, content), "scene strip is fixed under the column: \(strip.frame)")
 let column = controller.richScroll
-// The comment button is in the tools row, level with the open button, not
-// down beside the scene strip.
+// The comment button is in the tools row, not down beside the scene strip.
 func buttons(_ view: NSView) -> [NSButton] { ((view as? NSButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons) }
 let commentBtn = strip.commentButton
 let wait = Date(timeIntervalSinceNow: 20)
@@ -147,7 +146,7 @@ check(!buttons(toolsRow).contains { $0 is SourceOpenButton || $0 === controller.
 snapshot(content, "video")
 check(abs(commentBtn.convert(commentBtn.bounds, to: content).maxX - toolsRow.convert(toolsRow.bounds, to: content).maxX) < 2, "at the right end of the row: \(commentBtn.frame) in \(toolsRow.frame) views=\(toolsRow.arrangedSubviews.map { $0.frame })")
 check(column.documentView!.frame.height <= column.contentView.bounds.height + 1, "the column does not scroll: \(column.documentView!.frame.height) in \(column.contentView.bounds.height)")
-// The button in the tools row hands the original file to its own app and stops the panel's player.
+// The open icon over the video hands the original file to its own app and stops the panel's player.
 func openButton(_ view: NSView) -> SourceOpenButton? { (view as? SourceOpenButton) ?? view.subviews.lazy.compactMap(openButton).first }
 var opened: [URL] = []
 controller.openLink = { opened.append($0); return true }
@@ -186,6 +185,17 @@ check(strip.isHiddenOrHasHiddenAncestor && !secondStrip.isHiddenOrHasHiddenAnces
 _ = controller.handleKey(space())
 pump(0.6)
 check(controller.players[1].timeControlStatus != .paused && controller.players[0].timeControlStatus == .paused, "Space plays the shown video: \(controller.players.map { $0.timeControlStatus.rawValue })")
+// A WebM whose folder cannot take the player page still keeps its open icon.
+let readOnly = root + "/read-only"
+try? FileManager.default.createDirectory(atPath: readOnly, withIntermediateDirectories: true)
+let webm = readOnly + "/clip.webm"
+try! Data([0x1a, 0x45, 0xdf, 0xa3]).write(to: URL(fileURLWithPath: webm))
+try! FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: readOnly)
+controller.respond(["status": "rich_video", "source": webm, "path": webm])
+pump(0.3)
+try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: readOnly)
+check(controller.videoViewsBySource[webm] == nil && controller.statusLabel.stringValue.contains("動画を表示できません"), "the WebM player page could not be written: \(controller.statusLabel.stringValue)")
+check(controller.openButtons[webm].map { $0.isDescendant(of: controller.mediaCards[webm]!) } == true, "its open icon is still on its card")
 print("VIDEO_PANEL_PASS window=\(content.bounds.width)x\(content.bounds.height) video=\(view.frame.width)x\(view.frame.height) screen=\(screen.width)x\(screen.height)")
 controller.close()
 exit(0)

@@ -2924,7 +2924,12 @@ extension DialogController {
           try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: document.path)
           web.loadFileURL(document, allowingReadAccessTo: url.deletingLastPathComponent())
           videoDocuments.append(document); webVideos.append(web)
-        } catch { statusLabel.stringValue = "動画を表示できません: " + error.localizedDescription; return }
+        } catch {
+          // Without a player the original can still be opened elsewhere:
+          // the icons go over the card instead of the video.
+          pinOverlay(source, over: group, in: group)
+          statusLabel.stringValue = "動画を表示できません: " + error.localizedDescription; return
+        }
         video = web
       } else {
         let player = AVPlayer(url: url)
