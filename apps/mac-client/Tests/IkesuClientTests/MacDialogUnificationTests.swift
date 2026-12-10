@@ -569,7 +569,8 @@ final class MacDialogUnificationTests: XCTestCase {
         controller.build()
 
         let fsButton = try XCTUnwrap(controller.videoFullscreenButtons[localVideo.path])
-        XCTAssertEqual(fsButton.title, "全画面")
+        XCTAssertEqual(fsButton.title, "", "an icon over the video's corner, without text")
+        XCTAssertEqual(fsButton.accessibilityLabel(), "全画面")
         XCTAssertFalse(fsButton.isEnabled, "fullscreen button stays disabled until rich_video loads")
 
         DecisionDialogWindowController.hydrateLocalRichMedia(controller: controller, isLocalMachine: true)
