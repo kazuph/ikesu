@@ -163,7 +163,7 @@ func boundaryTier(i Input) (string, int) {
 		}
 	case "shopt":
 		// shopt -u は外し、-s は付ける。-so・-uo のように束ねても同じ。
-		if shoptOptions(args, func(name string, on, _ bool) bool { return optionWeakensGuard(name, !on) }) {
+		if shoptOptions(args, func(name string, on, _, _ bool) bool { return optionWeakensGuard(name, !on) }) {
 			return "実行前の判定に関わる設定の変更には承認が必要です", TierL3
 		}
 	case "setopt", "unsetopt":

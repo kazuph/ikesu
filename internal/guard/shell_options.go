@@ -81,34 +81,36 @@ func setsKeyword(args []string) bool {
 }
 
 // shoptOptions は shopt の引数を、名前ごとに「付ける（on）か外すか」と「set の名前（-o）か」で返す。
-// -s・-u・-o は束ねても（-so）別々でもよく、最後に出たものが効く。
-func shoptOptions(args []string, visit func(name string, on, setName bool) bool) bool {
-	on, setName := true, false
+// -s・-u・-o は束ねても（-so）別々でもよく、最後に出たものが効く。explicit は -s か -u が
+// あったか（無ければ状態を見るだけ）。
+func shoptOptions(args []string, visit func(name string, on, setName, explicit bool) bool) bool {
+	on, setName, explicit := true, false, false
 	for _, a := range args {
 		if len(a) > 1 && a[0] == '-' && !strings.HasPrefix(a, "--") {
 			for _, f := range a[1:] {
 				switch f {
 				case 's':
-					on = true
+					on, explicit = true, true
 				case 'u':
-					on = false
+					on, explicit = false, true
 				case 'o':
 					setName = true
 				}
 			}
 			continue
 		}
-		if visit(a, on, setName) {
+		if visit(a, on, setName, explicit) {
 			return true
 		}
 	}
 	return false
 }
 
-// shoptSetsKeyword は、shopt -so keyword のように shopt で keyword を有効にするか。
+// shoptSetsKeyword は、shopt -so keyword のように shopt で keyword を有効にするか（shopt -o keyword
+// は状態を見るだけなので含めない）。
 func shoptSetsKeyword(args []string) bool {
-	return shoptOptions(args, func(name string, on, setName bool) bool {
-		return on && setName && strings.EqualFold(name, "keyword")
+	return shoptOptions(args, func(name string, on, setName, explicit bool) bool {
+		return explicit && on && setName && strings.EqualFold(name, "keyword")
 	})
 }
 
