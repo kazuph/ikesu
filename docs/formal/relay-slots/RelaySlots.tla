@@ -116,4 +116,7 @@ Refused(d) == holder[d] = 0 /\ Counted >= MaxApps /\ ~CanReplace(d)
 Stuck == /\ ~ENABLED BridgeEvictStale
          /\ ~ENABLED CloseAck
 NoStableLockout == ~(\E d \in Devices : Refused(d) /\ Stuck)
+
+\* The relay never counts more than MaxApps sockets.
+SlotBound == Counted <= MaxApps
 =============================================================================

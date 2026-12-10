@@ -58,8 +58,7 @@ async function appOf(room, device = rnd(16)) {
   return connect(`/v1/app/${b64u(room)}/${b64u(device)}`, await tag(enc.encode("app"), room, device));
 }
 
-async function pairOf(room) {
-  const pid = rnd(16);
+async function pairOf(room, pid = rnd(16)) {
   const exp = Math.floor(Date.now() / 1000) + 300;
   return connect(`/v1/pair/${b64u(room)}/${b64u(pid)}/${exp}`, await tag(enc.encode("pair"), room, pid, u64(exp)));
 }
@@ -260,11 +259,14 @@ describe("上限と切断", () => {
   it("pair の接続は、同じ枠の入れ替えの対象にならない", async () => {
     const room = newRoom();
     const b = await bridgeOf(room);
+    const pid = rnd(16);
     for (let i = 0; i < 4; i++) {
-      expect((await pairOf(room)).res.status).toBe(101);
+      expect((await pairOf(room, pid)).res.status).toBe(101);
       await b.next();
     }
-    expect((await pairOf(room)).res.status).toBe(429);
+    // 同じ pairing ID の pair も、同じ16バイトを端末 ID にした app も、入れ替えずに断る。
+    expect((await pairOf(room, pid)).res.status).toBe(429);
+    expect((await appOf(room, pid)).res.status).toBe(429);
   });
 
   it("65,535 バイトは通り、65,536 バイトで切られる", async () => {
