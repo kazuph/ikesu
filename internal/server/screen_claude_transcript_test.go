@@ -220,3 +220,85 @@ func TestTailOnlyQuestionIsNotResolvedByAnEarlierAnsweredQuestion(t *testing.T) 
 		t.Fatal("a fully visible answered question is no longer recognized")
 	}
 }
+
+// Claude Code 2.1.340 cuts a long question short with "…" (observed
+// 2026-12-10: the screen ended "https://www.aikido.dev/blog/stolen-hashi…").
+// The pieces shown are still the question's, so it is the same question;
+// before, it never matched and no decision was made.
+func TestClaudeTranscriptMatchesAQuestionCutWithEllipsis(t *testing.T) {
+	t.Parallel()
+	whole := "決めてほしいこと：動画を上げていい？\n\n概要欄：長い説明です。\n【出典】\n・記事の題名\nhttps://example.com/blog/stolen-release-keys-put-users-at-risk\n・もう一つの出典"
+	q := session.ClaudeQuestion{Question: whole, Options: []session.ClaudeQuestionOption{{Label: "OK", Description: "このまま上げる"}, {Label: "直してから", Description: "直してから見せる"}}}
+	body := screenprompt.TruncatedNotice + "\n\n概要欄：長い説明です。\n【出典】\n・記事の題名\nhttps://example.com/blog/stolen-rel…"
+	p := &screenprompt.Prompt{Truncated: true, Params: api.DecisionCreateParams{Kind: "agent_prompt", Title: screenprompt.TruncatedNotice, Body: &body,
+		Options: []api.DecisionOption{{ID: "1", Label: "OK", Description: strPtr("このまま上げる")}, {ID: "2", Label: "直してから", Description: strPtr("直してから見せる")}}}}
+	if !matchClaudeQuestion(p, q) {
+		t.Fatal("a question cut with … should match its transcript")
+	}
+	if match, unverified, _ := chooseClaudeQuestion(p, []session.ClaudeQuestion{q}); match == nil || unverified {
+		t.Fatalf("choose: match=%v unverified=%v", match != nil, unverified)
+	}
+	other := "https://example.com/blog/other…"
+	p.Params.Body = &other
+	if matchClaudeQuestion(p, q) {
+		t.Fatal("pieces that are not in the question must not match")
+	}
+	if !containsShown("abcdef", "ab…ef") || containsShown("abcdef", "ef…ab") || !containsShown("a…b", "a…") {
+		t.Fatal("containsShown: pieces in order")
+	}
+}
+
+// A screen that shows only "…" must not stand for whatever question is
+// pending: an answer meant for it could reach another question.
+func TestClaudeTranscriptRejectsAScreenOfOnlyEllipsis(t *testing.T) {
+	t.Parallel()
+	options := []api.DecisionOption{{ID: "1", Label: "はい"}, {ID: "2", Label: "いいえ"}}
+	q := session.ClaudeQuestion{Question: "前の質問の全文", Options: []session.ClaudeQuestionOption{{Label: "はい"}, {Label: "いいえ"}}}
+	for _, shown := range []struct{ title, body string }{{"…", ""}, {screenprompt.TruncatedNotice, "…"}, {"……", "… …"}} {
+		p := &screenprompt.Prompt{Truncated: true, Params: api.DecisionCreateParams{Kind: "agent_prompt", Title: shown.title, Options: options}}
+		if shown.body != "" {
+			body := shown.body
+			p.Params.Body = &body
+		}
+		if matchClaudeQuestion(p, q) {
+			t.Fatalf("%q / %q matched a question it says nothing about", shown.title, shown.body)
+		}
+		if match, _, _ := chooseClaudeQuestion(p, []session.ClaudeQuestion{q}); match != nil {
+			t.Fatalf("%q / %q chose the pending question", shown.title, shown.body)
+		}
+	}
+}
+
+// An answered question that begins the same way is not proof that the one on
+// screen, cut with "…", was answered: it stays a decision.
+func TestClaudeTranscriptCutQuestionIsNotResolvedByAnEarlierOne(t *testing.T) {
+	t.Parallel()
+	options := []api.DecisionOption{{ID: "1", Label: "本番"}, {ID: "2", Label: "検証"}}
+	earlier := session.ClaudeQuestion{Question: "公開先を選択してください（前回の版）", Answered: true, Options: []session.ClaudeQuestionOption{{Label: "本番"}, {Label: "検証"}}}
+	p := &screenprompt.Prompt{Params: api.DecisionCreateParams{Kind: "agent_prompt", Title: "公開先を選択…", Options: options}}
+	if match, _, resolved := chooseClaudeQuestion(p, []session.ClaudeQuestion{earlier}); match != nil || resolved {
+		t.Fatalf("match=%v resolved=%v: a cut question was taken as answered", match != nil, resolved)
+	}
+	// The same question shown in full still counts as answered.
+	p.Params.Title = "公開先を選択してください（前回の版）"
+	if _, _, resolved := chooseClaudeQuestion(p, []session.ClaudeQuestion{earlier}); !resolved {
+		t.Fatal("a fully shown answered question should resolve")
+	}
+}
+
+// Restoring: a later question that only begins like the one on screen (cut
+// with "…") is not proof the restored question was answered, so its decision
+// stays open.
+func TestClaudeRestoreKeepsAQuestionWhenALaterOneOnlyBeginsTheSame(t *testing.T) {
+	t.Parallel()
+	options := []api.DecisionOption{{ID: "1", Label: "本番"}, {ID: "2", Label: "検証"}}
+	later := session.ClaudeQuestion{ToolID: "toolu_B", Question: "公開先を選択してください（別の質問）", Options: []session.ClaudeQuestionOption{{Label: "本番"}, {Label: "検証"}}}
+	cut := &screenprompt.Prompt{Params: api.DecisionCreateParams{Kind: "agent_prompt", Title: "公開先を選択…", Options: options}}
+	if laterQuestionShown(cut, later) {
+		t.Fatal("a cut screen was taken as the later question")
+	}
+	full := &screenprompt.Prompt{Params: api.DecisionCreateParams{Kind: "agent_prompt", Title: later.Question, Options: options}}
+	if !laterQuestionShown(full, later) {
+		t.Fatal("the later question shown in full should count")
+	}
+}
