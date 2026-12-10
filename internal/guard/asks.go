@@ -74,12 +74,15 @@ const (
 	// OutcomeWaitFailed は、判断待ちを作った後、返事を待つ間にサーバーとの通信が切れたもの。
 	// 人の画面に出た可能性があるので asked_human は true。
 	OutcomeWaitFailed = "wait_failed"
+	// OutcomeChangedAfterApproval は、人が承認したが、承認画面で見せた rm・mv の対象が
+	// 承認のあとで変わっていた（作り直し・中身の変更・消えた）ので止めたもの。
+	OutcomeChangedAfterApproval = "changed_after_approval"
 )
 
 // askedHumanOutcome は、その結果が人の判断（または判断待ちの期限切れ・取り消し）によるものか。
 func askedHumanOutcome(outcome string) bool {
 	switch outcome {
-	case OutcomeApprove, OutcomeDayAllow, OutcomeReject, OutcomeExpired, OutcomeCancelled, OutcomeWaitFailed:
+	case OutcomeApprove, OutcomeDayAllow, OutcomeReject, OutcomeExpired, OutcomeCancelled, OutcomeWaitFailed, OutcomeChangedAfterApproval:
 		return true
 	}
 	return false

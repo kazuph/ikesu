@@ -427,6 +427,7 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 	// wide-scan は AI が打った最上位の行だけで判定する（DEBUG トラップの行・スクリプトの中身・シムは対象外）。
 	i.wideScanLine = !i.runtimeLine
 	commands, err := lineCommands(i, line)
+	j.commands = len(commands)
 	i.RawLine = line
 	best := Evaluate(c, Input{Cwd: i.Cwd, LaunchCwd: i.LaunchCwd, Env: i.Env, RawLine: line, runtimeLine: i.runtimeLine})
 	if blocksRun(best.Decision) {

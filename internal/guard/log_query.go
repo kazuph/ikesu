@@ -131,7 +131,7 @@ func ValidLogVerdicts(asks, stopped bool) []string {
 		return []string{OutcomeBlocked, OutcomeDenied, OutcomeNoReason, OutcomeNoServer}
 	}
 	if asks {
-		return []string{OutcomeL1Allow, OutcomeApprove, OutcomeDayAllow, OutcomeReject, OutcomeExpired, OutcomeCancelled, OutcomeWaitFailed, OutcomeBlocked, OutcomeDenied, OutcomeNoReason, OutcomeNoServer}
+		return []string{OutcomeL1Allow, OutcomeApprove, OutcomeDayAllow, OutcomeReject, OutcomeExpired, OutcomeCancelled, OutcomeWaitFailed, OutcomeChangedAfterApproval, OutcomeBlocked, OutcomeDenied, OutcomeNoReason, OutcomeNoServer}
 	}
 	return []string{"allow", "ask", "block", "deny"}
 }

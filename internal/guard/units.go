@@ -16,6 +16,7 @@ type lineJudgement struct {
 	entries     []judgeEntry
 	blockOffset int // block で打ち切った命令の位置（blockSet のとき）
 	blockSet    bool
+	commands    int // 行の中のコマンドの数（rm・mv の影響を数えてよいかを決める）
 }
 
 type judgeEntry struct {

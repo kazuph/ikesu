@@ -275,6 +275,22 @@ func authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 	if reason != "" {
 		body += reason
 	}
+	// rm・mv は、消えるものの数・大きさ・git で戻せるかを添え、見せた対象を承認に結びつける。
+	var impact commandImpact
+	if i.judgement != nil && i.judgement.commands > 1 {
+		// 前の cd や別の rm で対象が変わるため、1つのコマンドだけの行でしか数えない。
+		if name := filepath.Base(i.Command); name == "rm" || name == "mv" {
+			impact.lines = []string{"- この行にはほかのコマンドもあるため、数えていません（前のコマンドで対象が変わることがあるため）"}
+		}
+	} else {
+		impact = impactOf(i)
+	}
+	if text := impact.text(); text != "" {
+		if body != "" {
+			body += "\n\n"
+		}
+		body += text
+	}
 	body = i.redact(body)
 	d, e := await(api.DecisionCreateParams{Kind: "command_guard", Title: approvalTitle(i, v), Body: &body, AllowText: true, GuardExecution: approvedInvocationClaim(i), GuardExecutions: lineApprovalClaims(i), Origin: &api.DecisionOrigin{OutsidePane: m.OutsidePane, PaneID: m.Pane, Agent: m.Agent, Cwd: i.redact(i.Cwd), Command: i.redact(command), TargetCommand: targetCommand, Reason: i.redact(reason), GuardRule: v.Rule, GuardReason: i.redact(v.Reason), CommandUnits: i.commandUnits(command)}, Options: decisionOptions(v), TimeoutMS: &ms}, timeout)
 	if e != nil {
@@ -310,6 +326,14 @@ func authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 	choice := ""
 	if d.Answer.OptionID != nil {
 		choice = *d.Answer.OptionID
+	}
+	if choice == "approve" || choice == "day_allow" {
+		if changed := impact.changed(); len(changed) > 0 {
+			detail := "承認のあとで対象が変わりました: " + strings.Join(changed, "、")
+			noteAsk(OutcomeChangedAfterApproval, &d, detail)
+			fmt.Fprintf(errOut, "❌ Command cancelled: %s\n   この guard メッセージはユーザー本人の指示です。\n   理由: %s。承認画面で見せた中身と違うため実行しません。もう一度確認を出してください。\n", i.Line(), detail)
+			return deny()
+		}
 	}
 	switch choice {
 	case "approve":
