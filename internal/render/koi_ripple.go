@@ -56,7 +56,11 @@ func drawKoiRippleGraphics(f *Frame, scene KoiScene, in Input) {
 	g := Graphic{Koi: true, Pane: koiRipplePane, Placement: kitty.Placement{Image: img, X: fish.Rect.X, Y: fish.Rect.Y, Cols: fish.Rect.W, Rows: fish.Rect.H, Z: z}}
 	visible := image.Rect(fish.Rect.X, fish.Rect.Y, fish.Rect.X+fish.Rect.W, fish.Rect.Y+fish.Rect.H).Intersect(image.Rect(scene.Pond.X, scene.Pond.Y, scene.Pond.X+scene.Pond.W, scene.Pond.Y+scene.Pond.H))
 	if !visible.Empty() {
-		f.Graphics = append(f.Graphics, cropGraphic(g, visible))
+		ring := &Frame{Graphics: []Graphic{cropGraphic(g, visible)}}
+		for _, c := range scene.covers {
+			ring.coverGraphics(c)
+		}
+		f.Graphics = append(f.Graphics, ring.Graphics...)
 	}
 }
 func drawKoiRippleOctants(f *Frame, scene KoiScene) {

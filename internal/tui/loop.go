@@ -120,9 +120,49 @@ func (a *App) onInput(ev input.Event) (selected bool) {
 	case input.KindBlur:
 		a.koiLocalActive = false
 		a.windowBlurred = true
+		a.cancelActiveMouseDrags()
 	case input.KindUnknown:
 	}
 	return
+}
+
+func (a *App) cancelActiveMouseDrags() {
+	cancelled := false
+	if g := a.sidebarGesture; g != nil {
+		a.sidebarGesture = nil
+		if g.divider {
+			a.finishSidebarDivider(g, time.Now())
+		}
+		cancelled = true
+	}
+	if a.sidebarBar != nil {
+		a.sidebarBar = nil
+		cancelled = true
+	}
+	if a.tabGesture != nil {
+		a.tabGesture = nil
+		cancelled = true
+	}
+	if a.sep != nil {
+		a.sep = nil
+		cancelled = true
+	}
+	if a.sb != nil {
+		a.showPaneScrollbar(a.sb.pane)
+		a.sb = nil
+		cancelled = true
+	}
+	if a.sel != nil {
+		a.finishSelection()
+		cancelled = true
+	}
+	if a.help != nil && a.help.dragging {
+		a.help.dragging = false
+		cancelled = true
+	}
+	if cancelled {
+		a.dirty = true
+	}
 }
 
 // onRuntimeEvent handles supervisor notifications.
@@ -408,7 +448,7 @@ func (a *App) exec(cmd model.Command) error {
 	a.recordClosedSpace(closing, effects)
 	for _, e := range effects {
 		if _, sync := e.(model.EffSyncLayout); sync && navigating {
-			a.viewerContext.sizeOnTabEntry(a)
+			a.viewerContext.sizeOnTabEntry(a, previousTab)
 			continue
 		}
 		if killed, ok := e.(model.EffKillPane); ok && killed.Pane == beforeFocus {

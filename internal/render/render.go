@@ -153,18 +153,22 @@ type Input struct {
 	SurfaceRevision    uint64
 	PanePalette        *Palette
 	ServerUI           bool
-	State              *model.AppState
-	SidebarConfig      config.Config
-	SidebarPanel       *SidebarPanel // the usage and plugin block at the bottom of the left sidebar
-	RightSidebarPanel  *SidebarPanel
-	groupedSidebars    bool
-	bandedSidebars     bool
-	leftSidebarCrop    int
-	WorkspaceTokens    map[int]map[string]string
-	Panes              map[int]*PaneSnap
-	Scroll             map[int]int
-	SidebarHover       bool
-	RightSidebarHover  bool
+	// LocalFileLinks lets file:// links detected in pane text reach the host
+	// (see LinkifyPaneText). Only the client sets it, and only while it shows
+	// panes of its own machine: a remote pane's path names a remote file.
+	LocalFileLinks    bool `json:"-"`
+	State             *model.AppState
+	SidebarConfig     config.Config
+	SidebarPanel      *SidebarPanel // the usage and plugin block at the bottom of the left sidebar
+	RightSidebarPanel *SidebarPanel
+	groupedSidebars   bool
+	bandedSidebars    bool
+	leftSidebarCrop   int
+	WorkspaceTokens   map[int]map[string]string
+	Panes             map[int]*PaneSnap
+	Scroll            map[int]int
+	SidebarHover      bool
+	RightSidebarHover bool
 	// JobDots maps workspace index → job dots drawn on its sidebar row.
 	JobDots        map[int][]JobDot
 	Jobs           []JobRow
@@ -497,6 +501,7 @@ func drawPanes(f *Frame, s *model.AppState, in Input, out *Output) {
 	if in.Copy != nil && in.Copy.Fullscreen {
 		if snap := in.Panes[in.Copy.Pane]; snap != nil {
 			f.CopyGrid(area.X, area.Y, clipGrid(snap.Grid, area.W, area.H))
+			linkifyPaneText(f, snap, area.X, area.Y, area.W, area.H, in.LocalFileLinks)
 			paneGraphics(f, in.Copy.Pane, snap, area.X, area.Y, area.W, area.H)
 			if in.Copy.Sel != nil {
 				applyCopySelection(f, area.X, area.Y, area.W, area.H, in.Copy.Sel)
@@ -607,6 +612,7 @@ func drawPanes(f *Frame, s *model.AppState, in Input, out *Output) {
 		if snap != nil {
 			out.recordPaneViewport(pr.ID, inner, snap.Viewport)
 			f.CopyGrid(ix, iy, clipGrid(snap.Grid, iw, ih))
+			linkifyPaneText(f, snap, ix, iy, iw, ih, in.LocalFileLinks)
 			paneGraphics(f, pr.ID, snap, ix, iy, iw, ih)
 		}
 		if reason, ok := in.RestoreFailures[pr.ID]; ok && iw > 0 && ih > 0 {

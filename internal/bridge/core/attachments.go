@@ -1033,6 +1033,9 @@ func (r *RichService) Load(ctx context.Context, spec DialogSpec, machineID strin
 	publishCard := func(rawURL string, resp FetchResponse, cardIndex int) {
 		meta := ExtractPageMetadata(resp.Data, resp.URL)
 		if meta.Title == "" {
+			// Nothing to show: say so, so a panel that made room for it (an
+			// image URL that turned out to be a page) takes the room back.
+			safePublish(map[string]any{"status": "rich_error", "source": rawURL, "message": ""})
 			return
 		}
 		thumb := ""
@@ -1055,6 +1058,18 @@ func (r *RichService) Load(ctx context.Context, spec DialogSpec, machineID strin
 			"site":   meta.Site,
 			"path":   thumb,
 		})
+	}
+
+	// An image URL found outside the body (title, option text) or past the
+	// image limit is not fetched; the panel gives it no tab.
+	imageFetched := make(map[string]bool, len(found.Images))
+	for _, src := range found.Images {
+		imageFetched[src] = true
+	}
+	for _, u := range found.Links {
+		if IsImagePath(u) && !imageFetched[u] {
+			safePublish(map[string]any{"status": "rich_error", "source": u, "message": ""})
+		}
 	}
 
 	var wg sync.WaitGroup
@@ -1134,6 +1149,7 @@ func (r *RichService) Load(ctx context.Context, spec DialogSpec, machineID strin
 					if ctx.Err() == nil {
 						safePublish(map[string]any{
 							"status":  "rich_error",
+							"source":  src,
 							"message": fmt.Sprintf("画像を表示できません: %v", err),
 						})
 					}
@@ -1155,17 +1171,25 @@ func (r *RichService) Load(ctx context.Context, spec DialogSpec, machineID strin
 					if ctx.Err() == nil {
 						safePublish(map[string]any{
 							"status":  "rich_error",
+							"source":  src,
 							"message": fmt.Sprintf("画像を表示できません: %v", err),
 						})
 					}
 					return
 				}
 			}
-			file, err := r.cacheBytes(data, ".image")
+			// The copy keeps the image's own extension, so the default app
+			// opens it ("Open in another app" uses it for a saved machine).
+			ext := ".image"
+			if detected, verr := ValidateImageBytes(data); verr == nil {
+				ext = detected
+			}
+			file, err := r.cacheBytes(data, ext)
 			if err != nil {
 				if ctx.Err() == nil {
 					safePublish(map[string]any{
 						"status":  "rich_error",
+						"source":  src,
 						"message": fmt.Sprintf("画像を表示できません: %v", err),
 					})
 				}

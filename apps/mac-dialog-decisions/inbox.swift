@@ -160,6 +160,62 @@ final class DecisionInboxRowView: NSView {
   }
 }
 
+/// Circular / pill count badge that centers its numeric label inside the
+/// rounded background (a plain NSTextField forced taller than its font draws
+/// text top-aligned, shifting the digit off-center inside the circle).
+final class CountBadgeView: NSView {
+  let label = NSTextField(labelWithString: "")
+
+  var text: String {
+    get { label.stringValue }
+    set { label.stringValue = newValue }
+  }
+
+  init(diameter: CGFloat, fontSize: CGFloat = 11) {
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = diameter / 2
+    translatesAutoresizingMaskIntoConstraints = false
+
+    label.font = NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold)
+    label.textColor = .white
+    label.alignment = .center
+    label.lineBreakMode = .byClipping
+    label.translatesAutoresizingMaskIntoConstraints = false
+    label.setContentHuggingPriority(.required, for: .horizontal)
+    label.setContentCompressionResistancePriority(.required, for: .horizontal)
+    setContentHuggingPriority(.required, for: .horizontal)
+    setContentCompressionResistancePriority(.required, for: .horizontal)
+    addSubview(label)
+
+    let preferredWidth = widthAnchor.constraint(equalToConstant: diameter)
+    preferredWidth.priority = .defaultHigh
+    NSLayoutConstraint.activate([
+      heightAnchor.constraint(equalToConstant: diameter),
+      widthAnchor.constraint(greaterThanOrEqualToConstant: diameter),
+      preferredWidth,
+      label.centerXAnchor.constraint(equalTo: centerXAnchor),
+      label.centerYAnchor.constraint(equalTo: centerYAnchor),
+      label.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 3),
+      label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -3),
+    ])
+    refreshAppearance()
+  }
+
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    refreshAppearance()
+  }
+
+  private func refreshAppearance() {
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      layer?.backgroundColor = Look.accent.cgColor
+    }
+  }
+}
+
 final class DecisionInboxWindow: NSObject, NSWindowDelegate {
   static let sidebarWidth: CGFloat = 264
 
@@ -175,7 +231,7 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
   let panel: KeyPanel
   private let sidebarContainer = NSView()
   private let headerTitleLabel = NSTextField(labelWithString: "判断待ち")
-  private let countBadgeLabel = NSTextField(labelWithString: "0")
+  let countBadge = CountBadgeView(diameter: 18)
   private let shortcutHintLabel = NSTextField(labelWithString: "⌘[ / ⌘]")
   private let listStack = NSStackView()
   private let listScroll = NSScrollView()
@@ -183,6 +239,14 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
   private let detailContainer = NSView()
   private var mountedView: NSView?
   private var hasPositionedWindow = false
+  // The list can be folded away so the decision takes the whole window.
+  // Its switch is the sidebar icon at the left end of the title bar, lit
+  // while the list is shown; folded, the number waiting stands beside it.
+  let listToggle = FirstClickButton(title: "", target: nil, action: nil)
+  let foldedCountBadge = CountBadgeView(diameter: 18)
+  private(set) var listHidden = false
+  private var listShown: [NSLayoutConstraint] = []
+  private var listFolded: [NSLayoutConstraint] = []
 
   var onWindowShouldClose: (() -> Void)?
   var onSelectionChanged: ((String?) -> Void)?
@@ -212,6 +276,65 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
     panel.collectionBehavior = [.moveToActiveSpace]
     panel.minSize = NSSize(width: 720 + DecisionInboxWindow.sidebarWidth, height: 340)
     buildLayout()
+    buildListToggle()
+  }
+
+  private func buildListToggle() {
+    listToggle.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: nil)
+    listToggle.imagePosition = .imageOnly
+    listToggle.bezelStyle = .accessoryBarAction
+    listToggle.isBordered = false
+    listToggle.refusesFirstResponder = true
+    listToggle.focusRingType = .none
+    listToggle.target = self
+    listToggle.action = #selector(toggleList)
+    listToggle.translatesAutoresizingMaskIntoConstraints = false
+    foldedCountBadge.isHidden = true
+    let holder = NSView(frame: NSRect(x: 0, y: 0, width: 64, height: 28))
+    holder.addSubview(listToggle)
+    holder.addSubview(foldedCountBadge)
+    NSLayoutConstraint.activate([
+      listToggle.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 6),
+      listToggle.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
+      listToggle.widthAnchor.constraint(equalToConstant: 28), listToggle.heightAnchor.constraint(equalToConstant: 24),
+      foldedCountBadge.leadingAnchor.constraint(equalTo: listToggle.trailingAnchor, constant: 2),
+      foldedCountBadge.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
+    ])
+    let bar = NSTitlebarAccessoryViewController()
+    bar.view = holder
+    bar.layoutAttribute = .leading
+    panel.addTitlebarAccessoryViewController(bar)
+    refreshListToggle()
+  }
+
+  // Folds the list away, or brings it back. The window keeps its size.
+  @objc func toggleList() {
+    listHidden.toggle()
+    if listHidden {
+      NSLayoutConstraint.deactivate(listShown)
+      sidebarContainer.isHidden = true
+      divider.isHidden = true
+      NSLayoutConstraint.activate(listFolded)
+    } else {
+      NSLayoutConstraint.deactivate(listFolded)
+      sidebarContainer.isHidden = false
+      divider.isHidden = false
+      NSLayoutConstraint.activate(listShown)
+    }
+    refreshListToggle()
+    panel.contentView?.layoutSubtreeIfNeeded()
+  }
+
+  private func refreshListToggle() {
+    let name = listHidden ? "判断待ちの一覧を表示" : "判断待ちの一覧を隠す"
+    listToggle.contentTintColor = listHidden ? .secondaryLabelColor : .controlAccentColor
+    listToggle.setAccessibilityLabel(name)
+    listToggle.toolTip = listHidden
+      ? "判断待ちの一覧を表示します。（⌘B）"
+      : "左の判断待ちの一覧を畳んで、選んでいる判断待ちを窓いっぱいに広げます。畳んだままでも ⌘J / ⌘K や ⌘[ / ⌘] で切り替えられます。（⌘B）"
+    foldedCountBadge.text = "\(entries.count)"
+    foldedCountBadge.isHidden = !(listHidden && entries.count > 1)
+    foldedCountBadge.toolTip = "判断待ちが \(entries.count) 件あります"
   }
 
   private func buildLayout() {
@@ -228,20 +351,15 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
     headerTitleLabel.textColor = .labelColor
     headerTitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-    countBadgeLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
-    countBadgeLabel.textColor = .white
-    countBadgeLabel.alignment = .center
-    countBadgeLabel.wantsLayer = true
-    countBadgeLabel.layer?.cornerRadius = 9
-    countBadgeLabel.layer?.backgroundColor = Look.accent.cgColor
-    countBadgeLabel.translatesAutoresizingMaskIntoConstraints = false
+    countBadge.text = "0"
 
     shortcutHintLabel.font = NSFont.systemFont(ofSize: 11)
     shortcutHintLabel.textColor = .tertiaryLabelColor
+    shortcutHintLabel.toolTip = "⌘J / ⌘K、⌘[ / ⌘]、⌥↑ / ⌥↓ で判断待ちを切り替え"
     shortcutHintLabel.translatesAutoresizingMaskIntoConstraints = false
     shortcutHintLabel.isHidden = true
 
-    let headerRow = NSStackView(views: [headerTitleLabel, countBadgeLabel, NSView(), shortcutHintLabel])
+    let headerRow = NSStackView(views: [headerTitleLabel, countBadge, NSView(), shortcutHintLabel])
     headerRow.orientation = .horizontal
     headerRow.alignment = .centerY
     headerRow.spacing = 6
@@ -279,9 +397,6 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
     sidebarContainer.addSubview(listScroll)
 
     NSLayoutConstraint.activate([
-      countBadgeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 20),
-      countBadgeLabel.heightAnchor.constraint(equalToConstant: 18),
-
       headerRow.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
       headerRow.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor),
       headerRow.topAnchor.constraint(equalTo: sidebarContainer.topAnchor),
@@ -300,7 +415,9 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
     root.addSubview(divider)
     root.addSubview(detailContainer)
 
-    NSLayoutConstraint.activate([
+    listShown = [detailContainer.leadingAnchor.constraint(equalTo: divider.trailingAnchor)]
+    listFolded = [detailContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor)]
+    NSLayoutConstraint.activate(listShown + [
       sidebarContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor),
       sidebarContainer.topAnchor.constraint(equalTo: root.topAnchor),
       sidebarContainer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
@@ -311,7 +428,6 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
       divider.bottomAnchor.constraint(equalTo: root.bottomAnchor),
       divider.widthAnchor.constraint(equalToConstant: 1),
 
-      detailContainer.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
       detailContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor),
       detailContainer.topAnchor.constraint(equalTo: root.topAnchor),
       detailContainer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
@@ -449,15 +565,21 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
   func handleKey(_ event: NSEvent) -> NSEvent? {
     guard event.window === panel else { return event }
     let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+    if mods == [.command], event.charactersIgnoringModifiers?.lowercased() == "b" {
+      toggleList()
+      return nil
+    }
     if entries.count > 1 {
-      // ⌘[ / ⌘] or ⌥↑ / ⌥↓ switch between pending decisions.
-      if mods == [.command], event.charactersIgnoringModifiers == "[" {
-        selectRelative(-1)
-        return nil
-      }
-      if mods == [.command], event.charactersIgnoringModifiers == "]" {
-        selectRelative(1)
-        return nil
+      // ⌘J / ⌘K, ⌘[ / ⌘], or ⌥↑ / ⌥↓ switch between pending decisions.
+      if mods == [.command], let ch = event.charactersIgnoringModifiers?.lowercased() {
+        if ch == "j" || ch == "]" {
+          selectRelative(1)
+          return nil
+        }
+        if ch == "k" || ch == "[" {
+          selectRelative(-1)
+          return nil
+        }
       }
       if mods == [.option], event.keyCode == 126 { // Up arrow
         selectRelative(-1)
@@ -468,7 +590,10 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
         return nil
       }
     }
-    return selectedController?.handleKey(event) ?? event
+    // A key the decision took (nil) must stop here. Passing it on as well made
+    // Space reach the video's own controls and undo the toggle.
+    guard let controller = selectedController else { return event }
+    return controller.handleKey(event)
   }
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -502,7 +627,8 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
   }
 
   private func refreshHeaderAndTitle() {
-    countBadgeLabel.stringValue = "\(entries.count)"
+    countBadge.text = "\(entries.count)"
+    refreshListToggle()
     shortcutHintLabel.isHidden = entries.count <= 1
     if let selected = selectedController {
       if entries.count > 1 {

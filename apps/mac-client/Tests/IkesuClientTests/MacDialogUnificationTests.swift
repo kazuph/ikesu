@@ -1,3 +1,4 @@
+import AVKit
 import Foundation
 import XCTest
 @testable import IkesuClientCore
@@ -261,5 +262,350 @@ final class MacDialogUnificationTests: XCTestCase {
         XCTAssertEqual(controller.pageViews.count, 1)
 
         controller.close()
+    }
+
+    func testSubmitWhileConfirmingDoesNotBypassConfirmationSheet() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ikesu-confirm-guard-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let page1 = tmpDir.appendingPathComponent("p1.html").path
+        let page2 = tmpDir.appendingPathComponent("p2.html").path
+        let specObj: [String: Any] = [
+            "kind": "ask",
+            "window_title": "Confirm Guard Test",
+            "title": "未確認タブの確認中に二重送信しない",
+            "media_sources": [page1, page2],
+            "options": [["id": "ok", "label": "OK"]],
+            "multi_select": false,
+            "allow_text": true,
+        ]
+        let specData = try JSONSerialization.data(withJSONObject: specObj)
+        let spec = try JSONDecoder().decode(DialogSpec.self, from: specData)
+        let controller = DialogController(spec: spec, specPath: tmpDir.appendingPathComponent("spec.json").path)
+        var emittedAnswers = 0
+        controller.onEmit = { ev in
+            if ev["result"] as? String == "answer" { emittedAnswers += 1 }
+        }
+        var pendingReply: ((Bool) -> Void)?
+        var confirmCalls = 0
+        controller.confirmUnanswered = { _, reply in
+            confirmCalls += 1
+            pendingReply = reply
+        }
+        controller.embeddedInHost = true
+        controller.build()
+
+        controller.cardClicked(controller.cards[0])
+        controller.submit()
+        XCTAssertEqual(confirmCalls, 1)
+        XCTAssertTrue(controller.confirming)
+        XCTAssertEqual(emittedAnswers, 0)
+
+        // Calling submit() again while confirmation is open must NOT bypass the sheet.
+        controller.submit()
+        XCTAssertEqual(confirmCalls, 1)
+        XCTAssertFalse(controller.answerPending)
+        XCTAssertEqual(emittedAnswers, 0)
+
+        // Cancelling confirmation returns to the unanswered tab without sending.
+        pendingReply?(false)
+        XCTAssertFalse(controller.confirming)
+        XCTAssertEqual(emittedAnswers, 0)
+        XCTAssertEqual(controller.currentTab, page2)
+
+        controller.close()
+    }
+
+    func testDecisionInboxCountBadgesCenterLabelInsideCircle() throws {
+        let inbox = DecisionInboxWindow()
+        for i in 1...3 {
+            let specObj: [String: Any] = [
+                "kind": "ask",
+                "window_title": "Badge \(i)",
+                "title": "判断待ち \(i)",
+                "options": [["id": "ok", "label": "OK"]],
+                "multi_select": false,
+                "allow_text": true,
+            ]
+            let spec = try JSONDecoder().decode(DialogSpec.self, from: JSONSerialization.data(withJSONObject: specObj))
+            let c = DialogController(spec: spec, specPath: "/tmp/ikesu-badge-\(i).json")
+            c.onEmit = { _ in }
+            c.embeddedInHost = true
+            c.build()
+            inbox.add(key: "b\(i)", controller: c, selectIfEmpty: true, bringToFront: false)
+        }
+        inbox.panel.contentView?.layoutSubtreeIfNeeded()
+        let badge = inbox.countBadge
+        XCTAssertEqual(badge.text, "3")
+        XCTAssertEqual(badge.bounds.width, 18, accuracy: 1.0)
+        XCTAssertEqual(badge.bounds.height, 18, accuracy: 0.5)
+        XCTAssertEqual(badge.label.frame.midX, badge.bounds.midX, accuracy: 0.5)
+        XCTAssertEqual(badge.label.frame.midY, badge.bounds.midY, accuracy: 0.5)
+
+        inbox.toggleList()
+        inbox.foldedCountBadge.superview?.layoutSubtreeIfNeeded()
+        let folded = inbox.foldedCountBadge
+        XCTAssertFalse(folded.isHidden)
+        XCTAssertEqual(folded.text, "3")
+        XCTAssertEqual(folded.bounds.width, 18, accuracy: 1.0)
+        XCTAssertEqual(folded.bounds.height, 18, accuracy: 0.5)
+        XCTAssertEqual(folded.label.frame.midX, folded.bounds.midX, accuracy: 0.5)
+        XCTAssertEqual(folded.label.frame.midY, folded.bounds.midY, accuracy: 0.5)
+
+        for key in inbox.orderedKeys {
+            inbox.remove(key: key)
+        }
+    }
+
+    func testShortcutsCmdJKAndCtrlTabAndActiveTabExpansion() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ikesu-tabs-shortcuts-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let video = tmpDir.appendingPathComponent("場面デモ動画.mp4").path
+        let pageA = tmpDir.appendingPathComponent("案A_タブとバッジ確認.html").path
+        let pageB = tmpDir.appendingPathComponent("案B_未確認チェック用.html").path
+        let link = "https://github.com/kazuph/ikesu/pull/327"
+
+        let inbox = DecisionInboxWindow()
+        func makeController(title: String, media: [String]) throws -> DialogController {
+            let specObj: [String: Any] = [
+                "kind": "ask",
+                "window_title": title,
+                "title": title,
+                "media_sources": media,
+                "options": [["id": "ok", "label": "OK"]],
+                "multi_select": false,
+                "allow_text": true,
+            ]
+            let spec = try JSONDecoder().decode(DialogSpec.self, from: JSONSerialization.data(withJSONObject: specObj))
+            let c = DialogController(spec: spec, specPath: tmpDir.appendingPathComponent("\(title).json").path)
+            c.onEmit = { _ in }
+            c.embeddedInHost = true
+            c.build()
+            return c
+        }
+
+        let c1 = try makeController(title: "1件目", media: [video, pageA, pageB, link])
+        let c2 = try makeController(title: "2件目", media: [])
+        let c3 = try makeController(title: "3件目", media: [])
+        inbox.add(key: "d1", controller: c1, selectIfEmpty: true, bringToFront: false)
+        inbox.add(key: "d2", controller: c2, selectIfEmpty: true, bringToFront: false)
+        inbox.add(key: "d3", controller: c3, selectIfEmpty: true, bringToFront: false)
+        inbox.panel.contentView?.layoutSubtreeIfNeeded()
+
+        func keyEvent(_ ch: String, code: UInt16, mods: NSEvent.ModifierFlags) -> NSEvent {
+            NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: mods,
+                timestamp: 0,
+                windowNumber: inbox.panel.windowNumber,
+                context: nil,
+                characters: ch,
+                charactersIgnoringModifiers: ch,
+                isARepeat: false,
+                keyCode: code
+            )!
+        }
+
+        // ⌘J moves down, ⌘K moves up in the decision list.
+        XCTAssertEqual(inbox.selectedKey, "d1")
+        XCTAssertNil(inbox.handleKey(keyEvent("j", code: 38, mods: [.command])))
+        XCTAssertEqual(inbox.selectedKey, "d2")
+        XCTAssertNil(inbox.handleKey(keyEvent("j", code: 38, mods: [.command])))
+        XCTAssertEqual(inbox.selectedKey, "d3")
+        XCTAssertNil(inbox.handleKey(keyEvent("k", code: 40, mods: [.command])))
+        XCTAssertEqual(inbox.selectedKey, "d2")
+        XCTAssertNil(inbox.handleKey(keyEvent("k", code: 40, mods: [.command])))
+        XCTAssertEqual(inbox.selectedKey, "d1")
+
+        // Ctrl+Tab advances right-column content tabs; Ctrl+Shift+Tab goes back.
+        XCTAssertEqual(c1.currentTab, video)
+        XCTAssertNil(inbox.handleKey(keyEvent("\t", code: 48, mods: [.control])))
+        XCTAssertEqual(c1.currentTab, pageA)
+        XCTAssertNil(inbox.handleKey(keyEvent("\t", code: 48, mods: [.control])))
+        XCTAssertEqual(c1.currentTab, pageB)
+
+        // When tab 3 (案B_未確認チェック用.html) is selected, it must expand to fit its full title
+        // rather than getting crushed to "3 案….html", and no sibling tab may collapse to "...".
+        inbox.panel.contentView?.layoutSubtreeIfNeeded()
+        let items = c1.tabBar.items
+        XCTAssertEqual(items.count, 3)   // the video and two pages; links get no tab
+        let activeItem = items[2]
+        XCTAssertTrue(activeItem.selected)
+        let activeFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        let fullTextWidth = ceil((activeItem.titleLabel.stringValue as NSString).size(withAttributes: [.font: activeFont]).width)
+        XCTAssertGreaterThanOrEqual(activeItem.titleLabel.frame.width, fullTextWidth - 1)
+        for item in items {
+            XCTAssertGreaterThanOrEqual(item.frame.width, 80, "tab \(item.titleLabel.stringValue) collapsed too narrow: \(item.frame.width)")
+        }
+
+        // Ctrl+Shift+Tab goes back to pageA.
+        XCTAssertNil(inbox.handleKey(keyEvent("\u{19}", code: 48, mods: [.control, .shift])))
+        XCTAssertEqual(c1.currentTab, pageA)
+
+        for key in inbox.orderedKeys {
+            inbox.remove(key: key)
+        }
+    }
+
+    @MainActor
+    func testRemoteVideoURLDoesNotCreateEmptyTabAndPromotesOnlyWhenLoaded() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ikesu-remote-mp4-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let localVideo = tmpDir.appendingPathComponent("satella-nb3-comic.mp4")
+        try Data([0x00, 0x00, 0x00, 0x18]).write(to: localVideo)
+        let missingLocal = tmpDir.appendingPathComponent("missing.mp4").path
+        let remoteVideo = "https://air-3.tail5f04b.ts.net:8891/satella-nb3/satella-nb3-comic.mp4"
+        let checkURL = "https://air-3.tail5f04b.ts.net:8891/satella-nb3/kokai_check.html"
+
+        let specObj: [String: Any] = [
+            "kind": "agent_prompt",
+            "window_title": "Remote + Local Video Test",
+            "title": "Question 1/1",
+            "body": "動画直リンク: \(remoteVideo)\n確認ページ: \(checkURL)\nローカル: \(localVideo.path)",
+            "media_sources": [remoteVideo, checkURL, localVideo.path, missingLocal],
+            "options": [["id": "1", "label": "公開する"]],
+            "multi_select": false,
+            "allow_text": true,
+        ]
+        let spec = try JSONDecoder().decode(DialogSpec.self, from: JSONSerialization.data(withJSONObject: specObj))
+        let controller = DialogController(spec: spec, specPath: tmpDir.appendingPathComponent("spec.json").path)
+        controller.onEmit = { _ in }
+        controller.embeddedInHost = true
+        controller.build()
+
+        // Before hydration: remoteVideo must stay in otherSources (never an empty tab 1).
+        XCTAssertEqual(controller.fillSources, [localVideo.path, missingLocal])
+        XCTAssertEqual(controller.currentTab, localVideo.path)
+        XCTAssertTrue(controller.otherSources.contains(remoteVideo))
+        XCTAssertTrue(controller.otherSources.contains(checkURL))
+
+        // Hydrating removes missingLocal cleanly and leaves only the playable local video (links get no tab).
+        DecisionDialogWindowController.hydrateLocalRichMedia(controller: controller, isLocalMachine: true)
+        XCTAssertEqual(controller.fillSources, [localVideo.path])
+        XCTAssertEqual(controller.tabKeys, [localVideo.path])
+        XCTAssertEqual(controller.currentTab, localVideo.path)
+        XCTAssertEqual(controller.videoViews.count, 1)
+
+        // A rich_error for the skipped Tailscale URL must not create an empty tab or clobber statusLabel.
+        controller.respond([
+            "status": "rich_error",
+            "source": remoteVideo,
+            "message": "動画を表示できません: 公開ネットワーク以外のアドレスには接続しません",
+        ])
+        XCTAssertEqual(controller.fillSources, [localVideo.path])
+        XCTAssertEqual(controller.statusLabel.stringValue, "")
+
+        // If a remote HTTP video actually succeeds (public URL in standalone mac-dialog), it promotes cleanly.
+        controller.respond([
+            "status": "rich_video",
+            "source": remoteVideo,
+            "path": localVideo.path,
+        ])
+        XCTAssertEqual(controller.fillSources, [localVideo.path, remoteVideo])
+        XCTAssertFalse(controller.otherSources.contains(remoteVideo))
+        XCTAssertEqual(controller.videoViews.count, 2)
+
+        controller.close()
+    }
+
+    @MainActor
+    func testRemoteMachineDecisionDemotesUnreadableLocalTabsInIkesuApp() throws {
+        let specObj: [String: Any] = [
+            "kind": "agent_prompt",
+            "window_title": "Remote Machine Test",
+            "title": "mini 側の動画確認",
+            "media_sources": ["/Users/kazuph/remote-only/demo.mp4", "https://example.com/ref"],
+            "options": [["id": "1", "label": "OK"]],
+            "multi_select": false,
+            "allow_text": true,
+        ]
+        let spec = try JSONDecoder().decode(DialogSpec.self, from: JSONSerialization.data(withJSONObject: specObj))
+        let controller = DialogController(spec: spec, specPath: "/tmp/ikesu-remote-machine-spec.json")
+        controller.onEmit = { _ in }
+        controller.embeddedInHost = true
+        controller.build()
+
+        DecisionDialogWindowController.hydrateLocalRichMedia(controller: controller, isLocalMachine: false)
+        XCTAssertTrue(controller.fillSources.isEmpty)
+        XCTAssertTrue(controller.tabKeys.isEmpty)
+        XCTAssertTrue(controller.tabBar.isHidden)
+        XCTAssertTrue(controller.otherSources.contains("/Users/kazuph/remote-only/demo.mp4"))
+
+        controller.close()
+    }
+
+    @MainActor
+    func testVideoFullscreenButtonOpensAndRestoresPlayerCleanly() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ikesu-fs-video-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let localVideo = tmpDir.appendingPathComponent("short.mp4")
+        try Data([0x00, 0x00, 0x00, 0x18]).write(to: localVideo)
+
+        let specObj: [String: Any] = [
+            "kind": "agent_prompt",
+            "window_title": "Fullscreen Video Test",
+            "title": "全画面テスト",
+            "media_sources": [localVideo.path],
+            "options": [["id": "1", "label": "OK"]],
+            "multi_select": false,
+            "allow_text": true,
+        ]
+        let spec = try JSONDecoder().decode(DialogSpec.self, from: JSONSerialization.data(withJSONObject: specObj))
+        let controller = DialogController(spec: spec, specPath: tmpDir.appendingPathComponent("spec.json").path)
+        controller.onEmit = { _ in }
+        controller.embeddedInHost = true
+        controller.build()
+
+        let fsButton = try XCTUnwrap(controller.videoFullscreenButtons[localVideo.path])
+        XCTAssertEqual(fsButton.title, "全画面")
+        XCTAssertFalse(fsButton.isEnabled, "fullscreen button stays disabled until rich_video loads")
+
+        DecisionDialogWindowController.hydrateLocalRichMedia(controller: controller, isLocalMachine: true)
+        XCTAssertTrue(fsButton.isEnabled)
+        let inlineAV = try XCTUnwrap(controller.videoViewsBySource[localVideo.path] as? AVPlayerView)
+        let originalPlayer = try XCTUnwrap(inlineAV.player)
+
+        // Open fullscreen: transfers live AVPlayer to fullscreen window without duplicating player.
+        controller.toggleVideoFullscreen(fsButton)
+        let session = try XCTUnwrap(controller.fullscreenVideoSession)
+        XCTAssertEqual(session.source, localVideo.path)
+        XCTAssertTrue(session.fsPlayerView?.player === originalPlayer)
+        XCTAssertNil(inlineAV.player)
+        XCTAssertGreaterThan(session.window.level.rawValue, NSWindow.Level.mainMenu.rawValue)
+
+        // Pressing Esc exits fullscreen and restores AVPlayer back to inline player view.
+        let esc = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: session.window.windowNumber,
+            context: nil,
+            characters: "\u{1B}",
+            charactersIgnoringModifiers: "\u{1B}",
+            isARepeat: false,
+            keyCode: 53
+        )!
+        XCTAssertEqual(session.window.onKeyDown?(esc), true)
+        XCTAssertNil(controller.fullscreenVideoSession)
+        XCTAssertTrue(inlineAV.player === originalPlayer)
+
+        // Opening fullscreen and closing controller cleans up fullscreen session automatically.
+        controller.openVideoFullscreen(source: localVideo.path)
+        XCTAssertNotNil(controller.fullscreenVideoSession)
+        controller.close()
+        XCTAssertNil(controller.fullscreenVideoSession)
     }
 }

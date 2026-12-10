@@ -17,6 +17,10 @@ func (a *App) tabGestureMouse(ev input.Event) {
 		return
 	}
 	m := ev.Mouse
+	if releasedOutside(ev) {
+		a.tabGesture = nil
+		return
+	}
 	if ev.Kind == input.KindMouseMotion {
 		if m.X != g.x || m.Y != g.y {
 			g.moved = true

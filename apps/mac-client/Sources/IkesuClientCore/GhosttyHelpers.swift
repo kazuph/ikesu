@@ -77,6 +77,16 @@ public enum GhosttyMouseCoordinate {
     public static func topLeftPoint(localPoint: CGPoint, boundsHeight: CGFloat) -> CGPoint {
         CGPoint(x: localPoint.x, y: boundsHeight - localPoint.y)
     }
+
+    public static func clampedTopLeftPoint(localPoint: CGPoint, boundsSize: CGSize) -> CGPoint {
+        let raw = topLeftPoint(localPoint: localPoint, boundsHeight: boundsSize.height)
+        let maxX = max(0, boundsSize.width - 1)
+        let maxY = max(0, boundsSize.height - 1)
+        return CGPoint(
+            x: min(max(raw.x, 0), maxX),
+            y: min(max(raw.y, 0), maxY)
+        )
+    }
 }
 
 public enum GhosttyControlTabAction: Equatable {
@@ -107,5 +117,90 @@ public enum GhosttyControlTabPolicy {
             return nil
         }
         return hasShift ? .previousTab : .nextTab
+    }
+}
+
+public enum GhosttySurfaceEnvVars {
+    /// Extracts KEY=VALUE overrides (such as IKESU_DESKTOP_APP=1) from a child environment array
+    /// relative to the current process environment so they can be injected into Ghostty's overlay config.
+    public static func extractOverrides(
+        from environment: [String]?,
+        base: [String: String] = ProcessInfo.processInfo.environment
+    ) -> [String: String] {
+        guard let environment else { return [:] }
+        var result: [String: String] = [:]
+        for entry in environment {
+            guard let eq = entry.firstIndex(of: "=") else { continue }
+            let key = String(entry[..<eq])
+            guard !key.isEmpty else { continue }
+            let value = String(entry[entry.index(after: eq)...])
+            if base[key] != value {
+                result[key] = value
+            }
+        }
+        return result
+    }
+}
+
+public struct DesktopNotificationPayload: Equatable {
+    public let title: String
+    public let body: String
+    public let paneID: String?
+    public let machineID: String?
+
+    public init(title: String, body: String, paneID: String? = nil, machineID: String? = nil) {
+        self.title = title
+        self.body = body
+        self.paneID = paneID
+        self.machineID = machineID
+    }
+
+    /// Parses optional `[ikesu:pane=p5]` or `[ikesu:pane=p5,machine=mini] ` prefix added by ikesu CLI
+    /// when `IKESU_DESKTOP_APP=1` so Ikesu.app can focus the source pane when the notification is clicked.
+    public static func parse(title: String, body: String) -> DesktopNotificationPayload {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = "[ikesu:"
+        guard trimmedTitle.hasPrefix(prefix),
+              let closeIdx = trimmedTitle.firstIndex(of: "]") else {
+            return DesktopNotificationPayload(
+                title: trimmedTitle.isEmpty ? "ikesu" : trimmedTitle,
+                body: body
+            )
+        }
+        let metaStart = trimmedTitle.index(trimmedTitle.startIndex, offsetBy: prefix.count)
+        let metaRaw = String(trimmedTitle[metaStart..<closeIdx])
+        var paneID: String?
+        var machineID: String?
+        for pair in metaRaw.split(separator: ",") {
+            let parts = pair.split(separator: "=", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            let key = parts[0].trimmingCharacters(in: .whitespaces)
+            let val = parts[1].trimmingCharacters(in: .whitespaces)
+            guard !val.isEmpty else { continue }
+            if key == "pane" {
+                paneID = val
+            } else if key == "machine" && val != "local" {
+                machineID = val
+            }
+        }
+        let restStart = trimmedTitle.index(after: closeIdx)
+        let cleanTitle = trimmedTitle[restStart...].trimmingCharacters(in: .whitespacesAndNewlines)
+        return DesktopNotificationPayload(
+            title: cleanTitle.isEmpty ? "ikesu" : cleanTitle,
+            body: body,
+            paneID: paneID,
+            machineID: machineID
+        )
+    }
+}
+
+/// Text shown in the hover pill for a terminal link. ikesu sends file paths as
+/// percent-encoded file:// links; show the readable path instead.
+public enum HoveredLinkDisplay {
+    public static func text(for link: String) -> String {
+        if link.hasPrefix("file://"), let url = URL(string: link), url.isFileURL, !url.path.isEmpty {
+            return url.path
+        }
+        return link.removingPercentEncoding ?? link
     }
 }

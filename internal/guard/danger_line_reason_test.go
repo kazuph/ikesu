@@ -97,6 +97,8 @@ func TestDangerWordLineKeepsInlineRequestReasonOnObservedClaudeBootstraps(t *tes
 		{"builtin_with_equals", `{ \builtin shopt -u extglob || \builtin setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL NO_BRACE_CCL NO_MAGIC_EQUAL_SUBST NO_EQUALS; }`},
 		// Observed 2026-11-25: Claude Code added NO_RC_QUOTES before NO_EQUALS.
 		{"builtin_with_rc_quotes", `{ \builtin shopt -u extglob || \builtin setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL NO_BRACE_CCL NO_MAGIC_EQUAL_SUBST NO_RC_QUOTES NO_EQUALS; }`},
+		// Observed 2026-12-09: Claude Code 2.1.340 added failglob to shopt -u.
+		{"builtin_with_failglob", `{ \builtin shopt -u extglob failglob || \builtin setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL NO_BRACE_CCL NO_MAGIC_EQUAL_SUBST NO_RC_QUOTES NO_EQUALS; }`},
 	}
 	bashCheck := `{ case "${BASH_VERSINFO-}" in '2'|'3') \builtin printf '%s\n' '__CLAUDE_CODE_DID_NOT_RUN_BASH_TOO_OLD='"${BASH_VERSION-}" >&2; \builtin exit 126; \exit 126;; esac; } && `
 	for _, opt := range optBlocks {
@@ -413,5 +415,39 @@ func TestDangerWordLineKeepsInlineRequestReasonOnAskedGitOrGhCommands(t *testing
 	}
 	if got := requestReason(clearedOut); got != "" {
 		t.Errorf("outer reason leaked after invalid command reason: %q", got)
+	}
+}
+
+// Observed 2026-12-09 in a Code Mode Claude Code 2.1.340 pane (asks.jsonl,
+// outcome no_reason): the bootstrap gained failglob, so the inline request
+// reason inside eval went unread and no approval dialog was shown.
+func TestDangerWordLineReadsRequestReasonInClaude2140FailglobBootstrap(t *testing.T) {
+	t.Parallel()
+	i := Input{Cwd: t.TempDir(), Env: map[string]string{"HOME": os.Getenv("HOME"), "PATH": os.Getenv("PATH")}}
+	const reason = "マスターが公開を承認。予約を public に切り替える"
+	cmd := "dotenvx run -q -f .env.youtube --overload -- node tools/youtube/youtube.mjs publish zundamon Ov7-z89vS60 public"
+	wrap := func(payload string) string {
+		return `{ \builtin shopt -u extglob failglob || \builtin setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL NO_BRACE_CCL NO_MAGIC_EQUAL_SUBST NO_RC_QUOTES NO_EQUALS; } >/dev/null 2>&1 || true && { \builtin unalias -- 'which'; \builtin unset -f -- 'which'; } >/dev/null 2>&1 || true && { \builtin unalias -- 'unsetenv'; \builtin unset -f -- 'unsetenv'; } >/dev/null 2>&1 || true && eval ` + quote(payload) + ` < /dev/null && pwd -P >| /tmp/claude-c9ff-cwd`
+	}
+	cases := []struct{ name, payload, want string }{
+		{"reason", "AI_GUARD_REQUEST_REASON=" + quote(reason) + " " + cmd, reason},
+		{"cd_then_reason", "cd '/tmp/TenkaiHifumi' && AI_GUARD_REQUEST_REASON=" + quote(reason) + " " + cmd, reason},
+		{"no_reason", cmd, ""},
+		{"cd_no_reason", "cd '/tmp/TenkaiHifumi' && " + cmd, ""},
+	}
+	for _, tc := range cases {
+		got := ClaudePrefixLine(i, wrap(tc.payload))
+		if got != tc.payload {
+			t.Errorf("%s: ClaudePrefixLine did not unwrap:\ngot:  %q\nwant: %q", tc.name, got, tc.payload)
+			continue
+		}
+		out, v, err := lineVerdict(Config{}, i, got)
+		if err != nil || v.Decision != "ask" || v.Rule != "danger-word-line" {
+			t.Errorf("%s: verdict %+v err %v", tc.name, v, err)
+			continue
+		}
+		if r := requestReason(out); r != tc.want {
+			t.Errorf("%s: request reason = %q, want %q", tc.name, r, tc.want)
+		}
 	}
 }
