@@ -285,3 +285,20 @@ func TestClaudeTranscriptCutQuestionIsNotResolvedByAnEarlierOne(t *testing.T) {
 		t.Fatal("a fully shown answered question should resolve")
 	}
 }
+
+// Restoring: a later question that only begins like the one on screen (cut
+// with "…") is not proof the restored question was answered, so its decision
+// stays open.
+func TestClaudeRestoreKeepsAQuestionWhenALaterOneOnlyBeginsTheSame(t *testing.T) {
+	t.Parallel()
+	options := []api.DecisionOption{{ID: "1", Label: "本番"}, {ID: "2", Label: "検証"}}
+	later := session.ClaudeQuestion{ToolID: "toolu_B", Question: "公開先を選択してください（別の質問）", Options: []session.ClaudeQuestionOption{{Label: "本番"}, {Label: "検証"}}}
+	cut := &screenprompt.Prompt{Params: api.DecisionCreateParams{Kind: "agent_prompt", Title: "公開先を選択…", Options: options}}
+	if laterQuestionShown(cut, later) {
+		t.Fatal("a cut screen was taken as the later question")
+	}
+	full := &screenprompt.Prompt{Params: api.DecisionCreateParams{Kind: "agent_prompt", Title: later.Question, Options: options}}
+	if !laterQuestionShown(full, later) {
+		t.Fatal("the later question shown in full should count")
+	}
+}
