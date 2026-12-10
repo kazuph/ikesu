@@ -121,8 +121,10 @@ check(opened.last == URL(fileURLWithPath: memo), "file link opens with the defau
 
 if let shot {
   controller.selectTab(wide); content.layoutSubtreeIfNeeded(); pump(0.5)
-  let capture = Process(); capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-  capture.arguments = ["-x", "-l", String(panel.windowNumber), shot]; try! capture.run(); capture.waitUntilExit()
+  // Drawn from the views, so no screen recording permission is needed.
+  let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds)!
+  content.cacheDisplay(in: content.bounds, to: rep)
+  try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: shot))
 }
 controller.close()
 
