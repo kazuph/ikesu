@@ -159,55 +159,6 @@ func Compare(o CompareOptions, w io.Writer) (int, error) {
 	}
 	return 0, nil
 }
-func ReadLog(path string, lines *int, w io.Writer, jsonMode bool) error {
-	files, err := openDecisionLogFiles(path)
-	if err != nil {
-		return err
-	}
-	defer closeLogFiles(files)
-	var records []string
-	start := 0
-	_, err = walkLogLines(files, 0, func(raw []byte) bool {
-		line := string(raw)
-		if lines != nil && *lines == 0 {
-			return false
-		}
-		if lines == nil || len(records) < *lines {
-			records = append(records, line)
-			return false
-		}
-		records[start] = line
-		start = (start + 1) % len(records)
-		return false
-	})
-	if err != nil {
-		return err
-	}
-	for offset := range records {
-		raw := records[(start+offset)%len(records)]
-		if jsonMode {
-			fmt.Fprintln(w, raw)
-			continue
-		}
-		var r Record
-		if err := json.Unmarshal([]byte(raw), &r); err != nil {
-			fmt.Fprintln(w, "malformed:", raw)
-			continue
-		}
-		fmt.Fprintf(w, "%d\t%-5s\t%s\t%s", r.Epoch, r.Decision, r.Rule, r.CommandLine)
-		if r.Pane != "" {
-			fmt.Fprintf(w, " pane=%s", r.Pane)
-		}
-		if r.Agent != "" {
-			fmt.Fprintf(w, " agent=%s", r.Agent)
-		}
-		if r.Via != "" {
-			fmt.Fprintf(w, " via=%s", r.Via)
-		}
-		fmt.Fprintln(w)
-	}
-	return nil
-}
 func Status(c Config, root string, i Input) (any, error) {
 	path := root + "/guard/decisions.jsonl"
 	rows, _, e := readEntries(path, false)

@@ -218,7 +218,7 @@ func TestAuthorizeL3ApprovalWritesNoGrant(t *testing.T) {
 		}
 	}
 	asks := readAskLines(t, root)
-	if len(asks) != 2 || asks[1].Tier != 3 || asks[1].AllowedBy != "approve" || asks[1].Dest != DestUnknown || asks[0].Outcome != OutcomeNoServer {
+	if len(asks) != 2 || asks[1].Tier != 3 || asks[1].AllowedBy != "approve" || asks[1].Dest != DestUnknown || asks[0].Outcome != OutcomeWaitFailed {
 		t.Fatalf("asks: %+v", asks)
 	}
 }

@@ -319,3 +319,23 @@ func TestParseSinceAndCommandName(t *testing.T) {
 		}
 	}
 }
+
+// 返事を待つ間に通信が切れた行は、サーバーに残った答えに置き換わり、二重に数えない。
+func TestAuditWaitFailedReplacedByServerAnswer(t *testing.T) {
+	t.Parallel()
+	created := auditNow.Add(-time.Hour)
+	opt := "approve"
+	d := api.Decision{DecisionID: "d1", Kind: "command_guard", Title: "実行確認: gh — y（規則: gh-write）", Status: "answered", CreatedUnixMS: created.UnixMilli(),
+		Origin: &api.DecisionOrigin{Command: "gh pr merge 1", Cwd: "/work/app"},
+		Answer: &api.DecisionAnswer{OptionID: &opt, AnsweredUnixMS: created.UnixMilli() + 5000}}
+	failed := ask("gh-write", "gh pr merge 1", OutcomeWaitFailed, time.Hour, func(r *AskRecord) { r.DecisionID = "d1" })
+	rep := auditOf(t, []AskRecord{failed}, d)
+	if rep.Total != 1 || rep.Outcomes[OutcomeApprove] != 1 || rep.Outcomes[OutcomeWaitFailed] != 0 {
+		t.Fatalf("total=%d outcomes=%v", rep.Total, rep.Outcomes)
+	}
+	// サーバーに答えが無ければ wait_failed のまま残る。
+	rep = auditOf(t, []AskRecord{failed})
+	if rep.Total != 1 || rep.Outcomes[OutcomeWaitFailed] != 1 {
+		t.Fatalf("total=%d outcomes=%v", rep.Total, rep.Outcomes)
+	}
+}

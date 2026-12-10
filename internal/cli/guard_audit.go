@@ -26,6 +26,10 @@ func parseSince(s string) (time.Duration, error) {
 	if unit == 0 {
 		return 0, fmt.Errorf("--since は 7d・12h・2w の形です")
 	}
+	// 掛け算で桁があふれないよう、先に 10 年までに抑える。
+	if n > int(10*366*24*time.Hour/unit) {
+		return 0, fmt.Errorf("--since は 10 年までです")
+	}
 	return time.Duration(n) * unit, nil
 }
 

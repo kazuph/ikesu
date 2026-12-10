@@ -113,6 +113,15 @@ func TestAuthorizeRecordsAsks(t *testing.T) {
 			if tc.status == "answered" && r.DecisionID == "" {
 				t.Fatal("decision_id missing")
 			}
+			if r.RequestReason != tc.reason {
+				t.Fatalf("request_reason=%q want %q", r.RequestReason, tc.reason)
+			}
+			if want := tc.outcome != OutcomeNoReason && tc.outcome != OutcomeNoServer; r.AskedHuman == nil || *r.AskedHuman != want {
+				t.Fatalf("asked_human=%v want %v: %+v", r.AskedHuman, want, r)
+			}
+			if (tc.outcome == OutcomeNoReason || tc.outcome == OutcomeNoServer) && r.Detail == "" {
+				t.Fatalf("detail missing: %+v", r)
+			}
 			if (tc.outcome == OutcomeNoReason || tc.outcome == OutcomeNoServer) && r.DecisionID != "" {
 				t.Fatalf("decision_id should be empty: %+v", r)
 			}

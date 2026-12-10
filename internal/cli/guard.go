@@ -244,33 +244,7 @@ func (r *runner) guardCLI(a []string) int {
 		return r.guardAudit(c.GuardConfig(), root, a)
 	}
 	if sub == "log" {
-		defaultLines := 20
-		lines := &defaultLines
-		jsonMode := false
-		for len(a) > 0 {
-			switch a[0] {
-			case "--json":
-				jsonMode = true
-				a = a[1:]
-			case "--lines":
-				if len(a) < 2 {
-					return usageErr(r, "--lines requires a value")
-				}
-				n, e := strconv.Atoi(a[1])
-				if e != nil || n < 0 {
-					return usageErr(r, "--lines requires a nonnegative integer")
-				}
-				lines = &n
-				a = a[2:]
-			default:
-				return usageErr(r, "unknown guard log option")
-			}
-		}
-		if e = guard.ReadLog(filepath.Join(root, "guard", "decisions.jsonl"), lines, r.out(), jsonMode); e != nil {
-			fmt.Fprintln(r.errOut(), e)
-			return 1
-		}
-		return 0
+		return r.guardLog(root, a)
 	}
 	if sub != "check" && sub != "exec" && sub != "line" {
 		return usageErr(r, "unsupported guard operation: "+sub)
@@ -365,15 +339,16 @@ func (r *runner) guardAwait(p api.DecisionCreateParams, timeout time.Duration) (
 		return api.Decision{}, e
 	}
 	ms := uint64(timeout / time.Millisecond)
+	// 作った後の待ちで失敗したときも、作った判断待ちの ID は返す（人に出た可能性を記録に残すため）。
 	data, e = r.request("cli:guard:wait", api.MethodDecisionWait, api.DecisionWaitParams{DecisionID: created.Decision.DecisionID, TimeoutMS: &ms})
 	if e != nil {
-		return api.Decision{}, e
+		return api.Decision{DecisionID: created.Decision.DecisionID}, e
 	}
 	if e = json.Unmarshal(data, &response); e != nil {
-		return api.Decision{}, e
+		return api.Decision{DecisionID: created.Decision.DecisionID}, e
 	}
 	if response.Err != nil {
-		return api.Decision{}, response.Err
+		return api.Decision{DecisionID: created.Decision.DecisionID}, response.Err
 	}
 	var resolved api.DecisionResult
 	e = json.Unmarshal(response.Result, &resolved)
