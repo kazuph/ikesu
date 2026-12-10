@@ -39,6 +39,7 @@ type impactTarget struct {
 type commandImpact struct {
 	lines   []string
 	targets []impactTarget
+	scripts []scriptSeen // 行の判定で読んだスクリプト（中身が変わっていないかを見る）
 }
 
 func snapshotTarget(path string) impactTarget {
@@ -68,7 +69,7 @@ func (c commandImpact) changed() []string {
 			out = append(out, showPath(t.path))
 		}
 	}
-	return out
+	return append(out, changedScripts(c.scripts)...)
 }
 
 // text は承認画面の本文に足す文。何も分からなければ空。
@@ -187,7 +188,7 @@ func lastOption(opts []string, names ...string) string {
 // showPath は承認画面に出す名前。改行などの制御文字があれば、行を偽れないよう引用符で囲む。
 func showPath(p string) string {
 	for _, r := range p {
-		if r < 0x20 || r == 0x7f || r == 0x2028 || r == 0x2029 || r == 0x85 {
+		if r != ' ' && !strconv.IsPrint(r) {
 			return strconv.Quote(p)
 		}
 	}

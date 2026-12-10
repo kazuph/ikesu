@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -81,6 +82,14 @@ type scriptScanner struct {
 	config Config
 	total  int
 	stack  []os.FileInfo
+	// seen は読んだスクリプトのファイル。承認画面に中身を見せ、承認をその中身に結びつける。
+	seen []scriptSeen
+}
+
+type scriptSeen struct {
+	name string
+	sum  [sha256.Size]byte
+	data []byte
 }
 
 type unresolvedScriptError struct{ text string }
@@ -194,6 +203,7 @@ func (s *scriptScanner) file(i Input, name string) scriptResult {
 	if s.total > scriptTotalLimit {
 		return fail("スクリプト全体の読み込み上限を超えます")
 	}
+	s.seen = append(s.seen, scriptSeen{name: name, sum: sha256.Sum256(data), data: data})
 	s.stack = append(s.stack, st)
 	defer func() { s.stack = s.stack[:len(s.stack)-1] }()
 	return s.body(i, data, name)
