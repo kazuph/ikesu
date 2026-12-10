@@ -49,8 +49,17 @@ func scriptsText(seen []scriptSeen) string {
 		fmt.Fprintf(&b, "\n--- %s（%d 行・sha256 %s）", showPath(s.name), len(lines), hex.EncodeToString(s.sum[:6]))
 		shown := min(len(lines), left)
 		masked := maskScriptLines(lines, shown)
+		hid := false
 		for n := range shown {
-			fmt.Fprintf(&b, "\n%4d  %s", n+1, showLine(masked[n]))
+			mark := " "
+			if masked[n] != lines[n] {
+				mark, hid = "*", true
+			}
+			fmt.Fprintf(&b, "\n%4d%s %s", n+1, mark, showLine(masked[n]))
+		}
+		if hid {
+			// 伏せ字の形はコードとも読めることがあるので、伏せたことを必ず見せる。
+			fmt.Fprintf(&b, "\n      （* の行は秘密らしい値を *** にしました。*** の部分がコマンドとして動かないか、承認の前に %s を開いて確かめてください）", showPath(s.name))
 		}
 		left -= shown
 		if shown < len(lines) {
