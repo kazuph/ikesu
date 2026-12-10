@@ -38,3 +38,39 @@ snapshot を使う条件を含める。印・shim・snapshot の PATH・判断�
 ことを別に確認する。mini で gofmt・build・vet・test を行い、最後に race を行う。
 TestRelative と TestAbsolute は実行しない。確認の出力と未達事項は
 `.artifacts/guard-coverage/RESULT.md` に残し、証拠ファイルはコミットしない。
+
+## 1行あたりの起動（2026-12-10）
+
+見張られた非対話シェルの1行ごとの ikesu と git の起動を減らした。
+
+| | 前 | 後 |
+|---|---|---|
+| ただの `git status` 1行の ikesu の起動 | 2回（guard line と guard exec） | 1回（guard exec だけ） |
+| 同じ1行の git の起動 | 4回（rev-parse 3回と git 自身） | 1回（git 自身） |
+| `git rev-parse HEAD` 100行（bash） | 2.3秒 | 1.2秒 |
+| 同じ100行（zsh） | 2.0秒 | 0.9秒 |
+| `ls > /dev/null` 100行（bash） | 1.3秒 | 1.0秒 |
+
+（クラウドの Linux コンテナで、3回のうちいちばん速い値）
+
+- **行の判定の近道**: 行が「guard の包み関数の名前 + 文字だけの引数」なら、行の判定（guard line）を省き、
+  包み関数の guard exec の判定だけにする。省くのは次を全部満たす行だけ。
+  - 名前が包み関数で、関数の中身が生成したとおり（zsh は `_ikesu_guard_forward` の中身も起動時の写しと同じ）。
+    行の判定だけが中身や引数まで見る名前（env・command・nice・nohup・time などの前置き、シェルとインタプリタ、
+    find・rg・ls などの wide-scan の名前、行の判定の入口がいつも判定へ回す名前）は、targets に入れても近道しない。
+  - bash の `nocasematch` が有効なときは近道しない。
+  - 引数に展開・引用符・リダイレクト・区切り・`=` を含まない（`set -k` で `NAME=値` が環境変数になるため `=` も外す）。
+  - zsh では deploy・publish（danger_words）を含まない（zsh の行は打った行として行全体で確認になるため）。
+  - bash では起動ファイルを読み終えた後。
+- **近道の行で止めたらシェルごと止める**: 行の判定で止めたときと同じく、近道の行の guard exec が判定で止めたら、
+  非対話シェルごと止めて続きの行を走らせない（包み関数が `IKESU_GUARD_STOP_SHELL` でシェルの PID を渡し、
+  guard exec は親をたどってそのシェルが見つかったときだけ、途中のサブシェルも含めて止める）。パイプライン・
+  `( … )`・`$(…)`・バックグラウンドの中の近道の行でも、止めたら続きは走らない。判定で通してコマンドが失敗した
+  ときは、今までどおり続く。
+- **guard exec も止めた理由を写す**: 包み関数の guard exec は、見張られた非対話シェルの `IKESU_GUARD_STDOUT_ID`
+  （起動時の標準出力の印）を読み、標準エラーが捨てられていても止めた理由を標準出力に写す（guard line と同じ）。
+  引数では渡さないので、旧版の ikesu へ戻しても開いているシェルの包み関数はそのまま動く。
+- **変数の写し**: 変数を読まない行（`$`・`~`・`*` などが無く、cd・read などで始まらない行）には、bash の変数の写しを渡さない。
+- **問い合わせの使い回し**: 1回の判定の中で同じ git の問い合わせは1回だけ起こす。通す判定では許可の鍵を作らない（鍵のための rev-parse を起こさない）。
+- **set -k を止める**: bash の keyword（`set -k`・`set -o keyword`・`set -eo keyword`・`shopt -so keyword`）は、guard の関数の `local 名前=値` を壊して判定が自分自身を呼び続ける（試験でプロセスが2万を超えた）。bash の行では止め（承認では解除できない）、起動の読み込み・起動時・判定の関数の入口でも外す。zsh の `set -k` は別の意味（INTERACTIVE_COMMENTS）なので、zsh の行では止めない（`zsh -c` の文字列は bash と見分けられないので止める）。`shopt -o keyword`（状態を見るだけ）は止めない。
+- **束ねたオプション**: `set +eo functrace`・`shopt -uo functrace` のように束ねて書いても、判定を弱める設定の変更として確認になる。

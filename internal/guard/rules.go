@@ -59,8 +59,9 @@ type Input struct {
 	shellPID             string
 	shellArrays          map[string]map[int]string
 	probePrivate         bool
-	probePath            string // 判定の gh・git を探す PATH（ペインを開いたときの値。空ならコマンドの PATH）
-	stateRoot            string // guard の状態のフォルダ。所有の確認の結果を覚えるのに使う（空なら覚えない）
+	probes               *probeMemo // 1回の判定の中で、同じ問い合わせの答えを覚える（nil なら覚えない）
+	probePath            string     // 判定の gh・git を探す PATH（ペインを開いたときの値。空ならコマンドの PATH）
+	stateRoot            string     // guard の状態のフォルダ。所有の確認の結果を覚えるのに使う（空なら覚えない）
 	gitOptions           []string
 	gitStripped          []string
 	gitDirUnknown        bool
@@ -221,7 +222,10 @@ func Evaluate(c Config, i Input) Verdict {
 }
 func evaluateVerdict(c Config, i Input, v Verdict) Verdict {
 	v.DayKey = "day:" + physical(i.Cwd)
-	v.TempKey = temporaryKey(c, i)
+	// 許可の鍵は確認（ask）と止める判定にだけ使う。通す判定で作ると、そのたびに git を起こしていた。
+	if v.Decision != "allow" {
+		v.TempKey = temporaryKey(c, i)
+	}
 	return v
 }
 
@@ -247,6 +251,10 @@ func classifyRules(c Config, i Input) Verdict {
 	}
 	if has([]string{"ikesu", "herdr"}, cmd) && wildcard(a) {
 		return result("block", "wildcard", "宛先 '*' は --room を付けても room 内に限定されず、全agentへ一斉配信されます。これは承認では解除できません。")
+	}
+	// zsh の set -k は INTERACTIVE_COMMENTS なので、zsh の行では止めない。
+	if (cmd == "set" && setsKeyword(a) || cmd == "shopt" && shoptSetsKeyword(a)) && i.LineVia != "zsh-debug" {
+		return result("block", "shell-keyword", "set -k（keyword）を有効にすると、guard の判定の関数の中の変数が作られず、判定が自分自身を呼び続けてプロセスがあふれます。承認では解除できません。NAME=値 はコマンドの前に書いてください。")
 	}
 	if reason, tier := boundaryTier(i); reason != "" {
 		return askAt("guard-boundary", reason, tier, "")
