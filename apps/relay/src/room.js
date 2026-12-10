@@ -74,7 +74,8 @@ export class Room extends DurableObject {
       // （docs/formal/relay-slots の new-four-phones）。認証済みの接続は bridge が端末ごとに1本しか
       // 残さないので、ここで切るのはその端末自身の接続だけで、別の端末の接続には触らない。
       // 割り切り: ここはタグの照合だけで切る（Noise の認証の前）。その端末のタグを持つ者は、
-      // その端末の接続を切れる。ただしタグの持ち主は以前から枠を埋めて全端末を断らせることができた。
+      // 枠を埋めた上でその端末の接続を切れる。影響はその端末に限られ、タグの持ち主は以前から
+      // 枠を埋めて新しい接続を断らせることができた。
       for (const a of this.liveApps()) {
         const old = a.deserializeAttachment();
         if (old?.role === 1 && old.peer === peer) this.dropApp(a, 1000, "replaced by newer connection", true);
