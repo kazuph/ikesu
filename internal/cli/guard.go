@@ -133,7 +133,7 @@ func lineStdoutID(a []string) string {
 
 func (r *runner) guardCommand(a []string) int {
 	if len(a) == 0 || a[0] == "--help" || a[0] == "-h" {
-		fmt.Fprintln(r.out(), "ikesu guard exec -- <cmd> [args...]\nikesu guard line -- <command line>\nikesu guard claude-prefix -- <command line>\nikesu guard check -- <cmd> [args...] [--cwd DIR] [--launch-dir DIR]\nikesu guard log [--lines N] [--json]\nikesu guard compare [--guard-log PATH] [--ai-guard-log PATH] [--window SEC] [--since EPOCH]\nikesu guard audit [--since 7d] [--json] [--html PATH] [--top N] [--replay]\nikesu guard status")
+		fmt.Fprintln(r.out(), "ikesu guard exec -- <cmd> [args...]\nikesu guard line -- <command line>\nikesu guard claude-prefix -- <command line>\nikesu guard check -- <cmd> [args...] [--cwd DIR] [--launch-dir DIR]\nikesu guard log [--lines N] [--json]\nikesu guard compare [--guard-log PATH] [--ai-guard-log PATH] [--window SEC] [--since EPOCH]\nikesu guard audit [--since 7d] [--json] [--html PATH] [--top N] [--replay] [--sandbox]\nikesu guard sandbox [--write DIR]... [--net] [--port N]... -- <cmd> [args...]\nikesu guard status")
 		return 0
 	}
 	sub := a[0]
@@ -357,6 +357,9 @@ func (r *runner) guardCommand(a []string) int {
 	}
 	if sub == "audit" {
 		return r.guardAudit(c.GuardConfig(), root, a)
+	}
+	if sub == "sandbox" {
+		return r.guardSandbox(a)
 	}
 	if sub == "log" {
 		return r.guardLog(root, a)

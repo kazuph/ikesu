@@ -79,7 +79,7 @@ jobs:
             ./internal/herdrimport ./internal/platform ./internal/claudeteam ./internal/filewatch \
             ./internal/agyview ./internal/kitty ./internal/bridge/... ./internal/endpoint \
             ./internal/dispatch ./internal/worktree ./internal/plugin ./internal/sidebarplugin \
-            ./internal/distribution ./internal/snapshot ./internal/cli ./cmd/ikesu
+            ./internal/distribution ./internal/snapshot ./internal/cli ./internal/sandbox ./cmd/ikesu
       - name: guard fuzz seeds
         run: go test -count=1 -run 'FuzzShellLine' ./internal/guard
 

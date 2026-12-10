@@ -379,6 +379,18 @@ func unwrapCommand(i Input) (Input, error) {
 			if e != nil {
 				return i, e
 			}
+		case "ikesu":
+			// 箱（ikesu guard sandbox）は前置きと同じく中のコマンドを判定する。箱を広げる指定が
+			// あれば、ほどかずに規則（sandbox-widen）で確認にする。
+			rest, ok := sandboxArgs(cmd, args)
+			if !ok {
+				return i, nil
+			}
+			inner, widen := sandboxInner(rest)
+			if widen != "" || len(inner) == 0 {
+				return i, nil
+			}
+			args = inner
 
 		default:
 			return i, nil

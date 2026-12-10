@@ -74,3 +74,6 @@ TestRelative と TestAbsolute は実行しない。確認の出力と未達事�
 - **問い合わせの使い回し**: 1回の判定の中で同じ git の問い合わせは1回だけ起こす。通す判定では許可の鍵を作らない（鍵のための rev-parse を起こさない）。
 - **set -k を止める**: bash の keyword（`set -k`・`set -o keyword`・`set -eo keyword`・`shopt -so keyword`）は、guard の関数の `local 名前=値` を壊して判定が自分自身を呼び続ける（試験でプロセスが2万を超えた）。bash の行では止め（承認では解除できない）、起動の読み込み・起動時・判定の関数の入口でも外す。zsh の `set -k` は別の意味（INTERACTIVE_COMMENTS）なので、zsh の行では止めない（`zsh -c` の文字列は bash と見分けられないので止める）。`shopt -o keyword`（状態を見るだけ）は止めない。
 - **束ねたオプション**: `set +eo functrace`・`shopt -uo functrace` のように束ねて書いても、判定を弱める設定の変更として確認になる。
+- **既知の制限（このままにする）**:
+  - `zsh -c 'set -k'` は必要以上に止まる。`-c` の文字列は bash と共通の扱いで、bash の `set -k` と見分けないため（安全側）。
+  - zsh でパス名の関数を作る書き方（`function /bin/echo { … }`）は、この近道と止め方の範囲の外。必要になったら別に調べる。
