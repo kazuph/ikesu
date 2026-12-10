@@ -246,7 +246,7 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
         let normalized = url?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let normalized, !normalized.isEmpty {
             hoveredLinkURL = normalized
-            hoveredLinkLabel.stringValue = normalized
+            hoveredLinkLabel.stringValue = HoveredLinkDisplay.text(for: normalized)
             hoveredLinkContainer.isHidden = false
         } else {
             hoveredLinkURL = nil
