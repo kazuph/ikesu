@@ -246,20 +246,13 @@ class ScreenActivity : Activity() {
     /** With a space name, the PC's name keeps to its own width (at most about half the row) and the name gets the
      *  rest up to 🔔. Without one, the header is laid out as before: the status line has the whole middle. */
     private fun showSpace(name: String) {
-        if (spaceLabel.text.toString() == name && spaceLabel.visibility == (if (name.isEmpty()) View.GONE else View.VISIBLE)) return
+        val shown = if (name.isEmpty()) View.GONE else View.VISIBLE
+        if (spaceLabel.text.toString() == name && spaceLabel.visibility == shown) return
         spaceLabel.text = name
         spaceLabel.contentDescription = if (name.isEmpty()) null else "スペース $name"
-        spaceLabel.visibility = if (name.isEmpty()) View.GONE else View.VISIBLE
-        val dp = resources.displayMetrics.density
-        if (name.isEmpty()) {
-            status.maxWidth = Int.MAX_VALUE; status.maxLines = Int.MAX_VALUE; status.ellipsize = null
-            status.setPadding((12 * dp).toInt(), (6 * dp).toInt(), (20 * dp).toInt(), (6 * dp).toInt())
-            status.layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-        } else {
-            status.maxWidth = (resources.displayMetrics.widthPixels * 0.45f).toInt(); status.maxLines = 1; status.ellipsize = android.text.TextUtils.TruncateAt.END
-            status.setPadding((12 * dp).toInt(), (6 * dp).toInt(), (8 * dp).toInt(), (6 * dp).toInt())
-            status.layoutParams = LinearLayout.LayoutParams(-2, -2)
-        }
+        spaceLabel.visibility = shown
+        if (name.isEmpty()) status.maxWidth = Int.MAX_VALUE
+        status.layoutParams = if (name.isEmpty()) LinearLayout.LayoutParams(0, -2, 1f) else LinearLayout.LayoutParams(-2, -2)
     }
 
     private fun setStatusText(base: String) {
@@ -423,7 +416,7 @@ class ScreenActivity : Activity() {
             setTextColor(Color.WHITE); gravity = Gravity.CENTER_VERTICAL or Gravity.START
             maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; includeFontPadding = false
             setAutoSizeTextTypeUniformWithConfiguration(9, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
-            visibility = View.GONE
+            visibility = View.GONE; setPadding(0, 0, (6 * dp).toInt(), 0)
         }
 
         // The owner's Termux layout (dotfiles/.termux/termux.properties), plus ⇧, ⌘, the ikesu prefix, voice, files and the keyboard.
@@ -451,7 +444,32 @@ class ScreenActivity : Activity() {
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK)
-            addView(LinearLayout(this@ScreenActivity).apply {
+            // With a space name the PC's name takes its own width, but never the room ≡, 🔔 and ⚙ need: it may use
+            // all the row they leave, as before, so a name that does not fit on one line wraps (and the header
+            // grows) exactly as it did without a space name, and the space name then gets no room.
+            addView(object : LinearLayout(this@ScreenActivity) {
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    if (spaceLabel.visibility == View.VISIBLE) {
+                        val unspecified = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+                        var fixed = paddingLeft + paddingRight
+                        for (i in 0 until childCount) {
+                            val child = getChildAt(i)
+                            if (child === status || child.visibility == View.GONE) continue
+                            val lp = child.layoutParams as LayoutParams
+                            if (child !== spaceLabel) {
+                                child.measure(unspecified, unspecified)
+                                fixed += if (lp.width > 0) lp.width else child.measuredWidth
+                            }
+                            fixed += lp.leftMargin + lp.rightMargin
+                        }
+                        val room = maxOf(0, MeasureSpec.getSize(widthMeasureSpec) - fixed)
+                        if (status.maxWidth != room) status.maxWidth = room
+                    }
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                    // A sliver of a name is noise: it shows only when a few characters fit.
+                    spaceLabel.alpha = if (spaceLabel.measuredWidth < 48 * resources.displayMetrics.density) 0f else 1f
+                }
+            }.apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 // The PC's ikesu hides its spaces list on the phone (the PC side sets this up); ≡ shows and hides it (F12).
                 addView(TextView(this@ScreenActivity).apply {
@@ -460,7 +478,7 @@ class ScreenActivity : Activity() {
                     setOnClickListener { send(SIDEBAR_KEY) }
                 }, LinearLayout.LayoutParams((48 * dp).toInt(), (40 * dp).toInt()).apply { setMargins((8 * dp).toInt(), (2 * dp).toInt(), 0, (2 * dp).toInt()) })
                 addView(status, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(spaceLabel, LinearLayout.LayoutParams(0, (40 * dp).toInt(), 1f).apply { setMargins(0, (2 * dp).toInt(), (6 * dp).toInt(), (2 * dp).toInt()) })
+                addView(spaceLabel, LinearLayout.LayoutParams(0, (40 * dp).toInt(), 1f).apply { setMargins(0, (2 * dp).toInt(), 0, (2 * dp).toInt()) })
                 addView(bell, LinearLayout.LayoutParams(-2, (40 * dp).toInt()).apply { setMargins(0, (2 * dp).toInt(), (6 * dp).toInt(), (2 * dp).toInt()) })
                 addView(gear, LinearLayout.LayoutParams(-2, (40 * dp).toInt()).apply { setMargins(0, (2 * dp).toInt(), (8 * dp).toInt(), (2 * dp).toInt()) })
             }, LinearLayout.LayoutParams(-1, -2))
@@ -1109,6 +1127,8 @@ class ScreenActivity : Activity() {
                 if (isFinishing) return
                 closeNative(); choosing = null; answeredInput = null; view.removeCallbacks(choiceTimeout)
                 screenId = -1; supportsScreenReply = false; opening = false; openingFrom = null; wanted = null
+                // The last screen stays readable, but its space is no longer the one shown on the PC.
+                showSpace("")
                 askedUnlock = false
                 refresh()
             }
