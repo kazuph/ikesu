@@ -14,11 +14,15 @@ func Profile(p Policy) string {
 	for _, dir := range realPaths(p.Write) {
 		fmt.Fprintf(&b, " (subpath %s)\n", sbplString(dir))
 	}
-	b.WriteString(" (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/tty\") (regex #\"^/dev/ttys[0-9]+$\") (regex #\"^/dev/fd/\"))\n")
-	if protect := protectPaths(p.Protect); len(protect) > 0 {
+	b.WriteString(" (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/tty\") (literal \"/dev/ptmx\") (regex #\"^/dev/ttys[0-9]+$\") (regex #\"^/dev/fd/\"))\n")
+	protect, keep := protectPaths(p.Protect), protectPaths(p.Keep)
+	if len(protect)+len(keep) > 0 {
 		b.WriteString("(deny file-write*\n")
 		for _, path := range protect {
 			fmt.Fprintf(&b, " (subpath %s)\n", sbplString(path))
+		}
+		for _, path := range keep {
+			fmt.Fprintf(&b, " (literal %s)\n", sbplString(path))
 		}
 		b.WriteString(")\n")
 	}
