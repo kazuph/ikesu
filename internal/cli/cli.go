@@ -143,6 +143,9 @@ func Run(args []string, o Options) int {
 
 type runner struct {
 	o Options
+	// guardExecStarted は、guard exec が判定を通してコマンドを走らせに行ったか（走らせられなかった
+	// 失敗を、判定で止めたことと見分ける）。
+	guardExecStarted bool
 }
 
 func (r *runner) out() io.Writer    { return r.o.stdout() }

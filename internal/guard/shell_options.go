@@ -21,29 +21,97 @@ func descriptorTarget(path string) bool {
 	return true
 }
 
+// setOptions は set の引数のうち、オプションの設定を順に返す（-o NAME と、束ねた -eo NAME の
+// o が取る名前は name に、ほかの1文字のフラグは flag に入る）。on は - なら true、+ なら false。
+// 最初のオプションでない引数か -- で止まる。
+func setOptions(args []string, visit func(flag rune, name string, on bool) bool) bool {
+	for n := 0; n < len(args); n++ {
+		a := args[n]
+		if a == "--" || len(a) < 2 || a[0] != '-' && a[0] != '+' {
+			break
+		}
+		if strings.HasPrefix(a, "--") {
+			continue
+		}
+		on := a[0] == '-'
+		for _, f := range a[1:] {
+			if f == 'o' {
+				// set -eo keyword のように、束ねた中の o も次の引数を名前として取る。
+				if n+1 >= len(args) {
+					continue
+				}
+				n++
+				if visit(0, args[n], on) {
+					return true
+				}
+				continue
+			}
+			if visit(f, "", on) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // setChangesGuard reports whether a set command weakens the guard's DEBUG
 // trap. errtrace (-E) only affects ERR traps and turning functrace on (-T)
 // keeps the guard in functions, so both are allowed (2026-11-09: set -E asked
 // for approval on every test run). Turning functrace off and the options that
 // change how the DEBUG trap itself works still ask.
 func setChangesGuard(args []string) bool {
-	for n := 0; n < len(args); n++ {
-		a := args[n]
-		if a == "--" || len(a) < 2 || a[0] != '-' && a[0] != '+' {
-			break
+	return setOptions(args, func(flag rune, name string, on bool) bool {
+		if flag == 0 {
+			return optionWeakensGuard(name, !on)
 		}
-		if a == "-o" || a == "+o" {
-			if n+1 < len(args) {
-				n++
-				if optionWeakensGuard(args[n], a[0] == '+') {
-					return true
+		return flag == 'T' && !on
+	})
+}
+
+// setsKeyword は、set の引数が bash の keyword（-k、-o keyword、束ねた -eo keyword）を有効に
+// するか。keyword を有効にすると、guard の関数の `local 名前=値` が local への環境変数になって
+// 変数が作られず、判定が自分自身を呼び続ける（2026-12-10、試験でプロセスが2万を超えて環境が止まった）。
+func setsKeyword(args []string) bool {
+	return setOptions(args, func(flag rune, name string, on bool) bool {
+		if flag == 0 {
+			return on && strings.EqualFold(name, "keyword")
+		}
+		return flag == 'k' && on
+	})
+}
+
+// shoptOptions は shopt の引数を、名前ごとに「付ける（on）か外すか」と「set の名前（-o）か」で返す。
+// -s・-u・-o は束ねても（-so）別々でもよく、最後に出たものが効く。explicit は -s か -u が
+// あったか（無ければ状態を見るだけ）。
+func shoptOptions(args []string, visit func(name string, on, setName, explicit bool) bool) bool {
+	on, setName, explicit := true, false, false
+	for _, a := range args {
+		if len(a) > 1 && a[0] == '-' && !strings.HasPrefix(a, "--") {
+			for _, f := range a[1:] {
+				switch f {
+				case 's':
+					on, explicit = true, true
+				case 'u':
+					on, explicit = false, true
+				case 'o':
+					setName = true
 				}
 			}
-		} else if !strings.HasPrefix(a, "--") && a[0] == '+' && strings.ContainsRune(a[1:], 'T') {
+			continue
+		}
+		if visit(a, on, setName, explicit) {
 			return true
 		}
 	}
 	return false
+}
+
+// shoptSetsKeyword は、shopt -so keyword のように shopt で keyword を有効にするか（shopt -o keyword
+// は状態を見るだけなので含めない）。
+func shoptSetsKeyword(args []string) bool {
+	return shoptOptions(args, func(name string, on, setName, explicit bool) bool {
+		return explicit && on && setName && strings.EqualFold(name, "keyword")
+	})
 }
 
 // optionWeakensGuard reports whether setting (or, with off, clearing) a

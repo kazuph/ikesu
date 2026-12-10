@@ -82,7 +82,10 @@ fi
 func (a *Assets) bashStartup(dir string) string {
 	// Read the user's BASH_ENV with an inherited nounset suspended so an unset
 	// variable cannot interrupt startup. A set -u of that file itself stays.
-	suspendNounset := `builtin unset _ikesu_guard_nounset
+	// keyword（SHELLOPTS=keyword などで受け継いだ set -k）は、guard の関数の `local 名前=値` を
+	// 壊すので、最初に外す（setsKeyword）。
+	suspendNounset := `case $- in *k*) builtin set +k;; esac
+builtin unset _ikesu_guard_nounset
 case $- in *u*) builtin set +u; _ikesu_guard_nounset=1;; esac
 `
 	restoreNounset := `if [[ ${_ikesu_guard_nounset-} == 1 ]]; then builtin unset _ikesu_guard_nounset; builtin set -u; fi
@@ -197,6 +200,7 @@ fi
 func (a *Assets) bashFinalize() string {
 	return fmt.Sprintf(`if [[ $- != *i* ]]; then
 _ikesu_guard_startup_debug() {
+ case $- in *k*) builtin set +k;; esac
  local _ikesu_guard_frame _ikesu_guard_inside=0
  # Bash 3.2 keeps this trap when a DEBUG handler replaces it.
  if [[ ${_ikesu_guard_finalized-} == 1 ]]; then
@@ -295,7 +299,10 @@ func (a *Assets) startupLoader(payload string) string {
 	// 起動時の標準出力を渡して記録し、IKESU_GUARD_STDOUT_ID で子のシェルへ引き継ぐ（子が
 	// パイプや $(…) を自分の起動時の出力として記録し直さないように）。標準出力が閉じていれば none。
 	// 対話シェルは引き継ぎを消す（そこから起動したエージェントのシェルが自分の出力を記録するように）。
-	return "if [[ " + a.shellActive() + " ]]; then\n" +
+	// bash の keyword（set -k）を受け継いだときは、ここで外す（後の export が引数なしになって
+	// 環境変数の一覧を出してしまう）。zsh の -k は別の意味なので触らない。
+	return "if [[ -n ${BASH_VERSION-} ]]; then case $- in *k*) builtin set +k;; esac; fi\n" +
+		"if [[ " + a.shellActive() + " ]]; then\n" +
 		"if [[ $- != *i* && -n ${IKESU_GUARD_STDOUT_ID-} ]]; then\n" +
 		"_ikesu_guard_generation=" + refresh + ") || exit $?\n" +
 		"_ikesu_guard_stdout_id=$IKESU_GUARD_STDOUT_ID\n" +
@@ -363,5 +370,12 @@ export IKESU_GUARD_ZDOTDIR_ORIG IKESU_GUARD_ZDOTDIR_SET
 
 // zshWrapperTexts keeps the forwarding functions' text without tabs, for the
 // TRAPDEBUG skip of their own lines (see zshInternalCases).
+//
+// _ikesu_guard_zforward は _ikesu_guard_forward の中身の写し（読み取り専用）。行の判定を省くとき
+// （_ikesu_guard_zplain）、包み関数が呼ぶ関数が書き換えられていないことをこれと比べて確かめる。
 const zshWrapperTexts = `_ikesu_guard_ztexts="${${functions[_ikesu_guard_forward]-}//$'\t'/}${${functions[_ikesu_guard_command]-}//$'\t'/}"
+if [[ ${(t)_ikesu_guard_zforward-} != *readonly* ]]; then
+builtin unset _ikesu_guard_zforward 2>/dev/null
+typeset -gr _ikesu_guard_zforward="${functions[_ikesu_guard_forward]-}"
+fi
 `

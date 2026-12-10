@@ -146,15 +146,23 @@ func (a *Assets) shellCore() string {
 	if len(a.Config.Commands()) == 0 {
 		return ""
 	}
-	return fmt.Sprintf(`_ikesu_guard_forward() {
+	// 行の判定を省いた行（近道）から呼ばれたときは、IKESU_GUARD_STOP_SHELL に非対話シェルの
+	// PID を渡す。guard exec は判定で止めたとき、そのシェルを止める（行の判定で止めたときと同じ）。
+	// 止めた理由を標準出力へ写すかどうかは、guard exec が IKESU_GUARD_STDOUT_ID で決める
+	// （引数で渡すと、旧版の ikesu へ戻したときに包み関数が全部失敗するため）。
+	return fmt.Sprintf(`_ikesu_guard_plain_pending=
+_ikesu_guard_forward() {
  local _ikesu_guard_in_wrapper=1
+ local _ikesu_guard_stop_shell=
+ if [[ ${_ikesu_guard_plain_pending-} == 1 && $- != *i* ]]; then _ikesu_guard_stop_shell=$$; fi
+ _ikesu_guard_plain_pending=
  if [[ %s ]]; then
   if [[ -n "${BASH_VERSION:-}" && ${_ikesu_guard_reason_name+x} ]]; then
    (
     set +o functrace
-%s    %s guard exec --via shell-func -- "$@"
+%s    IKESU_GUARD_STOP_SHELL=$_ikesu_guard_stop_shell %s guard exec --via shell-func -- "$@"
    ) || return $?
-  else %s guard exec --via shell-func -- "$@"; fi
+  else IKESU_GUARD_STOP_SHELL=$_ikesu_guard_stop_shell %s guard exec --via shell-func -- "$@"; fi
  else builtin command "$@"; fi
 }
 _ikesu_guard_command() {

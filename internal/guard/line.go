@@ -24,6 +24,7 @@ func LineInput(i Input, line string) (Input, error) {
 	return i, err
 }
 func AuthorizeLine(c Config, root string, i Input, line string, errOut io.Writer, await Await) bool {
+	i = withProbeMemo(i)
 	errOut = redactedWriter{errOut, i}
 	m, active, e := ReadMarker(i)
 	if e != nil {
