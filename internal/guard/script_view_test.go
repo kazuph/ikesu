@@ -87,25 +87,51 @@ func TestScriptsTextCapsAndEscapes(t *testing.T) {
 func TestMaskScriptLines(t *testing.T) {
 	t.Parallel()
 	cases := map[string]string{
-		"export DB_PASSWORD=hunter2":                  "export DB_PASSWORD=***",
-		"mysql -uroot -phunter2 db":                   "mysql -uroot -p*** db",
-		"curl -u alice:hunter2 https://x":             "curl -u alice:*** https://x",
-		"curl -H 'X-Api-Key: abc123' https://x":       "curl -H 'X-Api-Key: ***' https://x",
-		"curl -H \"Authorization: Bearer abc.def\" x": "curl -H \"Authorization: Bearer ***\" x",
-		`{"api_key": "abc", "password": "pw"}`:        `{"api_key": "***", "password": "***"}`,
-		"GH_PAT=ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":   "GH_PAT=***",
-		"X_KEY='abc":                      "X_KEY='***",
-		`TOKEN="$(cat token.txt)"`:        `TOKEN="$(cat token.txt)"`,
-		"AUTH_CMD='rm -rf /tmp/x'":        "AUTH_CMD='rm -rf /tmp/x'",
-		"TOKEN=$GITHUB_TOKEN gh api user": "TOKEN=$GITHUB_TOKEN gh api user",
-		"echo ok":                         "echo ok",
+		"export DB_PASSWORD=hunter2":                "export DB_PASSWORD=***",
+		"mysql -uroot -phunter2 db":                 "mysql -uroot -p*** db",
+		"sshpass -p 'hunter2' ssh host":             "sshpass -p '***' ssh host",
+		"curl -u alice:hunter2 https://x":           "curl -u alice:*** https://x",
+		"curl -H 'X-Api-Key: abc123' https://x":     "curl -H 'X-Api-Key: ***' https://x",
+		`curl -H "Authorization: Bearer abc.def" x`: `curl -H "Authorization: Bearer ***" x`,
+		`{"api_key": "abc", "password": "pw"}`:      `{"api_key": "***", "password": "***"}`,
+		"GH_PAT=ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": "GH_PAT=***",
+		"login --password hunter2":                  "login --password ***",
+		"git clone https://bob:hunter2@host/r.git":  "git clone https://bob:***@host/r.git",
+		// コマンドを含みうる値・ほかの意味の -p は隠さない。
+		`TOKEN="$(cat token.txt)"`:                  `TOKEN="$(cat token.txt)"`,
+		"AUTH_CMD='rm -rf /tmp/x'":                  "AUTH_CMD='rm -rf /tmp/x'",
+		"TOKEN=$GITHUB_TOKEN gh api user":           "TOKEN=$GITHUB_TOKEN gh api user",
+		"X_KEY='abc":                                "X_KEY='abc",
+		"ls -p;reboot":                              "ls -p;reboot",
+		"mysql -p|sh":                               "mysql -p|sh",
+		"curl -u a:b;reboot":                        "curl -u a:***;reboot",
+		`curl -H "Authorization: Bearer $(reboot)"`: `curl -H "Authorization: Bearer $(reboot)"`,
+		"curl -H X-Api-Key:a;reboot":                "curl -H X-Api-Key:***;reboot",
+		"TOKEN=<(reboot)":                           "TOKEN=<(reboot)",
+		"PASS=x>~/.bashrc":                          "PASS=x>~/.bashrc",
+		"GIT_ASKPASS=evil.sh git push":              "GIT_ASKPASS=evil.sh git push",
+		"alias auth_key=reboot":                     "alias auth_key=reboot",
+		"pass='rm${IFS}-rf${IFS}/'; eval $pass":     "pass='rm${IFS}-rf${IFS}/'; eval $pass",
+		"SECRET_FILE=/etc/secret":                   "SECRET_FILE=/etc/secret",
+		"echo $token rm -rf /tmp/x":                 "echo $token rm -rf /tmp/x",
+		"tar -pxzf a.tgz":                           "tar -pxzf a.tgz",
+		"perl -pi -e s/a/b/ f":                      "perl -pi -e s/a/b/ f",
+		"echo ok":                                   "echo ok",
 	}
 	for in, want := range cases {
 		if got := maskScriptLines([]string{in})[0]; got != want {
 			t.Errorf("%q: got %q want %q", in, got, want)
 		}
 	}
-	pem := maskScriptLines([]string{"cat <<EOF", "-----BEGIN RSA PRIVATE KEY-----", "MIIEabc", "-----END RSA PRIVATE KEY-----", "EOF", "rm -rf x"})
+	comment := maskScriptLines([]string{"# -----BEGIN PRIVATE KEY----- is checked below", "rm -rf /tmp/x", "reboot"})
+	if comment[1] != "rm -rf /tmp/x" || comment[2] != "reboot" {
+		t.Fatalf("comment=%q", comment)
+	}
+	notBase64 := maskScriptLines([]string{"-----BEGIN PRIVATE KEY-----", "rm -rf /tmp/x"})
+	if notBase64[1] != "rm -rf /tmp/x" {
+		t.Fatalf("notBase64=%q", notBase64)
+	}
+	pem := maskScriptLines([]string{"cat <<EOF", "-----BEGIN RSA PRIVATE KEY-----", "MIIEabcdefghijklmnopqrstuvwxyz0123", "-----END RSA PRIVATE KEY-----", "EOF", "rm -rf x"})
 	if pem[2] != "***" || pem[5] != "rm -rf x" {
 		t.Fatalf("pem=%q", pem)
 	}

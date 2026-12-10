@@ -47,8 +47,8 @@ func scriptsText(seen []scriptSeen) string {
 			lines = nil
 		}
 		fmt.Fprintf(&b, "\n--- %s（%d 行・sha256 %s）", showPath(s.name), len(lines), hex.EncodeToString(s.sum[:6]))
-		masked := maskScriptLines(lines)
 		shown := min(len(lines), left)
+		masked := maskScriptLines(lines[:shown])
 		for n := range shown {
 			fmt.Fprintf(&b, "\n%4d  %s", n+1, showLine(masked[n]))
 		}
@@ -63,81 +63,83 @@ func scriptsText(seen []scriptSeen) string {
 	return b.String()
 }
 
+// 伏せる値は、シェルの記号を含まない「ただの文字の並び」だけ（そうでない値はコマンドを
+// 含みうるので、人が読めるよう伏せない）。/・.・~ で始まる値はファイルの名前なので伏せない。
+const plainValue = `(?:"[A-Za-z0-9_+@%,-][A-Za-z0-9._~+/=:@%,-]*"|'[A-Za-z0-9_+@%,-][A-Za-z0-9._~+/=:@%,-]*'|[A-Za-z0-9_+@%,-][A-Za-z0-9._~+/=:@%,-]*)`
+
+// end は、値の直後がシェルの区切りか行の終わりであること（値の一部だけを伏せて残りを隠さないため）。
+const valueEnd = `(?:$|[\s;&|<>()"',}\]])`
+
 var (
-	// 名前が秘密らしい代入・項目（API_TOKEN=…、password: …、"api_key": "…"、--password=…）。
-	secretAssign = regexp.MustCompile(`(?i)(["']?[A-Za-z0-9_.-]*(?:token|secret|passw(?:or)?d|pass|pwd|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth|cookie|session|_pat|_key)["']?\s*(?:=|:)\s*)("[^"]*"?|'[^']*'?|[^\s;&|)"']+)`)
+	// 名前が秘密らしい代入・項目（API_TOKEN=…、password: …、"api_key": "…"、--password=…、--password …）。
+	secretAssign = regexp.MustCompile(`(?i)((?:["']?[A-Za-z0-9_.-]*(?:token|secret|passw(?:or)?d|passwd|pwd|api[_-]?key|access[_-]?key|private[_-]?key|credential|cookie|_pat|_key)["']?\s*[=:]\s*)|--[A-Za-z-]*(?:password|passwd|token|secret)[A-Za-z-]*\s+)(` + plainValue + `)(` + valueEnd + `)`)
 	// 見出しに値を書く形（Authorization: Bearer …、X-Api-Key: …）。
-	secretHeader = regexp.MustCompile(`(?i)((?:authorization|proxy-authorization)\s*:\s*(?:bearer|basic|token)?\s*|x-[a-z-]*(?:key|token|auth)[a-z-]*\s*:\s*)([^\s"']+)`)
-	// curl -u user:pass、mysql -pPASS、--user=user:pass。
-	secretUserPass = regexp.MustCompile(`((?:^|\s)(?:-u\s*|--user[=\s]+)[^\s:'"]+:)([^\s'"]+)`)
-	secretShortP   = regexp.MustCompile(`((?:^|\s)-p)([^\s'"-][^\s'"]*)`)
+	secretHeader = regexp.MustCompile(`(?i)((?:authorization|proxy-authorization)\s*:\s*(?:bearer\s+|basic\s+|token\s+)?|x-[a-z-]*(?:key|token)[a-z-]*\s*:\s*)(` + plainValue + `)(` + valueEnd + `)`)
+	// URL の中の user:pass@。
+	secretURL = regexp.MustCompile(`(://[A-Za-z0-9._~%-]+:)([A-Za-z0-9._~%+=-]+)(@)`)
+	// curl -u user:pass。
+	secretCurlUser = regexp.MustCompile(`((?:^|\s)(?:-u\s*|--user[=\s]+)["']?[A-Za-z0-9._~@%+-]+:)([A-Za-z0-9._~+/=@%,-]+)(` + valueEnd + `)`)
+	// mysql・sshpass などの -pPASS・-p PASS。
+	secretShortP     = regexp.MustCompile(`((?:^|\s)-p\s*)(` + plainValue + `)(` + valueEnd + `)`)
+	passwordCommands = regexp.MustCompile(`(?:^|[\s;&|(/])(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump|sshpass)(?:$|\s)`)
 	// よく知られた形の鍵（GitHub・Slack・AWS など）。
 	secretShape = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,})\b`)
+	pemBody     = regexp.MustCompile(`^\s*[A-Za-z0-9+/=]{16,}\s*$`)
 )
 
-// maskScriptLines は、スクリプトの各行の秘密らしい値を *** にする。PEM の鍵は中身の行ごと伏せる。
-// 値に $( や ` や空白がある（コマンドを含みうる）ときは、人が読むべきなので伏せない。
+// maskScriptLines は、スクリプトの各行の秘密らしい値を *** にする。シェルの記号を含む値は
+// コマンドを含みうるので伏せない（人に見せるべきコードを隠すほうが、秘密が見えるより悪いため）。
+// PEM の秘密鍵は、base64 だけの行を伏せる。
 func maskScriptLines(lines []string) []string {
 	out := make([]string, len(lines))
 	inPEM := false
 	for n, line := range lines {
-		switch {
-		case strings.Contains(line, "-----BEGIN ") && strings.Contains(line, "PRIVATE KEY"):
-			inPEM = !strings.Contains(line, "-----END ")
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "-----BEGIN ") && strings.Contains(trimmed, "PRIVATE KEY") {
+			inPEM = true
 			out[n] = line
 			continue
-		case inPEM:
-			if strings.Contains(line, "-----END ") {
-				inPEM = false
-				out[n] = line
-			} else {
-				out[n] = "***"
-			}
-			continue
 		}
-		masked := secretAssign.ReplaceAllStringFunc(line, func(m string) string {
-			parts := secretAssign.FindStringSubmatch(m)
-			if runsCode(parts[2]) {
-				return m
+		if inPEM {
+			if pemBody.MatchString(line) {
+				out[n] = "***"
+				continue
 			}
-			return parts[1] + quoteMask(parts[2])
+			inPEM = false
+		}
+		masked := line
+		if !strings.HasPrefix(trimmed, "alias ") {
+			masked = maskValues(secretAssign, masked, func(key, _ string) bool { return !strings.Contains(strings.ToUpper(key), "ASKPASS") })
+		}
+		masked = maskValues(secretHeader, masked, func(_, value string) bool {
+			// 「Bearer $(…)」の Bearer だけを値と読んだときは伏せない。
+			return !has([]string{"bearer", "basic", "token"}, strings.ToLower(value))
 		})
-		masked = secretHeader.ReplaceAllString(masked, "${1}***")
-		masked = secretUserPass.ReplaceAllStringFunc(masked, func(m string) string {
-			parts := secretUserPass.FindStringSubmatch(m)
-			if runsCode(parts[2]) {
-				return m
-			}
-			return parts[1] + "***"
-		})
-		masked = secretShortP.ReplaceAllStringFunc(masked, func(m string) string {
-			parts := secretShortP.FindStringSubmatch(m)
-			if runsCode(parts[2]) {
-				return m
-			}
-			return parts[1] + "***"
-		})
+		masked = maskValues(secretCurlUser, masked, nil)
+		if passwordCommands.MatchString(masked) {
+			masked = maskValues(secretShortP, masked, nil)
+		}
+		masked = secretURL.ReplaceAllString(masked, "${1}***${3}")
 		out[n] = secretShape.ReplaceAllString(masked, "***")
 	}
 	return out
 }
 
-// runsCode は、値がコマンドを含みうる（$(…)・`…`・空白を含む引用）か。そういう値は人が読むべきなので伏せない。
-func runsCode(value string) bool {
-	return strings.Contains(value, "$(") || strings.Contains(value, "`") || strings.ContainsAny(value, " \t")
+// maskValues は re の2つ目の組（値）を伏せる。1つ目の組は名前、3つ目は値の後ろの区切り。
+func maskValues(re *regexp.Regexp, line string, keep func(key, value string) bool) string {
+	return re.ReplaceAllStringFunc(line, func(m string) string {
+		parts := re.FindStringSubmatch(m)
+		if keep != nil && !keep(parts[1], parts[2]) {
+			return m
+		}
+		return parts[1] + quoteMask(parts[2]) + parts[3]
+	})
 }
 
-// quoteMask は、値の引用符を残して中身を伏せる（"…" → "***"）。$NAME だけの値は伏せない。
+// quoteMask は、値の引用符を残して中身を伏せる（"…" → "***"）。
 func quoteMask(value string) string {
-	if strings.HasPrefix(value, "$") && !strings.ContainsAny(value[1:], "$\"'") {
-		return value
-	}
 	if q := value[0]; q == '"' || q == '\'' {
-		closing := ""
-		if len(value) > 1 && value[len(value)-1] == q {
-			closing = string(q)
-		}
-		return string(q) + "***" + closing
+		return string(q) + "***" + string(q)
 	}
 	return "***"
 }
