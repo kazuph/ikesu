@@ -147,6 +147,13 @@ func isPageSource(_ source: String) -> Bool {
   source.hasPrefix("/") && ["html", "htm"].contains((source as NSString).pathExtension.lowercased())
 }
 
+// An image gets its own tab like a video: it fills the column, zooms and goes
+// full screen.
+func isImageSource(_ source: String) -> Bool {
+  let path = source.hasPrefix("/") ? source : URL(string: source)?.path ?? source
+  return ["png", "jpg", "jpeg", "gif", "webp"].contains((path as NSString).pathExtension.lowercased())
+}
+
 // A local page is laid out as if the column were `PageLook.layout` points
 // wide and scaled down to fit, so a document made for a browser window keeps
 // its shape. Its box is as tall as the room above the bottom bar allows.
@@ -541,6 +548,12 @@ final class DialogController: NSObject, NSWindowDelegate {
   weak var lastVideo: NSView?
   var hasVideo: Bool { (spec.media_sources ?? []).contains(where: isVideoSource) }
   var hasPage: Bool { (spec.media_sources ?? []).contains(where: isPageSource) }
+  var hasImage: Bool { (spec.media_sources ?? []).contains(where: isImageSource) }
+  var imageViewsBySource: [String: ZoomImageView] = [:]
+  var openButtons: [String: SourceOpenButton] = [:]
+  var pendingFileLinks = 0
+  var imageFullscreenButtons: [String: NSButton] = [:]
+  var fullscreenImageSession: ImageFullscreenSession?
   var pageViews: [WKWebView] = []
   var pageBox: CGFloat = 0
   let pageGuard = PageNavigation()
@@ -562,8 +575,8 @@ final class DialogController: NSObject, NSWindowDelegate {
   let mediaFooterRule = NSBox()
   var richTop: NSLayoutConstraint?
   weak var richHint: NSView?
-  var fillSources: [String] = []            // videos and pages: each fills the column
-  var otherSources: [String] = []           // images and links: listed together
+  var fillSources: [String] = []            // videos, pages and images: each fills the column in its own tab
+  var otherSources: [String] = []           // link cards: listed only when nothing fills the column
   var mediaCaptions: [String: NSView] = [:]
   var mediaFooters: [String: NSStackView] = [:]
   var mediaToolRows: [String: NSStackView] = [:]
@@ -734,6 +747,7 @@ final class DialogController: NSObject, NSWindowDelegate {
     if closed { return }
     closed = true
     closeVideoFullscreen()
+    closeImageFullscreen()
     imageWork.cancelAllOperations()
     for proc in sceneProcesses where proc.isRunning { proc.terminate() }
     sceneProcesses.removeAll()
@@ -778,7 +792,9 @@ final class DialogController: NSObject, NSWindowDelegate {
 
   // MARK: media tabs
 
-  var tabKeys: [String] { fillSources.isEmpty ? [] : fillSources + (otherSources.isEmpty ? [] : [MediaTabBar.others]) }
+  // Only what fills the column gets a tab. Links are not a tab of their own:
+  // they open from the body text.
+  var tabKeys: [String] { fillSources }
 
   func tabName(_ key: String) -> String {
     if key == MediaTabBar.others { return "画像・リンク" }
@@ -815,8 +831,10 @@ final class DialogController: NSObject, NSWindowDelegate {
     if let key, keys.contains(key) { currentTab = key }
     if currentTab == nil || !keys.contains(currentTab!) { currentTab = keys[0] }
     let current = currentTab!
-    tabSeen.insert(current)
+    // An image counts as seen once it is on screen, not while it loads.
+    if !isImageSource(current) || imageViewsBySource[current] != nil { tabSeen.insert(current) }
     if previous != nil && previous != current { closeVideoFullscreen(); pauseVideos() }
+    if let session = fullscreenImageSession, session.source != current { closeImageFullscreen() }
     if let fit = mediaFits[current], let video = videoViews.first(where: { $0.isDescendant(of: fit.view) }) { lastVideo = video }
     refreshTabs()
   }
@@ -961,10 +979,19 @@ final class DialogController: NSObject, NSWindowDelegate {
       if tabMods == [.control] { stepTab(1); return nil }
       if tabMods == [.control, .shift] { stepTab(-1); return nil }
     }
+    // An image tab: ⌘+ ⌘- ⌘0 zoom, ← → go to the other images.
+    if let current = currentTab, let zoom = imageViewsBySource[current], !arrowBelongsToTextFocus() {
+      let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+      if mods == [.command] || mods == [.command, .shift], let step = zoomStep(event) {
+        if let step = step { zoom.zoom(by: step) } else { zoom.fitToView() }
+        return nil
+      }
+      if mods.isEmpty, event.keyCode == 123 || event.keyCode == 124, stepImage(event.keyCode == 124 ? 1 : -1) { return nil }
+    }
     // Space plays or pauses the video, unless it belongs to what has the
     // keyboard: text being typed, or a focused button.
     if event.keyCode == 49, event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
-      !videoViews.isEmpty, !spaceBelongsToFocus() {
+      !videoViews.isEmpty, videoInView, !spaceBelongsToFocus() {
       if !event.isARepeat { toggleVideo() }
       return nil
     }
@@ -972,7 +999,7 @@ final class DialogController: NSObject, NSWindowDelegate {
     // unless the user is typing in an editable text view.
     if (event.keyCode == 123 || event.keyCode == 124),
       event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
-      !videoViews.isEmpty, !arrowBelongsToTextFocus() {
+      !videoViews.isEmpty, videoInView, !arrowBelongsToTextFocus() {
       if stepVideoScene(event.keyCode == 123 ? -1 : 1) { return nil }
     }
     // The dialog has no menu bar, and ⌘V / ⌘C / ⌘X / ⌘A / ⌘Z reach a text
@@ -982,6 +1009,13 @@ final class DialogController: NSObject, NSWindowDelegate {
       if NSApp.sendAction(action, to: window.firstResponder, from: window) { return nil }
     }
     return event
+  }
+
+  // Video keys act only while a video is what the column shows (or when
+  // nothing has a tab, as in the list of cards).
+  var videoInView: Bool {
+    guard let current = currentTab, !tabKeys.isEmpty else { return true }
+    return videoViewsBySource[current] != nil
   }
 
   func spaceBelongsToFocus() -> Bool {
@@ -1471,7 +1505,7 @@ final class DialogController: NSObject, NSWindowDelegate {
       mediaWidth = mediaPane.widthAnchor.constraint(equalTo: root.widthAnchor, multiplier: multiplier)
       mediaWidth?.isActive = true
     }
-    let wide = hasVideo || hasPage
+    let wide = hasVideo || hasPage || hasImage
     var video = wide ? videoWidth(screen: screen.size) : 0
     var width = wide ? videoWindowWidth(video: video) : Look.width
     mediaColumn(wide ? (video + VideoLook.gutter) / width : 0.32)
@@ -1508,8 +1542,8 @@ final class DialogController: NSObject, NSWindowDelegate {
       bottomHeight = bottom.fittingSize.height
       let region = max(contentHeight, VideoLook.caption + (video * 9 / 16).rounded(.up) + VideoLook.tools)
       height = min(max(region + bottomHeight + 2, Look.width * 0.6), limit)
-    } else if hasPage {
-      // A page takes the room the screen has above the fixed bottom bar.
+    } else if hasPage || hasImage {
+      // A page or an image takes the room the screen has above the fixed bottom bar.
       let limit = screen.height - VideoLook.margin - chromeHeight
       pageBox = pageHeight(width: video, regionHeight: limit - bottomHeight - 2)
       let region = max(contentHeight, VideoLook.caption + PageLook.button + pageBox)
@@ -1536,6 +1570,8 @@ final class DialogController: NSObject, NSWindowDelegate {
     }
     connectMediaLinks(content)
     connectMediaLinks(bottom)
+    connectFileLinks(content)
+    connectFileLinks(bottom)
     refreshSubmit()
   }
 
@@ -1971,6 +2007,196 @@ final class VideoFullscreenSession {
   }
 }
 
+final class ImageFullscreenSession {
+  var source: String
+  let window: VideoFullscreenWindow
+  let view: ZoomImageView
+  init(source: String, window: VideoFullscreenWindow, view: ZoomImageView) {
+    self.source = source
+    self.window = window
+    self.view = view
+  }
+}
+
+// Keeps a document smaller than the view in the middle instead of the corner.
+final class CenteringClipView: NSClipView {
+  override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
+    var rect = super.constrainBoundsRect(proposedBounds)
+    if let document = documentView {
+      if rect.width > document.frame.width { rect.origin.x = (document.frame.width - rect.width) / 2 }
+      if rect.height > document.frame.height { rect.origin.y = (document.frame.height - rect.height) / 2 }
+    }
+    return rect
+  }
+}
+
+// The image itself: a drag moves a zoomed image, a double click goes full
+// screen (or back).
+final class ZoomImageDocument: NSImageView {
+  var onDoubleClick: (() -> Void)?
+  private var dragFrom: NSPoint?
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override func mouseDown(with event: NSEvent) {
+    if event.clickCount == 2 { dragFrom = nil; onDoubleClick?(); return }
+    dragFrom = event.locationInWindow
+  }
+  override func mouseDragged(with event: NSEvent) {
+    guard let from = dragFrom, let scroll = enclosingScrollView else { return }
+    let clip = scroll.contentView
+    let now = event.locationInWindow
+    let scale = max(scroll.magnification, 0.0001)
+    var origin = clip.bounds.origin
+    origin.x -= (now.x - from.x) / scale
+    origin.y -= (now.y - from.y) / scale
+    clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size)).origin)
+    scroll.reflectScrolledClipView(clip)
+    dragFrom = now
+  }
+  override func mouseUp(with event: NSEvent) { dragFrom = nil }
+}
+
+// An image that fits its box until it is zoomed: pinch, ⌘+ / ⌘- / ⌘0, or a
+// double tap with two fingers. Never shown larger than its own pixels when it
+// fits.
+final class ZoomImageView: NSScrollView {
+  let document = ZoomImageDocument()
+  private(set) var fitting = true
+  private var applying = false
+  var image: NSImage? { document.image }
+  var onDoubleClick: (() -> Void)? {
+    get { document.onDoubleClick }
+    set { document.onDoubleClick = newValue }
+  }
+
+  init(image: NSImage) {
+    super.init(frame: .zero)
+    translatesAutoresizingMaskIntoConstraints = false
+    contentView = CenteringClipView()
+    drawsBackground = false
+    hasVerticalScroller = true
+    hasHorizontalScroller = true
+    autohidesScrollers = true
+    allowsMagnification = true
+    minMagnification = 0.02
+    maxMagnification = 16
+    document.imageScaling = .scaleAxesIndependently
+    setImage(image)
+  }
+  required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+  func setImage(_ image: NSImage) {
+    document.image = image
+    document.frame = NSRect(x: 0, y: 0, width: max(1, image.size.width), height: max(1, image.size.height))
+    documentView = document
+    fitToView()
+  }
+
+  // The magnification that shows the whole image, at most its own size.
+  var fitMagnification: CGFloat {
+    let box = contentView.frame.size
+    let size = document.frame.size
+    guard box.width > 1, box.height > 1 else { return magnification }
+    return min(1, box.width / size.width, box.height / size.height)
+  }
+
+  override func layout() {
+    super.layout()
+    if fitting { applyFit() }
+  }
+
+  private func applyFit() {
+    guard !applying else { return }
+    applying = true
+    defer { applying = false }
+    let fit = fitMagnification
+    if abs(magnification - fit) > 0.0001 { magnification = fit }
+    contentView.scroll(to: contentView.constrainBoundsRect(contentView.bounds).origin)
+    reflectScrolledClipView(contentView)
+  }
+
+  func fitToView() {
+    fitting = true
+    applyFit()
+  }
+
+  func zoom(by factor: CGFloat) {
+    fitting = false
+    let clip = contentView.bounds
+    let target = min(maxMagnification, max(min(minMagnification, fitMagnification), magnification * factor))
+    setMagnification(target, centeredAt: NSPoint(x: clip.midX, y: clip.midY))
+  }
+
+  override func magnify(with event: NSEvent) {
+    fitting = false
+    super.magnify(with: event)
+  }
+
+  override func smartMagnify(with event: NSEvent) {
+    if fitting {
+      fitting = false
+      setMagnification(1, centeredAt: document.convert(event.locationInWindow, from: nil))
+    } else {
+      fitToView()
+    }
+  }
+
+  // ⌘ with the wheel zooms; the plain wheel scrolls a zoomed image and is
+  // passed on (to the panel) while the whole image is in view.
+  override func scrollWheel(with event: NSEvent) {
+    if event.modifierFlags.contains(.command) {
+      let delta = event.scrollingDeltaY
+      if delta != 0 { zoom(by: delta > 0 ? 1.1 : 1 / 1.1) }
+      return
+    }
+    if fitting { nextResponder?.scrollWheel(with: event); return }
+    super.scrollWheel(with: event)
+  }
+}
+
+// Local file paths in text: absolute or under ~/, Japanese names included.
+// A path starts the text, follows a space, or opens a bracket or quote, and
+// is linked only when the file is there.
+let filePathPattern = try! NSRegularExpression(pattern: #"(?:~/|/)[\p{L}\p{M}\p{N}_\-.~/+@%=#&$*,!()\[\]（）]+"#)
+func fileLinkRanges(_ text: String, exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> [(range: NSRange, path: String)] {
+  let ns = text as NSString
+  var out: [(range: NSRange, path: String)] = []
+  for match in filePathPattern.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+    var range = match.range
+    if range.location > 0 {
+      let prev = ns.substring(with: NSRange(location: range.location - 1, length: 1))
+      guard prev.rangeOfCharacter(from: .whitespacesAndNewlines) != nil || "\"'`([{<「『（【=:：".contains(prev) else { continue }
+    }
+    // A quoted path may contain spaces: take it up to the closing quote.
+    if range.location > 0, let closer = ["\"": "\"", "'": "'", "`": "`", "「": "」", "『": "』"][ns.substring(with: NSRange(location: range.location - 1, length: 1))] {
+      let rest = NSRange(location: range.location, length: ns.length - range.location)
+      let end = ns.range(of: closer, options: [], range: rest)
+      if end.location != NSNotFound {
+        let quoted = NSRange(location: range.location, length: end.location - range.location)
+        let path = ns.substring(with: quoted)
+        let full = path.hasPrefix("~/") ? NSHomeDirectory() + path.dropFirst() : path
+        if !path.contains("\n"), path.count > 1, exists(full) { out.append((quoted, full)); continue }
+      }
+    }
+    var path = ns.substring(with: range)
+    // The whole match first (a real name may end in "!" or "."), then with
+    // sentence punctuation and unpaired brackets taken off the end.
+    while let last = path.last {
+      let whole = path.hasPrefix("~/") ? NSHomeDirectory() + path.dropFirst() : path
+      if path.count > 1, !path.hasPrefix("//"), path != "~/", exists(whole) { break }
+      if ".,!".contains(last) { path.removeLast(); continue }
+      if let open = [Character(")"): Character("("), "]": "[", "）": "（"][last],
+        path.filter({ $0 == last }).count > path.filter({ $0 == open }).count { path.removeLast(); continue }
+      break
+    }
+    guard path.count > 1, !path.hasPrefix("//"), path != "~/" else { continue }
+    range.length = (path as NSString).length
+    let full = path.hasPrefix("~/") ? NSHomeDirectory() + path.dropFirst() : path
+    guard exists(full) else { continue }
+    out.append((range, full))
+  }
+  return out
+}
+
 final class SourceOpenButton: NSButton {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   var source: URL?
@@ -2095,7 +2321,7 @@ func readRegularImage(_ path: String, limit: Int) throws -> Data {
   guard data.count <= limit else { throw CocoaError(.fileReadTooLarge) }
   return data
 }
-func richBitmap(_ data: Data, attachment: Bool = false) throws -> RichBitmap {
+func richBitmap(_ data: Data, attachment: Bool = false, full: Bool = false) throws -> RichBitmap {
   let limit = (attachment ? 20 : 10) * 1024 * 1024 // approved plan limits
   guard data.count <= limit, let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
     let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -2103,7 +2329,7 @@ func richBitmap(_ data: Data, attachment: Bool = false) throws -> RichBitmap {
     width > 0, height > 0, width <= 8000, height <= 8000,
     let type = CGImageSourceGetType(source), let ext = UTType(type as String)?.preferredFilenameExtension,
     ["png", "jpg", "jpeg", "gif", "webp"].contains(ext.lowercased()),
-    let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 640, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary)
+    let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: full ? min(max(width, height), 4096) : 640, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary)
     else { throw NSError(domain: "ikesu", code: 1, userInfo: [NSLocalizedDescriptionKey: "画像の形式・容量・縦横8000画素の上限を確認してください。"] ) }
   return RichBitmap(image: NSImage(cgImage: image, size: .zero), width: width, height: height, ext: ext)
 }
@@ -2226,7 +2452,9 @@ extension DialogController {
     caption.widthAnchor.constraint(equalTo: card.widthAnchor).isActive = true
     mediaCaptions[source] = caption
     mediaCards[source] = card
-    if (isVideoSource(source) && source.hasPrefix("/")) || isPageSource(source) { fill(source, video: isVideoSource(source)) } else { otherSources.append(source) }
+    if (isVideoSource(source) && source.hasPrefix("/")) || isPageSource(source) { fill(source, video: isVideoSource(source)) }
+    else if isImageSource(source) { fill(source, video: false, image: true) }
+    else { otherSources.append(source) }
     selectTab(nil)
     return card
   }
@@ -2234,20 +2462,24 @@ extension DialogController {
   // A video or a page fills the column; what acts on it sits in a row fixed
   // under the column, like a toolbar. A source that only turns out to be one
   // when its content arrives is taken out of the list of images and links.
-  func fill(_ source: String, video: Bool) {
+  func fill(_ source: String, video: Bool, image: Bool = false) {
     guard !fillSources.contains(source) else { return }
+    let page = !video && !image
     otherSources.removeAll { $0 == source }
     fillSources.append(source)
     let tools = NSStackView()
     tools.orientation = .horizontal; tools.alignment = .centerY; tools.spacing = 8
     tools.distribution = .fill   // the note takes the slack, so what follows it sits at the right end
-    let button = SourceOpenButton(title: video ? "別のアプリで開く" : "ブラウザで開く", target: nil, action: nil)
+    let button = SourceOpenButton(title: page ? "ブラウザで開く" : "別のアプリで開く", target: nil, action: nil)
     button.bezelStyle = .rounded; button.controlSize = .small; button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
     button.source = source.hasPrefix("/") ? URL(fileURLWithPath: source) : URL(string: source)
     // The panel's players stop first so the sound does not play twice.
     button.open = { [weak self] in if video { self?.closeVideoFullscreen(); self?.pauseVideos() }; _ = self?.openLink($0) }
     button.target = button; button.action = #selector(SourceOpenButton.press)
-    button.toolTip = !video ? "元のファイルを既定のブラウザで開きます。ブラウザで選んだ内容は回答に入りません。"
+    // A saved machine's file opens from the copy brought to this Mac, once it is here.
+    if !(spec.machine ?? "").isEmpty && source.hasPrefix("/") { button.source = nil; button.isEnabled = false }
+    openButtons[source] = button
+    button.toolTip = page ? "元のファイルを既定のブラウザで開きます。ブラウザで選んだ内容は回答に入りません。"
       : source.hasPrefix("/") ? "元のファイルを既定のアプリで開きます。" : "元の URL を既定のブラウザで開きます。"
     button.setContentHuggingPriority(.required, for: .horizontal)
     button.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -2267,7 +2499,31 @@ extension DialogController {
       tools.addArrangedSubview(fsButton)
       videoFullscreenButtons[source] = fsButton
     }
-    let note = label(video ? "space で再生・停止、← → で場面を移ります。" : "", size: NSFont.smallSystemFontSize, color: .secondaryLabelColor, selectable: false)
+    if image {
+      // The same tools as a video's: zoom out, fit, zoom in, full screen.
+      func tool(_ symbol: String, _ title: String, _ tip: String, _ action: Selector) -> NSButton {
+        let tool = NSButton(title: title, target: self, action: action)
+        tool.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
+        tool.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+        tool.bezelStyle = .rounded; tool.controlSize = .small
+        tool.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        tool.toolTip = tip
+        tool.identifier = NSUserInterfaceItemIdentifier(source)
+        tool.setContentHuggingPriority(.required, for: .horizontal)
+        tool.setContentCompressionResistancePriority(.required, for: .horizontal)
+        tools.addArrangedSubview(tool)
+        return tool
+      }
+      _ = tool("minus.magnifyingglass", "", "縮小（⌘-）", #selector(zoomImageOut(_:)))
+      _ = tool("rectangle.arrowtriangle.2.inward", "全体", "全体を表示（⌘0）", #selector(zoomImageToFit(_:)))
+      _ = tool("plus.magnifyingglass", "", "拡大（⌘+）", #selector(zoomImageIn(_:)))
+      let fsButton = tool("arrow.up.left.and.arrow.down.right", "全画面", "画像を全画面で表示します（Esc で終了）。", #selector(toggleImageFullscreen(_:)))
+      fsButton.isEnabled = imageViewsBySource[source] != nil
+      imageFullscreenButtons[source] = fsButton
+    }
+    let noteText = video ? "space で再生・停止、← → で場面を移ります。"
+      : image ? "⌘+ ⌘- で拡大・縮小、⌘0 で全体、← → でほかの画像。画像内の秘密は伏せ字になりません。" : ""
+    let note = label(noteText, size: NSFont.smallSystemFontSize, color: .secondaryLabelColor, selectable: false)
     note.lineBreakMode = .byTruncatingTail
     note.maximumNumberOfLines = 1
     note.cell?.wraps = false
@@ -2282,32 +2538,38 @@ extension DialogController {
     tools.widthAnchor.constraint(equalTo: footer.widthAnchor).isActive = true
     mediaFooters[source] = footer
     mediaToolRows[source] = tools
-    if !video {
+    if page {
       pageChoiceLabels[source] = note
       if !pageOrder.contains(source) { pageOrder.append(source) }
       refreshPageStatusLabel(source)
     }
   }
 
+  // URL media are linked at once. A local media path is linked by
+  // connectFileLinks once the file is known to be there (never for a saved
+  // machine, whose paths are not files on this Mac).
   func connectMediaLinks(_ view: NSView) {
     if let field = view as? RichTextLabel {
       field.delegate = self
-      let text=field.string as NSString
-      for source in spec.media_sources ?? [] {
-        var candidates=[source]
-        if source.hasPrefix("/") {let encoded=URL(fileURLWithPath:source).path(percentEncoded:true);if encoded != source {candidates.append(encoded)}}
-        for candidate in candidates {
-          var offset=0
-          while offset<text.length {
-            let range=text.range(of:candidate,options:[],range:NSRange(location:offset,length:text.length-offset))
-            if range.location==NSNotFound {break}
-            field.textStorage?.addAttribute(.link,value:source,range:range)
-            offset=NSMaxRange(range)
-          }
-        }
-      }
+      for source in spec.media_sources ?? [] where !source.hasPrefix("/") { addSourceLinks(field, source) }
     }
     for child in view.subviews { connectMediaLinks(child) }
+  }
+
+  // Links every place the text names source, also in its %-encoded form.
+  func addSourceLinks(_ field: RichTextLabel, _ source: String) {
+    let text=field.string as NSString
+    var candidates=[source]
+    if source.hasPrefix("/") {let encoded=URL(fileURLWithPath:source).path(percentEncoded:true);if encoded != source {candidates.append(encoded)}}
+    for candidate in candidates {
+      var offset=0
+      while offset<text.length {
+        let range=text.range(of:candidate,options:[],range:NSRange(location:offset,length:text.length-offset))
+        if range.location==NSNotFound {break}
+        field.textStorage?.addAttribute(.link,value:source,range:range)
+        offset=NSMaxRange(range)
+      }
+    }
   }
 
   func demoteFailedFill(_ source: String) {
@@ -2322,6 +2584,8 @@ extension DialogController {
     mediaToolRows.removeValue(forKey: source)
     videoFullscreenButtons.removeValue(forKey: source)
     videoViewsBySource.removeValue(forKey: source)
+    imageFullscreenButtons.removeValue(forKey: source)
+    imageViewsBySource.removeValue(forKey: source)
     pageChoiceLabels.removeValue(forKey: source)
     pageOrder.removeAll { $0 == source }
     if !otherSources.contains(source) { otherSources.append(source) }
@@ -2498,13 +2762,19 @@ extension DialogController {
     }
     let source = message["source"] as? String ?? message["url"] as? String ?? ""
     let group = mediaCard(source)
+    if !(spec.machine ?? "").isEmpty, source.hasPrefix("/"), ["rich_image", "rich_video", "rich_page"].contains(status),
+      let path = message["path"] as? String, !path.isEmpty, let button = openButtons[source] {
+      button.source = URL(fileURLWithPath: path); button.isEnabled = true
+    }
     if status == "rich_card", let title = message["title"] as? String {
+      // An image URL that turned out to be a page is a link card, not a tab.
+      if fillSources.contains(source), isImageSource(source), mediaFits[source] == nil { demoteFailedFill(source) }
       let caption = richLabel(title + "\n" + (message["site"] as? String ?? ""), size: Look.small)
       group.addArrangedSubview(caption)
       caption.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
       if let path = message["path"] as? String, !path.isEmpty { loadRichImage(path, into: group, height: 80) }
     } else if status == "rich_image", let path = message["path"] as? String {
-      loadRichImage(path, into: group)
+      if fillSources.contains(source) { loadFillImage(path, source: source, into: group) } else { loadRichImage(path, into: group) }
     } else if status == "rich_video", let path = message["path"] as? String {
       fill(source, video: true)
       let url = URL(fileURLWithPath: path)
@@ -2619,6 +2889,212 @@ extension DialogController {
       refreshPageStatusLabel(source)
     }
   }
+  // An image that fills its tab, at full size so it can be zoomed.
+  func loadFillImage(_ path: String, source: String, into group: NSStackView) {
+    imageWork.addOperation { [weak self, weak group] in
+      do {
+        let data = try readRegularImage(path, limit: 10 * 1024 * 1024)
+        let bitmap = try richBitmap(data, full: true)
+        DispatchQueue.main.async {
+          guard let self, !self.closed, let group, self.fillSources.contains(source), self.imageViewsBySource[source] == nil else { return }
+          let zoom = ZoomImageView(image: bitmap.image)
+          zoom.onDoubleClick = { [weak self] in self?.openImageFullscreen(source: source) }
+          group.addArrangedSubview(zoom)
+          let span = self.richScroll.frame.width - 24
+          let tall = zoom.heightAnchor.constraint(equalToConstant: ((span > 0 ? span : VideoLook.target) * 9 / 16).rounded(.down))
+          NSLayoutConstraint.activate([zoom.widthAnchor.constraint(equalTo: group.widthAnchor), tall])
+          self.mediaFits[source] = MediaFit(view: zoom, height: tall, floor: 160)
+          self.imageViewsBySource[source] = zoom
+          self.imageFullscreenButtons[source]?.isEnabled = true
+          self.selectTab(nil)
+        }
+      } catch {
+        DispatchQueue.main.async {
+          guard let self, !self.closed else { return }
+          self.demoteFailedFill(source)
+          self.statusLabel.stringValue = "画像を表示できません: \(error.localizedDescription)"
+        }
+      }
+    }
+  }
+
+  func imageView(for sender: NSButton?) -> ZoomImageView? {
+    if let source = sender?.identifier?.rawValue, let view = imageViewsBySource[source] { return view }
+    return currentTab.flatMap { imageViewsBySource[$0] }
+  }
+  @objc func zoomImageIn(_ sender: NSButton) { imageView(for: sender)?.zoom(by: 1.25) }
+  @objc func zoomImageOut(_ sender: NSButton) { imageView(for: sender)?.zoom(by: 0.8) }
+  @objc func zoomImageToFit(_ sender: NSButton) { imageView(for: sender)?.fitToView() }
+  @objc func toggleImageFullscreen(_ sender: NSButton) {
+    guard let source = sender.identifier?.rawValue, !source.isEmpty else { return }
+    openImageFullscreen(source: source)
+  }
+
+  // The image tabs in tab order, the ones that have loaded.
+  var imageTabs: [String] { fillSources.filter { imageViewsBySource[$0] != nil } }
+
+  // Moves to the next or previous image tab from the current one.
+  @discardableResult func stepImage(_ delta: Int) -> Bool {
+    let images = imageTabs
+    guard images.count > 1, let at = images.firstIndex(of: currentTab ?? "") else { return false }
+    selectTab(images[(at + delta + images.count) % images.count])
+    return true
+  }
+
+  func openImageFullscreen(source: String) {
+    guard !closed, let inline = imageViewsBySource[source], let image = inline.image else { return }
+    if let existing = fullscreenImageSession {
+      let same = existing.source == source
+      closeImageFullscreen()
+      if same { return }
+    }
+    closeVideoFullscreen(); pauseVideos()
+    let hostWindow = rootView?.window ?? activeWindow
+    let screen = hostWindow?.screen ?? NSScreen.main ?? NSScreen.screens.first
+    let rect = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let fsWindow = VideoFullscreenWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
+    fsWindow.backgroundColor = .black
+    fsWindow.isOpaque = true
+    fsWindow.hasShadow = false
+    fsWindow.isReleasedWhenClosed = false
+    fsWindow.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
+    fsWindow.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+    let container = NSView(frame: NSRect(origin: .zero, size: rect.size))
+    container.wantsLayer = true
+    container.layer?.backgroundColor = NSColor.black.cgColor
+    fsWindow.contentView = container
+    let zoom = ZoomImageView(image: image)
+    zoom.onDoubleClick = { [weak self] in self?.closeImageFullscreen() }
+    container.addSubview(zoom)
+    NSLayoutConstraint.activate([
+      zoom.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+      zoom.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+      zoom.topAnchor.constraint(equalTo: container.topAnchor),
+      zoom.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+    ])
+    let exitBtn = NSButton(title: "全画面を終了 (Esc)", target: self, action: #selector(exitImageFullscreenAction))
+    exitBtn.translatesAutoresizingMaskIntoConstraints = false
+    exitBtn.image = NSImage(systemSymbolName: "arrow.down.right.and.arrow.up.left", accessibilityDescription: "全画面を終了")
+    exitBtn.imagePosition = .imageLeading
+    exitBtn.isBordered = false
+    exitBtn.wantsLayer = true
+    exitBtn.contentTintColor = .white
+    exitBtn.attributedTitle = NSAttributedString(
+      string: " 全画面を終了 (Esc)",
+      attributes: [.foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 13, weight: .medium)]
+    )
+    exitBtn.layer?.backgroundColor = NSColor(calibratedWhite: 0.12, alpha: 0.82).cgColor
+    exitBtn.layer?.cornerRadius = 8
+    exitBtn.layer?.borderWidth = 1
+    exitBtn.layer?.borderColor = NSColor(calibratedWhite: 1.0, alpha: 0.24).cgColor
+    container.addSubview(exitBtn)
+    let hint = NSTextField(labelWithString: "⌘+ ⌘- で拡大・縮小　⌘0 で全体　← → でほかの画像　ドラッグで移動")
+    hint.translatesAutoresizingMaskIntoConstraints = false
+    hint.textColor = NSColor(calibratedWhite: 1, alpha: 0.7)
+    hint.font = .systemFont(ofSize: 12)
+    container.addSubview(hint)
+    NSLayoutConstraint.activate([
+      exitBtn.topAnchor.constraint(equalTo: container.topAnchor, constant: 18),
+      exitBtn.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
+      exitBtn.heightAnchor.constraint(equalToConstant: 32),
+      exitBtn.widthAnchor.constraint(greaterThanOrEqualToConstant: 168),
+      hint.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+      hint.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -16),
+    ])
+    let session = ImageFullscreenSession(source: source, window: fsWindow, view: zoom)
+    fsWindow.onCancel = { [weak self] in self?.closeImageFullscreen() }
+    fsWindow.onKeyDown = { [weak self, weak session] event in
+      guard let self, let session else { return false }
+      return self.handleImageFullscreenKey(event, session: session)
+    }
+    fullscreenImageSession = session
+    NSApp.activate(ignoringOtherApps: true)
+    fsWindow.makeKeyAndOrderFront(nil)
+  }
+
+  func handleImageFullscreenKey(_ event: NSEvent, session: ImageFullscreenSession) -> Bool {
+    let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+    if event.keyCode == 53 || (mods == [.command] && event.keyCode == 13) { closeImageFullscreen(); return true }   // Esc, ⌘W
+    if mods.isEmpty || mods == [.command] || mods == [.command, .shift] || mods == [.shift], let step = zoomStep(event) {
+      if let step = step { session.view.zoom(by: step) } else { session.view.fitToView() }
+      return true
+    }
+    if mods.isEmpty, event.keyCode == 123 || event.keyCode == 124 {   // ← →
+      let images = imageTabs
+      guard images.count > 1, let at = images.firstIndex(of: session.source) else { return true }
+      let next = images[(at + (event.keyCode == 124 ? 1 : -1) + images.count) % images.count]
+      guard let image = imageViewsBySource[next]?.image else { return true }
+      session.source = next
+      session.view.setImage(image)
+      selectTab(next)
+      return true
+    }
+    return false
+  }
+
+  @objc func exitImageFullscreenAction() { closeImageFullscreen() }
+
+  // What a zoom key asks for, by the character typed so every keyboard
+  // layout works (JIS types + with ⇧;): a factor, nil for "fit", or no zoom.
+  func zoomStep(_ event: NSEvent) -> CGFloat?? {
+    switch event.charactersIgnoringModifiers ?? "" {
+    case "+", "=": return .some(1.25)
+    case "-", "_": return .some(0.8)
+    case "0": return .some(nil)
+    default: return nil
+    }
+  }
+
+  func closeImageFullscreen() {
+    guard let session = fullscreenImageSession else { return }
+    fullscreenImageSession = nil
+    session.window.orderOut(nil)
+    session.window.close()
+    if !closed { (rootView?.window ?? activeWindow)?.makeKeyAndOrderFront(nil) }
+  }
+
+  // A local file path in the text opens with its default app, as `open`
+  // does. A saved machine's path names a file on that machine, not this Mac,
+  // so it stays plain text.
+  // Whether a file is there is asked off the main thread (a network mount can
+  // be slow); the links are added when the answers come back.
+  func connectFileLinks(_ view: NSView) {
+    guard (spec.machine ?? "").isEmpty else { return }
+    final class Field { weak var view: RichTextLabel?; let text: String; init(_ view: RichTextLabel) { self.view = view; text = view.string } }
+    var fields: [Field] = []
+    func collect(_ view: NSView) {
+      if let field = view as? RichTextLabel, field.string.contains("/") { fields.append(Field(field)) }
+      view.subviews.forEach(collect)
+    }
+    collect(view)
+    guard !fields.isEmpty else { return }
+    pendingFileLinks += 1
+    let media = (spec.media_sources ?? []).filter { $0.hasPrefix("/") }
+    imageWork.addOperation { [weak self] in
+      let found = fields.map { fileLinkRanges($0.text) }
+      let present = media.filter { FileManager.default.fileExists(atPath: $0) }
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.pendingFileLinks -= 1
+        guard !self.closed else { return }
+        for (field, links) in zip(fields, found) {
+          guard let label = field.view, label.string == field.text, let storage = label.textStorage else { continue }
+          for source in present { self.addSourceLinks(label, source) }
+          for (range, path) in links {
+            var web = false
+            storage.enumerateAttribute(.link, in: range) { value, _, stop in
+              if let text = value as? String, !text.hasPrefix("/") { web = true; stop.pointee = true }
+              if value is URL { web = true; stop.pointee = true }
+            }
+            if web { continue }
+            storage.addAttributes([.link: path, .foregroundColor: NSColor.linkColor, .underlineStyle: NSUnderlineStyle.single.rawValue], range: range)
+            label.isSelectable = true
+          }
+        }
+      }
+    }
+  }
+
   func loadRichImage(_ path: String, into stack: NSStackView, height: CGFloat = 160) {
     imageWork.addOperation { [weak self, weak stack] in
       do {
