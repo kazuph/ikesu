@@ -252,6 +252,16 @@ func classifyRules(c Config, i Input) Verdict {
 	if has([]string{"ikesu", "herdr"}, cmd) && wildcard(a) {
 		return result("block", "wildcard", "宛先 '*' は --room を付けても room 内に限定されず、全agentへ一斉配信されます。これは承認では解除できません。")
 	}
+	if rest, ok := sandboxArgs(cmd, a); ok {
+		if inner, widen := sandboxInner(rest); widen != "" {
+			return askAt("sandbox-widen", "箱を広げる "+widen+" を付けた ikesu guard sandbox は、箱の中のコマンドを外への通信（--port N はどのホストの N 番へも）や作業ツリーの外への書き込みに使えるため承認が必要です。", TierL3, DestUnknown)
+		} else if len(inner) > 0 {
+			// 箱の中のコマンドも、箱の外と同じく判定する（包むだけで判定を抜けられないように）。
+			in := i
+			in.Command, in.Args = inner[0], inner[1:]
+			return classifyRules(c, in)
+		}
+	}
 	// zsh の set -k は INTERACTIVE_COMMENTS なので、zsh の行では止めない。
 	if (cmd == "set" && setsKeyword(a) || cmd == "shopt" && shoptSetsKeyword(a)) && i.LineVia != "zsh-debug" {
 		return result("block", "shell-keyword", "set -k（keyword）を有効にすると、guard の判定の関数の中の変数が作られず、判定が自分自身を呼び続けてプロセスがあふれます。承認では解除できません。NAME=値 はコマンドの前に書いてください。")
@@ -793,4 +803,55 @@ func envName(s string, exact bool) string {
 		}
 	}
 	return "unknown"
+}
+
+// sandboxArgs は、ikesu の前置きの指定（--session・--machine・--no-session）を飛ばして、
+// `ikesu guard sandbox` ならその後ろの引数を返す。
+func sandboxArgs(cmd string, a []string) ([]string, bool) {
+	if filepath.Base(cmd) != "ikesu" {
+		return nil, false
+	}
+	for len(a) > 0 {
+		switch {
+		case a[0] == "--session" || a[0] == "--machine":
+			if len(a) < 2 {
+				return nil, false
+			}
+			a = a[2:]
+			continue
+		case strings.HasPrefix(a[0], "--session=") || strings.HasPrefix(a[0], "--machine=") || a[0] == "--no-session":
+			a = a[1:]
+			continue
+		}
+		break
+	}
+	if len(a) >= 2 && a[0] == "guard" && a[1] == "sandbox" {
+		return a[2:], true
+	}
+	return nil, false
+}
+
+// sandboxInner は `ikesu guard sandbox` の引数から、箱の中のコマンドと、箱を広げる指定
+// （--net・--write・--port）を取り出す。広げる指定があれば widen にその名前を返す。
+func sandboxInner(a []string) (inner []string, widen string) {
+	for k := 0; k < len(a); k++ {
+		switch a[k] {
+		case "--":
+			return a[k+1:], widen
+		case "--net", "--write", "--port":
+			if widen == "" {
+				widen = a[k]
+			}
+			if a[k] != "--net" {
+				k++
+			}
+		case "--help", "-h":
+		default:
+			// 知らない指定は ikesu が断るが、判定では広げる指定として扱う。
+			if widen == "" {
+				widen = a[k]
+			}
+		}
+	}
+	return nil, widen
 }
