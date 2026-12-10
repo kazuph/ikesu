@@ -1134,6 +1134,7 @@ func (r *RichService) Load(ctx context.Context, spec DialogSpec, machineID strin
 					if ctx.Err() == nil {
 						safePublish(map[string]any{
 							"status":  "rich_error",
+							"source":  src,
 							"message": fmt.Sprintf("画像を表示できません: %v", err),
 						})
 					}
@@ -1155,6 +1156,7 @@ func (r *RichService) Load(ctx context.Context, spec DialogSpec, machineID strin
 					if ctx.Err() == nil {
 						safePublish(map[string]any{
 							"status":  "rich_error",
+							"source":  src,
 							"message": fmt.Sprintf("画像を表示できません: %v", err),
 						})
 					}
@@ -1166,6 +1168,7 @@ func (r *RichService) Load(ctx context.Context, spec DialogSpec, machineID strin
 				if ctx.Err() == nil {
 					safePublish(map[string]any{
 						"status":  "rich_error",
+						"source":  src,
 						"message": fmt.Sprintf("画像を表示できません: %v", err),
 					})
 				}
