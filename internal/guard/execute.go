@@ -291,6 +291,14 @@ func authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 		}
 		body += text
 	}
+	// 行の判定で読んだスクリプトは中身を見せ、承認をその中身に結びつける。
+	if i.scriptScanner != nil && len(i.scriptScanner.seen) > 0 {
+		impact.scripts = i.scriptScanner.seen
+		if body != "" {
+			body += "\n\n"
+		}
+		body += scriptsText(impact.scripts)
+	}
 	body = i.redact(body)
 	d, e := await(api.DecisionCreateParams{Kind: "command_guard", Title: approvalTitle(i, v), Body: &body, AllowText: true, GuardExecution: approvedInvocationClaim(i), GuardExecutions: lineApprovalClaims(i), Origin: &api.DecisionOrigin{OutsidePane: m.OutsidePane, PaneID: m.Pane, Agent: m.Agent, Cwd: i.redact(i.Cwd), Command: i.redact(command), TargetCommand: targetCommand, Reason: i.redact(reason), GuardRule: v.Rule, GuardReason: i.redact(v.Reason), CommandUnits: i.commandUnits(command)}, Options: decisionOptions(v), TimeoutMS: &ms}, timeout)
 	if e != nil {
