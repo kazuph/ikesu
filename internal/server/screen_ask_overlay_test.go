@@ -34,6 +34,7 @@ func TestAskAttentionDoesNotReadNumberedReportAsPrompt(t *testing.T) {
 	paintScreen(p, idleReportWithNumberedList)
 	scanScreen(s)
 	scanScreen(s)
+	var askID string
 	s.app.Do(func() {
 		if s.screenPrompts.watches[1] != nil {
 			t.Fatal("idle report was read as a prompt before any ask")
@@ -43,7 +44,10 @@ func TestAskAttentionDoesNotReadNumberedReportAsPrompt(t *testing.T) {
 			t.Fatal(resp.Err)
 		}
 		var result api.DecisionResult
-		json.Unmarshal(resp.Result, &result)
+		if err := json.Unmarshal(resp.Result, &result); err != nil {
+			t.Fatal(err)
+		}
+		askID = result.Decision.ID
 		if s.app.PaneStatusKey(1) != "blocked" {
 			t.Fatal("ask did not mark the pane")
 		}
@@ -59,7 +63,7 @@ func TestAskAttentionDoesNotReadNumberedReportAsPrompt(t *testing.T) {
 			t.Fatalf("numbered report became a second decision: kind=%s title=%q options=%d", d.Kind, d.Title, len(d.Options))
 		}
 	}
-	if len(all) != 1 {
-		t.Fatalf("decisions = %d, want only the ask", len(all))
+	if len(all) != 1 || all[0].ID != askID {
+		t.Fatalf("decisions = %d, want only the ask %q", len(all), askID)
 	}
 }
