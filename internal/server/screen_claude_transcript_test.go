@@ -247,3 +247,41 @@ func TestClaudeTranscriptMatchesAQuestionCutWithEllipsis(t *testing.T) {
 		t.Fatal("containsShown: pieces in order")
 	}
 }
+
+// A screen that shows only "…" must not stand for whatever question is
+// pending: an answer meant for it could reach another question.
+func TestClaudeTranscriptRejectsAScreenOfOnlyEllipsis(t *testing.T) {
+	t.Parallel()
+	options := []api.DecisionOption{{ID: "1", Label: "はい"}, {ID: "2", Label: "いいえ"}}
+	q := session.ClaudeQuestion{Question: "前の質問の全文", Options: []session.ClaudeQuestionOption{{Label: "はい"}, {Label: "いいえ"}}}
+	for _, shown := range []struct{ title, body string }{{"…", ""}, {screenprompt.TruncatedNotice, "…"}, {"……", "… …"}} {
+		p := &screenprompt.Prompt{Truncated: true, Params: api.DecisionCreateParams{Kind: "agent_prompt", Title: shown.title, Options: options}}
+		if shown.body != "" {
+			body := shown.body
+			p.Params.Body = &body
+		}
+		if matchClaudeQuestion(p, q) {
+			t.Fatalf("%q / %q matched a question it says nothing about", shown.title, shown.body)
+		}
+		if match, _, _ := chooseClaudeQuestion(p, []session.ClaudeQuestion{q}); match != nil {
+			t.Fatalf("%q / %q chose the pending question", shown.title, shown.body)
+		}
+	}
+}
+
+// An answered question that begins the same way is not proof that the one on
+// screen, cut with "…", was answered: it stays a decision.
+func TestClaudeTranscriptCutQuestionIsNotResolvedByAnEarlierOne(t *testing.T) {
+	t.Parallel()
+	options := []api.DecisionOption{{ID: "1", Label: "本番"}, {ID: "2", Label: "検証"}}
+	earlier := session.ClaudeQuestion{Question: "公開先を選択してください（前回の版）", Answered: true, Options: []session.ClaudeQuestionOption{{Label: "本番"}, {Label: "検証"}}}
+	p := &screenprompt.Prompt{Params: api.DecisionCreateParams{Kind: "agent_prompt", Title: "公開先を選択…", Options: options}}
+	if match, _, resolved := chooseClaudeQuestion(p, []session.ClaudeQuestion{earlier}); match != nil || resolved {
+		t.Fatalf("match=%v resolved=%v: a cut question was taken as answered", match != nil, resolved)
+	}
+	// The same question shown in full still counts as answered.
+	p.Params.Title = "公開先を選択してください（前回の版）"
+	if _, _, resolved := chooseClaudeQuestion(p, []session.ClaudeQuestion{earlier}); !resolved {
+		t.Fatal("a fully shown answered question should resolve")
+	}
+}
