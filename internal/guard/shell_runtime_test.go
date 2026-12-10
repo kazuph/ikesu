@@ -120,6 +120,11 @@ func TestBashRuntimeSnapshotAndFailureStops(t *testing.T) {
 				{"function", `f() { rm "$T"; };`, `T=/outside/victim; f; printf after > "$IKESU_RUNTIME_ROOT/after"`, false},
 				{"subshell", "", `T=/outside/victim; (rm "$T"); printf after > "$IKESU_RUNTIME_ROOT/after"`, false},
 				{"substitution", "", `T=/outside/victim; X=$(rm "$T"); printf after > "$IKESU_RUNTIME_ROOT/after"`, false},
+				// 標準エラーを捨てた関数・ループの中で止めても、止めた理由は標準出力に届く。
+				{"quiet-function", `f() { rm "$T"; };`, `T=/outside/victim; f 2>/dev/null; printf after > "$IKESU_RUNTIME_ROOT/after"`, false},
+				{"quiet-loop", "", `T=/outside/victim; for x in 1; do rm "$T"; done 2>/dev/null; printf after > "$IKESU_RUNTIME_ROOT/after"`, false},
+				// 次のコマンドへのパイプは起動時の標準出力と別の行き先なので、理由の文を流し込まない。
+				{"quiet-pipe-next", `f() { rm "$T"; };`, `T=/outside/victim; f 2>/dev/null | /bin/cat > "$IKESU_RUNTIME_ROOT/piped"; printf after > "$IKESU_RUNTIME_ROOT/after"`, false},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					t.Parallel()
@@ -222,6 +227,13 @@ func TestBashRuntimeSnapshotAndFailureStops(t *testing.T) {
 						if err == nil || ctx.Err() != nil {
 							t.Fatalf("expansion was not synchronously rejected: %v", err)
 						}
+					}
+					if tc.name == "quiet-pipe-next" {
+						if piped, _ := os.ReadFile(filepath.Join(root, "piped")); strings.Contains(string(piped), "rm") || strings.Contains(string(piped), "標準エラー") {
+							t.Fatalf("reason flowed into the next command: %q", piped)
+						}
+					} else if strings.HasPrefix(tc.name, "quiet-") && (!strings.Contains(out.String(), "標準エラーが捨てられている") || !strings.Contains(out.String(), "rm")) {
+						t.Fatalf("stop reason did not reach stdout: stdout=%q stderr=%q", out.String(), stderr.String())
 					}
 					if strings.HasSuffix(tc.name, "-inner") {
 						if data, err := os.ReadFile(filepath.Join(root, "before")); err != nil || string(data) != "before" {
@@ -431,7 +443,11 @@ func TestBashRuntimeClearsInternalERR(t *testing.T) {
 			if err := os.WriteFile(payloadPath, []byte(observedPayload), 0600); err != nil {
 				t.Fatal(err)
 			}
-			observedLoader := replaceOnce(string(loader), "IKESU_GUARD_MARKER=", probe("refresh")+"; IKESU_GUARD_MARKER=")
+			// 起動時の標準出力が開いているときと閉じているときの2か所で refresh を呼ぶ。
+			if strings.Count(string(loader), "IKESU_GUARD_MARKER=") != 2 {
+				t.Fatal("expected two refresh calls in the loader")
+			}
+			observedLoader := strings.ReplaceAll(string(loader), "IKESU_GUARD_MARKER=", probe("refresh")+"; IKESU_GUARD_MARKER=")
 			observedLoader = replaceOnce(observedLoader, `source "$_ikesu_guard_generation/bash-env.current"`, "source "+quote(payloadPath))
 			observedLoader = "trap ':' ERR\n" + probe("user-shell") + "\n" + observedLoader
 			env["BASH_ENV"] = filepath.Join(root, "observed-loader")
@@ -538,7 +554,7 @@ func testBashRuntimePipefailWithUnreadSnapshot(t *testing.T, shell string) {
 				t.Fatal(err)
 			}
 			startup := a.bashStartup(filepath.Dir(a.RuntimePath()))
-			right := a.identity() + " builtin exec " + quote(a.RuntimePath()) + ` guard line --via bash-debug --shell-pid "$$" -- "$1"`
+			right := a.identity() + " builtin exec " + quote(a.RuntimePath()) + ` guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" -- "$1"`
 			if strings.Count(startup, right) != 1 {
 				t.Fatal("could not locate snapshot consumer")
 			}

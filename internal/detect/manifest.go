@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/BurntSushi/toml"
 )
@@ -64,17 +65,32 @@ type manifest struct {
 	rules     []rule // compiled gates attached
 }
 
-// manifests is the parsed + compiled manifest set, keyed by id.
-var manifests []*manifest
+// manifests is the parsed + compiled manifest set, keyed by id. Read it
+// through allManifests: parsing and compiling the set takes several
+// milliseconds, and commands that never detect anything (ikesu guard line,
+// which runs once per guarded shell line) should not pay for it at startup.
+var (
+	manifests     []*manifest
+	manifestsOnce sync.Once
+	loadWarnings  []string
+)
 
-// LoadWarnings collects non-fatal load problems (unparseable rules are
+// LoadWarnings returns the non-fatal load problems (unparseable rules are
 // disabled, never silently treated as matching).
-var LoadWarnings []string
+func LoadWarnings() []string {
+	manifestsOnce.Do(loadManifestSet)
+	return loadWarnings
+}
 
-func init() {
+func allManifests() []*manifest {
+	manifestsOnce.Do(loadManifestSet)
+	return manifests
+}
+
+func loadManifestSet() {
 	entries, err := manifestFS.ReadDir("manifests")
 	if err != nil {
-		LoadWarnings = append(LoadWarnings, err.Error())
+		loadWarnings = append(loadWarnings, err.Error())
 		return
 	}
 	for _, e := range entries {
@@ -83,23 +99,23 @@ func init() {
 		}
 		data, err := manifestFS.ReadFile("manifests/" + e.Name())
 		if err != nil {
-			LoadWarnings = append(LoadWarnings, err.Error())
+			loadWarnings = append(loadWarnings, err.Error())
 			continue
 		}
 		var mf manifestFile
 		if err := toml.Unmarshal(data, &mf); err != nil {
-			LoadWarnings = append(LoadWarnings, fmt.Sprintf("%s: %v", e.Name(), err))
+			loadWarnings = append(loadWarnings, fmt.Sprintf("%s: %v", e.Name(), err))
 			continue
 		}
 		m := &manifest{version: mf.Version, id: mf.ID, aliases: mf.Aliases, forkOwned: mf.ForkOwned}
 		for _, r := range mf.Rules {
 			if !knownRegion(r.Region) {
-				LoadWarnings = append(LoadWarnings, fmt.Sprintf("%s: rule %s: unknown region %q", e.Name(), r.ID, r.Region))
+				loadWarnings = append(loadWarnings, fmt.Sprintf("%s: rule %s: unknown region %q", e.Name(), r.ID, r.Region))
 				continue
 			}
 			cg, err := compileGate(gate{All: r.All, Any: r.Any, Not: r.Not, Contains: r.Contains, Regex: r.Regex, LineRegex: r.LineRegex})
 			if err != nil {
-				LoadWarnings = append(LoadWarnings, fmt.Sprintf("%s: rule %s: %v", e.Name(), r.ID, err))
+				loadWarnings = append(loadWarnings, fmt.Sprintf("%s: rule %s: %v", e.Name(), r.ID, err))
 				continue
 			}
 			r.gate = cg
@@ -112,7 +128,7 @@ func init() {
 
 // manifestFor finds the manifest for a canonical id.
 func manifestFor(id string) *manifest {
-	for _, m := range manifests {
+	for _, m := range allManifests() {
 		if m.id == id {
 			return m
 		}

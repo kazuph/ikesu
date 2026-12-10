@@ -289,7 +289,10 @@ fi
 // payload before sourcing it. Neither eval nor PATH participates in lookup.
 func (a *Assets) startupLoader(payload string) string {
 	name := filepath.Base(payload)
-	return "if [[ " + a.shellActive() + " ]]; then\n_ikesu_guard_generation=$(builtin trap - ERR; " + a.invocation() + " guard refresh) || exit $?\nsource \"$_ikesu_guard_generation/" + name + "\" || exit $?\nelse\nsource " + quote(filepath.Join(filepath.Dir(a.RuntimePath()), "current", name)) + " || exit $?\nfi\n"
+	// 記述子 3 に起動時の標準出力を渡し、その FDIdentity を世代の次の行で受け取る
+	// （標準出力が閉じていれば渡さず、none とする）。
+	// guard line は、止めた理由を標準出力に写してよいか（行き先が起動時と同じか）をこれで決める。
+	return "if [[ " + a.shellActive() + " ]]; then\nif { builtin : >&1; } 2>/dev/null; then\n{ _ikesu_guard_generation=$(builtin trap - ERR; " + a.invocation() + " guard refresh --stdout-fd 3) || exit $?; } 3>&1\nelse\n_ikesu_guard_generation=$(builtin trap - ERR; " + a.invocation() + " guard refresh) || exit $?\n_ikesu_guard_generation=$_ikesu_guard_generation$'\\n'none\nfi\n_ikesu_guard_stdout_id=${_ikesu_guard_generation#*$'\\n'}\n_ikesu_guard_generation=${_ikesu_guard_generation%%$'\\n'*}\nsource \"$_ikesu_guard_generation/" + name + "\" || exit $?\nelse\nsource " + quote(filepath.Join(filepath.Dir(a.RuntimePath()), "current", name)) + " || exit $?\nfi\n"
 }
 
 func (a *Assets) generationHeader() string {
