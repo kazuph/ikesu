@@ -56,4 +56,15 @@ func TestGuardAuditWithoutServer(t *testing.T) {
 	if code, out, _ := run("--since", "30s"); code == 0 {
 		t.Fatal("unit s accepted", out)
 	}
+	// --sandbox: 外への通信の確認だけなので、箱の中でも聞く（0件）。
+	if code, out, _ := run("--sandbox"); code != 0 || !strings.Contains(out, "確認 3 件") || !strings.Contains(out, "聞かずに通せた: 0 件") || !strings.Contains(out, "外への通信") {
+		t.Fatal(code, out)
+	}
+	var est guard.SandboxEstimate
+	if code, out, _ := run("--sandbox", "--json"); code != 0 || json.Unmarshal([]byte(out), &est) != nil || est.Total != 3 || est.Avoidable != 0 {
+		t.Fatal(code, out)
+	}
+	if code, _, errs := run("--sandbox", "--replay"); code == 0 || errs == "" {
+		t.Fatal("--sandbox --replay accepted")
+	}
 }
