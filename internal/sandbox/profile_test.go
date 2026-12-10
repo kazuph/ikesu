@@ -76,9 +76,11 @@ func TestDefaultWriteLinkedWorktree(t *testing.T) {
 	if len(w) < 3 || w[0] != tree || w[1] != gitdir || w[2] != common {
 		t.Fatalf("DefaultWrite = %q", w)
 	}
-	pr := DefaultProtect(tree)
-	if len(pr) != 6 || pr[0] != filepath.Join(gitdir, "hooks") || pr[4] != filepath.Join(common, "config") {
-		t.Fatalf("DefaultProtect = %q", pr)
+	pr := strings.Join(DefaultProtect(tree), "\n") + "\n"
+	for _, want := range []string{filepath.Join(gitdir, "hooks"), filepath.Join(gitdir, "commondir"), filepath.Join(common, "config"), filepath.Join(common, "commondir"), filepath.Join(common, "modules"), filepath.Join(gitdir, "gitdir")} {
+		if !strings.Contains(pr, want+"\n") {
+			t.Errorf("DefaultProtect に %s が無い:\n%s", want, pr)
+		}
 	}
 	if k := DefaultKeep(tree); len(k) != 3 || k[0] != filepath.Join(tree, ".git") {
 		t.Fatalf("DefaultKeep = %q", k)
@@ -93,6 +95,20 @@ func TestDefaultWriteLinkedWorktree(t *testing.T) {
 	write(filepath.Join(outside, "gitdir"), filepath.Join(tree, ".git")+"\n")
 	if got := GitDirs(tree); got != nil {
 		t.Fatalf("形の違う .git を信じた: %q", got)
+	}
+	// HOME の go build のキャッシュが symlink なら使わない（/tmp の中の symlink で外へ向けられないように）。
+	home := filepath.Join(root, "home")
+	if err := os.MkdirAll(filepath.Join(home, ".cache"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(home, ".cache", "go-build")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	for _, d := range DefaultWrite(tree) {
+		if strings.HasPrefix(d, home) || d == outside {
+			t.Fatalf("HOME の symlink で広がった: %q", DefaultWrite(tree))
+		}
 	}
 	// TMPDIR を外へ向けても一時フォルダは広がらない。
 	t.Setenv("TMPDIR", outside)
