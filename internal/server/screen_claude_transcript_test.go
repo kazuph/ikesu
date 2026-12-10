@@ -220,3 +220,30 @@ func TestTailOnlyQuestionIsNotResolvedByAnEarlierAnsweredQuestion(t *testing.T) 
 		t.Fatal("a fully visible answered question is no longer recognized")
 	}
 }
+
+// Claude Code 2.1.340 cuts a long question short with "…" (observed
+// 2026-12-10: the screen ended "https://www.aikido.dev/blog/stolen-hashi…").
+// The pieces shown are still the question's, so it is the same question;
+// before, it never matched and no decision was made.
+func TestClaudeTranscriptMatchesAQuestionCutWithEllipsis(t *testing.T) {
+	t.Parallel()
+	whole := "決めてほしいこと：動画を上げていい？\n\n概要欄：長い説明です。\n【出典】\n・記事の題名\nhttps://example.com/blog/stolen-release-keys-put-users-at-risk\n・もう一つの出典"
+	q := session.ClaudeQuestion{Question: whole, Options: []session.ClaudeQuestionOption{{Label: "OK", Description: "このまま上げる"}, {Label: "直してから", Description: "直してから見せる"}}}
+	body := screenprompt.TruncatedNotice + "\n\n概要欄：長い説明です。\n【出典】\n・記事の題名\nhttps://example.com/blog/stolen-rel…"
+	p := &screenprompt.Prompt{Truncated: true, Params: api.DecisionCreateParams{Kind: "agent_prompt", Title: screenprompt.TruncatedNotice, Body: &body,
+		Options: []api.DecisionOption{{ID: "1", Label: "OK", Description: strPtr("このまま上げる")}, {ID: "2", Label: "直してから", Description: strPtr("直してから見せる")}}}}
+	if !matchClaudeQuestion(p, q) {
+		t.Fatal("a question cut with … should match its transcript")
+	}
+	if match, unverified, _ := chooseClaudeQuestion(p, []session.ClaudeQuestion{q}); match == nil || unverified {
+		t.Fatalf("choose: match=%v unverified=%v", match != nil, unverified)
+	}
+	other := "https://example.com/blog/other…"
+	p.Params.Body = &other
+	if matchClaudeQuestion(p, q) {
+		t.Fatal("pieces that are not in the question must not match")
+	}
+	if !containsShown("abcdef", "ab…ef") || containsShown("abcdef", "ef…ab") || !containsShown("a…b", "a…") {
+		t.Fatal("containsShown: pieces in order")
+	}
+}

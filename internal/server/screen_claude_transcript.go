@@ -50,10 +50,10 @@ func matchClaudeQuestion(p *screenprompt.Prompt, q session.ClaudeQuestion) bool 
 	if screenTitle == "" && (!p.Truncated && !strings.HasPrefix(p.Params.Title, screenprompt.TruncatedNotice) || body == "") {
 		return false
 	}
-	if screenTitle != "" && !strings.Contains(whole, screenTitle) {
+	if screenTitle != "" && !containsShown(whole, screenTitle) {
 		return false
 	}
-	if body != "" && !strings.Contains(whole, body) {
+	if body != "" && !containsShown(whole, body) {
 		return false
 	}
 	for i, option := range p.Params.Options {
@@ -63,10 +63,28 @@ func matchClaudeQuestion(p *screenprompt.Prompt, q session.ClaudeQuestion) bool 
 		}
 		if option.Description != nil {
 			description := compactQuestion(*option.Description)
-			if description != "" && !strings.Contains(compactQuestion(q.Options[i].Description), description) {
+			if description != "" && !containsShown(compactQuestion(q.Options[i].Description), description) {
 				return false
 			}
 		}
+	}
+	return true
+}
+
+// containsShown reports whether text shown on screen comes from whole.
+// Claude Code 2.1.340 cuts a long question short with "…" (the rest is
+// hidden), so each piece it shows must be in whole, in order.
+func containsShown(whole, shown string) bool {
+	at := 0
+	for _, piece := range strings.Split(shown, "…") {
+		if piece == "" {
+			continue
+		}
+		i := strings.Index(whole[at:], piece)
+		if i < 0 {
+			return false
+		}
+		at += i + len(piece)
 	}
 	return true
 }
