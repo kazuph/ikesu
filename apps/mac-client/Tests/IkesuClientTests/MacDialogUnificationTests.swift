@@ -434,7 +434,7 @@ final class MacDialogUnificationTests: XCTestCase {
         // rather than getting crushed to "3 案….html", and no sibling tab may collapse to "...".
         inbox.panel.contentView?.layoutSubtreeIfNeeded()
         let items = c1.tabBar.items
-        XCTAssertEqual(items.count, 4)
+        XCTAssertEqual(items.count, 3)   // the video and two pages; links get no tab
         let activeItem = items[2]
         XCTAssertTrue(activeItem.selected)
         let activeFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
