@@ -40,8 +40,9 @@ func TestQueryLogFilters(t *testing.T) {
 	writeLogLines(t, path,
 		Record{Epoch: 100, Decision: "ask", Rule: "rm", CommandLine: "rm -rf build", Cwd: "/w/app/sub", Repo: "/w/app", Agent: "claude", RequestReason: "ビルド成果物を消すため"},
 		Record{Epoch: 200, Decision: "allow", Rule: "default", CommandLine: "ls", Cwd: "/w/other", Agent: "codex"},
-		Record{Epoch: 300, Decision: "block", Rule: "reset", CommandLine: "git reset --hard", Cwd: "/w/app", Agent: "claude"},
-		Record{Epoch: 400, Decision: "ask", Rule: "mv", CommandLine: "mv a b", Cwd: "/old/app/x", Agent: "claude"},
+		// 古い版の行（repo 項目なし）。
+		map[string]any{"ts_epoch": 300, "verdict": "block", "rule": "reset", "cmd_line": "git reset --hard", "cwd": "/w/app", "agent": "claude"},
+		map[string]any{"ts_epoch": 400, "verdict": "ask", "rule": "mv", "cmd_line": "mv a b", "cwd": "/old/app/x", "agent": "claude"},
 	)
 	run := func(q LogQuery) string {
 		t.Helper()
@@ -139,5 +140,69 @@ func TestQueryLogFollowAcrossRotation(t *testing.T) {
 	got := out.String()
 	if strings.Contains(got, "skip me") || strings.Count(got, "\n") != 4 {
 		t.Fatalf("follow=%q", got)
+	}
+}
+
+// 追跡中に、行の本体と改行が別々に見えても、行を失わない。
+func TestQueryLogFollowSplitNewline(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "guard")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "asks.jsonl")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	out := &lockedBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- QueryLog(ctx, path, LogQuery{Lines: 5, Asks: true, JSON: true, Follow: true, Poll: 5 * time.Millisecond}, out)
+	}()
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	write := func(s string) {
+		t.Helper()
+		if _, err := f.WriteString(s); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	write(`{"ts_epoch":1,"outcome":"approve","command":"echo one"}`)
+	write("\n")
+	write(`{"ts_epoch":2,"outcome":"approve","command":"echo two"}` + "\n")
+	deadline := time.Now().Add(3 * time.Second)
+	for !strings.Contains(out.String(), "echo two") && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.Contains(got, "echo one") || !strings.Contains(got, "echo two") {
+		t.Fatalf("follow=%q", got)
+	}
+}
+
+func TestMatchRepoOnlyFallsBackForOldRows(t *testing.T) {
+	t.Parallel()
+	empty, app := "", "/w/app"
+	for _, tc := range []struct {
+		want string
+		e    logEntry
+		ok   bool
+	}{
+		{"app", logEntry{Repo: &app, Cwd: "/w/app/x"}, true},
+		{"src", logEntry{Repo: &empty, Cwd: "/home/me/src/tmp"}, false}, // 新しい行でリポジトリの外
+		{"src", logEntry{Cwd: "/home/me/src/tmp"}, true},                // 古い行
+		{"/w/app", logEntry{Repo: &empty, Cwd: "/w/app/y"}, true},
+	} {
+		if got := matchRepo(tc.want, tc.e); got != tc.ok {
+			t.Errorf("matchRepo(%q, %+v)=%v", tc.want, tc.e, got)
+		}
 	}
 }

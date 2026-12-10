@@ -278,7 +278,12 @@ func authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 	body = i.redact(body)
 	d, e := await(api.DecisionCreateParams{Kind: "command_guard", Title: approvalTitle(i, v), Body: &body, AllowText: true, GuardExecution: approvedInvocationClaim(i), GuardExecutions: lineApprovalClaims(i), Origin: &api.DecisionOrigin{OutsidePane: m.OutsidePane, PaneID: m.Pane, Agent: m.Agent, Cwd: i.redact(i.Cwd), Command: i.redact(command), TargetCommand: targetCommand, Reason: i.redact(reason), GuardRule: v.Rule, GuardReason: i.redact(v.Reason), CommandUnits: i.commandUnits(command)}, Options: decisionOptions(v), TimeoutMS: &ms}, timeout)
 	if e != nil {
-		noteAsk(OutcomeNoServer, nil, "判断待ちのサーバーとの通信に失敗しました: "+e.Error())
+		if d.DecisionID != "" {
+			// 判断待ちは作れた（人の画面に出た可能性がある）が、返事を待つ間に通信が切れた。
+			noteAsk(OutcomeWaitFailed, &d, "判断待ちは作成済み。返事を待つ間にサーバーとの通信に失敗しました: "+e.Error())
+		} else {
+			noteAsk(OutcomeNoServer, nil, "判断待ちのサーバーとの通信に失敗しました: "+e.Error())
+		}
 		fmt.Fprintf(errOut, "❌ Command cancelled: 判断待ちのサーバーとの通信に失敗しました: %v\n", e)
 		return deny()
 	}

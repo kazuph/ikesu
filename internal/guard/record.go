@@ -36,7 +36,8 @@ type Record struct {
 	AllowedBy   string   `json:"allowed_by,omitempty"`
 	// RequestReason はエージェントが書いた申請文。伏せ字済み。allow でない行だけに残す。
 	RequestReason string `json:"request_reason,omitempty"`
-	Repo          string `json:"repo,omitempty"`
+	// Repo は cwd を含むリポジトリ。リポジトリの外なら空で、この版からは空でも項目を書く。
+	Repo string `json:"repo"`
 }
 
 func ReadMarker(i Input) (Marker, bool, error) {

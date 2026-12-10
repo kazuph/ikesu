@@ -47,7 +47,7 @@ type logEntry struct {
 	CmdLine       string   `json:"cmd_line"`
 	Command       string   `json:"command"`
 	Cwd           string   `json:"cwd"`
-	Repo          string   `json:"repo"`
+	Repo          *string  `json:"repo"`
 	Pane          string   `json:"pane_id"`
 	Agent         string   `json:"agent"`
 	Via           string   `json:"via"`
@@ -100,21 +100,48 @@ func (q LogQuery) match(e logEntry) bool {
 }
 
 // matchRepo は、絶対パスなら repo か cwd がその下にあるか、名前ならリポジトリのフォルダ名が一致するか。
-// repo 項目の無い古い行は cwd の途中のフォルダ名で見る（ファイルは見に行かない）。
+// repo 項目そのものが無い古い行だけは、cwd の途中のフォルダ名で見る（ファイルは見に行かない）。
+// repo 項目が空の新しい行は、リポジトリの外なので名前では一致しない。
 func matchRepo(want string, e logEntry) bool {
+	repo := ""
+	if e.Repo != nil {
+		repo = *e.Repo
+	}
 	if filepath.IsAbs(want) {
 		want = filepath.Clean(want)
-		for _, p := range []string{e.Repo, e.Cwd} {
+		for _, p := range []string{repo, e.Cwd} {
 			if p != "" && (p == want || strings.HasPrefix(p, want+string(filepath.Separator))) {
 				return true
 			}
 		}
 		return false
 	}
-	if e.Repo != "" {
-		return filepath.Base(e.Repo) == want
+	if e.Repo != nil {
+		return repo != "" && filepath.Base(repo) == want
 	}
 	return slices.Contains(strings.Split(filepath.ToSlash(e.Cwd), "/"), want)
+}
+
+// ValidLogVerdicts は --verdict に書ける値。asks は asks.jsonl（--asks・--stopped）のとき。
+func ValidLogVerdicts(asks bool) []string {
+	if asks {
+		return []string{OutcomeL1Allow, OutcomeApprove, OutcomeDayAllow, OutcomeReject, OutcomeExpired, OutcomeCancelled, OutcomeWaitFailed, OutcomeBlocked, OutcomeDenied, OutcomeNoReason, OutcomeNoServer}
+	}
+	return []string{"allow", "ask", "block", "deny"}
+}
+
+// filtered は、行を JSON として読まないと決められない絞り込みがあるか。
+func (q LogQuery) filtered() bool {
+	return q.Grep != "" || len(q.Verdicts) > 0 || q.Agent != "" || q.Repo != "" || q.SinceEpoch > 0 || q.Stopped
+}
+
+// mayMatch は JSON を読む前の安いふるい。--grep の文字が行のどこにも無ければ一致しない。
+// JSON で書き換わる文字（引用符・バックスラッシュ・<>&・制御文字）を含むときはふるわない。
+func (q LogQuery) mayMatch(raw []byte) bool {
+	if q.Grep == "" || strings.ContainsAny(q.Grep, "\"\\<>&") || strings.IndexFunc(q.Grep, func(r rune) bool { return r < 0x20 }) >= 0 {
+		return true
+	}
+	return bytes.Contains(bytes.ToLower(raw), []byte(strings.ToLower(q.Grep)))
 }
 
 func formatLogEntry(w io.Writer, raw []byte, q LogQuery, e logEntry) {
@@ -177,17 +204,16 @@ func QueryLog(ctx context.Context, path string, q LogQuery, w io.Writer) error {
 	var ring []kept
 	start := 0
 	consider := func(raw []byte) {
-		if q.Lines == 0 {
+		if q.Lines == 0 || !q.mayMatch(raw) {
+			return
+		}
+		if !q.filtered() {
+			// 絞り込みが無いときは、出す件数だけを後で読む。
+			ring = appendRing(ring, &start, kept{raw: slices.Clone(raw)}, q.Lines)
 			return
 		}
 		var e logEntry
-		if json.Unmarshal(raw, &e) != nil {
-			if q.Grep == "" && len(q.Verdicts) == 0 && q.Agent == "" && q.Repo == "" && q.SinceEpoch == 0 && !q.Stopped {
-				ring = appendRing(ring, &start, kept{raw: slices.Clone(raw), malformed: true}, q.Lines)
-			}
-			return
-		}
-		if q.match(e) {
+		if json.Unmarshal(raw, &e) == nil && q.match(e) {
 			ring = appendRing(ring, &start, kept{raw: slices.Clone(raw), entry: e}, q.Lines)
 		}
 	}
@@ -196,7 +222,7 @@ func QueryLog(ctx context.Context, path string, q LogQuery, w io.Writer) error {
 	var fragment []byte
 	for _, f := range files {
 		isCurrent := f.Name() == path
-		rest, end, err := readCompleteLines(f, 0, consider)
+		rest, end, err := readCompleteLines(f, 0, false, consider)
 		if err != nil {
 			closeLogFiles(files)
 			return err
@@ -212,6 +238,9 @@ func QueryLog(ctx context.Context, path string, q LogQuery, w io.Writer) error {
 	}
 	for n := range ring {
 		k := ring[(start+n)%len(ring)]
+		if !q.filtered() {
+			k.malformed = json.Unmarshal(k.raw, &k.entry) != nil
+		}
 		if k.malformed {
 			if q.JSON {
 				_, _ = w.Write(append(k.raw, '\n'))
@@ -239,7 +268,8 @@ func appendRing[T any](ring []T, start *int, v T, limit int) []T {
 
 // readCompleteLines は f の from から末尾までを読み、改行で終わった行を visit に渡す。
 // 返すのは改行の無い末尾の断片と、読み終えた位置。
-func readCompleteLines(f *os.File, from int64, visit func([]byte)) ([]byte, int64, error) {
+// keepEmpty なら空の行（改行だけ）も渡す。追跡では、先に読んだ断片を改行で確定させるのに使う。
+func readCompleteLines(f *os.File, from int64, keepEmpty bool, visit func([]byte)) ([]byte, int64, error) {
 	if _, err := f.Seek(from, io.SeekStart); err != nil {
 		return nil, from, err
 	}
@@ -255,7 +285,7 @@ func readCompleteLines(f *os.File, from int64, visit func([]byte)) ([]byte, int6
 			return nil, pos, err
 		}
 		line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte{'\n'}), []byte{'\r'})
-		if len(line) > 0 {
+		if len(line) > 0 || keepEmpty {
 			visit(line)
 		}
 	}
@@ -272,8 +302,19 @@ func followLog(ctx context.Context, path string, q LogQuery, w io.Writer, curren
 			raw = append(fragment, raw...)
 			fragment = nil
 		}
+		if len(raw) == 0 || !q.mayMatch(raw) {
+			return
+		}
 		var e logEntry
-		if json.Unmarshal(raw, &e) == nil && q.match(e) {
+		if json.Unmarshal(raw, &e) != nil {
+			if !q.filtered() && !q.JSON {
+				fmt.Fprintln(w, "malformed:", string(raw))
+			} else if !q.filtered() {
+				_, _ = w.Write(append(raw, '\n'))
+			}
+			return
+		}
+		if q.match(e) {
 			formatLogEntry(w, raw, q, e)
 		}
 	}
@@ -285,7 +326,7 @@ func followLog(ctx context.Context, path string, q LogQuery, w io.Writer, curren
 			// 切り詰められたら先頭から読み直す。
 			offset, fragment = 0, nil
 		}
-		rest, end, err := readCompleteLines(current, offset, emit)
+		rest, end, err := readCompleteLines(current, offset, true, emit)
 		if err != nil {
 			return err
 		}

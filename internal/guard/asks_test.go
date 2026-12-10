@@ -116,7 +116,7 @@ func TestAuthorizeRecordsAsks(t *testing.T) {
 			if r.RequestReason != tc.reason {
 				t.Fatalf("request_reason=%q want %q", r.RequestReason, tc.reason)
 			}
-			if want := tc.outcome != OutcomeNoReason && tc.outcome != OutcomeNoServer; r.AskedHuman != want {
+			if want := tc.outcome != OutcomeNoReason && tc.outcome != OutcomeNoServer; r.AskedHuman == nil || *r.AskedHuman != want {
 				t.Fatalf("asked_human=%v want %v: %+v", r.AskedHuman, want, r)
 			}
 			if (tc.outcome == OutcomeNoReason || tc.outcome == OutcomeNoServer) && r.Detail == "" {

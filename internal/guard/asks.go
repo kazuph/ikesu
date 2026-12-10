@@ -24,22 +24,24 @@ type AskRecord struct {
 	Command    string    `json:"command"`
 	Units      []AskUnit `json:"units,omitempty"`
 	Cwd        string    `json:"cwd,omitempty"`
-	Repo       string    `json:"repo,omitempty"`
-	PaneID     string    `json:"pane_id,omitempty"`
-	Workspace  string    `json:"workspace_id,omitempty"` // 分析用。許可の判断には使わない
-	Agent      string    `json:"agent,omitempty"`
-	Via        string    `json:"via,omitempty"`
-	Outcome    string    `json:"outcome"`
-	WaitMS     int64     `json:"wait_ms"`
-	AnswerText string    `json:"answer_text,omitempty"`
-	Tier       int       `json:"tier,omitempty"`
-	Dest       string    `json:"dest,omitempty"`
-	TierRule   string    `json:"tier_rule,omitempty"`
-	AllowedBy  string    `json:"allowed_by,omitempty"`
+	// Repo は cwd を含むリポジトリ。リポジトリの外なら空で、この版からは空でも項目を書く。
+	Repo       string `json:"repo"`
+	PaneID     string `json:"pane_id,omitempty"`
+	Workspace  string `json:"workspace_id,omitempty"` // 分析用。許可の判断には使わない
+	Agent      string `json:"agent,omitempty"`
+	Via        string `json:"via,omitempty"`
+	Outcome    string `json:"outcome"`
+	WaitMS     int64  `json:"wait_ms"`
+	AnswerText string `json:"answer_text,omitempty"`
+	Tier       int    `json:"tier,omitempty"`
+	Dest       string `json:"dest,omitempty"`
+	TierRule   string `json:"tier_rule,omitempty"`
+	AllowedBy  string `json:"allowed_by,omitempty"`
 	// RequestReason はエージェントが書いた申請文（AI_GUARD_REQUEST_REASON）。伏せ字済み。
 	RequestReason string `json:"request_reason,omitempty"`
 	// AskedHuman は人に判断待ちを出したか。false は、人に聞かずに通した・止めたもの。
-	AskedHuman bool `json:"asked_human"`
+	// この版より前の行には無い（nil）。
+	AskedHuman *bool `json:"asked_human,omitempty"`
 	// DecisionLatencyMS は、判断待ちが最初に画面に出てから答えるまでの時間。
 	// 画面に出た記録がないときは、判断待ちを作ってから答えるまでの時間。
 	DecisionLatencyMS int64    `json:"decision_latency_ms,omitempty"`
@@ -69,12 +71,15 @@ const (
 	OutcomeL1Allow   = "l1_allow" // L1 でペインの中だったので、聞かずに通した
 	OutcomeBlocked   = "blocked"  // block 判定。人に聞かずに止めた
 	OutcomeDenied    = "denied"   // deny 判定。人に聞かずに止めた
+	// OutcomeWaitFailed は、判断待ちを作った後、返事を待つ間にサーバーとの通信が切れたもの。
+	// 人の画面に出た可能性があるので asked_human は true。
+	OutcomeWaitFailed = "wait_failed"
 )
 
 // askedHumanOutcome は、その結果が人の判断（または判断待ちの期限切れ・取り消し）によるものか。
 func askedHumanOutcome(outcome string) bool {
 	switch outcome {
-	case OutcomeApprove, OutcomeDayAllow, OutcomeReject, OutcomeExpired, OutcomeCancelled:
+	case OutcomeApprove, OutcomeDayAllow, OutcomeReject, OutcomeExpired, OutcomeCancelled, OutcomeWaitFailed:
 		return true
 	}
 	return false
@@ -151,7 +156,12 @@ func marshalAskRecord(r AskRecord) ([]byte, error) {
 	r.Command = truncateRunes(r.Command, 200)
 	r.Cwd = truncateRunes(r.Cwd, 200)
 	r.Repo = truncateRunes(r.Repo, 200)
-	return json.Marshal(r)
+	if b, e = json.Marshal(r); e != nil || len(b) <= askRecordMaxBytes {
+		return b, e
+	}
+	// それでも大きければ、時刻・結果・規則・コマンドの頭だけを残す。
+	return json.Marshal(AskRecord{TS: r.TS, TSEpoch: r.TSEpoch, DecisionID: truncateRunes(r.DecisionID, 100), Rule: truncateRunes(r.Rule, 100),
+		Command: truncateRunes(r.Command, 200), Outcome: truncateRunes(r.Outcome, 50), WaitMS: r.WaitMS, AskedHuman: r.AskedHuman, Truncated: true})
 }
 
 // repoOf は cwd から上へたどって最初の .git のあるフォルダ。git は呼ばず、ファイルの有無で見る。
@@ -195,7 +205,7 @@ func recordAsk(root string, i Input, m Marker, v Verdict, via, command, outcome 
 		WaitMS: now.Sub(started).Milliseconds(),
 		Tier:   v.Tier, Dest: v.Dest, TierRule: v.TierRule,
 		RequestReason: truncateRunes(i.redact(requestReason(i)), requestReasonLimit),
-		AskedHuman:    askedHumanOutcome(outcome) && d != nil,
+		AskedHuman:    boolPtr(askedHumanOutcome(outcome) && d != nil && d.DecisionID != ""),
 		Detail:        truncateRunes(i.redact(detail), 1000),
 	}
 	switch outcome {
@@ -216,6 +226,8 @@ func recordAsk(root string, i Input, m Marker, v Verdict, via, command, outcome 
 	}
 }
 
+func boolPtr(b bool) *bool { return &b }
+
 // decisionLatency は、判断待ちが出た送り先と、最初に画面に出てから答えるまでのミリ秒。
 // 答えがなければ 0。画面に出た記録がなければ、判断待ちを作った時刻から数える。
 func decisionLatency(d api.Decision) ([]string, int64) {
@@ -235,6 +247,10 @@ func decisionLatency(d api.Decision) ([]string, int64) {
 		return shown, 0
 	}
 	if first <= 0 {
+		first = d.CreatedUnixMS
+	}
+	if first <= 0 || d.Answer.AnsweredUnixMS < first {
+		// 画面に出た記録が答えより後に付いたときは、作った時刻から数える。
 		first = d.CreatedUnixMS
 	}
 	if first <= 0 || d.Answer.AnsweredUnixMS < first {

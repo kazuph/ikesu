@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -15,16 +16,22 @@ import (
 )
 
 const guardLogUsage = `ikesu guard log [--lines N] [--json] [--follow] [--asks | --stopped]
-                [--grep TEXT] [--verdict V[,V]] [--repo PATH|NAME] [--agent NAME] [--since 30m|12h|7d|2w|RFC3339]
+                [--grep TEXT] [--verdict V[,V]] [--repo PATH|NAME] [--agent NAME] [--since 30m|12h|7d|2w|日付|RFC3339|UNIX秒]
 
   既定は decisions.jsonl（判定）。--asks は asks.jsonl（聞いた結果と、人に聞かずに止めた結果）。
   --stopped は人に聞かずに止めたもの（blocked・denied・no_reason・no_server）だけ。
   --verdict は判定（allow・ask・block・deny）か、--asks のときは結果（approve・reject・blocked など）。
+  --repo は「.」や「/」を含む値ならそのフォルダの下、それ以外はリポジトリのフォルダ名。
   --json は1行1件の JSON。--follow は追記を待って出し続けます（Ctrl-C で終わります）。`
+
+var errSinceForm = fmt.Errorf("--since は 30m・12h・7d・2w・2026-12-10・RFC3339・UNIX 秒の形です")
 
 // parseLogSince は --since。30m・12h・7d・2w の期間か、RFC3339 の時刻か、UNIX 秒。
 func parseLogSince(s string, now time.Time) (int64, error) {
 	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.Unix(), nil
+	}
+	if t, err := time.ParseInLocation("2006-01-02", s, time.Local); err == nil {
 		return t.Unix(), nil
 	}
 	if n, err := strconv.ParseInt(s, 10, 64); err == nil && n > 1_000_000_000 {
@@ -32,14 +39,14 @@ func parseLogSince(s string, now time.Time) (int64, error) {
 	}
 	if strings.HasSuffix(s, "m") {
 		n, err := strconv.Atoi(strings.TrimSuffix(s, "m"))
-		if err != nil || n <= 0 {
-			return 0, fmt.Errorf("--since は 30m・12h・7d・2w・RFC3339 の形です")
+		if err != nil || n <= 0 || n > 10*366*24*60 {
+			return 0, errSinceForm
 		}
 		return now.Add(-time.Duration(n) * time.Minute).Unix(), nil
 	}
 	d, err := parseSince(s)
-	if err != nil {
-		return 0, fmt.Errorf("--since は 30m・12h・7d・2w・RFC3339 の形です")
+	if err != nil || d > 10*366*24*time.Hour {
+		return 0, errSinceForm
 	}
 	return now.Add(-d).Unix(), nil
 }
@@ -91,7 +98,7 @@ func (r *runner) guardLog(root string, a []string) int {
 			}
 		case "--repo":
 			q.Repo = value
-			if strings.Contains(value, string(filepath.Separator)) {
+			if value == "." || value == ".." || strings.Contains(value, string(filepath.Separator)) {
 				abs, e := filepath.Abs(value)
 				if e != nil {
 					return usageErr(r, "--repo: "+e.Error())
@@ -106,6 +113,12 @@ func (r *runner) guardLog(root string, a []string) int {
 				return usageErr(r, e.Error())
 			}
 			q.SinceEpoch = epoch
+		}
+	}
+	valid := guard.ValidLogVerdicts(q.Asks || q.Stopped)
+	for _, v := range q.Verdicts {
+		if !slices.Contains(valid, v) {
+			return usageErr(r, "--verdict に書ける値は "+strings.Join(valid, "・")+" です: "+v)
 		}
 	}
 	path := filepath.Join(root, "guard", "decisions.jsonl")

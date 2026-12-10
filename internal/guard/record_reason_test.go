@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,7 +56,7 @@ func TestRequestReasonRecordedAndRedacted(t *testing.T) {
 	if strings.Contains(r.RequestReason, "fixture-secret") || !strings.Contains(r.RequestReason, "$MY_API_TOKEN を使って") {
 		t.Fatalf("request_reason=%q", r.RequestReason)
 	}
-	if !r.AskedHuman || r.DecisionLatencyMS != 1200 || strings.Join(r.ShownOn, ",") != "mac-panel" {
+	if r.AskedHuman == nil || !*r.AskedHuman || r.DecisionLatencyMS != 1200 || strings.Join(r.ShownOn, ",") != "mac-panel" {
 		t.Fatalf("latency/shown: %+v", r)
 	}
 	data, err := os.ReadFile(filepath.Join(root, "guard", "decisions.jsonl"))
@@ -83,7 +84,7 @@ func TestBlockRecordedAsStoppedWithoutHuman(t *testing.T) {
 		t.Fatalf("block passed or asked: %q", out.String())
 	}
 	recs := readAskLines(t, root)
-	if len(recs) != 1 || recs[0].Outcome != OutcomeBlocked || recs[0].AskedHuman || recs[0].RequestReason != "作業ツリーを戻すため" || recs[0].Reason == "" {
+	if len(recs) != 1 || recs[0].Outcome != OutcomeBlocked || recs[0].AskedHuman == nil || *recs[0].AskedHuman || recs[0].RequestReason != "作業ツリーを戻すため" || recs[0].Reason == "" {
 		t.Fatalf("records=%+v", recs)
 	}
 	rep, err := BuildAudit(AuditOptions{Root: root, Now: time.Now(), Asks: recs})
@@ -133,5 +134,24 @@ func TestAskLogRotationAndRecordLimit(t *testing.T) {
 	var back AskRecord
 	if err := json.Unmarshal(b, &back); err != nil || !back.Truncated {
 		t.Fatalf("truncated=%v err=%v", back.Truncated, err)
+	}
+}
+
+// 判断待ちを作った後に待ちで通信が切れたら、人の画面に出た可能性があるので wait_failed・asked_human=true で残す。
+func TestWaitFailureAfterCreateRecordsAskedHuman(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	i := preparedGuardInput(t, root, "npx", "wrangler", "deploy")
+	i.Env["AI_GUARD_REQUEST_REASON"] = "確認用の環境へ出すため"
+	await := func(api.DecisionCreateParams, time.Duration) (api.Decision, error) {
+		return api.Decision{DecisionID: "d9"}, errors.New("connection reset")
+	}
+	var out bytes.Buffer
+	if Authorize(Config{}, root, i, "shim", &out, await) {
+		t.Fatal("allowed")
+	}
+	recs := readAskLines(t, root)
+	if len(recs) != 1 || recs[0].Outcome != OutcomeWaitFailed || recs[0].DecisionID != "d9" || recs[0].AskedHuman == nil || !*recs[0].AskedHuman || !strings.Contains(recs[0].Detail, "作成済み") {
+		t.Fatalf("records=%+v", recs)
 	}
 }

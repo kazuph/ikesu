@@ -339,15 +339,16 @@ func (r *runner) guardAwait(p api.DecisionCreateParams, timeout time.Duration) (
 		return api.Decision{}, e
 	}
 	ms := uint64(timeout / time.Millisecond)
+	// 作った後の待ちで失敗したときも、作った判断待ちの ID は返す（人に出た可能性を記録に残すため）。
 	data, e = r.request("cli:guard:wait", api.MethodDecisionWait, api.DecisionWaitParams{DecisionID: created.Decision.DecisionID, TimeoutMS: &ms})
 	if e != nil {
-		return api.Decision{}, e
+		return api.Decision{DecisionID: created.Decision.DecisionID}, e
 	}
 	if e = json.Unmarshal(data, &response); e != nil {
-		return api.Decision{}, e
+		return api.Decision{DecisionID: created.Decision.DecisionID}, e
 	}
 	if response.Err != nil {
-		return api.Decision{}, response.Err
+		return api.Decision{DecisionID: created.Decision.DecisionID}, response.Err
 	}
 	var resolved api.DecisionResult
 	e = json.Unmarshal(response.Result, &resolved)

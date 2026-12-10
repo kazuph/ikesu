@@ -219,6 +219,7 @@ func DecisionAsk(d api.Decision) (AskRecord, bool) {
 		}
 	}
 	r.Repo = repoOf(r.Cwd)
+	r.AskedHuman = boolPtr(true)
 	return r, true
 }
 
@@ -550,7 +551,7 @@ func fmtWait(ms int64) string {
 	return fmt.Sprintf("%.1f分", float64(ms)/60000)
 }
 
-var outcomeOrder = []string{OutcomeL1Allow, OutcomeApprove, OutcomeDayAllow, OutcomeReject, OutcomeExpired, OutcomeCancelled, OutcomeNoReason, OutcomeNoServer}
+var outcomeOrder = []string{OutcomeL1Allow, OutcomeApprove, OutcomeDayAllow, OutcomeReject, OutcomeExpired, OutcomeCancelled, OutcomeNoReason, OutcomeNoServer, OutcomeWaitFailed}
 
 func outcomeText(m map[string]int) string {
 	var parts []string
