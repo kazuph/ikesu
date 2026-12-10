@@ -36,7 +36,7 @@ func parseSince(s string) (time.Duration, error) {
 // guardAudit は ikesu guard audit。コマンド承認の1週間分を束ねて見せる。
 func (r *runner) guardAudit(c guard.Config, root string, a []string) int {
 	since, top := 7*24*time.Hour, 5
-	var jsonMode, replay bool
+	var jsonMode, replay, sandbox bool
 	htmlPath := ""
 	for len(a) > 0 {
 		switch a[0] {
@@ -44,6 +44,8 @@ func (r *runner) guardAudit(c guard.Config, root string, a []string) int {
 			jsonMode, a = true, a[1:]
 		case "--replay":
 			replay, a = true, a[1:]
+		case "--sandbox":
+			sandbox, a = true, a[1:]
 		case "--since", "--top", "--html":
 			if len(a) < 2 {
 				return usageErr(r, "guard audit "+a[0]+" requires a value")
@@ -69,11 +71,28 @@ func (r *runner) guardAudit(c guard.Config, root string, a []string) int {
 			return usageErr(r, "unknown guard audit option")
 		}
 	}
+	if sandbox && (replay || htmlPath != "") {
+		return usageErr(r, "guard audit --sandbox cannot be combined with --replay or --html")
+	}
 	now := time.Now()
 	asks, err := guard.ReadAsks(guard.AsksPath(root), now.Add(-since).Unix())
 	if err != nil {
 		fmt.Fprintln(r.errOut(), err)
 		return 1
+	}
+	if sandbox {
+		e := guard.EstimateSandbox(asks)
+		if jsonMode {
+			enc := json.NewEncoder(r.out())
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(e); err != nil {
+				fmt.Fprintln(r.errOut(), err)
+				return 1
+			}
+			return 0
+		}
+		guard.RenderSandboxText(r.out(), e, top)
+		return 0
 	}
 	decisions, note := r.auditDecisions()
 	rep, err := guard.BuildAudit(guard.AuditOptions{Root: root, Now: now, Since: since, Top: top, Asks: asks, Decisions: decisions, ServerNote: note, Replay: replay, Config: c, SampleLog: filepath.Join(root, "guard", "decisions.jsonl"), Env: replayEnv()})
