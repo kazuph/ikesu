@@ -47,7 +47,7 @@ func TestAskAttentionDoesNotReadNumberedReportAsPrompt(t *testing.T) {
 		if err := json.Unmarshal(resp.Result, &result); err != nil {
 			t.Fatal(err)
 		}
-		askID = result.Decision.ID
+		askID = result.Decision.DecisionID
 		if s.app.PaneStatusKey(1) != "blocked" {
 			t.Fatal("ask did not mark the pane")
 		}
@@ -63,7 +63,7 @@ func TestAskAttentionDoesNotReadNumberedReportAsPrompt(t *testing.T) {
 			t.Fatalf("numbered report became a second decision: kind=%s title=%q options=%d", d.Kind, d.Title, len(d.Options))
 		}
 	}
-	if len(all) != 1 || all[0].ID != askID {
+	if len(all) != 1 || all[0].DecisionID != askID || askID == "" {
 		t.Fatalf("decisions = %d, want only the ask %q", len(all), askID)
 	}
 }
