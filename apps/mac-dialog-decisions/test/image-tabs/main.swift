@@ -58,6 +58,11 @@ let missing = root + "/無い.txt"
 let sample = "見て \(memo.replacingOccurrences(of: " ", with: "_"))、 「\(wide)」と \(missing) と https://example.com/x/y"
 let found = fileLinkRanges(sample).map(\.path)
 check(found == [wide], "file links: \(found)")
+let bang = root + "/report!", plainReport = root + "/report"
+try! "!".write(toFile: bang, atomically: true, encoding: .utf8)
+try! "plain".write(toFile: plainReport, atomically: true, encoding: .utf8)
+check(fileLinkRanges("見て \(bang)").map(\.path) == [bang], "a real name ending in ! is kept whole")
+check(fileLinkRanges("見て \(plainReport)!").map(\.path) == [plainReport], "a sentence's ! is not part of the path")
 check(isImageSource("/a/b.PNG") && isImageSource("https://x.test/a.webp?x=1") && !isImageSource("/a/b.mp4"), "image sources")
 
 let body = "差し替えた画像です。\n画像: \(wide)\n縦長: \(tall)\nメモは「\(memo)」、無いのは \(missing)\n参考 https://example.com/reference"
@@ -87,11 +92,15 @@ let shown = zoom.document.convert(zoom.document.bounds, to: zoom)
 check(zoom.bounds.insetBy(dx: -1, dy: -1).contains(shown), "fitted image is all in view: \(shown) in \(zoom.bounds)")
 check(zoom.frame.height > 200, "image fills the column: \(zoom.frame)")
 
+check(!controller.videoInView, "video keys do not act on an image tab")
 // Zoom with the keys, back to fit with ⌘0.
 let fit = zoom.magnification
 check(key(controller, 24, "=", [.command]) == nil && zoom.magnification > fit * 1.2 && !zoom.fitting, "⌘+ zooms in: \(zoom.magnification)")
 check(key(controller, 27, "-", [.command]) == nil && key(controller, 27, "-", [.command]) == nil && zoom.magnification < fit, "⌘- zooms out: \(zoom.magnification)")
 check(key(controller, 29, "0", [.command]) == nil && zoom.fitting && abs(zoom.magnification - fit) < 0.001, "⌘0 fits again")
+// JIS: + is ⇧ and the ; key (key code 41).
+check(key(controller, 41, "+", [.command, .shift]) == nil && zoom.magnification > fit * 1.2, "⌘+ on a JIS keyboard zooms in: \(zoom.magnification)")
+zoom.fitToView()
 
 // ← → move between the image tabs.
 check(key(controller, 124, "→") == nil && controller.currentTab == tall, "→ goes to the next image")
@@ -114,7 +123,9 @@ check(controller.handleImageFullscreenKey(NSEvent.keyEvent(with: .keyDown, locat
 pump(0.2)
 check(controller.fullscreenImageSession == nil && !session!.window.isVisible, "Esc ends full screen")
 
-// Local file paths in the text are links that open with the default app.
+// Local file paths in the text are links that open with the default app
+// (looked up off the main thread, so wait for them).
+check(waitFor(5) { controller.pendingFileLinks == 0 }, "file links resolved")
 let found2 = links(content)
 check(found2.contains(memo) && found2.contains(wide) && !found2.contains(missing), "body file links: \(found2)")
 let label = content.subviewsDeep.compactMap { $0 as? RichTextLabel }.first { $0.string.contains(memo) }!
@@ -154,11 +165,30 @@ check(linksOnly.mediaCards["https://example.com/a"]?.isHidden == false, "link ca
 check(linksOnly.panel.contentView!.bounds.width == Look.width, "links alone keep the usual window")
 linksOnly.close()
 
-// A saved machine: its paths are not this Mac's files, so no file links.
-let remote = DialogController(spec: spec(["body": "メモ \(memo)", "machine": "mini"]), specPath: root + "/remote.json")
+// A saved machine: its paths are not this Mac's files, so no file links,
+// and "open" waits for the copy brought here.
+let remotePath = "/Users/someone/remote/写真.png"
+let remote = DialogController(spec: spec(["body": "メモ \(memo)\n画像: \(remotePath)\n手元にもある \(tall)", "machine": "mini", "media_sources": [remotePath, tall]]), specPath: root + "/remote.json")
+var remoteOpened: [URL] = []
+remote.openLink = { remoteOpened.append($0); return true }
 remote.build()
-check(!links(remote.panel.contentView!).contains(memo), "a saved machine's paths stay plain")
+pump(0.5)
+let remoteLinks = links(remote.panel.contentView!)
+check(!remoteLinks.contains(memo) && !remoteLinks.contains(remotePath) && !remoteLinks.contains(tall), "a saved machine's paths stay plain: \(remoteLinks)")
+check(remote.openButtons[tall]?.isEnabled == false && remote.openButtons[tall]?.source == nil, "open waits for the copy")
+remote.respond(["status": "rich_image", "source": tall, "path": wide])
+check(remote.openButtons[tall]?.source == URL(fileURLWithPath: wide), "open uses the copy on this Mac: \(String(describing: remote.openButtons[tall]?.source))")
 remote.close()
+
+// An image tab counts as seen only once its image is on screen.
+let seen = DialogController(spec: spec(["body": "画像: \(wide)\n画像: \(tall)", "media_sources": [wide, tall]]), specPath: root + "/seen.json")
+seen.build()
+seen.selectTab(tall)
+check(!seen.tabSeen.contains(tall), "a loading image is not seen yet")
+seen.respond(["status": "rich_image", "source": tall, "path": tall])
+check(waitFor(5) { seen.tabSeen.contains(tall) }, "seen once it is shown")
+check(!seen.tabSeen.contains(wide), "the other image is still unseen")
+seen.close()
 
 // An image that cannot be shown leaves the tabs.
 let broken = root + "/壊れた.png"

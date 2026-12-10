@@ -550,6 +550,8 @@ final class DialogController: NSObject, NSWindowDelegate {
   var hasPage: Bool { (spec.media_sources ?? []).contains(where: isPageSource) }
   var hasImage: Bool { (spec.media_sources ?? []).contains(where: isImageSource) }
   var imageViewsBySource: [String: ZoomImageView] = [:]
+  var openButtons: [String: SourceOpenButton] = [:]
+  var pendingFileLinks = 0
   var imageFullscreenButtons: [String: NSButton] = [:]
   var fullscreenImageSession: ImageFullscreenSession?
   var pageViews: [WKWebView] = []
@@ -829,7 +831,8 @@ final class DialogController: NSObject, NSWindowDelegate {
     if let key, keys.contains(key) { currentTab = key }
     if currentTab == nil || !keys.contains(currentTab!) { currentTab = keys[0] }
     let current = currentTab!
-    tabSeen.insert(current)
+    // An image counts as seen once it is on screen, not while it loads.
+    if !isImageSource(current) || imageViewsBySource[current] != nil { tabSeen.insert(current) }
     if previous != nil && previous != current { closeVideoFullscreen(); pauseVideos() }
     if let session = fullscreenImageSession, session.source != current { closeImageFullscreen() }
     if let fit = mediaFits[current], let video = videoViews.first(where: { $0.isDescendant(of: fit.view) }) { lastVideo = video }
@@ -979,20 +982,16 @@ final class DialogController: NSObject, NSWindowDelegate {
     // An image tab: ⌘+ ⌘- ⌘0 zoom, ← → go to the other images.
     if let current = currentTab, let zoom = imageViewsBySource[current], !arrowBelongsToTextFocus() {
       let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
-      if mods == [.command] || mods == [.command, .shift] {
-        switch event.keyCode {
-        case 24, 69: zoom.zoom(by: 1.25); return nil          // ⌘+ (⌘=)
-        case 27, 78: zoom.zoom(by: 0.8); return nil           // ⌘-
-        case 29, 82: zoom.fitToView(); return nil             // ⌘0
-        default: break
-        }
+      if mods == [.command] || mods == [.command, .shift], let step = zoomStep(event) {
+        if let step = step { zoom.zoom(by: step) } else { zoom.fitToView() }
+        return nil
       }
       if mods.isEmpty, event.keyCode == 123 || event.keyCode == 124, stepImage(event.keyCode == 124 ? 1 : -1) { return nil }
     }
     // Space plays or pauses the video, unless it belongs to what has the
     // keyboard: text being typed, or a focused button.
     if event.keyCode == 49, event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
-      !videoViews.isEmpty, !spaceBelongsToFocus() {
+      !videoViews.isEmpty, videoInView, !spaceBelongsToFocus() {
       if !event.isARepeat { toggleVideo() }
       return nil
     }
@@ -1000,7 +999,7 @@ final class DialogController: NSObject, NSWindowDelegate {
     // unless the user is typing in an editable text view.
     if (event.keyCode == 123 || event.keyCode == 124),
       event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
-      !videoViews.isEmpty, !arrowBelongsToTextFocus() {
+      !videoViews.isEmpty, videoInView, !arrowBelongsToTextFocus() {
       if stepVideoScene(event.keyCode == 123 ? -1 : 1) { return nil }
     }
     // The dialog has no menu bar, and ⌘V / ⌘C / ⌘X / ⌘A / ⌘Z reach a text
@@ -1010,6 +1009,13 @@ final class DialogController: NSObject, NSWindowDelegate {
       if NSApp.sendAction(action, to: window.firstResponder, from: window) { return nil }
     }
     return event
+  }
+
+  // Video keys act only while a video is what the column shows (or when
+  // nothing has a tab, as in the list of cards).
+  var videoInView: Bool {
+    guard let current = currentTab, !tabKeys.isEmpty else { return true }
+    return videoViewsBySource[current] != nil
   }
 
   func spaceBelongsToFocus() -> Bool {
@@ -2172,7 +2178,11 @@ func fileLinkRanges(_ text: String, exists: (String) -> Bool = { FileManager.def
       }
     }
     var path = ns.substring(with: range)
+    // The whole match first (a real name may end in "!" or "."), then with
+    // sentence punctuation and unpaired brackets taken off the end.
     while let last = path.last {
+      let whole = path.hasPrefix("~/") ? NSHomeDirectory() + path.dropFirst() : path
+      if path.count > 1, !path.hasPrefix("//"), path != "~/", exists(whole) { break }
       if ".,!".contains(last) { path.removeLast(); continue }
       if let open = [Character(")"): Character("("), "]": "[", "）": "（"][last],
         path.filter({ $0 == last }).count > path.filter({ $0 == open }).count { path.removeLast(); continue }
@@ -2466,6 +2476,9 @@ extension DialogController {
     // The panel's players stop first so the sound does not play twice.
     button.open = { [weak self] in if video { self?.closeVideoFullscreen(); self?.pauseVideos() }; _ = self?.openLink($0) }
     button.target = button; button.action = #selector(SourceOpenButton.press)
+    // A saved machine's file opens from the copy brought to this Mac, once it is here.
+    if !(spec.machine ?? "").isEmpty && source.hasPrefix("/") { button.source = nil; button.isEnabled = false }
+    openButtons[source] = button
     button.toolTip = page ? "元のファイルを既定のブラウザで開きます。ブラウザで選んだ内容は回答に入りません。"
       : source.hasPrefix("/") ? "元のファイルを既定のアプリで開きます。" : "元の URL を既定のブラウザで開きます。"
     button.setContentHuggingPriority(.required, for: .horizontal)
@@ -2536,7 +2549,9 @@ extension DialogController {
     if let field = view as? RichTextLabel {
       field.delegate = self
       let text=field.string as NSString
-      for source in spec.media_sources ?? [] {
+      // A saved machine's path is not a file on this Mac; a local one must be there.
+      let remote = !(spec.machine ?? "").isEmpty
+      for source in spec.media_sources ?? [] where !source.hasPrefix("/") || (!remote && FileManager.default.fileExists(atPath: source)) {
         var candidates=[source]
         if source.hasPrefix("/") {let encoded=URL(fileURLWithPath:source).path(percentEncoded:true);if encoded != source {candidates.append(encoded)}}
         for candidate in candidates {
@@ -2743,6 +2758,10 @@ extension DialogController {
     }
     let source = message["source"] as? String ?? message["url"] as? String ?? ""
     let group = mediaCard(source)
+    if !(spec.machine ?? "").isEmpty, source.hasPrefix("/"), ["rich_image", "rich_video", "rich_page"].contains(status),
+      let path = message["path"] as? String, !path.isEmpty, let button = openButtons[source] {
+      button.source = URL(fileURLWithPath: path); button.isEnabled = true
+    }
     if status == "rich_card", let title = message["title"] as? String {
       // An image URL that turned out to be a page is a link card, not a tab.
       if fillSources.contains(source), isImageSource(source), mediaFits[source] == nil { demoteFailedFill(source) }
@@ -2992,13 +3011,9 @@ extension DialogController {
   func handleImageFullscreenKey(_ event: NSEvent, session: ImageFullscreenSession) -> Bool {
     let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
     if event.keyCode == 53 || (mods == [.command] && event.keyCode == 13) { closeImageFullscreen(); return true }   // Esc, ⌘W
-    if mods.isEmpty || mods == [.command] || mods == [.command, .shift] || mods == [.shift] {
-      switch event.keyCode {
-      case 24, 69: session.view.zoom(by: 1.25); return true   // + / =
-      case 27, 78: session.view.zoom(by: 0.8); return true    // -
-      case 29, 82: session.view.fitToView(); return true      // 0
-      default: break
-      }
+    if mods.isEmpty || mods == [.command] || mods == [.command, .shift] || mods == [.shift], let step = zoomStep(event) {
+      if let step = step { session.view.zoom(by: step) } else { session.view.fitToView() }
+      return true
     }
     if mods.isEmpty, event.keyCode == 123 || event.keyCode == 124 {   // ← →
       let images = imageTabs
@@ -3015,6 +3030,17 @@ extension DialogController {
 
   @objc func exitImageFullscreenAction() { closeImageFullscreen() }
 
+  // What a zoom key asks for, by the character typed so every keyboard
+  // layout works (JIS types + with ⇧;): a factor, nil for "fit", or no zoom.
+  func zoomStep(_ event: NSEvent) -> CGFloat?? {
+    switch event.charactersIgnoringModifiers ?? "" {
+    case "+", "=", ";": return .some(1.25)
+    case "-", "_": return .some(0.8)
+    case "0": return .some(nil)
+    default: return nil
+    }
+  }
+
   func closeImageFullscreen() {
     guard let session = fullscreenImageSession else { return }
     fullscreenImageSession = nil
@@ -3026,21 +3052,40 @@ extension DialogController {
   // A local file path in the text opens with its default app, as `open`
   // does. A saved machine's path names a file on that machine, not this Mac,
   // so it stays plain text.
+  // Whether a file is there is asked off the main thread (a network mount can
+  // be slow); the links are added when the answers come back.
   func connectFileLinks(_ view: NSView) {
     guard (spec.machine ?? "").isEmpty else { return }
-    if let field = view as? RichTextLabel, let storage = field.textStorage {
-      for (range, path) in fileLinkRanges(field.string) {
-        var web = false
-        storage.enumerateAttribute(.link, in: range) { value, _, stop in
-          if let text = value as? String, !text.hasPrefix("/") { web = true; stop.pointee = true }
-          if value is URL { web = true; stop.pointee = true }
+    final class Field { weak var view: RichTextLabel?; let text: String; init(_ view: RichTextLabel) { self.view = view; text = view.string } }
+    var fields: [Field] = []
+    func collect(_ view: NSView) {
+      if let field = view as? RichTextLabel, field.string.contains("/") { fields.append(Field(field)) }
+      view.subviews.forEach(collect)
+    }
+    collect(view)
+    guard !fields.isEmpty else { return }
+    pendingFileLinks += 1
+    imageWork.addOperation { [weak self] in
+      let found = fields.map { fileLinkRanges($0.text) }
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.pendingFileLinks -= 1
+        guard !self.closed else { return }
+        for (field, links) in zip(fields, found) {
+          guard let label = field.view, label.string == field.text, let storage = label.textStorage else { continue }
+          for (range, path) in links {
+            var web = false
+            storage.enumerateAttribute(.link, in: range) { value, _, stop in
+              if let text = value as? String, !text.hasPrefix("/") { web = true; stop.pointee = true }
+              if value is URL { web = true; stop.pointee = true }
+            }
+            if web { continue }
+            storage.addAttributes([.link: path, .foregroundColor: NSColor.linkColor, .underlineStyle: NSUnderlineStyle.single.rawValue], range: range)
+            label.isSelectable = true
+          }
         }
-        if web { continue }
-        storage.addAttributes([.link: path, .foregroundColor: NSColor.linkColor, .underlineStyle: NSUnderlineStyle.single.rawValue], range: range)
-        field.isSelectable = true
       }
     }
-    for child in view.subviews { connectFileLinks(child) }
   }
 
   func loadRichImage(_ path: String, into stack: NSStackView, height: CGFloat = 160) {
