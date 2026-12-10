@@ -117,17 +117,37 @@ func (p *Pane) webLinksLocked(top, height, width int) []weblink.Span {
 	// Stop at a bound so a program printing one huge wrapped line does not
 	// make every paint read that whole line under the pane lock.
 	lo, hi := linkScanBounds(first, last, e.Width())
-	start := first
-	for start > lo && continued(start) {
-		start--
+	lo, hi = max(lo, 0), min(hi, end)
+	lineStart := func(y int) int {
+		for y > lo && continued(y) {
+			y--
+		}
+		return y
 	}
-	var text []byte
-	for start < last {
+	// A program that wraps its own output (Claude Code in a narrow pane)
+	// breaks a long path with a newline and an indent instead of a soft
+	// wrap. Read a few lines on both sides of the viewport so either half of
+	// such a path can resolve to the whole path.
+	start := lineStart(first)
+	for range hardWrapLines {
+		if start <= lo {
+			break
+		}
+		start = lineStart(start - 1)
+	}
+	var lines []linkLine
+	for after := 0; start < hi; {
+		if start >= last {
+			if after == hardWrapLines {
+				break
+			}
+			after++
+		}
 		stop := start + 1
 		for stop < hi && continued(stop) {
 			stop++
 		}
-		text = text[:0]
+		var text []byte
 		for y := start; y < stop; y++ {
 			n := textWidth(y)
 			visibleCols := 0
@@ -149,42 +169,47 @@ func (p *Pane) webLinksLocked(top, height, width int) []weblink.Span {
 				}
 			}
 		}
+		line := linkLine{start: start, stop: stop, text: text}
 		if bytes.IndexByte(text, '/') >= 0 {
-			var matches []weblink.Span // Start and End are byte offsets in text.
 			if bytes.Contains(text, []byte("://")) {
 				for _, match := range webURL.FindAllIndex(text, -1) {
 					if url := trimWebURL(string(text[match[0]:match[1]])); weblink.Valid(url) {
-						matches = append(matches, weblink.Span{Start: match[0], End: match[0] + len(url), URL: url})
+						line.matches = append(line.matches, weblink.Span{Start: match[0], End: match[0] + len(url), URL: url})
 					}
 				}
 			}
-			matches = appendFilePathLinks(matches, text)
-			offset, match := 0, 0
-			for y := start; y < stop && match < len(matches); y++ {
-				for x, n := 0, textWidth(y); x < n && match < len(matches); x++ {
-					c := cellAt(x, y)
-					if c != nil && c.Width == 0 {
-						continue
+			line.matches = appendFilePathLinks(line.matches, text)
+		}
+		lines = append(lines, line)
+		start = stop
+	}
+	joinHardWrappedPaths(lines, func(path string) (bool, bool, bool) { return pathKindAsync(path, p.notifyChanged) })
+	for _, line := range lines {
+		matches := line.matches // Start and End are byte offsets in line.text.
+		offset, match := 0, 0
+		for y := line.start; y < line.stop && match < len(matches); y++ {
+			for x, n := 0, textWidth(y); x < n && match < len(matches); x++ {
+				c := cellAt(x, y)
+				if c != nil && c.Width == 0 {
+					continue
+				}
+				for match < len(matches) && offset >= matches[match].End {
+					match++
+				}
+				if match < len(matches) && offset >= matches[match].Start && y >= first && y < last && x < width {
+					end := x + 1
+					if c != nil {
+						end = min(x+c.Width, width)
 					}
-					for match < len(matches) && offset >= matches[match].End {
-						match++
-					}
-					if match < len(matches) && offset >= matches[match].Start && y >= first && y < last && x < width {
-						end := x + 1
-						if c != nil {
-							end = min(x+c.Width, width)
-						}
-						plain = weblink.AppendSpan(plain, weblink.Span{Row: y - top, Start: x, End: end, URL: matches[match].URL})
-					}
-					if c == nil || c.Content == "" {
-						offset++
-					} else {
-						offset += len(c.Content)
-					}
+					plain = weblink.AppendSpan(plain, weblink.Span{Row: y - top, Start: x, End: end, URL: matches[match].URL})
+				}
+				if c == nil || c.Content == "" {
+					offset++
+				} else {
+					offset += len(c.Content)
 				}
 			}
 		}
-		start = stop
 	}
 	return append(explicit, plain...)
 }
@@ -216,7 +241,9 @@ func trimWebURL(raw string) string {
 // filePath finds absolute (or home-relative) paths in plain text, including
 // non-ASCII file names. A host that opens file:// links (Ikesu.app) can then
 // treat the whole path as one link, even across a soft wrap.
-var filePath = regexp.MustCompile(`(?:~/|/)[\p{L}\p{M}\p{N}_\-.~/+@%=#&$*:,!()\[\]（）]+`)
+var filePath = regexp.MustCompile(`(?:~/|/)` + filePathChars + `+`)
+
+const filePathChars = `[\p{L}\p{M}\p{N}_\-.~/+@%=#&$*:,!()\[\]（）]`
 
 // appendFilePathLinks adds file:// spans for paths that do not overlap the
 // web links already in spans, keeping the result ordered by Start.
@@ -308,12 +335,22 @@ func trimPath(raw string) string {
 
 // fileLink returns the percent-encoded file:// URL for a path.
 func fileLink(path string) string {
-	if strings.HasPrefix(path, "~/") {
-		home, err := os.UserHomeDir()
-		if err != nil || home == "" {
-			return ""
-		}
-		path = strings.TrimRight(home, "/") + path[1:]
+	path = expandHome(path)
+	if path == "" {
+		return ""
 	}
 	return (&url.URL{Scheme: "file", Path: path}).String()
+}
+
+// expandHome resolves a leading "~/"; it returns "" when the home directory
+// is unknown.
+func expandHome(path string) string {
+	if !strings.HasPrefix(path, "~/") {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return strings.TrimRight(home, "/") + path[1:]
 }
