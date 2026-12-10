@@ -24,6 +24,17 @@ func (r *runner) guardCLI(a []string) int {
 		stop.Finish(code != 0)
 		return code
 	}
+	if len(a) > 0 && a[0] == "exec" {
+		// 包み関数から呼ばれる guard exec も、行の判定を省いた行では止める役になる。guard line と
+		// 同じく、標準エラーが捨てられていても止めた理由が届くようにする。判定の結果が出たら
+		// （コマンドを走らせる前に）たまった出力を出す（guardCommand の中で Finish する）。
+		stop := guard.NewStopOutput(r.errOut(), r.out(), lineStdoutID(a[1:]))
+		inner := &runner{o: r.o}
+		inner.o.Stderr = stop
+		code := inner.guardCommand(a)
+		stop.Finish(code != 0)
+		return code
+	}
 	if len(a) > 1 && a[0] == "refresh" && a[1] == "--stdout-fd" {
 		// 起動ファイルが渡した記述子（シェルの起動時の標準出力）の FDIdentity を、
 		// 世代のあとの行に添える。
@@ -298,7 +309,7 @@ func (r *runner) guardCommand(a []string) int {
 			a = a[1:]
 			continue
 		}
-		option := flag == "--cwd" || flag == "--launch-dir" || flag == "--launch-cwd" || flag == "--via" || (flag == "--shell-pid" || flag == "--stdout-id") && sub == "line"
+		option := flag == "--cwd" || flag == "--launch-dir" || flag == "--launch-cwd" || flag == "--via" || flag == "--shell-pid" && sub == "line" || flag == "--stdout-id" && (sub == "line" || sub == "exec")
 		if option && (sub == "check" || !after) {
 			if len(a) < 2 {
 				return usageErr(r, "guard option requires a value")
@@ -351,7 +362,12 @@ func (r *runner) guardCommand(a []string) int {
 			return 1
 		}
 	}
-	if !guard.Authorize(c.GuardConfig(), root, i, via, r.errOut(), await) {
+	allowed := guard.Authorize(c.GuardConfig(), root, i, via, r.errOut(), await)
+	if stop, ok := r.o.Stderr.(*guard.StopOutput); ok {
+		// 通したときは、たまった出力をコマンドを走らせる前に出す（コマンドの出力より先に）。
+		stop.Finish(!allowed)
+	}
+	if !allowed {
 		return 1
 	}
 	if e = guard.Execute(i); e != nil {

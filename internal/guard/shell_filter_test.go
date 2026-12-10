@@ -26,7 +26,7 @@ func TestBashCheapSelector(t *testing.T) {
 			hook := a.debugHook("bash")
 			start := strings.Index(hook, "_ikesu_guard_needs_check() {")
 			end := strings.Index(hook, "_ikesu_guard_debug() {")
-			selector := "_ikesu_guard_reason_name=PROJECT_REASON\n" + bashSimpleForms + hook[start:end]
+			selector := "_ikesu_guard_reason_name=PROJECT_REASON\n" + bashSimpleForms + a.bashPlainForms() + hook[start:end]
 			assertSelection := func(prefix, line string, check bool) {
 				t.Helper()
 				for _, ifs := range []string{":", ""} {

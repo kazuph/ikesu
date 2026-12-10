@@ -152,9 +152,9 @@ func (a *Assets) shellCore() string {
   if [[ -n "${BASH_VERSION:-}" && ${_ikesu_guard_reason_name+x} ]]; then
    (
     set +o functrace
-%s    %s guard exec --via shell-func -- "$@"
+%s    %s guard exec --via shell-func --stdout-id "${_ikesu_guard_stdout_id-}" -- "$@"
    ) || return $?
-  else %s guard exec --via shell-func -- "$@"; fi
+  else %s guard exec --via shell-func --stdout-id "${_ikesu_guard_stdout_id-}" -- "$@"; fi
  else builtin command "$@"; fi
 }
 _ikesu_guard_command() {

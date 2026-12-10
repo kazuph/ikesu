@@ -46,6 +46,31 @@ func setChangesGuard(args []string) bool {
 	return false
 }
 
+// setsKeyword は、set の引数が bash の keyword（-k、-o keyword）を有効にするか。keyword を
+// 有効にすると、guard の関数の `local 名前=値` が local への環境変数になって変数が作られず、
+// 判定が自分自身を呼び続ける（2026-12-10、試験でプロセスが2万を超えて環境が止まった）。
+func setsKeyword(args []string) bool {
+	for n := 0; n < len(args); n++ {
+		a := args[n]
+		if a == "--" || len(a) < 2 || a[0] != '-' && a[0] != '+' {
+			break
+		}
+		if a == "-o" || a == "+o" {
+			if n+1 < len(args) {
+				n++
+				if a == "-o" && strings.EqualFold(args[n], "keyword") {
+					return true
+				}
+			}
+			continue
+		}
+		if a[0] == '-' && !strings.HasPrefix(a, "--") && strings.ContainsRune(a[1:], 'k') {
+			return true
+		}
+	}
+	return false
+}
+
 // optionWeakensGuard reports whether setting (or, with off, clearing) a
 // shell option can stop or change the guard's DEBUG trap.
 func optionWeakensGuard(option string, off bool) bool {
