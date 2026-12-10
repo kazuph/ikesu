@@ -299,7 +299,10 @@ func (a *Assets) startupLoader(payload string) string {
 	// 起動時の標準出力を渡して記録し、IKESU_GUARD_STDOUT_ID で子のシェルへ引き継ぐ（子が
 	// パイプや $(…) を自分の起動時の出力として記録し直さないように）。標準出力が閉じていれば none。
 	// 対話シェルは引き継ぎを消す（そこから起動したエージェントのシェルが自分の出力を記録するように）。
-	return "if [[ " + a.shellActive() + " ]]; then\n" +
+	// bash の keyword（set -k）を受け継いだときは、ここで外す（後の export が引数なしになって
+	// 環境変数の一覧を出してしまう）。zsh の -k は別の意味なので触らない。
+	return "if [[ -n ${BASH_VERSION-} ]]; then case $- in *k*) builtin set +k;; esac; fi\n" +
+		"if [[ " + a.shellActive() + " ]]; then\n" +
 		"if [[ $- != *i* && -n ${IKESU_GUARD_STDOUT_ID-} ]]; then\n" +
 		"_ikesu_guard_generation=" + refresh + ") || exit $?\n" +
 		"_ikesu_guard_stdout_id=$IKESU_GUARD_STDOUT_ID\n" +

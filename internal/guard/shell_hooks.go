@@ -65,13 +65,15 @@ func (a *Assets) debugHook(shell string) string {
 		return fmt.Sprintf(`if [[ $- != *i* ]]; then
 %s_ikesu_guard_needs_check() {
  local _ikesu_guard_line="$1" _ikesu_guard_word
+ _ikesu_guard_plain_pending=
  _ikesu_guard_line="${_ikesu_guard_line#"${_ikesu_guard_line%%%%[!$' \t\r\n']*}"}"
  _ikesu_guard_line="${_ikesu_guard_line%%%%"${_ikesu_guard_line##*[!$' \t\r\n']}"}"
  case "$_ikesu_guard_line" in *AI_GUARD_REQUEST_REASON*|*AI_GUARD_REQUEST_ENV_NAME*|*IKESU_GUARD_PARENT_REASON*) return 0;; esac
  [[ $_ikesu_guard_line == *"${_ikesu_guard_reason_name:-AI_GUARD_REQUEST_REASON}"* ]] && return 0
  _ikesu_guard_simple_form "$_ikesu_guard_line" && return 1
  # 包み関数をそのまま呼ぶだけの行は、包み関数の guard exec が同じ判定をする。
- _ikesu_guard_plain_wrapped "$_ikesu_guard_line" && return 1
+ # その行で止めたらシェルごと止めるよう、包み関数に知らせる（_ikesu_guard_plain_pending）。
+ _ikesu_guard_plain_wrapped "$_ikesu_guard_line" && { _ikesu_guard_plain_pending=1; return 1; }
  case "$_ikesu_guard_line" in *'>'*) return 0;; esac
  _ikesu_guard_word="${_ikesu_guard_line%%%%[$' \t\r\n']*}"
  case "$_ikesu_guard_word" in ''|*[!a-zA-Z0-9_./-]*) return 0;; esac
@@ -187,9 +189,10 @@ TRAPDEBUG() {
   case "${ZSH_DEBUG_CMD-}" in
   # A line that registers a trap, or that may define, alias or remove a name
   # a registered trap calls, is judged with the functions and the traps.
-  *trap*|*TRAP*|*functions*|*' () '*|*alias*|*unset*|*unfunction*|*disable*|*enable*|*hash*) _ikesu_guard_zfuncs; _ikesu_guard_ztraps; IKESU_GUARD_SHELL_FUNCTIONS=$_ikesu_guard_zf IKESU_GUARD_TRAPS=$_ikesu_guard_trap_list %s guard line --via zsh-debug --stdout-id "${_ikesu_guard_stdout_id-}" -- "${ZSH_DEBUG_CMD-}" || exit $?;;
-  # 包み関数をそのまま呼ぶだけの行は、包み関数の guard exec が同じ判定をする。
-  *) _ikesu_guard_zplain || %s guard line --via zsh-debug --stdout-id "${_ikesu_guard_stdout_id-}" -- "${ZSH_DEBUG_CMD-}" || exit $?;;
+  *trap*|*TRAP*|*functions*|*' () '*|*alias*|*unset*|*unfunction*|*disable*|*enable*|*hash*) _ikesu_guard_plain_pending=; _ikesu_guard_zfuncs; _ikesu_guard_ztraps; IKESU_GUARD_SHELL_FUNCTIONS=$_ikesu_guard_zf IKESU_GUARD_TRAPS=$_ikesu_guard_trap_list %s guard line --via zsh-debug --stdout-id "${_ikesu_guard_stdout_id-}" -- "${ZSH_DEBUG_CMD-}" || exit $?;;
+  # 包み関数をそのまま呼ぶだけの行は、包み関数の guard exec が同じ判定をする。止めたら
+  # シェルごと止めるよう、包み関数に知らせる（_ikesu_guard_plain_pending）。
+  *) if _ikesu_guard_zplain; then _ikesu_guard_plain_pending=1; else _ikesu_guard_plain_pending=; %s guard line --via zsh-debug --stdout-id "${_ikesu_guard_stdout_id-}" -- "${ZSH_DEBUG_CMD-}" || exit $?; fi;;
   esac
  fi
  return 0

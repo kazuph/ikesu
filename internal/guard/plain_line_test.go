@@ -55,9 +55,11 @@ func TestPlainWrappedNamesJudgeTheSameAsLine(t *testing.T) {
 		t.Fatal(e)
 	}
 	i := Input{Cwd: root, LaunchCwd: root, Env: map[string]string{"PATH": "/usr/bin:/bin", "HOME": root}}
-	c := Config{}
+	// 既定の名前に加えて、行の判定だけが中身まで見る名前を targets に入れても、近道の名前は
+	// 同じ答えを出す（それらの名前は近道から外れる）。
+	c := Config{Targets: append(Config{}.Commands(), "nice", "nohup", "time", "timeout", "python3", "bash", "sh", "node", "find", "rg", "grep", "ls", "du", "tree", "sudo", "xargs", "sed", "mkdir")}
 	a := NewAssets(t.TempDir(), "plain", "/unused", c)
-	argsList := [][]string{nil, {"-rf", "/outside/x"}, {"x"}, {"push", "origin", "main"}, {"push", "-f"}, {"status"}, {"run", "deploy"}, {"sh", "./evil.sh"}, {"/bin/rm", "/outside/x"}, {"guard", "claude-prefix", "--", "x"}}
+	argsList := [][]string{nil, {"-rf", "/outside/x"}, {"x"}, {"push", "origin", "main"}, {"push", "-f"}, {"status"}, {"run", "deploy"}, {"sh", "./evil.sh"}, {"/bin/rm", "/outside/x"}, {"guard", "claude-prefix", "--", "x"}, {"foo", "/"}, {"-r", "x", "/"}}
 	// bash の行（変数の写しを付けた実行時の行）と、zsh の行（打った行と同じ扱い）の両方で比べる。
 	// zsh の近道は deploy・publish を含む行を外すので、その語を含む行は zsh では比べない。
 	bashLine := WithShellVariables(i, strings.NewReader(""))
@@ -72,19 +74,47 @@ func TestPlainWrappedNamesJudgeTheSameAsLine(t *testing.T) {
 					continue
 				}
 				_, byLine, _ := lineVerdict(c, lineInput, line)
-				if exec.Decision != byLine.Decision {
-					t.Errorf("%q (runtime=%v): 実行時 %s(%s) と行 %s(%s) が違う", line, lineInput.runtimeLine, exec.Decision, exec.Rule, byLine.Decision, byLine.Rule)
+				if exec.Decision != byLine.Decision || exec.Decision == "ask" && exec.Tier != byLine.Tier {
+					t.Errorf("%q (runtime=%v): 実行時 %s(%s,%v) と行 %s(%s,%v) が違う", line, lineInput.runtimeLine, exec.Decision, exec.Rule, exec.Tier, byLine.Decision, byLine.Rule, byLine.Tier)
 				}
 			}
 		}
 	}
-	// env は違う答えになる（だから近道から外している）。
-	own := i
-	own.Command, own.Args = "env", []string{"sh", "./evil.sh"}
-	exec := Evaluate(c, own)
-	_, byLine, _ := lineVerdict(c, i, "env sh ./evil.sh")
-	if exec.Decision == byLine.Decision {
-		t.Logf("env sh ./evil.sh: 実行時 %s 行 %s", exec.Decision, byLine.Decision)
+	// 外した名前は、違う答えになる例がある（だから近道から外している）。
+	for _, line := range []string{"env sh ./evil.sh", "nice /bin/rm -rf /outside/x"} {
+		words := strings.Fields(line)
+		own := i
+		own.Command, own.Args = words[0], words[1:]
+		exec := Evaluate(c, own)
+		_, byLine, _ := lineVerdict(c, bashLine, line)
+		if exec.Decision == byLine.Decision {
+			t.Errorf("%q: 実行時 %s と行 %s が同じ（近道から外す理由の例になっていない）", line, exec.Decision, byLine.Decision)
+		}
+	}
+	names := a.plainWrappedNames()
+	for _, name := range []string{"env", "command", "nice", "nohup", "time", "timeout", "python3", "bash", "sh", "node", "find", "rg", "grep", "ls", "du", "tree", "sudo", "xargs", "sed", "mkdir", "arch"} {
+		if has(names, name) {
+			t.Errorf("%s が近道の名前に入っている", name)
+		}
+	}
+}
+
+// 行の判定の入口（_ikesu_guard_needs_check）がいつも判定へ回す名前は、近道にも入れない。
+func TestPlainLineOnlyNamesCoverNeedsCheck(t *testing.T) {
+	a := NewAssets(t.TempDir(), "plain", "/unused", Config{})
+	text := a.debugHook("bash")
+	for _, start := range []string{" xargs|find|", " trap|unset|"} {
+		k := strings.Index(text, start)
+		if k < 0 {
+			t.Fatalf("%q が入口に無い", start)
+		}
+		list := text[k+1:]
+		list = list[:strings.Index(list, ")")]
+		for _, name := range strings.Split(list, "|") {
+			if name != "_ikesu_guard_*" && !plainLineOnlyNames[name] {
+				t.Errorf("%s が plainLineOnlyNames に無い", name)
+			}
+		}
 	}
 }
 
@@ -114,8 +144,13 @@ check() { _ikesu_guard_plain_wrapped "$1" && printf '%s=1\n' "$1" || printf '%s=
 	for _, tc := range cases {
 		script.WriteString("check " + quote(tc.line) + "\n")
 	}
+	// nocasematch のときは、名前と中身の照合が大文字小文字を区別しなくなるので近道しない。
+	script.WriteString("shopt -s nocasematch\ncheck 'git status'\nshopt -u nocasematch\n")
 	script.WriteString("unset _ikesu_guard_finalized\ncheck 'rm -rf /x'\n")
 	out := runShell(t, "/bin/bash", script.String())
+	if !strings.HasSuffix(out, "git status=0\nrm -rf /x=0\n") {
+		t.Errorf("nocasematch のときは近道しない\n%s", out)
+	}
 	for _, tc := range cases {
 		want := tc.line + "=0"
 		if tc.plain {
@@ -202,15 +237,62 @@ func TestSetsKeyword(t *testing.T) {
 		want bool
 	}{
 		{[]string{"-k"}, true}, {[]string{"-ek"}, true}, {[]string{"-o", "keyword"}, true}, {[]string{"-e", "-o", "KEYWORD"}, true},
-		{[]string{"+k"}, false}, {[]string{"+o", "keyword"}, false}, {[]string{"-e"}, false}, {[]string{"--", "-k"}, false}, {[]string{"x", "-k"}, false}, {nil, false},
+		{[]string{"-eo", "keyword"}, true}, {[]string{"-euo", "pipefail", "-o", "keyword"}, true}, {[]string{"-oe", "keyword"}, true}, {[]string{"-eo", "pipefail"}, false},
+		{[]string{"+k"}, false}, {[]string{"+o", "keyword"}, false}, {[]string{"+eo", "keyword"}, false}, {[]string{"-e"}, false}, {[]string{"--", "-k"}, false}, {[]string{"x", "-k"}, false}, {nil, false},
 	} {
 		if got := setsKeyword(tc.args); got != tc.want {
 			t.Errorf("set %v: got %v want %v", tc.args, got, tc.want)
 		}
 	}
-	v := classify(Config{}, Input{Command: "set", Args: []string{"-k"}})
-	if v.Decision != "block" || v.Rule != "shell-keyword" {
-		t.Fatalf("set -k: %+v", v)
+	for _, tc := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"-so", "keyword"}, true}, {[]string{"-o", "-s", "keyword"}, true}, {[]string{"-os", "pipefail", "KEYWORD"}, true},
+		{[]string{"-uo", "keyword"}, false}, {[]string{"-s", "keyword"}, false}, {[]string{"-so", "pipefail"}, false},
+	} {
+		if got := shoptSetsKeyword(tc.args); got != tc.want {
+			t.Errorf("shopt %v: got %v want %v", tc.args, got, tc.want)
+		}
+	}
+	for _, in := range []Input{{Command: "set", Args: []string{"-k"}}, {Command: "set", Args: []string{"-eo", "keyword"}}, {Command: "shopt", Args: []string{"-so", "keyword"}}} {
+		if v := classify(Config{}, in); v.Decision != "block" || v.Rule != "shell-keyword" {
+			t.Errorf("%s %v: %+v", in.Command, in.Args, v)
+		}
+	}
+	// zsh の set -k は INTERACTIVE_COMMENTS なので止めない。bash の行では止める。
+	root := t.TempDir()
+	for _, via := range []string{"zsh-debug", "bash-debug"} {
+		i := Input{Cwd: root, LaunchCwd: root, LineVia: via, Env: map[string]string{"PATH": "/usr/bin:/bin", "HOME": root}}
+		if via == "bash-debug" {
+			i = WithShellVariables(i, strings.NewReader(""))
+		}
+		_, v, _ := lineVerdict(Config{}, i, "set -k")
+		if blocked := v.Rule == "shell-keyword"; blocked != (via == "bash-debug") {
+			t.Errorf("%s: set -k %+v", via, v)
+		}
+	}
+}
+
+// set・shopt の束ねたオプション（+eo functrace、-uo functrace）でも、判定を弱める変更を見つける。
+func TestSetChangesGuardClusters(t *testing.T) {
+	for _, args := range [][]string{{"+o", "functrace"}, {"+eo", "functrace"}, {"+eT"}, {"-o", "extdebug"}} {
+		if !setChangesGuard(args) {
+			t.Errorf("set %v が見つからない", args)
+		}
+	}
+	for _, args := range [][]string{{"-eo", "functrace"}, {"-eT"}, {"-e"}, {"+eo", "pipefail"}} {
+		if setChangesGuard(args) {
+			t.Errorf("set %v を弱める変更と見た", args)
+		}
+	}
+	for _, args := range [][]string{{"-uo", "functrace"}, {"-o", "-u", "functrace"}, {"-s", "extdebug"}} {
+		if reason, _ := boundaryTier(Input{Command: "shopt", Args: args}); reason == "" {
+			t.Errorf("shopt %v が見つからない", args)
+		}
+	}
+	if reason, _ := boundaryTier(Input{Command: "shopt", Args: []string{"-so", "functrace"}}); reason != "" {
+		t.Errorf("shopt -so functrace: %s", reason)
 	}
 }
 
@@ -254,5 +336,17 @@ func TestProbeMemoAsksOnce(t *testing.T) {
 	b, _ = os.ReadFile(count)
 	if n := strings.Count(string(b), "x"); n != 3 {
 		t.Fatalf("覚えない Input で %d 回", n)
+	}
+}
+
+// 包み関数の guard exec には、旧版の ikesu が読めない引数を渡さない（旧版へ戻したときに、開いて
+// いるシェルの包み関数が全部失敗しないように）。
+func TestForwardPassesOnlyOldOptions(t *testing.T) {
+	a := NewAssets(t.TempDir(), "plain", "/unused", Config{})
+	text := a.shellCore()
+	for _, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, "guard exec") && strings.Contains(line, "--stdout-id") {
+			t.Errorf("guard exec に --stdout-id を渡している: %s", line)
+		}
 	}
 }
