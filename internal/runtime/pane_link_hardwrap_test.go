@@ -224,3 +224,41 @@ func TestPathKindAsyncDoesNotWaitForAHungLookup(t *testing.T) {
 		t.Fatalf("after lookup: known=%v exists=%v", known, exists)
 	}
 }
+
+// More first-time lookups than workers are queued, not dropped, and every
+// pane that asked is told when its answer arrives.
+func TestPathKindAsyncQueuesAndTellsEveryPane(t *testing.T) {
+	release := make(chan struct{})
+	old := pathStat
+	pathStat = func(name string) (fs.FileInfo, error) {
+		<-release
+		return old(name)
+	}
+	defer func() { pathStat = old }()
+	dir := t.TempDir()
+	const n = pathKindWorkers + 3
+	told := make(chan string, 2*n)
+	for i := range n {
+		path := filepath.Join(dir, "q", string(rune('a'+i)))
+		for _, pane := range []string{"p1", "p2"} {
+			if known, _, _ := pathKindAsync(path, func() { told <- pane + path }); known {
+				t.Fatalf("%s known before lookup", path)
+			}
+		}
+	}
+	close(release)
+	seen := map[string]bool{}
+	for len(seen) < 2*n {
+		select {
+		case s := <-told:
+			seen[s] = true
+		case <-time.After(3 * time.Second):
+			t.Fatalf("only %d of %d panes told: %v", len(seen), 2*n, seen)
+		}
+	}
+	for i := range n {
+		if known, _, _ := pathKindAsync(filepath.Join(dir, "q", string(rune('a'+i))), nil); !known {
+			t.Fatalf("path %d still unknown", i)
+		}
+	}
+}

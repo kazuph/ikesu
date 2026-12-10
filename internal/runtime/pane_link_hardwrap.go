@@ -57,6 +57,9 @@ func joinHardWrappedPaths(lines []linkLine, kind pathKindFunc) {
 			// Judge the first line by what it shows: "/a/report." is not
 			// "/a/report" when the next line continues it with "pdf".
 			joined := string(text[m.Start:headEnd])
+			if i+1 >= len(lines) || !startsContinuation(lines[i+1].text) {
+				continue
+			}
 			if known, exists, dir := kind(joined); !known || exists && !dir {
 				continue
 			}
@@ -126,6 +129,13 @@ func joinHardWrappedPaths(lines []linkLine, kind pathKindFunc) {
 	}
 }
 
+// startsContinuation reports whether a line could continue a wrapped path:
+// it is indented and its text starts with path characters.
+func startsContinuation(line []byte) bool {
+	rest := bytes.TrimLeft(line, " ")
+	return len(rest) < len(line) && pathRun.Match(rest)
+}
+
 // replaceSpans puts span in spans, dropping the spans it overlaps.
 func replaceSpans(spans []weblink.Span, span weblink.Span) []weblink.Span {
 	out := make([]weblink.Span, 0, len(spans)+1)
@@ -147,51 +157,76 @@ func replaceSpans(spans []weblink.Span, span weblink.Span) []weblink.Span {
 
 // pathKindAsync answers from a cache and never touches the file system
 // itself: a paint holds the pane lock, and a stat on a hung network mount
-// would stall it. A missing or stale entry is looked up in the background
-// (a few at a time), and changed is called when the answer changes, so the
-// pane repaints with the joined link.
+// would stall it. A missing or stale entry is looked up in the background, a
+// few at a time with the rest queued, and every pane that got no answer is
+// told when one arrives (changed), so it repaints with the joined link.
 func pathKindAsync(path string, changed func()) (known, exists, dir bool) {
 	path = expandHome(path)
 	if path == "" {
 		return true, false, false
 	}
-	now := time.Now()
 	pathKindMu.Lock()
+	defer pathKindMu.Unlock()
 	r, ok := pathKindCache[path]
-	stale := !ok || now.Sub(r.at) >= pathKindTTL
-	start := stale && !pathKindPending[path]
-	if start {
-		select {
-		case pathKindSlots <- struct{}{}:
-			pathKindPending[path] = true
-		default:
-			start = false // all lookups busy (a hung mount?): retry on a later paint
+	if ok && time.Since(r.at) < pathKindTTL {
+		return true, r.exists, r.dir
+	}
+	q, queued := pathKindPending[path]
+	if !queued {
+		q = &pathKindQuery{path: path, had: ok, old: r}
+		pathKindPending[path] = q
+		if pathKindActive < pathKindWorkers {
+			pathKindActive++
+			go lookUpPathKind(q)
+		} else {
+			pathKindQueue = append(pathKindQueue, q)
 		}
 	}
-	pathKindMu.Unlock()
-	if start {
-		go lookUpPathKind(path, ok, r, changed)
+	if !ok && changed != nil && len(q.waiters) < 64 {
+		q.waiters = append(q.waiters, changed)
 	}
 	return ok, r.exists, r.dir
 }
 
-func lookUpPathKind(path string, had bool, old pathKindResult, changed func()) {
-	info, err := pathStat(path)
-	r := pathKindResult{exists: err == nil, dir: err == nil && info.IsDir(), at: time.Now()}
-	pathKindMu.Lock()
-	if len(pathKindCache) >= 512 {
-		clear(pathKindCache)
-	}
-	pathKindCache[path] = r
-	delete(pathKindPending, path)
-	pathKindMu.Unlock()
-	<-pathKindSlots
-	if changed != nil && (!had || old.exists != r.exists || old.dir != r.dir) {
-		changed()
+type pathKindQuery struct {
+	path    string
+	had     bool // a stale answer was handed out meanwhile
+	old     pathKindResult
+	waiters []func()
+}
+
+// lookUpPathKind answers q, then keeps its worker going through the queue.
+func lookUpPathKind(q *pathKindQuery) {
+	for q != nil {
+		info, err := pathStat(q.path)
+		r := pathKindResult{exists: err == nil, dir: err == nil && info.IsDir(), at: time.Now()}
+		pathKindMu.Lock()
+		if len(pathKindCache) >= 512 {
+			clear(pathKindCache)
+		}
+		pathKindCache[q.path] = r
+		delete(pathKindPending, q.path)
+		var notify []func()
+		if !q.had || q.old.exists != r.exists || q.old.dir != r.dir {
+			notify = q.waiters
+		}
+		q = nil
+		if len(pathKindQueue) > 0 {
+			q, pathKindQueue = pathKindQueue[0], pathKindQueue[1:]
+		} else {
+			pathKindActive--
+		}
+		pathKindMu.Unlock()
+		for _, f := range notify {
+			f()
+		}
 	}
 }
 
-const pathKindTTL = 2 * time.Second
+const (
+	pathKindTTL     = 2 * time.Second
+	pathKindWorkers = 4
+)
 
 type pathKindResult struct {
 	exists, dir bool
@@ -200,8 +235,9 @@ type pathKindResult struct {
 
 var (
 	pathStat        = os.Stat
-	pathKindSlots   = make(chan struct{}, 4)
 	pathKindMu      sync.Mutex
 	pathKindCache   = map[string]pathKindResult{}
-	pathKindPending = map[string]bool{}
+	pathKindPending = map[string]*pathKindQuery{}
+	pathKindQueue   []*pathKindQuery
+	pathKindActive  int
 )
