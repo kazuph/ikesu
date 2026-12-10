@@ -8,7 +8,7 @@ ikesu の Android アプリと、各 PC の bridge をつなぐ中継です。Cl
 
 - `GET /v1/bridge/<room>`、`GET /v1/app/<room>/<device>`、`GET /v1/pair/<room>/<pairing>/<exp>` の3つ。すべて WebSocket で、`Authorization: IKESU-RELAY <16進のタグ>` を付けます。
 - Worker が `RELAY_KEY` で HMAC-SHA256 を定数時間で照合します。合わなければ Durable Object を作らずに 401、ID の長さや base64url の正規表記が不正なら 400、pair の期限切れは 401 です。
-- 部屋（room）ごとに Durable Object が1つ。bridge 1本（新しいものが古いものを置き換える）とアプリ4本まで。Hibernation の WebSocket API を使い、役割と ID は `serializeAttachment` に置きます。
+- 部屋（room）ごとに Durable Object が1つ。bridge 1本（新しいものが古いものを置き換える）とアプリ4本まで。枠が埋まっていても、同じ端末からの新しい接続は、その端末の古い接続を切って入ります。Hibernation の WebSocket API を使い、役割と ID は `serializeAttachment` に置きます。
 - bridge から受けた許可一覧を部屋に保存します。一覧外の app 接続は 403 で断り、接続中なら 1008 で切ります。一覧を受けていない部屋は従来どおり有効なタグを持つ app を受け付けます。pair 接続には一覧を適用しません。
 - 1通は 65,535 バイトまで。アプリごとに毎秒200通・毎秒4MBまで。bridge がいない部屋のアプリは 30 秒（`APP_WAIT_MS`）で切ります。
 

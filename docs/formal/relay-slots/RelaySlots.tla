@@ -12,13 +12,18 @@
 (* CountDropped = TRUE  models the relay before PR #286 (dropped sockets  *)
 (*                      still count toward MaxApps).                       *)
 (* CountDropped = FALSE models the relay after PR #286 (liveApps()).      *)
+(*                                                                         *)
+(* ReplaceSame = TRUE models the relay that, when full, admits a new      *)
+(*                     socket of a device by dropping that device's own   *)
+(*                     sockets (room.js fetch, role 1).                    *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS Devices,       \* paired phones
           MaxApps,       \* MAX_APPS in room.js
           MaxSockets,    \* bound on connection attempts, to keep the model finite
-          CountDropped   \* see header
+          CountDropped,  \* see header
+          ReplaceSame    \* see header
 
 VARIABLES sockets,       \* app sockets the relay still holds
           holder,        \* holder[d] = id of the socket phone d uses, 0 = none
@@ -52,6 +57,21 @@ LoseNetwork(d) ==
     /\ holder' = [holder EXCEPT ![d] = 0]
     /\ UNCHANGED nextId
 
+\* The relay would let device d in by dropping its own sockets.
+CanReplace(d) == ReplaceSame /\ \E s \in sockets : s.dev = d /\ ~s.dropped
+
+\* Relay (ReplaceSame): the room is full, so a new socket of d replaces d's
+\* own counted sockets. The relay marks them dropped and tells the bridge.
+ConnectReplace(d) ==
+    /\ holder[d] = 0
+    /\ nextId <= MaxSockets
+    /\ Counted >= MaxApps
+    /\ CanReplace(d)
+    /\ sockets' = {IF s.dev = d THEN [s EXCEPT !.dropped = TRUE] ELSE s : s \in sockets}
+                   \cup {[id |-> nextId, dev |-> d, dropped |-> FALSE, halfOpen |-> FALSE]}
+    /\ holder' = [holder EXCEPT ![d] = nextId]
+    /\ nextId' = nextId + 1
+
 \* The phone closes its socket properly.
 PhoneCloses(d) ==
     /\ holder[d] # 0
@@ -77,7 +97,7 @@ CloseAck ==
         /\ holder' = [d \in Devices |-> IF holder[d] = s.id THEN 0 ELSE holder[d]]
         /\ UNCHANGED nextId
 
-Next == \/ \E d \in Devices : Connect(d) \/ LoseNetwork(d) \/ PhoneCloses(d)
+Next == \/ \E d \in Devices : Connect(d) \/ ConnectReplace(d) \/ LoseNetwork(d) \/ PhoneCloses(d)
         \/ BridgeEvictStale
         \/ CloseAck
 
@@ -92,7 +112,7 @@ TypeOK == /\ sockets \subseteq Socket
 (* A phone without a connection is refused (429) while neither the bridge *)
 (* nor a close answer can ever free a slot.                                *)
 (***************************************************************************)
-Refused(d) == holder[d] = 0 /\ Counted >= MaxApps
+Refused(d) == holder[d] = 0 /\ Counted >= MaxApps /\ ~CanReplace(d)
 Stuck == /\ ~ENABLED BridgeEvictStale
          /\ ~ENABLED CloseAck
 NoStableLockout == ~(\E d \in Devices : Refused(d) /\ Stuck)
