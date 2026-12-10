@@ -65,7 +65,7 @@ func TestAuthorizeLineScriptContentBoundToApproval(t *testing.T) {
 func TestScriptsTextCapsAndEscapes(t *testing.T) {
 	t.Parallel()
 	var data strings.Builder
-	data.WriteString("export API_TOKEN=abcdef123\n")
+	data.WriteString("export API_TOKEN=abcdef123456\n")
 	data.WriteString("echo \x1b[31mred\u202e\u009b\ufeff\n")
 	data.WriteString(strings.Repeat("x", 300) + "\n")
 	for range 200 {
@@ -78,7 +78,7 @@ func TestScriptsTextCapsAndEscapes(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "abcdef123") || strings.Count(got, "--- /s.sh") != 1 {
+	if strings.Contains(got, "abcdef123456") || strings.Count(got, "--- /s.sh") != 1 {
 		t.Fatalf("secret or duplicate:\n%s", got)
 	}
 }
@@ -88,8 +88,10 @@ func TestMaskScriptLines(t *testing.T) {
 	t.Parallel()
 	mask := func(lines ...string) []string { return maskScriptLines(lines, len(lines)) }
 	cases := map[string]string{
-		"export DB_PASSWORD=hunter2":                         "export DB_PASSWORD=***",
-		"API_TOKEN='abc123' # 本番":                            "API_TOKEN='***' # 本番",
+		"export DB_PASSWORD=hunter2xyz2024":                  "export DB_PASSWORD=***",
+		"export DB_PASSWORD=hunter2":                         "export DB_PASSWORD=hunter2",
+		"PASSWORD_STORE_ENABLE_EXTENSIONS=true":              "PASSWORD_STORE_ENABLE_EXTENSIONS=true",
+		"API_TOKEN='abc123def456ghi' # 本番":                   "API_TOKEN='***' # 本番",
 		"mysql -uroot -phunter2 db":                          "mysql -uroot -p*** db",
 		"sshpass -p 'hunter2' ssh host":                      "sshpass -p '***' ssh host",
 		"curl -u alice:hunter2 https://x":                    "curl -u alice:*** https://x",
@@ -127,19 +129,25 @@ func TestMaskScriptLines(t *testing.T) {
 			t.Errorf("%q: got %q want %q", in, got, want)
 		}
 	}
-	// 代入した名前が別の行でコマンドとして使われるなら伏せない。
-	for _, use := range []string{"$X_TOKEN", "eval \"$X_TOKEN\"", "sudo $X_TOKEN", "echo ${X_TOKEN:-reboot}"} {
+	// でたらめでない値は、別の行でコマンドとして使われうるので伏せない。
+	for _, use := range []string{"$X_TOKEN", "bash -c \"$X_TOKEN\"", "sh -c $X_TOKEN", "echo $X_TOKEN | sh"} {
 		if got := mask("X_TOKEN=reboot", use); got[0] != "X_TOKEN=reboot" {
 			t.Errorf("%q: %q", use, got)
 		}
-	}
-	if got := mask("X_TOKEN=abc", `curl -H "Authorization: $X_TOKEN" x`); got[0] != "X_TOKEN=***" {
-		t.Errorf("data use: %q", got)
 	}
 	// PEM は heredoc の中の base64 の行だけ。外の BEGIN の行で後ろを隠さない。
 	bare := mask("-----BEGIN PRIVATE KEY-----", "/tmp/aaaaaaaaaaaaaaaaaaaa", "reboot")
 	if bare[1] != "/tmp/aaaaaaaaaaaaaaaaaaaa" || bare[2] != "reboot" {
 		t.Fatalf("bare=%q", bare)
+	}
+	for _, start := range []string{"bash <<EOF", "cat <<<hello", `echo "a <<EOF"`, "# see <<EOF"} {
+		got := mask(start, "-----BEGIN PRIVATE KEY-----", "payloadpayload12payload", "EOF")
+		if got[2] != "payloadpayload12payload" {
+			t.Errorf("%q: %q", start, got)
+		}
+	}
+	if got := mask("cat > k <<EOF", "-----BEGIN PRIVATE KEY-----", "/tmp/payloadpayload12", "EOF"); got[2] != "/tmp/payloadpayload12" {
+		t.Errorf("slash: %q", got)
 	}
 	pem := mask("cat > k <<'EOF'", "-----BEGIN RSA PRIVATE KEY-----", "MIIEabcdefghijklmnopqrstuvwxyz0123", "-----END RSA PRIVATE KEY-----", "EOF", "rm -rf x")
 	if pem[2] != "***" || pem[5] != "rm -rf x" {
