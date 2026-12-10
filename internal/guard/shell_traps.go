@@ -339,7 +339,7 @@ func (a *Assets) zshStartupTraps() string {
  _ikesu_guard_ztraps
  if [[ -n $_ikesu_guard_trap_list ]]; then
   # A rejected text must not run when the shell exits here.
-  IKESU_GUARD_SHELL_FUNCTIONS=$_ikesu_guard_zf %s guard line --via zsh-debug -- "$_ikesu_guard_trap_list" || {
+  IKESU_GUARD_SHELL_FUNCTIONS=$_ikesu_guard_zf %s guard line --via zsh-debug --stdout-id "${_ikesu_guard_stdout_id-}" -- "$_ikesu_guard_trap_list" || {
    _ikesu_guard_trap_rc=$?
    builtin trap - EXIT ZERR ERR
    { builtin unfunction TRAPEXIT TRAPZERR } 2>/dev/null || :
@@ -386,7 +386,7 @@ TRAPDEBUG() {
  [[ ${funcfiletrace[1]-} == ("$_ikesu_guard_zdir"|"$_ikesu_guard_zgen")/* ]] && return 0
  if [[ %s ]]; then
   case "${ZSH_DEBUG_CMD-}" in
-  *trap*|*TRAP*|*functions*) _ikesu_guard_zfuncs; IKESU_GUARD_SHELL_FUNCTIONS=$_ikesu_guard_zf %s guard line --via zsh-debug -- "${ZSH_DEBUG_CMD-}" || exit $?;;
+  *trap*|*TRAP*|*functions*) _ikesu_guard_zfuncs; IKESU_GUARD_SHELL_FUNCTIONS=$_ikesu_guard_zf %s guard line --via zsh-debug --stdout-id "${_ikesu_guard_stdout_id-}" -- "${ZSH_DEBUG_CMD-}" || exit $?;;
   esac
  fi
  return 0
