@@ -6,8 +6,8 @@ android {
         applicationId = "kazuph.ikesu"
         minSdk = 31
         targetSdk = 36
-        versionCode = 40
-        versionName = "0.40"
+        versionCode = 41
+        versionName = "0.41"
     }
 }
 dependencies {
