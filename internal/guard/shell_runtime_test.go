@@ -125,6 +125,9 @@ func TestBashRuntimeSnapshotAndFailureStops(t *testing.T) {
 				{"quiet-loop", "", `T=/outside/victim; for x in 1; do rm "$T"; done 2>/dev/null; printf after > "$IKESU_RUNTIME_ROOT/after"`, false},
 				// 次のコマンドへのパイプは起動時の標準出力と別の行き先なので、理由の文を流し込まない。
 				{"quiet-pipe-next", `f() { rm "$T"; };`, `T=/outside/victim; f 2>/dev/null | /bin/cat > "$IKESU_RUNTIME_ROOT/piped"; printf after > "$IKESU_RUNTIME_ROOT/after"`, false},
+				// 子のシェルは起動時の出力を記録し直さず、外のシェルの記録を引き継ぐ。子の標準出力が
+				// パイプなら起動時と別の行き先なので、子が止められても理由の文はパイプに流れない。
+				{"nested-quiet-pipe", "", `export T=/outside/victim; /bin/bash -c 'C=(/bin/rm); "${C[0]}" "$T"' 2>/dev/null | /bin/cat > "$IKESU_RUNTIME_ROOT/piped"; printf 'safe ran\n' > "$IKESU_RUNTIME_ROOT/result"`, true},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					t.Parallel()
@@ -228,7 +231,7 @@ func TestBashRuntimeSnapshotAndFailureStops(t *testing.T) {
 							t.Fatalf("expansion was not synchronously rejected: %v", err)
 						}
 					}
-					if tc.name == "quiet-pipe-next" {
+					if tc.name == "quiet-pipe-next" || tc.name == "nested-quiet-pipe" {
 						if piped, _ := os.ReadFile(filepath.Join(root, "piped")); strings.Contains(string(piped), "rm") || strings.Contains(string(piped), "標準エラー") {
 							t.Fatalf("reason flowed into the next command: %q", piped)
 						}
@@ -443,9 +446,9 @@ func TestBashRuntimeClearsInternalERR(t *testing.T) {
 			if err := os.WriteFile(payloadPath, []byte(observedPayload), 0600); err != nil {
 				t.Fatal(err)
 			}
-			// 起動時の標準出力が開いているときと閉じているときの2か所で refresh を呼ぶ。
-			if strings.Count(string(loader), "IKESU_GUARD_MARKER=") != 2 {
-				t.Fatal("expected two refresh calls in the loader")
+			// 引き継いだとき・起動時の標準出力が開いているとき・閉じているときの3か所で refresh を呼ぶ。
+			if strings.Count(string(loader), "IKESU_GUARD_MARKER=") != 3 {
+				t.Fatal("expected three refresh calls in the loader")
 			}
 			observedLoader := strings.ReplaceAll(string(loader), "IKESU_GUARD_MARKER=", probe("refresh")+"; IKESU_GUARD_MARKER=")
 			observedLoader = replaceOnce(observedLoader, `source "$_ikesu_guard_generation/bash-env.current"`, "source "+quote(payloadPath))

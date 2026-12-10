@@ -289,10 +289,26 @@ fi
 // payload before sourcing it. Neither eval nor PATH participates in lookup.
 func (a *Assets) startupLoader(payload string) string {
 	name := filepath.Base(payload)
-	// 記述子 3 に起動時の標準出力を渡し、その FDIdentity を世代の次の行で受け取る
-	// （標準出力が閉じていれば渡さず、none とする）。
-	// guard line は、止めた理由を標準出力に写してよいか（行き先が起動時と同じか）をこれで決める。
-	return "if [[ " + a.shellActive() + " ]]; then\nif { builtin : >&1; } 2>/dev/null; then\n{ _ikesu_guard_generation=$(builtin trap - ERR; " + a.invocation() + " guard refresh --stdout-fd 3) || exit $?; } 3>&1\nelse\n_ikesu_guard_generation=$(builtin trap - ERR; " + a.invocation() + " guard refresh) || exit $?\n_ikesu_guard_generation=$_ikesu_guard_generation$'\\n'none\nfi\n_ikesu_guard_stdout_id=${_ikesu_guard_generation#*$'\\n'}\n_ikesu_guard_generation=${_ikesu_guard_generation%%$'\\n'*}\nsource \"$_ikesu_guard_generation/" + name + "\" || exit $?\nelse\nsource " + quote(filepath.Join(filepath.Dir(a.RuntimePath()), "current", name)) + " || exit $?\nfi\n"
+	refresh := "$(builtin trap - ERR; " + a.invocation() + " guard refresh"
+	// guard line は、止めた理由を標準出力に写してよいか（行き先がシェルの起動時と同じか）を
+	// 起動時の標準出力の FDIdentity で決める。いちばん外の見張られた非対話シェルが、記述子 3 に
+	// 起動時の標準出力を渡して記録し、IKESU_GUARD_STDOUT_ID で子のシェルへ引き継ぐ（子が
+	// パイプや $(…) を自分の起動時の出力として記録し直さないように）。標準出力が閉じていれば none。
+	// 対話シェルは引き継ぎを消す（そこから起動したエージェントのシェルが自分の出力を記録するように）。
+	return "if [[ " + a.shellActive() + " ]]; then\n" +
+		"if [[ $- != *i* && -n ${IKESU_GUARD_STDOUT_ID-} ]]; then\n" +
+		"_ikesu_guard_generation=" + refresh + ") || exit $?\n" +
+		"_ikesu_guard_stdout_id=$IKESU_GUARD_STDOUT_ID\n" +
+		"elif { { builtin :; } 3>&1; } 2>/dev/null; then\n" +
+		"{ _ikesu_guard_generation=" + refresh + " --stdout-fd 3) || exit $?; } 3>&1\n" +
+		"_ikesu_guard_stdout_id=${_ikesu_guard_generation#*$'\\n'}\n" +
+		"_ikesu_guard_generation=${_ikesu_guard_generation%%$'\\n'*}\n" +
+		"else\n" +
+		"_ikesu_guard_generation=" + refresh + ") || exit $?\n" +
+		"_ikesu_guard_stdout_id=none\n" +
+		"fi\n" +
+		"if [[ $- != *i* ]]; then builtin export IKESU_GUARD_STDOUT_ID=$_ikesu_guard_stdout_id; else builtin unset IKESU_GUARD_STDOUT_ID; fi\n" +
+		"source \"$_ikesu_guard_generation/" + name + "\" || exit $?\nelse\nsource " + quote(filepath.Join(filepath.Dir(a.RuntimePath()), "current", name)) + " || exit $?\nfi\n"
 }
 
 func (a *Assets) generationHeader() string {
