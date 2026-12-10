@@ -91,6 +91,35 @@ func TestNativePaneGeometryAndVisibility(t *testing.T) {
 	}
 }
 
+func TestNativePaneCarriesTheShownSpaceName(t *testing.T) {
+	state := model.New(t.TempDir(), 54, 46)
+	state.MobileWidthThreshold = 64
+	ws := state.ActiveWorkspace()
+	ws.Name, ws.CustomName = "ikesu の Android ヘッダー", true
+	in := Input{State: state}
+	var sig NativePaneSignal
+	if p := decodePanes(t, sig.Next(true, in, 54, 46, false)); p.Space != "ikesu の Android ヘッダー" {
+		t.Fatalf("custom name: %+v", p)
+	}
+	// A rename is sent even while a menu covers the panes.
+	in.Dialog = &Dialog{Title: "test"}
+	decodePanes(t, sig.Next(true, in, 54, 46, false))
+	ws.Name = "別の名前"
+	if p := decodePanes(t, sig.Next(true, in, 54, 46, false)); p.Space != "別の名前" || len(p.Panes) != 0 {
+		t.Fatalf("rename under a dialog: %+v", p)
+	}
+	if sig.Next(true, in, 54, 46, false) != nil {
+		t.Fatal("repeated")
+	}
+	// Without a custom name, the name the spaces list was given.
+	ws.CustomName = false
+	in.Dialog = nil
+	in.WorkspaceNames = map[int]string{state.Active: "dotfiles"}
+	if p := decodePanes(t, sig.Next(true, in, 54, 46, false)); p.Space != "dotfiles" {
+		t.Fatalf("list name: %+v", p)
+	}
+}
+
 func TestNativePaneClearsForPopupAndCoveredAndRestores(t *testing.T) {
 	s := model.New(t.TempDir(), 56, 44)
 	s.MobileWidthThreshold = 64

@@ -58,6 +58,8 @@ internal class TerminalPaneLayout private constructor(
     private val rows: Int,
     private val panes: List<TerminalPaneRect>,
     val spacesOpen: Boolean?,
+    /** The shown space's name, for the header (null from a PC that does not send it). */
+    val space: String? = null,
 ) {
     fun paneAt(cols: Int, rows: Int, x: Int, y: Int): TerminalPaneRect? {
         if (this.cols != cols || this.rows != rows) return null
@@ -82,7 +84,8 @@ internal class TerminalPaneLayout private constructor(
                     }
                 }
             }
-            return TerminalPaneLayout(cols, rows, panes, signal.opt("spaces") as? Boolean)
+            val space = (signal.opt("space") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            return TerminalPaneLayout(cols, rows, panes, signal.opt("spaces") as? Boolean, space)
         }
     }
 }
