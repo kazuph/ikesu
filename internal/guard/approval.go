@@ -56,6 +56,19 @@ func approvalKeyMatches(saved, requested string) bool {
 }
 
 func WriteApproval(f, k string, expiry time.Time) error {
+	return editApproval(f, k, &expiry)
+}
+
+// RemoveApproval は鍵 k の許可を消す（同じ鍵の行だけ。ほかの鍵や親のフォルダーの1日許可は残す）。
+func RemoveApproval(f, k string) error {
+	if _, e := os.Stat(f); os.IsNotExist(e) {
+		return nil
+	}
+	return editApproval(f, k, nil)
+}
+
+// editApproval は、期限切れと鍵 k の行を除いて書き直す。expiry があれば k を書き足す。
+func editApproval(f, k string, expiry *time.Time) error {
 	if k == "" {
 		return nil
 	}
@@ -91,7 +104,9 @@ func WriteApproval(f, k string, expiry time.Time) error {
 	} else if !os.IsNotExist(e) {
 		return e
 	}
-	lines = append(lines, fmt.Sprintf("%s\t%d", k, expiry.Unix()))
+	if expiry != nil {
+		lines = append(lines, fmt.Sprintf("%s\t%d", k, expiry.Unix()))
+	}
 	tmp, e := os.CreateTemp(filepath.Dir(f), ".guard-approval-")
 	if e != nil {
 		return e
@@ -209,10 +224,40 @@ func applyGrants(root string, v Verdict, now time.Time) Verdict {
 // holds even when the command that asked was gone by then (2026-11-09: test
 // processes that asked were killed before they could store it, and the same
 // question kept coming back). root is the guard state root (api.StateDir()).
-func RecordDayApproval(root, cwd string) error {
+// added は、このフォルダーの1日許可（同じ鍵）がまだ無く、新しく書いたとき true。
+func RecordDayApproval(root, cwd string) (added bool, err error) {
+	if cwd == "" || root == "" {
+		return false, nil
+	}
+	now := time.Now()
+	f, k := tempApprovalFile(root), "day:"+physical(cwd)
+	added = !exactApproval(f, k, now)
+	return added, WriteApproval(f, k, time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location()))
+}
+
+// RevokeDayApproval は、RecordDayApproval が書いた cwd の1日許可を消す（承認のあとで中身が
+// 変わり、その承認を無効にするとき）。
+func RevokeDayApproval(root, cwd string) error {
 	if cwd == "" || root == "" {
 		return nil
 	}
-	now := time.Now()
-	return WriteApproval(tempApprovalFile(root), "day:"+physical(cwd), time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location()))
+	return RemoveApproval(tempApprovalFile(root), "day:"+physical(cwd))
+}
+
+// exactApproval は、鍵 k と同じ鍵の有効な許可があるか（親のフォルダーの1日許可は数えない）。
+func exactApproval(f, k string, now time.Time) bool {
+	b, e := os.ReadFile(f)
+	if e != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		v := strings.Split(line, "\t")
+		if len(v) != 2 || v[0] != k {
+			continue
+		}
+		if expiry, e := strconv.ParseInt(v[1], 10, 64); e == nil && expiry > now.Unix() {
+			return true
+		}
+	}
+	return false
 }

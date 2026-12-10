@@ -210,7 +210,8 @@ func TestAuthorizeRmImpactBoundToApproval(t *testing.T) {
 		_ = os.Remove(victim)
 		_ = os.WriteFile(victim, []byte("replaced"), 0o644)
 	}))
-	if ok || !strings.Contains(out.String(), "承認のあとで対象が変わりました") {
+	// サーバーへ届かず承認を無効にできなかったときは、そう書く（黙って残さない）。
+	if ok || !strings.Contains(out.String(), "承認のあとで対象が変わりました") || !strings.Contains(out.String(), "承認を無効にできませんでした") {
 		t.Fatalf("changed target ran: ok=%v %s", ok, out.String())
 	}
 	asks := readAskLines(t, root)

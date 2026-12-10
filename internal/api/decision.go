@@ -3,15 +3,17 @@ package api
 const (
 	MethodDecisionCreate        = "decision.create"
 	MethodDecisionGuardApproved = "decision.guard-approved"
-	MethodDecisionGet           = "decision.get"
-	MethodDecisionList          = "decision.list"
-	MethodDecisionWait          = "decision.wait"
-	MethodDecisionAnswer        = "decision.answer"
-	MethodDecisionCancel        = "decision.cancel"
-	MethodDecisionReach         = "decision.reach"
-	ErrDecisionResolved         = "decision_already_resolved"
-	ErrDecisionNotFound         = "decision_not_found"
-	ErrDecisionStale            = "decision_stale"
+	// MethodDecisionGuardRevoke は、承認のあとで中身が変わった判断待ちの承認を無効にする。
+	MethodDecisionGuardRevoke = "decision.guard-revoke"
+	MethodDecisionGet         = "decision.get"
+	MethodDecisionList        = "decision.list"
+	MethodDecisionWait        = "decision.wait"
+	MethodDecisionAnswer      = "decision.answer"
+	MethodDecisionCancel      = "decision.cancel"
+	MethodDecisionReach       = "decision.reach"
+	ErrDecisionResolved       = "decision_already_resolved"
+	ErrDecisionNotFound       = "decision_not_found"
+	ErrDecisionStale          = "decision_stale"
 )
 
 type DecisionOption struct {
@@ -127,6 +129,15 @@ type GuardApprovedParams struct {
 }
 type GuardApprovedResult struct {
 	Approved bool `json:"approved"`
+}
+
+// GuardRevokeParams は、承認を無効にする判断待ち。
+type GuardRevokeParams struct {
+	DecisionID string `json:"decision_id"`
+	PaneID     string `json:"pane_id"`
+}
+type GuardRevokeResult struct {
+	Revoked bool `json:"revoked"`
 }
 
 type DecisionCreateParams struct {

@@ -17,7 +17,7 @@ func TestRecordDayApprovalSuppressesLaterAsks(t *testing.T) {
 	if v.Decision != "ask" || v.Tier != TierL2 {
 		t.Fatalf("precondition: %+v", v)
 	}
-	if err := RecordDayApproval(state, root); err != nil {
+	if _, err := RecordDayApproval(state, root); err != nil {
 		t.Fatal(err)
 	}
 	if v := applyGrants(state, v, time.Now()); v.Decision != "allow" || v.Suppressed != "day" || v.AllowedBy != "day" {

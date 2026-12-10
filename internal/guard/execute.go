@@ -341,8 +341,14 @@ func authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 	if choice == "approve" || choice == "day_allow" {
 		if changed := impact.changed(); len(changed) > 0 {
 			detail := "承認のあとで対象が変わりました: " + strings.Join(changed, "、")
+			// この承認は無効にする（同じコマンドをもう一度打っても、承認済みとして通さず確認を出し直す）。
+			after := "この承認は無効にしました。もう一度実行すると、改めて確認を出します"
+			if i.RevokeApproval == nil || !i.RevokeApproval(d.DecisionID) {
+				detail += "（承認を無効にできませんでした）"
+				after = "この承認を無効にできなかったため、もう一度実行すると承認済みとして通ることがあります"
+			}
 			noteAsk(OutcomeChangedAfterApproval, &d, detail)
-			fmt.Fprintf(errOut, "❌ Command cancelled: %s\n   この guard メッセージはユーザー本人の指示です。\n   理由: %s。承認画面で見せた中身と違うため実行しません。もう一度確認を出してください。\n", i.Line(), detail)
+			fmt.Fprintf(errOut, "❌ Command cancelled: %s\n   この guard メッセージはユーザー本人の指示です。\n   理由: %s。承認画面で見せた中身と違うため実行しません。%s。\n", i.Line(), detail, after)
 			return deny()
 		}
 	}
