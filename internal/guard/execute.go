@@ -275,6 +275,9 @@ func authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 	if reason != "" {
 		body += reason
 	}
+	// 申請文・影響・スクリプトの中身は、別々に伏せ字にしてからつなぐ（申請文の引用符が後ろの
+	// 文まで飲み込んで、人に見せるべき行を隠さないため）。
+	body = i.redact(body)
 	// rm・mv は、消えるものの数・大きさ・git で戻せるかを添え、見せた対象を承認に結びつける。
 	var impact commandImpact
 	if i.judgement != nil && i.judgement.commands > 1 {
@@ -289,9 +292,10 @@ func authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 		if body != "" {
 			body += "\n\n"
 		}
-		body += text
+		body += i.redact(text)
 	}
-	// 行の判定で読んだスクリプトは中身を見せ、承認をその中身に結びつける。
+	// 行の判定で読んだスクリプトは中身を見せ、承認をその中身に結びつける。スクリプトの中身は
+	// 1行ずつ伏せ字にする（scriptsText）。
 	if i.scriptScanner != nil && len(i.scriptScanner.seen) > 0 {
 		impact.scripts = i.scriptScanner.seen
 		if body != "" {
@@ -299,7 +303,6 @@ func authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 		}
 		body += scriptsText(impact.scripts)
 	}
-	body = i.redact(body)
 	d, e := await(api.DecisionCreateParams{Kind: "command_guard", Title: approvalTitle(i, v), Body: &body, AllowText: true, GuardExecution: approvedInvocationClaim(i), GuardExecutions: lineApprovalClaims(i), Origin: &api.DecisionOrigin{OutsidePane: m.OutsidePane, PaneID: m.Pane, Agent: m.Agent, Cwd: i.redact(i.Cwd), Command: i.redact(command), TargetCommand: targetCommand, Reason: i.redact(reason), GuardRule: v.Rule, GuardReason: i.redact(v.Reason), CommandUnits: i.commandUnits(command)}, Options: decisionOptions(v), TimeoutMS: &ms}, timeout)
 	if e != nil {
 		if d.DecisionID != "" {
