@@ -7,9 +7,12 @@ import (
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/guard"
+	"github.com/kazuph/ikesu/internal/platform"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"syscall"
 	"time"
 )
 
@@ -28,11 +31,17 @@ func (r *runner) guardCLI(a []string) int {
 		// 包み関数から呼ばれる guard exec も、行の判定を省いた行では止める役になる。guard line と
 		// 同じく、標準エラーが捨てられていても止めた理由が届くようにする。判定の結果が出たら
 		// （コマンドを走らせる前に）たまった出力を出す（guardCommand の中で Finish する）。
-		stop := guard.NewStopOutput(r.errOut(), r.out(), lineStdoutID(a[1:]))
+		// 止めたシェルの PID は、走らせるコマンドへ引き継がない。
+		stopShell := os.Getenv("IKESU_GUARD_STOP_SHELL")
+		os.Unsetenv("IKESU_GUARD_STOP_SHELL")
+		stop := guard.NewStopOutput(r.errOut(), r.out(), execStdoutID(a[1:], r.o.getenv("IKESU_GUARD_STDOUT_ID")))
 		inner := &runner{o: r.o}
 		inner.o.Stderr = stop
 		code := inner.guardCommand(a)
 		stop.Finish(code != 0)
+		if code != 0 && !inner.guardExecStarted {
+			stopGuardedShell(stopShell)
+		}
 		return code
 	}
 	if len(a) > 1 && a[0] == "refresh" && a[1] == "--stdout-fd" {
@@ -54,6 +63,51 @@ func (r *runner) guardCLI(a []string) int {
 		return code
 	}
 	return r.guardCommand(a)
+}
+
+// execStdoutID は guard exec の止めた理由を標準出力へ写す相手。--stdout-id が無く、包み関数から
+// （--via shell-func）呼ばれたときは、見張られた非対話シェルが渡す IKESU_GUARD_STDOUT_ID を使う。
+func execStdoutID(a []string, env string) string {
+	if id := lineStdoutID(a); id != guard.NoStdoutIdentity {
+		return id
+	}
+	for k := 0; k+1 < len(a) && a[k] != "--"; k++ {
+		if a[k] == "--via" && a[k+1] == "shell-func" && env != "" {
+			return env
+		}
+	}
+	return guard.NoStdoutIdentity
+}
+
+// stopGuardedShell は、行の判定を省いた行の包み関数から渡されたシェル（IKESU_GUARD_STOP_SHELL）を
+// 止める。行の判定で止めたときにシェルごと止めるのと同じにする。止めるのは、この guard exec の親か
+// 親の親（bash の包み関数は ( … ) の中から呼ぶ）のときだけ。
+func stopGuardedShell(value string) {
+	pid, err := strconv.Atoi(value)
+	if err != nil || pid <= 1 {
+		return
+	}
+	parent := os.Getppid()
+	if pid != parent && pid != parentOf(parent) {
+		return
+	}
+	_ = syscall.Kill(pid, syscall.SIGKILL)
+}
+
+// parentOf は pid の親の PID（分からなければ 0）。
+func parentOf(pid int) int {
+	if data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil {
+		// comm は括弧の中で空白を含みうるので、最後の ) の後から読む。
+		text := string(data)
+		if k := strings.LastIndexByte(text, ')'); k >= 0 {
+			if fields := strings.Fields(text[k+1:]); len(fields) > 1 {
+				if ppid, err := strconv.Atoi(fields[1]); err == nil {
+					return ppid
+				}
+			}
+		}
+	}
+	return platform.PPID(pid)
 }
 
 // lineStdoutID は guard line の引数のうち、-- より前の --stdout-id の値。
@@ -370,6 +424,7 @@ func (r *runner) guardCommand(a []string) int {
 	if !allowed {
 		return 1
 	}
+	r.guardExecStarted = true
 	if e = guard.Execute(i); e != nil {
 		fmt.Fprintln(r.errOut(), e)
 		return 1

@@ -252,7 +252,8 @@ func classifyRules(c Config, i Input) Verdict {
 	if has([]string{"ikesu", "herdr"}, cmd) && wildcard(a) {
 		return result("block", "wildcard", "宛先 '*' は --room を付けても room 内に限定されず、全agentへ一斉配信されます。これは承認では解除できません。")
 	}
-	if cmd == "set" && setsKeyword(a) {
+	// zsh の set -k は INTERACTIVE_COMMENTS なので、zsh の行では止めない。
+	if (cmd == "set" && setsKeyword(a) || cmd == "shopt" && shoptSetsKeyword(a)) && i.LineVia != "zsh-debug" {
 		return result("block", "shell-keyword", "set -k（keyword）を有効にすると、guard の判定の関数の中の変数が作られず、判定が自分自身を呼び続けてプロセスがあふれます。承認では解除できません。NAME=値 はコマンドの前に書いてください。")
 	}
 	if reason, tier := boundaryTier(i); reason != "" {

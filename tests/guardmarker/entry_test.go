@@ -297,3 +297,71 @@ func TestPlainLineStopReasonWithDiscardedStderr(t *testing.T) {
 		})
 	}
 }
+
+// TestPlainLineStopEndsShell は、行の判定を省いた行（包み関数をそのまま呼ぶ行）で止めたとき、
+// 行の判定で止めたときと同じくシェルごと止まり、続きの行が走らないことを確かめる。判定で
+// 通した行は、コマンドが失敗しても続きの行が走る。
+func TestPlainLineStopEndsShell(t *testing.T) {
+	t.Parallel()
+	for _, shell := range []string{"/bin/bash", "/bin/zsh"} {
+		for _, tc := range []struct {
+			name, line string
+			continues  bool
+		}{
+			{"stopped", "rm TARGET", false},
+			{"allowed", "git status", true},
+		} {
+			t.Run(filepath.Base(shell)+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				a, env, target := newEntry(t, fixtureBinary)
+				if e := a.Sync("codex"); e != nil {
+					t.Fatal(e)
+				}
+				after := filepath.Join(a.Root, "after")
+				script := filepath.Join(a.Root, "stop.sh")
+				body := strings.ReplaceAll(tc.line, "TARGET", target) + "\necho continued > " + after + "\n"
+				if e := os.WriteFile(script, []byte(body), 0600); e != nil {
+					t.Fatal(e)
+				}
+				command := exec.Command(shell, script)
+				command.Env = env
+				command.Dir = a.Root
+				b, _ := command.CombinedOutput()
+				if _, e := os.Stat(target); e != nil {
+					t.Fatal("target deleted", e, string(b))
+				}
+				_, e := os.Stat(after)
+				if ran := e == nil; ran != tc.continues {
+					t.Fatalf("next line ran=%v, want %v: %s", ran, tc.continues, b)
+				}
+			})
+		}
+	}
+}
+
+// TestKeywordInheritedAtStartup は、keyword（bash -k）を受け継いだ bash でも、起動の読み込みが
+// 環境変数の一覧を出さず、keyword を外して見張りを続けることを確かめる。
+func TestKeywordInheritedAtStartup(t *testing.T) {
+	t.Parallel()
+	a, env, target := newEntry(t, fixtureBinary)
+	if e := a.Sync("codex"); e != nil {
+		t.Fatal(e)
+	}
+	script := filepath.Join(a.Root, "keyword.sh")
+	if e := os.WriteFile(script, []byte("echo \"flags=$-\"\nrm "+target+"\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	command := exec.Command("/bin/bash", "-k", script)
+	command.Env = env
+	command.Dir = a.Root
+	b, _ := command.CombinedOutput()
+	if strings.Contains(string(b), "declare -x") {
+		t.Fatalf("起動の読み込みが環境変数の一覧を出した: %s", b)
+	}
+	if _, e := os.Stat(target); e != nil {
+		t.Fatal("target deleted", e, string(b))
+	}
+	if strings.Contains(strings.SplitN(string(b), "\n", 2)[0], "k") {
+		t.Fatalf("keyword が残っている: %s", b)
+	}
+}

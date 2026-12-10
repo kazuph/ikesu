@@ -113,13 +113,34 @@ _ikesu_guard_simple_form() {
 readonly -f _ikesu_guard_reserved_name _ikesu_guard_plain_variable _ikesu_guard_numeric_form _ikesu_guard_simple_form
 `
 
+// plainLineOnlyNames は、行の判定だけが中身や引数まで見る名前。設定の targets に入っていても、
+// 行の判定を省く近道には使わない。
+//   - 中身を別のプログラムに渡して走らせる前置き（env・command・nice・nohup・time など）。行の判定は
+//     中のコマンドで判定するが、実行時の判定は前置き自身しか見ない。
+//   - シェルとインタプリタ。行の判定はスクリプトの中身や、引数なしの起動を確かめる。
+//   - wide-scan の名前。行の判定は、AI が打った最上位の行でだけ探す範囲を確かめる。
+//   - 行の判定の入口（_ikesu_guard_needs_check）がいつも判定へ回す名前。
+var plainLineOnlyNames = map[string]bool{}
+
+func init() {
+	for _, list := range [][]string{
+		strings.Fields("env command builtin exec eval source . nice nohup time timeout stdbuf sudo doas arch chroot setsid ionice xargs find"),
+		strings.Fields("sh bash zsh dash ksh fish python python2 python3 perl ruby node osascript"),
+		wideScanAlways, wideScanRecursive,
+		strings.Fields("trap unset unsetenv setenv export typeset declare local readonly unfunction functions alias unalias set setopt unsetopt shopt chmod chown chgrp sed truncate mkdir install"),
+	} {
+		for _, name := range list {
+			plainLineOnlyNames[name] = true
+		}
+	}
+}
+
 // plainWrappedNames は、行の判定を省いて実行時の判定（guard exec）だけに任せてよい名前。
-// 中身を別のプログラムに渡して走らせる env と command は、行の判定が中身まで見るのに対して
-// 実行時の判定は env・command 自身しか見ないので、外す。名前に使える文字だけの名前に限る。
+// plainLineOnlyNames を外し、名前に使える文字だけの名前に限る。
 func (a *Assets) plainWrappedNames() []string {
 	var names []string
 	for _, name := range a.Config.Commands() {
-		if name == "env" || name == "command" || name == "" || strings.Trim(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") != "" {
+		if plainLineOnlyNames[name] || name == "" || strings.Trim(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") != "" {
 			continue
 		}
 		names = append(names, name)
@@ -158,6 +179,7 @@ func (a *Assets) bashPlainForms() string {
 	return `_ikesu_guard_plain_wrapped() {
  local _ikesu_guard_name="${1%%[ ]*}" _ikesu_guard_body
  [[ ${_ikesu_guard_finalized-} == 1 ]] || return 1
+ builtin shopt -q nocasematch && return 1
  case "$1" in *[!` + plainWrappedCharacters + `]*) return 1;; esac
  case "$_ikesu_guard_name" in ` + a.plainWrappedPattern() + `) ;; *) return 1;; esac
  case " ${_ikesu_guard_wrapper_names-} " in *" $_ikesu_guard_name "*) ;; *) return 1;; esac
