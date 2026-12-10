@@ -6,7 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -53,6 +56,46 @@ func trustedProbePath(p string) string {
 	return strings.Join(parts, string(os.PathListSeparator))
 }
 
+// probeMemo は、1回の判定（1つの ikesu の起動）の中で同じ問い合わせの答えを覚える。
+// 1行の判定では、同じ git rev-parse --show-toplevel を規則・許可の鍵・確認の表示がそれぞれ尋ねていた
+// （2026-12-10 の測定で1行に3回）。答えは同じ判定の中では変わらないものとして扱う。
+type probeMemo struct {
+	mu      sync.Mutex
+	answers map[string]string
+}
+
+// withProbeMemo は、問い合わせの答えを覚える入れ物を付けた Input を返す。
+func withProbeMemo(i Input) Input {
+	i.probes = &probeMemo{answers: map[string]string{}}
+	return i
+}
+
+// probeKey は問い合わせを区別する鍵。実行ファイル・作業フォルダ・引数・環境変数を、
+// それぞれ長さを付けてつなぐ（区切りの文字を含む値どうしが同じ鍵にならないように）。
+func probeKey(path, dir string, args, env []string) string {
+	var b strings.Builder
+	part := func(s string) {
+		b.WriteString(strconv.Itoa(len(s)))
+		b.WriteByte(':')
+		b.WriteString(s)
+	}
+	part(path)
+	part(dir)
+	b.WriteString(strconv.Itoa(len(args)))
+	b.WriteByte('|')
+	for _, a := range args {
+		part(a)
+	}
+	sorted := append([]string{}, env...)
+	sort.Strings(sorted)
+	b.WriteString(strconv.Itoa(len(sorted)))
+	b.WriteByte('|')
+	for _, e := range sorted {
+		part(e)
+	}
+	return b.String()
+}
+
 func probe(i Input, cmd string, a ...string) string {
 	if i.probePrivate {
 		return ""
@@ -84,14 +127,32 @@ func probe(i Input, cmd string, a ...string) string {
 	if cmd == "git" && len(i.gitOptions) > 0 {
 		a = append(append([]string{}, i.gitOptions...), a...)
 	}
+	scrubbed := childenv.Scrub(env)
+	key := ""
+	if i.probes != nil {
+		key = probeKey(p, i.Cwd, a, scrubbed)
+		i.probes.mu.Lock()
+		answer, ok := i.probes.answers[key]
+		i.probes.mu.Unlock()
+		if ok {
+			return answer
+		}
+	}
 	c := childenv.CommandContext(ctx, p, a...)
 	c.Dir = i.Cwd
-	c.Env = childenv.Scrub(env)
+	c.Env = scrubbed
 	b, e := c.Output()
-	if e != nil {
-		return ""
+	answer := ""
+	if e == nil {
+		answer = strings.TrimSpace(string(b))
 	}
-	return strings.TrimSpace(string(b))
+	// 打ち切られた問い合わせの空の答えは覚えない（次に尋ねたときに答えが出ることがある）。
+	if i.probes != nil && ctx.Err() == nil {
+		i.probes.mu.Lock()
+		i.probes.answers[key] = answer
+		i.probes.mu.Unlock()
+	}
+	return answer
 }
 func force(a []string) bool {
 	for _, v := range a {

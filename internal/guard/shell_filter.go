@@ -1,5 +1,7 @@
 package guard
 
+import "strings"
+
 // These helpers inspect syntax and variable attributes using Bash builtins.
 // They never evaluate the inspected text or change the caller's IFS/match state.
 const bashSimpleForms = `_ikesu_guard_reserved_name() {
@@ -110,3 +112,103 @@ _ikesu_guard_simple_form() {
 }
 readonly -f _ikesu_guard_reserved_name _ikesu_guard_plain_variable _ikesu_guard_numeric_form _ikesu_guard_simple_form
 `
+
+// plainWrappedNames は、行の判定を省いて実行時の判定（guard exec）だけに任せてよい名前。
+// 中身を別のプログラムに渡して走らせる env と command は、行の判定が中身まで見るのに対して
+// 実行時の判定は env・command 自身しか見ないので、外す。名前に使える文字だけの名前に限る。
+func (a *Assets) plainWrappedNames() []string {
+	var names []string
+	for _, name := range a.Config.Commands() {
+		if name == "env" || name == "command" || name == "" || strings.Trim(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") != "" {
+			continue
+		}
+		names = append(names, name)
+	}
+	return names
+}
+
+// plainWrappedPattern は plainWrappedNames を case の型に並べたもの（無ければどれにも合わない型）。
+func (a *Assets) plainWrappedPattern() string {
+	names := a.plainWrappedNames()
+	if len(names) == 0 {
+		return "'_ikesu_guard_no plain_'"
+	}
+	for k, name := range names {
+		names[k] = quote(name)
+	}
+	return strings.Join(names, "|")
+}
+
+// plainWrappedCharacters は、行の判定を省いてよい行に使える文字（bash・zsh の [!…] の中身）。
+// 展開（$ ~ * ? [ { など）・引用符・リダイレクト・区切り（; & |）・= を含む行は、行の判定へ回す。
+// = を外すのは、set -k のとき後ろの NAME=値 が環境変数になるため。リダイレクトを外すのは、
+// 行の判定（シェルの出力先で動く）と実行時の判定（リダイレクトの後の出力先で動く）とで、
+// 止めた理由の届き先が変わるため。
+const plainWrappedCharacters = `a-zA-Z0-9_./:@%+,\ -`
+
+// bashPlainForms は、1行ごとの ikesu の起動を減らす判定の関数。
+//
+// _ikesu_guard_plain_wrapped: 行が「guard の包み関数の名前 + 文字だけの引数」なら、行の判定を
+// 省く（包み関数が guard exec で同じ判定をする）。包み関数は起動ファイルが定義したもので、
+// 中身が生成したとおりのときだけ。起動の途中（ユーザーの BASH_ENV を読んでいる間）は省かない。
+//
+// _ikesu_guard_reads_variables: 行がシェル変数を読みうるか。読まない行には変数の写しを渡さない
+// （300個の変数で1行あたり約5ms）。分からないときは読むものとして扱う。
+func (a *Assets) bashPlainForms() string {
+	return `_ikesu_guard_plain_wrapped() {
+ local _ikesu_guard_name="${1%%[ ]*}" _ikesu_guard_body
+ [[ ${_ikesu_guard_finalized-} == 1 ]] || return 1
+ case "$1" in *[!` + plainWrappedCharacters + `]*) return 1;; esac
+ case "$_ikesu_guard_name" in ` + a.plainWrappedPattern() + `) ;; *) return 1;; esac
+ case " ${_ikesu_guard_wrapper_names-} " in *" $_ikesu_guard_name "*) ;; *) return 1;; esac
+ _ikesu_guard_body=$(builtin trap - ERR; builtin declare -f -- "$_ikesu_guard_name" 2>/dev/null) || return 1
+ [[ $_ikesu_guard_body == "$_ikesu_guard_name () "$'\n'"{ "$'\n'"    _ikesu_guard_forward '$_ikesu_guard_name' \"\$@\" || return \$?"$'\n'"}" ]]
+}
+_ikesu_guard_reads_variables() {
+ local _ikesu_guard_text="${1//>&/>}" _ikesu_guard_first
+ case "$_ikesu_guard_text" in *[!a-zA-Z0-9_./:@%+,=\ \'\"\<\>-]*|*'<<'*) return 0;; esac
+ _ikesu_guard_first="${_ikesu_guard_text%%[ ]*}"
+ case "$_ikesu_guard_first" in ''|*[=\'\"\<\>]*) return 0;; esac
+ case "$_ikesu_guard_first" in
+ let|declare|typeset|local|readonly|export|unset|cd|pushd|popd|dirs|read|mapfile|readarray|printf|eval|source|.|trap|test|getopts|command|builtin|exec|time|coproc|wait|select|for|case|shift|set|shopt|enable|hash|alias|unalias|type|caller|fc|compgen|complete|compopt|bind|history|pwd|kill|ulimit|umask|jobs|disown) return 0;;
+ esac
+ return 1
+}
+readonly -f _ikesu_guard_plain_wrapped _ikesu_guard_reads_variables
+`
+}
+
+// zshDangerPattern は、行の判定で行全体の確認になる語（小文字）を zsh の型の | でつないだもの。
+func (a *Assets) zshDangerPattern() string {
+	var words []string
+	for _, w := range defaults(a.Config.DangerWords, []string{"publish", "deploy"}) {
+		w = strings.ToLower(w)
+		if w == "" || strings.Trim(w, "abcdefghijklmnopqrstuvwxyz0123456789") != "" {
+			// 文字と数字だけでない語は、どの行でも近道しない型にする。
+			return "*"
+		}
+		words = append(words, w)
+	}
+	if len(words) == 0 {
+		return "_ikesu_guard_no_word_"
+	}
+	return strings.Join(words, "|")
+}
+
+// zshPlainForms は、bash の _ikesu_guard_plain_wrapped と同じ判断を zsh で行う関数。zsh では
+// 関数を読み取り専用にできないので、_ikesu_guard_forward の中身も起動時に写した値と比べる。
+func (a *Assets) zshPlainForms() string {
+	return `_ikesu_guard_zplain() {
+ emulate -L zsh
+ local _ikesu_guard_l="${ZSH_DEBUG_CMD-}" _ikesu_guard_n
+ [[ $_ikesu_guard_l != *[!` + plainWrappedCharacters + `]* ]] || return 1
+ # zsh の行は打った行として判定され、deploy・publish を含む行は行全体で確認になる
+ # （danger-word-line）。包み関数の判定はコマンドごとなので、その語を含む行は近道しない。
+ [[ ${(L)_ikesu_guard_l} != *(` + a.zshDangerPattern() + `)* ]] || return 1
+ _ikesu_guard_n="${_ikesu_guard_l%% *}"
+ case "$_ikesu_guard_n" in (` + a.plainWrappedPattern() + `) ;; (*) return 1;; esac
+ [[ -n ${_ikesu_guard_zforward-} && ${functions[_ikesu_guard_forward]-} == "${_ikesu_guard_zforward-}" ]] || return 1
+ [[ ${functions[$_ikesu_guard_n]-} == $'\t'"_ikesu_guard_forward '$_ikesu_guard_n' \"\$@\" || return \$?" ]]
+}
+`
+}

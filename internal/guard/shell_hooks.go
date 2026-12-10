@@ -70,6 +70,8 @@ func (a *Assets) debugHook(shell string) string {
  case "$_ikesu_guard_line" in *AI_GUARD_REQUEST_REASON*|*AI_GUARD_REQUEST_ENV_NAME*|*IKESU_GUARD_PARENT_REASON*) return 0;; esac
  [[ $_ikesu_guard_line == *"${_ikesu_guard_reason_name:-AI_GUARD_REQUEST_REASON}"* ]] && return 0
  _ikesu_guard_simple_form "$_ikesu_guard_line" && return 1
+ # 包み関数をそのまま呼ぶだけの行は、包み関数の guard exec が同じ判定をする。
+ _ikesu_guard_plain_wrapped "$_ikesu_guard_line" && return 1
  case "$_ikesu_guard_line" in *'>'*) return 0;; esac
  _ikesu_guard_word="${_ikesu_guard_line%%%%[$' \t\r\n']*}"
  case "$_ikesu_guard_word" in ''|*[!a-zA-Z0-9_./-]*) return 0;; esac
@@ -84,6 +86,8 @@ func (a *Assets) debugHook(shell string) string {
  return 1
 }
 _ikesu_guard_debug() {
+ # keyword（set -k）のままだと、次の local の 名前=値 が変数にならず判定が自分を呼び続ける。
+ case $- in *k*) builtin set +k;; esac
  local _ikesu_guard_debug_busy=1 _ikesu_guard_at=2
  [[ ${FUNCNAME[2]-} == _ikesu_guard_startup_debug ]] && _ikesu_guard_at=3
  if [[ ${2-} != force ]]; then
@@ -96,10 +100,13 @@ _ikesu_guard_debug() {
    builtin trap - ERR
    builtin trap '' PIPE
    set +o functrace
-   builtin compgen -v | while IFS= builtin read -r _ikesu_guard_snapshot_name; do
-    case "$_ikesu_guard_snapshot_name" in _ikesu_guard_*) continue;; esac
-    builtin declare -p "$_ikesu_guard_snapshot_name"
-   done
+   # 変数を読まない行には、変数の写しを渡さない（写しを作るのに1行あたり数ミリ秒かかる）。
+   if [[ ${2-} == force ]] || _ikesu_guard_reads_variables "$1"; then
+    builtin compgen -v | while IFS= builtin read -r _ikesu_guard_snapshot_name; do
+     case "$_ikesu_guard_snapshot_name" in _ikesu_guard_*) continue;; esac
+     builtin declare -p "$_ikesu_guard_snapshot_name"
+    done
+   fi
    builtin :
   ) 2>/dev/null | (
    builtin trap - ERR
@@ -115,6 +122,7 @@ _ikesu_guard_debug() {
 }
 _ikesu_guard_dispatch() {
  local _ikesu_guard_frame
+ case $- in *k*) builtin set +k;; esac
  if [[ ${_ikesu_guard_debug_busy:-} == 1 ]]; then
   for _ikesu_guard_frame in "${FUNCNAME[@]}"; do
    case "$_ikesu_guard_frame" in _ikesu_guard_debug|_ikesu_guard_trap_check) return 0;; esac
@@ -134,6 +142,7 @@ _ikesu_guard_user_functions() {
 _ikesu_guard_trap_check() {
  # $1 is the record of the registered text, $2 its kind, $3 the status at
  # the trap. The record and the definitions taken then are read-only.
+ case $- in *k*) builtin set +k;; esac
  local _ikesu_guard_debug_busy=1
  local IFS=$' \t\n' _ikesu_guard_trap_ref="_ikesu_guard_trap_body_$1" _ikesu_guard_trap_defs="_ikesu_guard_trap_defs_$1" _ikesu_guard_trap_names="_ikesu_guard_trap_names_$1" _ikesu_guard_trap_early="_ikesu_guard_trap_early_$1"
  builtin printf -v "_ikesu_guard_trap_saved_$1" '%%s' "${3:-0}"
@@ -164,7 +173,7 @@ _ikesu_guard_trap_return() { return "${1:-0}"; }
 readonly _ikesu_guard_texts
 readonly -f _ikesu_guard_debug _ikesu_guard_dispatch _ikesu_guard_needs_check _ikesu_guard_trap_check _ikesu_guard_trap_return _ikesu_guard_user_functions
 fi
-`, bashSimpleForms, strings.Join(append(targets, quote("")), "|"), a.bashInternalCases(), a.bashWrapperCalls(), a.shellActive(), bashRequestReasonRestore, bashRequestReasonRestore, a.identity()+" builtin exec "+quote(a.RuntimePath()), bashTrapWrappers())
+`, bashSimpleForms+a.bashPlainForms(), strings.Join(append(targets, quote("")), "|"), a.bashInternalCases(), a.bashWrapperCalls(), a.shellActive(), bashRequestReasonRestore, bashRequestReasonRestore, a.identity()+" builtin exec "+quote(a.RuntimePath()), bashTrapWrappers())
 	}
 	return fmt.Sprintf(`if [[ ! -o interactive ]]; then
 %sif [[ %s ]] && [[ -n "${ZSH_EXECUTION_STRING:-}" ]]; then
@@ -179,11 +188,12 @@ TRAPDEBUG() {
   # A line that registers a trap, or that may define, alias or remove a name
   # a registered trap calls, is judged with the functions and the traps.
   *trap*|*TRAP*|*functions*|*' () '*|*alias*|*unset*|*unfunction*|*disable*|*enable*|*hash*) _ikesu_guard_zfuncs; _ikesu_guard_ztraps; IKESU_GUARD_SHELL_FUNCTIONS=$_ikesu_guard_zf IKESU_GUARD_TRAPS=$_ikesu_guard_trap_list %s guard line --via zsh-debug --stdout-id "${_ikesu_guard_stdout_id-}" -- "${ZSH_DEBUG_CMD-}" || exit $?;;
-  *) %s guard line --via zsh-debug --stdout-id "${_ikesu_guard_stdout_id-}" -- "${ZSH_DEBUG_CMD-}" || exit $?;;
+  # 包み関数をそのまま呼ぶだけの行は、包み関数の guard exec が同じ判定をする。
+  *) _ikesu_guard_zplain || %s guard line --via zsh-debug --stdout-id "${_ikesu_guard_stdout_id-}" -- "${ZSH_DEBUG_CMD-}" || exit $?;;
   esac
  fi
  return 0
 }
 fi
-`, a.zshStartupTraps(), a.shellActive(), a.invocation(), a.zshInternalCases(), a.zshWrapperCalls(), a.shellActive(), a.invocation(), a.invocation())
+`, a.zshStartupTraps()+a.zshPlainForms(), a.shellActive(), a.invocation(), a.zshInternalCases(), a.zshWrapperCalls(), a.shellActive(), a.invocation(), a.invocation())
 }

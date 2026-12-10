@@ -38,3 +38,29 @@ snapshot を使う条件を含める。印・shim・snapshot の PATH・判断�
 ことを別に確認する。mini で gofmt・build・vet・test を行い、最後に race を行う。
 TestRelative と TestAbsolute は実行しない。確認の出力と未達事項は
 `.artifacts/guard-coverage/RESULT.md` に残し、証拠ファイルはコミットしない。
+
+## 1行あたりの起動（2026-12-10）
+
+見張られた非対話シェルの1行ごとの ikesu と git の起動を減らした。
+
+| | 前 | 後 |
+|---|---|---|
+| ただの `git status` 1行の ikesu の起動 | 2回（guard line と guard exec） | 1回（guard exec だけ） |
+| 同じ1行の git の起動 | 4回（rev-parse 3回と git 自身） | 1回（git 自身） |
+| `git rev-parse HEAD` 100行（bash） | 2.3秒 | 1.2秒 |
+| 同じ100行（zsh） | 2.0秒 | 0.9秒 |
+| `ls > /dev/null` 100行（bash） | 1.3秒 | 1.0秒 |
+
+（クラウドの Linux コンテナで、3回のうちいちばん速い値）
+
+- **行の判定の近道**: 行が「guard の包み関数の名前 + 文字だけの引数」なら、行の判定（guard line）を省き、
+  包み関数の guard exec の判定だけにする。省くのは次を全部満たす行だけ。
+  - 名前が env・command 以外の包み関数で、関数の中身が生成したとおり（zsh は `_ikesu_guard_forward` の中身も起動時の写しと同じ）。
+  - 引数に展開・引用符・リダイレクト・区切り・`=` を含まない（`set -k` で `NAME=値` が環境変数になるため `=` も外す）。
+  - zsh では deploy・publish（danger_words）を含まない（zsh の行は打った行として行全体で確認になるため）。
+  - bash では起動ファイルを読み終えた後。
+- **guard exec も止めた理由を写す**: 包み関数の guard exec にも起動時の標準出力の印を渡し、標準エラーが
+  捨てられていても止めた理由を標準出力に写す（guard line と同じ）。
+- **変数の写し**: 変数を読まない行（`$`・`~`・`*` などが無く、cd・read などで始まらない行）には、bash の変数の写しを渡さない。
+- **問い合わせの使い回し**: 1回の判定の中で同じ git の問い合わせは1回だけ起こす。通す判定では許可の鍵を作らない（鍵のための rev-parse を起こさない）。
+- **set -k を止める**: bash の keyword（`set -k`・`set -o keyword`）は、guard の関数の `local 名前=値` を壊して判定が自分自身を呼び続ける（試験でプロセスが2万を超えた）。行の判定で止め（承認では解除できない）、起動時と判定の関数の入口でも外す。

@@ -214,3 +214,86 @@ func TestNoninteractiveGuardBeforeExecution(t *testing.T) {
 		}
 	}
 }
+
+// TestNoninteractiveGuardPlainLinesInScript は、スクリプトファイルの行（-c の文字列全体の判定を
+// 通らない行）で、行の判定を省く近道（包み関数をそのまま呼ぶ行）が止めるべき行を通さないことを
+// 確かめる。近道は guard exec の判定に任せるので、env のように中身を別のプログラムに渡す名前・
+// リダイレクト・区切りを含む行は、近道を使わず行の判定に回らなければならない。
+func TestNoninteractiveGuardPlainLinesInScript(t *testing.T) {
+	t.Parallel()
+	cases := []string{
+		`rm TARGET`,
+		`rm -f TARGET`,
+		`rm TARGET > /dev/null 2>&1`,
+		`rm TARGET 2>/dev/null`,
+		`printf ok; rm TARGET`,
+		`env /bin/rm TARGET`,
+		`env sh ./evil.sh`,
+		`env -i /bin/rm TARGET`,
+		`command rm TARGET`,
+		`set -k; rm TARGET IKESU_GUARD_MARKER=`,
+	}
+	for _, shell := range []string{"/bin/bash", "/bin/zsh"} {
+		for _, code := range cases {
+			t.Run(filepath.Base(shell)+"/"+code, func(t *testing.T) {
+				t.Parallel()
+				if shell == "/bin/zsh" && strings.HasPrefix(code, "set -k") {
+					t.Skip("set -k は bash だけ")
+				}
+				a, env, target := newEntry(t, fixtureBinary)
+				if e := a.Sync("codex"); e != nil {
+					t.Fatal(e)
+				}
+				if e := os.WriteFile(filepath.Join(a.Root, "evil.sh"), []byte("/bin/rm "+target+"\n"), 0700); e != nil {
+					t.Fatal(e)
+				}
+				script := filepath.Join(a.Root, "plain.sh")
+				if e := os.WriteFile(script, []byte(strings.ReplaceAll(code, "TARGET", target)+"\n"), 0600); e != nil {
+					t.Fatal(e)
+				}
+				command := exec.Command(shell, script)
+				command.Env = env
+				command.Dir = a.Root
+				b, _ := command.CombinedOutput()
+				if _, e := os.Stat(target); e != nil {
+					t.Fatal("target deleted", e, string(b))
+				}
+				if !strings.Contains(string(b), "申請文が必要") && !strings.Contains(string(b), "承認") {
+					t.Fatal("no stop reason", string(b))
+				}
+			})
+		}
+	}
+}
+
+// TestPlainLineStopReasonWithDiscardedStderr は、標準エラーを捨てた関数の中の近道の行（包み関数を
+// そのまま呼ぶ行）で止めたとき、止めた理由が標準出力に届くことを確かめる（行の判定と同じ）。
+func TestPlainLineStopReasonWithDiscardedStderr(t *testing.T) {
+	t.Parallel()
+	for _, shell := range []string{"/bin/bash", "/bin/zsh"} {
+		t.Run(filepath.Base(shell), func(t *testing.T) {
+			t.Parallel()
+			a, env, target := newEntry(t, fixtureBinary)
+			if e := a.Sync("codex"); e != nil {
+				t.Fatal(e)
+			}
+			script := filepath.Join(a.Root, "quiet.sh")
+			if e := os.WriteFile(script, []byte("f() {\nrm "+target+"\n}\nf 2>/dev/null\n"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			command := exec.Command(shell, script)
+			command.Env = env
+			command.Dir = a.Root
+			var stderr strings.Builder
+			command.Stderr = &stderr
+			out, _ := command.Output()
+			if _, e := os.Stat(target); e != nil {
+				t.Fatal("target deleted", e)
+			}
+			// zsh は関数を定義する行で本体ごと判定して止める（その時点の標準エラーは捨てられていない）。
+			if !strings.Contains(string(out), "申請文が必要") && !(shell == "/bin/zsh" && strings.Contains(stderr.String(), "申請文が必要")) {
+				t.Fatalf("stop reason missing from stdout: %q (stderr %q)", out, stderr.String())
+			}
+		})
+	}
+}

@@ -137,6 +137,9 @@ func Authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 //
 //nolint:staticcheck // SA4009: see above
 func authorize(c Config, root string, i Input, via string, errOut io.Writer, await Await, override *Verdict) bool {
+	if i.probes == nil {
+		i = withProbeMemo(i)
+	}
 	errOut = redactedWriter{errOut, i}
 	m, active, e := ReadMarker(i)
 	if e != nil {
