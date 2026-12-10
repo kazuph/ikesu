@@ -71,7 +71,7 @@ const plainValue = `(?:"[A-Za-z0-9_+@%,][A-Za-z0-9._~+/=:@%,-]*"|'[A-Za-z0-9_+@%
 const secretName = `[A-Za-z0-9_]*(?i:token|secret|password|passwd|passphrase|api_?key|access_?key|private_?key|credential)[A-Za-z0-9_]*|[A-Za-z0-9_]*_PAT`
 
 var (
-	// 行全体が1つの代入（export TOKEN=… など）。
+	// 行全体が1つの代入（export TOKEN=… など）。値が鍵らしいでたらめな並びのときだけ伏せる。
 	secretAssignLine = regexp.MustCompile(`^(\s*(?:(?:export|readonly|local|declare(?:\s+-[a-zA-Z]+)?|typeset(?:\s+-[a-zA-Z]+)?)\s+)?(` + secretName + `)=)(` + plainValue + `)(\s*(?:#.*)?)$`)
 	// 引用符の中の見出し（"Authorization: Bearer …"、'X-Api-Key: …'）。値の直後が閉じる引用符のときだけ。
 	secretHeader = regexp.MustCompile(`(?i)(["'](?:authorization|proxy-authorization)\s*:\s*(?:bearer|basic|token)\s+|["']x-[a-z-]*(?:key|token)[a-z-]*\s*:\s*)([A-Za-z0-9._~+/=:@%-]+)(["'])`)
@@ -85,16 +85,17 @@ var (
 	secretCurlU   = regexp.MustCompile(`^(\s*curl\b.*?\s(?:-u\s*|--user[=\s]+)["']?[A-Za-z0-9._~@%+-]+:)([A-Za-z0-9._~+/=@%,-]+)(["']?(?:$|\s))`)
 	// よく知られた形の鍵。= : 引用符の直後だけ（コマンドの名前やパスの一部は伏せない）。
 	secretShape = regexp.MustCompile(`([=:"']\s*)(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,})($|[\s"',;])`)
-	heredocStart = regexp.MustCompile(`<<-?\s*(?:'([A-Za-z_][A-Za-z0-9_]*)'|"([A-Za-z_][A-Za-z0-9_]*)"|\\?([A-Za-z_][A-Za-z0-9_]*))`)
-	pemBody      = regexp.MustCompile(`^\s*[A-Za-z0-9+/=]{16,}\s*$`)
+	// 秘密鍵を書き出すだけの heredoc（cat・tee の <<）。ほかのコマンドへの heredoc の中は伏せない。
+	heredocStart = regexp.MustCompile(`^\s*(?:cat|tee)\b[^|;&#'"<` + "`" + `$]*<<-?\s*(?:'([A-Za-z_][A-Za-z0-9_]*)'|"([A-Za-z_][A-Za-z0-9_]*)"|([A-Za-z_][A-Za-z0-9_]*))\s*(?:>\s*[A-Za-z0-9._/~-]+)?\s*$`)
+	// でたらめな文字の並び（鍵・トークンらしい）。コマンドの名前やファイルの名前にはならない形。
+	randomValue  = regexp.MustCompile(`^[A-Za-z0-9_+=][A-Za-z0-9_+/=-]{11,}$`)
+	pemBody      = regexp.MustCompile(`^\s*[A-Za-z0-9+=][A-Za-z0-9+/=]{15,}\s*$`)
 	segmentSplit = regexp.MustCompile(`;|&&|\|\||\||&`)
 )
 
-// maskScriptLines は、スクリプトの先頭 shown 行の秘密らしい値を *** にする。all はスクリプト全体
-// （代入した名前が、ほかの行でコマンドとして使われていないかを見るため）。
+// maskScriptLines は、スクリプトの先頭 shown 行の秘密らしい値を *** にする。
 func maskScriptLines(all []string, shown int) []string {
 	out := make([]string, shown)
-	script := strings.Join(all, "\n")
 	heredocEnd := ""
 	inPEM := false
 	for n, line := range all[:shown] {
@@ -118,7 +119,7 @@ func maskScriptLines(all []string, shown int) []string {
 			heredocEnd = m[1] + m[2] + m[3]
 		}
 		masked := line
-		if m := secretAssignLine.FindStringSubmatch(masked); m != nil && !expandedAsCode(script, m[2]) {
+		if m := secretAssignLine.FindStringSubmatch(masked); m != nil && looksRandom(m[3]) {
 			masked = m[1] + quoteMask(m[3]) + m[4]
 		}
 		masked = secretHeader.ReplaceAllString(masked, "${1}***${3}")
@@ -159,12 +160,12 @@ func maskSegments(line string) string {
 	return b.String()
 }
 
-// expandedAsCode は、name の値がスクリプトのどこかでコマンドとして動きうるか（文の頭の $name、
-// eval・exec・sh -c などの後ろ、${name:-…} のような既定値つき）。
-func expandedAsCode(script, name string) bool {
-	ref := `\$\{?` + regexp.QuoteMeta(name) + `\b`
-	re := regexp.MustCompile(`(?m)(?:^|[;&|({` + "`" + `]|\$\(|\b(?:then|do|else|eval|exec|xargs|sudo|env|command|time|nohup|-c))\s*["']?` + ref + `|\$\{` + regexp.QuoteMeta(name) + `[:\-=+?#%/^,@\[]|eval[^\n]*` + ref)
-	return re.MatchString(script)
+// looksRandom は、値が鍵・トークンらしいでたらめな文字の並び（12 文字以上で、英字と数字の両方を
+// 含み、. や / で始まらない）か。そうでない値（reboot・evil.sh など）はコマンドとして使われうるので、
+// 代入でも伏せない。
+func looksRandom(value string) bool {
+	v := strings.Trim(value, `"'`)
+	return randomValue.MatchString(v) && strings.ContainsAny(v, "0123456789") && strings.IndexFunc(v, unicode.IsLetter) >= 0
 }
 
 // quoteMask は、値の引用符を残して中身を伏せる（"…" → "***"）。
