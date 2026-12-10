@@ -3,6 +3,7 @@ package guard
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -416,5 +417,61 @@ func TestAuthorizeLineMultiCommandSkipsImpact(t *testing.T) {
 	}
 	if !strings.Contains(body, "ほかのコマンドもあるため、数えていません") || strings.Contains(body, "ありません") {
 		t.Fatalf("body=%q out=%s", body, out.String())
+	}
+}
+
+// 名前が確定していない対象や、シンボリックリンクを通した .git があるときも「戻せる」とは言わない。
+func TestRmImpactGitDirThroughUnresolvedOrLink(t *testing.T) {
+	t.Parallel()
+	dir := gitTestRepo(t, "")
+	link := filepath.Join(t.TempDir(), "repo")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(".git", filepath.Join(dir, "gl")); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"-rf", "src", ".gi*"},
+		{"-rf", "src", "$X"},
+		{"-rf", link + "/.git", "src/a.txt"},
+		{"-rf", "src/a.txt", "gl/"},
+	} {
+		got := impactOf(Input{Command: "rm", Args: args, Cwd: dir}).text()
+		if strings.Contains(got, "git で元に戻せる") {
+			t.Errorf("%v:\n%s", args, got)
+		}
+	}
+}
+
+// フォルダへ移すときは、フォルダそのものではなく移した先の名前を覚える（ほかの出入りで止めない）。
+func TestMvIntoDirIgnoresOtherEntries(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "x"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	imp := impactOf(Input{Command: "mv", Args: []string{"x", "d/"}, Cwd: dir})
+	if err := os.WriteFile(filepath.Join(dir, "d", "other"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := imp.changed(); len(got) != 0 {
+		t.Fatalf("changed=%v", got)
+	}
+}
+
+// 対象が多くても本文は長くなりすぎない。数えた結果は先に出る。
+func TestImpactTextIsCapped(t *testing.T) {
+	t.Parallel()
+	args := []string{"-f"}
+	for k := range 500 {
+		args = append(args, fmt.Sprintf("missing-%d", k))
+	}
+	got := impactOf(Input{Command: "rm", Args: args, Cwd: t.TempDir()}).text()
+	if n := strings.Count(got, "\n"); n > impactMaxLines+2 || !strings.Contains(got, "行は省きました") {
+		t.Fatalf("%d lines:\n%s", n, got)
 	}
 }

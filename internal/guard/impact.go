@@ -20,6 +20,8 @@ const (
 	impactBudget     = 300 * time.Millisecond
 	impactMaxEntries = 20000
 	impactIndexBytes = 64 << 20
+	impactMaxLines   = 60
+	impactMaxNotes   = 20
 )
 
 // impactTarget は、承認の時に見た対象の lstat の記録。承認のあとで変わっていないかを確かめる。
@@ -74,7 +76,11 @@ func (c commandImpact) text() string {
 	if len(c.lines) == 0 {
 		return ""
 	}
-	return "実際に起きること（ikesu が数えました）\n" + strings.Join(c.lines, "\n")
+	lines := c.lines
+	if len(lines) > impactMaxLines {
+		lines = append(lines[:impactMaxLines:impactMaxLines], fmt.Sprintf("- ほか %d 行は省きました", len(c.lines)-impactMaxLines))
+	}
+	return "実際に起きること（ikesu が数えました）\n" + strings.Join(lines, "\n")
 }
 
 // impactOf は、i が rm か mv のとき、その影響を数える。
@@ -213,9 +219,19 @@ type impactCounter struct {
 	outside  int  // 未追跡・無視・リポジトリの外
 	unknown  int  // git の index を読めなかった
 	partial  bool // 読めないフォルダがあった
-	notes    []string
-	indexes  map[string]*gitIndex
-	doomed   []string // rm が消す対象（git の記録ごと消えるかを見る）
+	// uncertainClean は、index とは同じだが、.git も消えるかもしれないため「戻せる」と言えない数。
+	uncertainClean int
+	notes          []string
+	indexes        map[string]*gitIndex
+	removing       bool          // rm（.git ごと消えるかを見る）
+	doomed         []doomedEntry // rm が消す対象
+	// gitUncertain は、.git も消えるかを確かめられなかった理由。あれば「戻せる」とは書かない。
+	gitUncertain string
+}
+
+type doomedEntry struct {
+	path string
+	info os.FileInfo
 }
 
 func (c *impactCounter) index(dir string) *gitIndex {
@@ -226,13 +242,15 @@ func (c *impactCounter) index(dir string) *gitIndex {
 	if idx, seen := c.indexes[root]; seen {
 		return idx
 	}
-	common := commonGitDir(gitDir)
-	for _, d := range c.doomed {
-		if within(gitDir, d) || within(d, gitDir) || within(common, d) || within(d, common) {
+	if c.removing {
+		switch c.gitDirDoomed(gitDir, commonGitDir(gitDir)) {
+		case doomYes:
 			// git の記録（.git）も消えるので、index にあっても戻せない。
 			c.notes = append(c.notes, "注意: "+showPath(root)+" の git の記録（.git）も一緒に消えるため、git では戻せません")
 			c.indexes[root] = &gitIndex{root: root, entries: map[string]gitIndexEntry{}}
 			return c.indexes[root]
+		case doomUnknown:
+			c.gitUncertain = "時間が足りず、git の記録（.git）も消えるかを確かめられませんでした"
 		}
 	}
 	idx, err := readGitIndex(root, gitDir, impactIndexBytes, c.deadline)
@@ -243,14 +261,66 @@ func (c *impactCounter) index(dir string) *gitIndex {
 	return idx
 }
 
-// within は、p が dir そのものか、その中か。
-func within(p, dir string) bool {
-	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
+type doom int
+
+const (
+	doomNo doom = iota
+	doomYes
+	doomUnknown
+)
+
+// gitDirDoomed は、消す対象のどれかが git ディレクトリそのものか、その上か、その中か。
+// 名前ではなく同じファイルかで比べる（シンボリックリンクを通った名前や、大文字と小文字を
+// 区別しないファイルシステムの .GIT も同じものと分かる）。
+func (c *impactCounter) gitDirDoomed(dirs ...string) doom {
+	for _, g := range dirs {
+		real, err := filepath.EvalSymlinks(g)
+		if err != nil {
+			continue
+		}
+		for a := real; ; {
+			if time.Now().After(c.deadline) {
+				return doomUnknown
+			}
+			if info, err := os.Lstat(a); err == nil {
+				for _, d := range c.doomed {
+					if os.SameFile(info, d.info) {
+						return doomYes
+					}
+				}
+			}
+			parent := filepath.Dir(a)
+			if parent == a {
+				break
+			}
+			a = parent
+		}
+		gi, err := os.Stat(real)
+		if err != nil {
+			continue
+		}
+		for _, d := range c.doomed {
+			for p := filepath.Dir(d.path); ; {
+				if time.Now().After(c.deadline) {
+					return doomUnknown
+				}
+				if info, err := os.Stat(p); err == nil && os.SameFile(info, gi) {
+					return doomYes
+				}
+				parent := filepath.Dir(p)
+				if parent == p {
+					break
+				}
+				p = parent
+			}
+		}
+	}
+	return doomNo
 }
 
 // child は、時間の上限と読んだ index を分け合う、別に数える入れ物。
 func (c *impactCounter) child() *impactCounter {
-	return &impactCounter{deadline: c.deadline, indexes: c.indexes, doomed: c.doomed}
+	return &impactCounter{deadline: c.deadline, indexes: c.indexes, removing: c.removing, doomed: c.doomed}
 }
 
 // count は path（lstat 済み）を1件数え、git で戻せるかを分ける。
@@ -304,9 +374,9 @@ func (c *impactCounter) walk(root string) {
 		if d.IsDir() {
 			if g, err := os.Lstat(filepath.Join(path, ".git")); err == nil {
 				switch {
-				case g.IsDir() && len(c.doomed) > 0:
+				case g.IsDir() && c.removing:
 					c.notes = append(c.notes, "注意: "+showPath(path)+" の git の記録（.git）も一緒に消えるため、その中は git では戻せません")
-				case path != root || len(c.doomed) > 0:
+				case path != root || c.removing:
 					c.notes = append(c.notes, "注意: "+showPath(path)+" は別の git リポジトリ（サブモジュールなど）です。その中のコミットしていない変更は戻せません")
 				}
 			}
@@ -319,6 +389,9 @@ func (c *impactCounter) walk(root string) {
 func (c *impactCounter) summary(verb string) []string {
 	if c.entries == 0 && !c.cut {
 		return nil
+	}
+	if c.gitUncertain != "" && c.clean > 0 {
+		c.uncertainClean, c.clean = c.uncertainClean+c.clean, 0
 	}
 	at := ""
 	if c.cut || c.partial {
@@ -349,6 +422,9 @@ func (c *impactCounter) summary(verb string) []string {
 	if c.unknown > 0 {
 		lines = append(lines, fmt.Sprintf("- git で戻せるか分からない: %d 個（index を読めません）", c.unknown))
 	}
+	if c.uncertainClean > 0 {
+		lines = append(lines, fmt.Sprintf("- git で戻せるか分からない: %d 個（%s）", c.uncertainClean, c.gitUncertain))
+	}
 	if c.partial {
 		lines = append(lines, "- 読めないフォルダがあり、その中は数えていません")
 	}
@@ -356,7 +432,11 @@ func (c *impactCounter) summary(verb string) []string {
 		lines = append(lines, fmt.Sprintf("- 数えるのを %d 個・%dms で打ち切りました。実際はもっと多い可能性があります", impactMaxEntries, impactBudget.Milliseconds()))
 	}
 	sort.Strings(c.notes)
-	return append(lines, c.notes...)
+	notes := c.notes
+	if len(notes) > impactMaxNotes {
+		notes = append(notes[:impactMaxNotes:impactMaxNotes], fmt.Sprintf("注意: ほか %d 件の注意は省きました", len(c.notes)-impactMaxNotes))
+	}
+	return append(lines, notes...)
 }
 
 func humanBytes(n int64) string {
@@ -386,9 +466,23 @@ func rmImpact(i Input) commandImpact {
 	dirOK := hasOption(opts, "-d", "--dir")
 	var out commandImpact
 	c := newImpactCounter()
+	c.removing = true
 	for _, p := range operands {
-		if !unresolved(p) {
-			c.doomed = append(c.doomed, filepath.Clean(i.impactPath(p)))
+		if unresolved(p) {
+			c.gitUncertain = "名前が確定していない対象に .git が含まれるかもしれません"
+			continue
+		}
+		abs := i.impactPath(p)
+		info, err := os.Lstat(abs)
+		if err != nil {
+			continue
+		}
+		c.doomed = append(c.doomed, doomedEntry{abs, info})
+		if info.Mode()&fs.ModeSymlink != 0 && strings.HasSuffix(p, "/") {
+			// rm -r link/ はリンク先の中身を消す。
+			if tinfo, err := os.Stat(abs); err == nil {
+				c.doomed = append(c.doomed, doomedEntry{abs, tinfo})
+			}
 		}
 	}
 	for _, p := range operands {
@@ -410,7 +504,6 @@ func rmImpact(i Input) commandImpact {
 				out.targets = append(out.targets, snapshotTarget(target))
 				c.notes = append(c.notes, "注意: "+showPath(p)+" はシンボリックリンクで、末尾の / のためリンク先 "+showPath(target)+" の中身を消します")
 				if tinfo, err := os.Lstat(target); err == nil && tinfo.IsDir() && recursive {
-					c.doomed = append(c.doomed, target)
 					c.walk(target)
 					continue
 				}
@@ -455,9 +548,12 @@ func mvImpact(i Input) commandImpact {
 		return commandImpact{lines: []string{"- 移し先 " + showPath(dest) + ": 名前がまだ確定していないため数えられません"}}
 	}
 	destAbs := i.impactPath(dest)
-	out.targets = append(out.targets, snapshotTarget(destAbs))
 	destInfo, destErr := os.Stat(destAbs)
 	intoDir := destErr == nil && destInfo.IsDir() && !hasOption(opts, "-T", "--no-target-directory")
+	if !intoDir {
+		// フォルダへ移すときは、フォルダそのもの（ほかの出入りで変わる）ではなく、移した先の名前を見る。
+		out.targets = append(out.targets, snapshotTarget(destAbs))
+	}
 	c := newImpactCounter()
 	for _, p := range operands {
 		if unresolved(p) {
@@ -497,7 +593,8 @@ func mvImpact(i Input) commandImpact {
 			out.lines = append(out.lines, "  "+showPath(target)+" はもうあり、置き換わって元の中身は消えます")
 		}
 	}
-	out.lines = append(out.lines, c.summary("上書きで消える")...)
+	// 数えた結果を先に出す（行が多いと後ろを省くため）。
+	out.lines = append(c.summary("上書きで消える"), out.lines...)
 	return out
 }
 
