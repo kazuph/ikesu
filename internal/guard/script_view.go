@@ -48,7 +48,7 @@ func scriptsText(seen []scriptSeen) string {
 		}
 		fmt.Fprintf(&b, "\n--- %s（%d 行・sha256 %s）", showPath(s.name), len(lines), hex.EncodeToString(s.sum[:6]))
 		shown := min(len(lines), left)
-		masked := maskScriptLines(lines[:shown])
+		masked := maskScriptLines(lines, shown)
 		for n := range shown {
 			fmt.Fprintf(&b, "\n%4d  %s", n+1, showLine(masked[n]))
 		}
@@ -63,77 +63,108 @@ func scriptsText(seen []scriptSeen) string {
 	return b.String()
 }
 
-// 伏せる値は、シェルの記号を含まない「ただの文字の並び」だけ（そうでない値はコマンドを
-// 含みうるので、人が読めるよう伏せない）。/・.・~ で始まる値はファイルの名前なので伏せない。
-const plainValue = `(?:"[A-Za-z0-9_+@%,-][A-Za-z0-9._~+/=:@%,-]*"|'[A-Za-z0-9_+@%,-][A-Za-z0-9._~+/=:@%,-]*'|[A-Za-z0-9_+@%,-][A-Za-z0-9._~+/=:@%,-]*)`
+// 伏せ字は、値がコマンドとして動くことのない、はっきりした形だけにかける（人に見せるべき
+// コードを隠すほうが、秘密が見えるより悪いため）。伏せる値はシェルの記号を含まない文字の並びで、
+// /・.・~・- で始まらないもの。
+const plainValue = `(?:"[A-Za-z0-9_+@%,][A-Za-z0-9._~+/=:@%,-]*"|'[A-Za-z0-9_+@%,][A-Za-z0-9._~+/=:@%,-]*'|[A-Za-z0-9_+@%,][A-Za-z0-9._~+/=:@%,-]*)`
 
-// end は、値の直後がシェルの区切りか行の終わりであること（値の一部だけを伏せて残りを隠さないため）。
-const valueEnd = `(?:$|[\s;&|<>()"',}\]])`
+const secretName = `[A-Za-z0-9_]*(?i:token|secret|password|passwd|passphrase|api_?key|access_?key|private_?key|credential)[A-Za-z0-9_]*|[A-Za-z0-9_]*_PAT`
 
 var (
-	// 名前が秘密らしい代入・項目（API_TOKEN=…、password: …、"api_key": "…"、--password=…、--password …）。
-	secretAssign = regexp.MustCompile(`(?i)((?:["']?[A-Za-z0-9_.-]*(?:token|secret|passw(?:or)?d|passwd|pwd|api[_-]?key|access[_-]?key|private[_-]?key|credential|cookie|_pat|_key)["']?\s*[=:]\s*)|--[A-Za-z-]*(?:password|passwd|token|secret)[A-Za-z-]*\s+)(` + plainValue + `)(` + valueEnd + `)`)
-	// 見出しに値を書く形（Authorization: Bearer …、X-Api-Key: …）。
-	secretHeader = regexp.MustCompile(`(?i)((?:authorization|proxy-authorization)\s*:\s*(?:bearer\s+|basic\s+|token\s+)?|x-[a-z-]*(?:key|token)[a-z-]*\s*:\s*)(` + plainValue + `)(` + valueEnd + `)`)
+	// 行全体が1つの代入（export TOKEN=… など）。
+	secretAssignLine = regexp.MustCompile(`^(\s*(?:(?:export|readonly|local|declare(?:\s+-[a-zA-Z]+)?|typeset(?:\s+-[a-zA-Z]+)?)\s+)?(` + secretName + `)=)(` + plainValue + `)(\s*(?:#.*)?)$`)
+	// 引用符の中の見出し（"Authorization: Bearer …"、'X-Api-Key: …'）。値の直後が閉じる引用符のときだけ。
+	secretHeader = regexp.MustCompile(`(?i)(["'](?:authorization|proxy-authorization)\s*:\s*(?:bearer|basic|token)\s+|["']x-[a-z-]*(?:key|token)[a-z-]*\s*:\s*)([A-Za-z0-9._~+/=:@%-]+)(["'])`)
 	// URL の中の user:pass@。
 	secretURL = regexp.MustCompile(`(://[A-Za-z0-9._~%-]+:)([A-Za-z0-9._~%+=-]+)(@)`)
-	// curl -u user:pass。
-	secretCurlUser = regexp.MustCompile(`((?:^|\s)(?:-u\s*|--user[=\s]+)["']?[A-Za-z0-9._~@%+-]+:)([A-Za-z0-9._~+/=@%,-]+)(` + valueEnd + `)`)
-	// mysql・sshpass などの -pPASS・-p PASS。
-	secretShortP     = regexp.MustCompile(`((?:^|\s)-p\s*)(` + plainValue + `)(` + valueEnd + `)`)
-	passwordCommands = regexp.MustCompile(`(?:^|[\s;&|(/])(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump|sshpass)(?:$|\s)`)
-	// よく知られた形の鍵（GitHub・Slack・AWS など）。
-	secretShape = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,})\b`)
-	pemBody     = regexp.MustCompile(`^\s*[A-Za-z0-9+/=]{16,}\s*$`)
+	// --password=… などの、値を = でつないだ形。
+	secretFlag = regexp.MustCompile(`((?:^|\s)--(?:password|passwd|token|secret|api-key|access-key)=)(` + plainValue + `)($|\s)`)
+	// コマンドごとの形（区切りの中の、そのコマンドの直後だけ）。
+	secretMySQL   = regexp.MustCompile(`^(\s*(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)(?:\s+-[a-zA-Z-][^\s]*)*?\s+-p)([A-Za-z0-9._~+=:@%,]+)($|\s)`)
+	secretSSHPass = regexp.MustCompile(`^(\s*sshpass\s+-p\s*)(` + plainValue + `)(\s)`)
+	secretCurlU   = regexp.MustCompile(`^(\s*curl\b.*?\s(?:-u\s*|--user[=\s]+)["']?[A-Za-z0-9._~@%+-]+:)([A-Za-z0-9._~+/=@%,-]+)(["']?(?:$|\s))`)
+	// よく知られた形の鍵。= : 引用符の直後だけ（コマンドの名前やパスの一部は伏せない）。
+	secretShape = regexp.MustCompile(`([=:"']\s*)(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,})($|[\s"',;])`)
+	heredocStart = regexp.MustCompile(`<<-?\s*(?:'([A-Za-z_][A-Za-z0-9_]*)'|"([A-Za-z_][A-Za-z0-9_]*)"|\\?([A-Za-z_][A-Za-z0-9_]*))`)
+	pemBody      = regexp.MustCompile(`^\s*[A-Za-z0-9+/=]{16,}\s*$`)
+	segmentSplit = regexp.MustCompile(`;|&&|\|\||\||&`)
 )
 
-// maskScriptLines は、スクリプトの各行の秘密らしい値を *** にする。シェルの記号を含む値は
-// コマンドを含みうるので伏せない（人に見せるべきコードを隠すほうが、秘密が見えるより悪いため）。
-// PEM の秘密鍵は、base64 だけの行を伏せる。
-func maskScriptLines(lines []string) []string {
-	out := make([]string, len(lines))
+// maskScriptLines は、スクリプトの先頭 shown 行の秘密らしい値を *** にする。all はスクリプト全体
+// （代入した名前が、ほかの行でコマンドとして使われていないかを見るため）。
+func maskScriptLines(all []string, shown int) []string {
+	out := make([]string, shown)
+	script := strings.Join(all, "\n")
+	heredocEnd := ""
 	inPEM := false
-	for n, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "-----BEGIN ") && strings.Contains(trimmed, "PRIVATE KEY") {
-			inPEM = true
-			out[n] = line
+	for n, line := range all[:shown] {
+		out[n] = line
+		if heredocEnd != "" {
+			// heredoc の中（データ）。PEM の秘密鍵の本文だけを伏せる。
+			trimmed := strings.TrimSpace(line)
+			switch {
+			case trimmed == heredocEnd:
+				heredocEnd, inPEM = "", false
+			case strings.HasPrefix(trimmed, "-----BEGIN ") && strings.Contains(trimmed, "PRIVATE KEY"):
+				inPEM = true
+			case strings.HasPrefix(trimmed, "-----END "):
+				inPEM = false
+			case inPEM && pemBody.MatchString(line):
+				out[n] = "***"
+			}
 			continue
 		}
-		if inPEM {
-			if pemBody.MatchString(line) {
-				out[n] = "***"
-				continue
-			}
-			inPEM = false
+		if m := heredocStart.FindStringSubmatch(line); m != nil {
+			heredocEnd = m[1] + m[2] + m[3]
 		}
 		masked := line
-		if !strings.HasPrefix(trimmed, "alias ") {
-			masked = maskValues(secretAssign, masked, func(key, _ string) bool { return !strings.Contains(strings.ToUpper(key), "ASKPASS") })
+		if m := secretAssignLine.FindStringSubmatch(masked); m != nil && !expandedAsCode(script, m[2]) {
+			masked = m[1] + quoteMask(m[3]) + m[4]
 		}
-		masked = maskValues(secretHeader, masked, func(_, value string) bool {
-			// 「Bearer $(…)」の Bearer だけを値と読んだときは伏せない。
-			return !has([]string{"bearer", "basic", "token"}, strings.ToLower(value))
-		})
-		masked = maskValues(secretCurlUser, masked, nil)
-		if passwordCommands.MatchString(masked) {
-			masked = maskValues(secretShortP, masked, nil)
-		}
+		masked = secretHeader.ReplaceAllString(masked, "${1}***${3}")
 		masked = secretURL.ReplaceAllString(masked, "${1}***${3}")
-		out[n] = secretShape.ReplaceAllString(masked, "***")
+		masked = secretFlag.ReplaceAllStringFunc(masked, func(m string) string {
+			parts := secretFlag.FindStringSubmatch(m)
+			return parts[1] + quoteMask(parts[2]) + parts[3]
+		})
+		masked = maskSegments(masked)
+		out[n] = secretShape.ReplaceAllString(masked, "${1}***${3}")
 	}
 	return out
 }
 
-// maskValues は re の2つ目の組（値）を伏せる。1つ目の組は名前、3つ目は値の後ろの区切り。
-func maskValues(re *regexp.Regexp, line string, keep func(key, value string) bool) string {
-	return re.ReplaceAllStringFunc(line, func(m string) string {
-		parts := re.FindStringSubmatch(m)
-		if keep != nil && !keep(parts[1], parts[2]) {
-			return m
+// maskSegments は、; | & で区切った区切りごとに、そのコマンドの直後のパスワードだけを伏せる。
+func maskSegments(line string) string {
+	bounds := segmentSplit.FindAllStringIndex(line, -1)
+	var b strings.Builder
+	start := 0
+	for k := 0; k <= len(bounds); k++ {
+		end := len(line)
+		if k < len(bounds) {
+			end = bounds[k][0]
 		}
-		return parts[1] + quoteMask(parts[2]) + parts[3]
-	})
+		segment := line[start:end]
+		for _, re := range []*regexp.Regexp{secretMySQL, secretSSHPass, secretCurlU} {
+			segment = re.ReplaceAllStringFunc(segment, func(m string) string {
+				parts := re.FindStringSubmatch(m)
+				return parts[1] + quoteMask(parts[2]) + parts[3]
+			})
+		}
+		b.WriteString(segment)
+		if k < len(bounds) {
+			b.WriteString(line[bounds[k][0]:bounds[k][1]])
+			start = bounds[k][1]
+		}
+	}
+	return b.String()
+}
+
+// expandedAsCode は、name の値がスクリプトのどこかでコマンドとして動きうるか（文の頭の $name、
+// eval・exec・sh -c などの後ろ、${name:-…} のような既定値つき）。
+func expandedAsCode(script, name string) bool {
+	ref := `\$\{?` + regexp.QuoteMeta(name) + `\b`
+	re := regexp.MustCompile(`(?m)(?:^|[;&|({` + "`" + `]|\$\(|\b(?:then|do|else|eval|exec|xargs|sudo|env|command|time|nohup|-c))\s*["']?` + ref + `|\$\{` + regexp.QuoteMeta(name) + `[:\-=+?#%/^,@\[]|eval[^\n]*` + ref)
+	return re.MatchString(script)
 }
 
 // quoteMask は、値の引用符を残して中身を伏せる（"…" → "***"）。
