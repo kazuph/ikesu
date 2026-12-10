@@ -315,3 +315,115 @@ func guardExecutableIsTest(peer int) bool {
 	b, e2 := os.Stat(own)
 	return e1 == nil && e2 == nil && os.SameFile(a, b)
 }
+
+// 承認のあとで中身が変わったら、guard はその承認を無効にする。同じ claim を聞いても通さず、
+// その判断待ちで新しく書いた1日許可も消す。持ち主の子孫で、同じペインからしか消せない。
+func TestRevokeGuardExecution(t *testing.T) {
+	s := newLineServer(t)
+	owner, peer := startOwner(t)
+	d := answeredDecision(t, s, "approve")
+	bindOwner(t, s, d, owner.Process.Pid, "p1", "c")
+	s.markGuardLineApproved(d, time.Now())
+	root, cwd := t.TempDir(), t.TempDir()
+	added, err := guard.RecordDayApproval(root, cwd)
+	if err != nil || !added {
+		t.Fatalf("day approval: %v %v", added, err)
+	}
+	s.noteGuardDayApproval(d.DecisionID, root, cwd, added)
+
+	if s.revokeGuardExecution(os.Getpid(), api.GuardRevokeParams{DecisionID: d.DecisionID, PaneID: "p1"}) {
+		t.Fatal("a process that is not a descendant of the owner revoked")
+	}
+	if s.revokeGuardExecution(peer, api.GuardRevokeParams{DecisionID: d.DecisionID, PaneID: "p2"}) {
+		t.Fatal("another pane revoked")
+	}
+	if !s.guardExecutionApproved(peer, lineQuery("c", "p1")) {
+		t.Fatal("refused revokes removed the approval")
+	}
+	if !s.revokeGuardExecution(peer, api.GuardRevokeParams{DecisionID: d.DecisionID, PaneID: "p1"}) {
+		t.Fatal("owner's descendant could not revoke")
+	}
+	if s.guardExecutionApproved(peer, lineQuery("c", "p1")) {
+		t.Fatal("revoked approval still passes")
+	}
+	if again, _ := guard.RecordDayApproval(root, cwd); !again {
+		t.Fatal("day approval written by the revoked decision was kept")
+	}
+	if s.revokeGuardExecution(peer, api.GuardRevokeParams{DecisionID: "missing", PaneID: "p1"}) {
+		t.Fatal("unknown decision revoked")
+	}
+}
+
+// 前からあった同じフォルダーの1日許可は、承認を無効にしても消さない。
+func TestRevokeGuardExecutionKeepsEarlierDayApproval(t *testing.T) {
+	s := newLineServer(t)
+	owner, peer := startOwner(t)
+	root, cwd := t.TempDir(), t.TempDir()
+	if _, err := guard.RecordDayApproval(root, cwd); err != nil {
+		t.Fatal(err)
+	}
+	d := answeredDecision(t, s, "approve")
+	bindOwner(t, s, d, owner.Process.Pid, "p1", "c")
+	added, err := guard.RecordDayApproval(root, cwd)
+	if err != nil || added {
+		t.Fatalf("second day approval reported as new: %v %v", added, err)
+	}
+	s.noteGuardDayApproval(d.DecisionID, root, cwd, added)
+	if !s.revokeGuardExecution(peer, api.GuardRevokeParams{DecisionID: d.DecisionID, PaneID: "p1"}) {
+		t.Fatal("revoke failed")
+	}
+	if again, _ := guard.RecordDayApproval(root, cwd); again {
+		t.Fatal("earlier day approval was removed")
+	}
+}
+
+// claim の無い確認（guard exec の rm など）でも、その確認の「1日許可」を消せる。ペインの外の確認は
+// ペインが空。返事を待っている確認は消せない（承認を素通りさせない）。
+func TestRevokeGuardExecutionWithoutClaims(t *testing.T) {
+	s := newLineServer(t)
+	owner, peer := startOwner(t)
+	pending := answeredDecision(t, s, "pending")
+	bindOwner(t, s, pending, owner.Process.Pid, "")
+	if s.revokeGuardExecution(peer, api.GuardRevokeParams{DecisionID: pending.DecisionID, PaneID: "p1"}) {
+		t.Fatal("pending decision was revoked")
+	}
+	if _, ok := s.decisions.guardBindings[pending.DecisionID]; !ok {
+		t.Fatal("refused revoke removed the binding")
+	}
+	d := answeredDecision(t, s, "approve")
+	bindOwner(t, s, d, owner.Process.Pid, "")
+	root, cwd := t.TempDir(), t.TempDir()
+	added, err := guard.RecordDayApproval(root, cwd)
+	if err != nil || !added {
+		t.Fatal(added, err)
+	}
+	s.noteGuardDayApproval(d.DecisionID, root, cwd, added)
+	if !s.revokeGuardExecution(peer, api.GuardRevokeParams{DecisionID: d.DecisionID, PaneID: "p1"}) {
+		t.Fatal("binding without claims could not be revoked")
+	}
+	if again, _ := guard.RecordDayApproval(root, cwd); !again {
+		t.Fatal("day approval was kept")
+	}
+}
+
+// guard exec の claim の無い確認も束になる（無効にするため）。claim が無いので何も通さない。
+func TestGuardExecBindsWithoutClaims(t *testing.T) {
+	s := newLineServer(t)
+	_, peer := startOwnerWithTestPeer(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := guardProcArgs
+	defer func() { guardProcArgs = saved }()
+	guardProcArgs = func(int) []string { return []string{exe, "guard", "exec", "--", "rm", "x"} }
+	d := answeredDecision(t, s, "pending")
+	s.bindGuardExecution(peer, api.DecisionCreateParams{Kind: "command_guard", Origin: &api.DecisionOrigin{PaneID: "p1"}}, d)
+	b, ok := s.decisions.guardBindings[d.DecisionID]
+	if !ok || b.Owner != peer || len(b.Claims) != 0 {
+		t.Fatalf("binding=%+v ok=%v", b, ok)
+	}
+	if s.guardExecutionApproved(peer, api.GuardApprovedParams{GuardExecutionClaim: api.GuardExecutionClaim{Rule: "rm-paths"}, PaneID: "p1"}) {
+		t.Fatal("binding without claims approved an empty claim")
+	}
+}

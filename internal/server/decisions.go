@@ -209,6 +209,12 @@ func (s *Server) decisionRequest(req *api.Request) api.Response {
 			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
 		}
 		return api.Success(req.ID, api.GuardApprovedResult{Approved: s.guardExecutionApproved(req.PeerPID, params)})
+	case api.MethodDecisionGuardRevoke:
+		var params api.GuardRevokeParams
+		if err := req.DecodeParams(&params); err != nil {
+			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
+		}
+		return api.Success(req.ID, api.GuardRevokeResult{Revoked: s.revokeGuardExecution(req.PeerPID, params)})
 	case api.MethodDecisionCreate:
 		var p api.DecisionCreateParams
 		if err := req.DecodeParams(&p); err != nil {
@@ -299,9 +305,11 @@ func (s *Server) decisionRequest(req *api.Request) api.Response {
 					root = r
 				}
 			}
-			if err := guard.RecordDayApproval(root, d.Origin.Cwd); err != nil {
+			added, err := guard.RecordDayApproval(root, d.Origin.Cwd)
+			if err != nil {
 				fmt.Fprintln(os.Stderr, "ikesu guard day approval:", err)
 			}
+			s.noteGuardDayApproval(d.DecisionID, root, d.Origin.Cwd, added && err == nil)
 		}
 		if lateText != "" {
 			late.delivery = &api.DecisionDelivery{Status: "pending", Text: lateText}
