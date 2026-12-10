@@ -64,6 +64,12 @@ func drawKoiGraphics(f *Frame, scene KoiScene, in Input) {
 		return
 	}
 	theme := NormalizeKoiTheme(in.SidebarConfig.KoiTheme())
+	coverPx := make([]image.Rectangle, 0, len(scene.covers))
+	for _, c := range scene.covers {
+		coverPx = append(coverPx, image.Rect(c.Min.X*cw, c.Min.Y*ch, c.Max.X*cw, c.Max.Y*ch))
+	}
+	var pieces []Graphic
+	extra := 0
 	for _, group := range []struct {
 		pane int
 		fish []KoiFish
@@ -84,15 +90,62 @@ func drawKoiGraphics(f *Frame, scene KoiScene, in Input) {
 				continue
 			}
 			g := Graphic{Pane: group.pane, Placement: kitty.Placement{Image: img, X: visible.Min.X / cw, Y: visible.Min.Y / ch, OffsetX: visible.Min.X % cw, OffsetY: visible.Min.Y % ch, Cols: fish.Rect.W, Rows: fish.Rect.H, Z: -1 - int(fish.Depth*100)}, Koi: true, Natural: true}
-			if visible != bounds {
-				g.Source = visible.Sub(bounds.Min)
-				// Natural-size source crops preserve the integer source-dot grid.
-				g.Placement.Cols, g.Placement.Rows = 0, 0
+			parts := subtractRects(visible, coverPx)
+			if len(parts) == 1 && parts[0] == visible {
+				f.Graphics = append(f.Graphics, koiPiece(g, bounds, visible, cw, ch))
+				continue
 			}
-			f.Graphics = append(f.Graphics, g)
+			extra += max(0, len(parts)-1)
+			for _, part := range parts {
+				pieces = append(pieces, koiPiece(g, bounds, part, cw, ch))
+			}
 		}
 	}
+	// Past the endpoint's crop budget a covered fish is hidden rather than
+	// split, matching the fallback for every other overlaid graphic.
+	if extra <= maxOverlayGraphicsPieces {
+		f.Graphics = append(f.Graphics, pieces...)
+	}
 	drawKoiRippleGraphics(f, scene, in)
+}
+
+// koiPiece places the visible pixel rectangle of a natural-size sprite.
+func koiPiece(g Graphic, bounds, visible image.Rectangle, cw, ch int) Graphic {
+	g.Placement.X, g.Placement.Y = visible.Min.X/cw, visible.Min.Y/ch
+	g.Placement.OffsetX, g.Placement.OffsetY = visible.Min.X%cw, visible.Min.Y%ch
+	if visible != bounds {
+		g.Source = visible.Sub(bounds.Min)
+		// Natural-size source crops preserve the integer source-dot grid.
+		g.Placement.Cols, g.Placement.Rows = 0, 0
+	}
+	return g
+}
+
+// subtractRects returns the parts of r outside every cover.
+func subtractRects(r image.Rectangle, covers []image.Rectangle) []image.Rectangle {
+	parts := []image.Rectangle{r}
+	for _, c := range covers {
+		var next []image.Rectangle
+		for _, p := range parts {
+			o := p.Intersect(c)
+			if o.Empty() {
+				next = append(next, p)
+				continue
+			}
+			for _, part := range []image.Rectangle{
+				image.Rect(p.Min.X, p.Min.Y, p.Max.X, o.Min.Y),
+				image.Rect(p.Min.X, o.Max.Y, p.Max.X, p.Max.Y),
+				image.Rect(p.Min.X, o.Min.Y, o.Min.X, o.Max.Y),
+				image.Rect(o.Max.X, o.Min.Y, p.Max.X, o.Max.Y),
+			} {
+				if !part.Empty() {
+					next = append(next, part)
+				}
+			}
+		}
+		parts = next
+	}
+	return parts
 }
 
 // koiPixelPosition converts logical fish coordinates to terminal pixels.

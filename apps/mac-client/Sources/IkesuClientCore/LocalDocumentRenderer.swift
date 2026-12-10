@@ -9,6 +9,10 @@ public enum LocalDocumentRenderer {
         "md", "markdown", "mdown", "mkd", "mkdn"
     ]
 
+    private static let videoExtensions: Set<String> = [
+        "mp4", "mov", "m4v", "webm", "ogv", "ogg"
+    ]
+
     private static let plainTextExtensions: Set<String> = [
         "txt", "text", "log", "json", "jsonl", "ndjson", "yaml", "yml",
         "toml", "csv", "tsv", "xml", "ini", "cfg", "conf", "env",
@@ -27,6 +31,11 @@ public enum LocalDocumentRenderer {
     public static func isMarkdownFile(_ url: URL) -> Bool {
         guard url.isFileURL else { return false }
         return markdownExtensions.contains(url.pathExtension.lowercased())
+    }
+
+    public static func isVideoFile(_ url: URL) -> Bool {
+        guard url.isFileURL else { return false }
+        return videoExtensions.contains(url.pathExtension.lowercased())
     }
 
     public static func isPlainTextFile(_ url: URL) -> Bool {
@@ -77,9 +86,209 @@ public enum LocalDocumentRenderer {
         let text = decodeText(data)
         let title = url.lastPathComponent
         if isMarkdownFile(url) {
-            return renderMarkdownHTML(text, title: title)
+            return renderMarkdownHTML(text, title: title, baseURL: url.deletingLastPathComponent())
         }
         return renderPlainTextHTML(text, title: title)
+    }
+
+    public static func renderVideoViewerHTML(videoURL: URL, title: String) -> String {
+        let escapedTitle = escapeHTML(title)
+        let escapedSrc = escapeHTML(videoURL.absoluteString)
+        return """
+        <!doctype html>
+        <html lang="ja">
+        <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>\(escapedTitle)</title>
+        <style>
+        :root { color-scheme: light dark; }
+        body {
+          margin: 0;
+          padding: 18px 20px 28px;
+          font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
+          background: #161821;
+          color: #e6edf3;
+        }
+        @media (prefers-color-scheme: light) {
+          body { background: #f8fafc; color: #1f2328; }
+          .timeline-box { background: #ffffff; border-color: #d0d7de; }
+          .thumb-time { color: #57606a; }
+        }
+        .header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          margin-bottom: 10px;
+          font-size: 13px;
+          font-weight: 600;
+        }
+        .video-wrap {
+          width: 100%;
+          background: #000;
+          border-radius: 10px;
+          overflow: hidden;
+          box-shadow: 0 6px 24px rgba(0,0,0,0.35);
+        }
+        video {
+          display: block;
+          width: 100%;
+          max-height: 62vh;
+          background: #000;
+        }
+        .timeline-box {
+          margin-top: 12px;
+          padding: 10px 12px;
+          border-radius: 10px;
+          background: #1e2230;
+          border: 1px solid #2e3440;
+        }
+        .timeline-status {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          font-size: 12px;
+          color: #9aa5ce;
+          margin-bottom: 8px;
+        }
+        .spinner {
+          width: 13px;
+          height: 13px;
+          border: 2px solid rgba(122, 162, 247, 0.25);
+          border-top-color: #7aa2f7;
+          border-radius: 50%;
+          animation: spin 0.75s linear infinite;
+          flex-shrink: 0;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .strip {
+          display: flex;
+          gap: 8px;
+          overflow-x: auto;
+          padding: 2px 2px 6px;
+        }
+        .thumb-btn {
+          flex: 0 0 auto;
+          background: transparent;
+          border: 0;
+          padding: 0;
+          cursor: pointer;
+          text-align: center;
+        }
+        .thumb-img {
+          display: block;
+          width: 120px;
+          height: 68px;
+          object-fit: cover;
+          border-radius: 6px;
+          border: 2px solid transparent;
+          background: #0b0d13;
+        }
+        .thumb-btn.active .thumb-img {
+          border-color: #3b82f6;
+          box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.35);
+        }
+        .thumb-btn:hover .thumb-img {
+          border-color: rgba(59, 130, 246, 0.65);
+        }
+        .thumb-time {
+          margin-top: 4px;
+          font-size: 11px;
+          font-variant-numeric: tabular-nums;
+          color: #9aa5ce;
+        }
+        .thumb-btn.active .thumb-time {
+          color: #60a5fa;
+          font-weight: 600;
+        }
+        </style>
+        </head>
+        <body>
+          <div class="header"><span>\(escapedTitle)</span></div>
+          <div class="video-wrap">
+            <video id="ikesu-video" controls playsinline preload="metadata" src="\(escapedSrc)"></video>
+          </div>
+          <div class="timeline-box">
+            <div class="timeline-status" id="timeline-status">
+              <span class="spinner" id="timeline-spinner"></span>
+              <span id="timeline-text">シーン変化を抽出中…</span>
+            </div>
+            <div class="strip" id="timeline-strip"></div>
+          </div>
+          <script>
+          (function() {
+            var video = document.getElementById('ikesu-video');
+            var strip = document.getElementById('timeline-strip');
+            var statusText = document.getElementById('timeline-text');
+            var spinner = document.getElementById('timeline-spinner');
+            var items = [];
+            var selected = -1;
+
+            function selectIndex(idx, seek) {
+              if (idx < 0 || idx >= items.length) return;
+              selected = idx;
+              var btns = strip.querySelectorAll('.thumb-btn');
+              btns.forEach(function(b, i) {
+                if (i === idx) {
+                  b.classList.add('active');
+                  b.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+                } else {
+                  b.classList.remove('active');
+                }
+              });
+              if (seek && video) {
+                video.currentTime = items[idx].time;
+              }
+            }
+
+            window.__ikesuSetVideoScenes = function(scenes) {
+              if (spinner) spinner.style.display = 'none';
+              items = Array.isArray(scenes) ? scenes : [];
+              strip.innerHTML = '';
+              if (!items.length) {
+                statusText.textContent = 'シーン変化サムネイルを取得できませんでした';
+                return;
+              }
+              statusText.textContent = 'シーン変化 ' + items.length + ' 件（クリックまたは ←/→ で移動・Space で再生）';
+              items.forEach(function(item, idx) {
+                var btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'thumb-btn';
+                var img = document.createElement('img');
+                img.className = 'thumb-img';
+                img.src = item.dataUrl;
+                var label = document.createElement('div');
+                label.className = 'thumb-time';
+                label.textContent = item.label;
+                btn.appendChild(img);
+                btn.appendChild(label);
+                btn.addEventListener('click', function() { selectIndex(idx, true); });
+                strip.appendChild(btn);
+              });
+              selectIndex(0, false);
+            };
+
+            document.addEventListener('keydown', function(ev) {
+              var tag = ev.target && ev.target.tagName;
+              if (tag === 'INPUT' || tag === 'TEXTAREA' || (ev.target && ev.target.isContentEditable)) return;
+              if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+              if (ev.key === 'ArrowLeft' && items.length) {
+                ev.preventDefault();
+                selectIndex(Math.max(0, (selected < 0 ? 0 : selected) - 1), true);
+              } else if (ev.key === 'ArrowRight' && items.length) {
+                ev.preventDefault();
+                selectIndex(Math.min(items.length - 1, (selected < 0 ? 0 : selected) + 1), true);
+              } else if (ev.key === ' ' && video) {
+                ev.preventDefault();
+                if (video.paused) { video.play(); } else { video.pause(); }
+              }
+            });
+          })();
+          </script>
+        </body>
+        </html>
+        """
     }
 
     public static func renderPlainTextHTML(_ text: String, title: String) -> String {
@@ -118,15 +327,24 @@ public enum LocalDocumentRenderer {
         """
     }
 
-    public static func renderMarkdownHTML(_ markdown: String, title: String) -> String {
+    public static func renderMarkdownHTML(_ markdown: String, title: String, baseURL: URL? = nil) -> String {
         let escapedTitle = escapeHTML(title)
-        let bodyHTML = markdownToHTMLBody(markdown)
+        let baseTag: String
+        if let baseURL {
+            let dirURL = baseURL.isFileURL && !baseURL.hasDirectoryPath
+                ? baseURL.appendingPathComponent("", isDirectory: true)
+                : baseURL
+            baseTag = "\n        <base href=\"\(escapeHTML(dirURL.absoluteString))\">"
+        } else {
+            baseTag = ""
+        }
+        let bodyHTML = markdownToHTMLBody(markdown, baseURL: baseURL)
         return """
         <!doctype html>
         <html lang="ja">
         <head>
         <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="viewport" content="width=device-width, initial-scale=1">\(baseTag)
         <title>\(escapedTitle)</title>
         <style>
         :root { color-scheme: light dark; }
@@ -199,6 +417,20 @@ public enum LocalDocumentRenderer {
         }
         th { background: #f6f8fa; font-weight: 600; white-space: nowrap; }
         tr:nth-child(even) td { background: rgba(175, 184, 193, 0.08); }
+        img {
+          max-width: 100%;
+          height: auto;
+          border-radius: 6px;
+          vertical-align: middle;
+        }
+        td img, th img {
+          max-width: 280px;
+          max-height: 280px;
+          width: auto;
+          height: auto;
+          display: block;
+          margin: 4px 0;
+        }
         @media (prefers-color-scheme: dark) {
           body { background: #161821; color: #d8dee9; }
           h1 { border-bottom-color: #2e3440; }
@@ -223,7 +455,7 @@ public enum LocalDocumentRenderer {
 
     // MARK: - Lightweight GFM Markdown -> HTML
 
-    private static func markdownToHTMLBody(_ raw: String) -> String {
+    private static func markdownToHTMLBody(_ raw: String, baseURL: URL?) -> String {
         let normalized = raw.replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
         let lines = normalized.components(separatedBy: "\n")
@@ -265,7 +497,7 @@ public enum LocalDocumentRenderer {
 
             // ATX Heading
             if let (level, text) = parseHeading(trimmed) {
-                out.append("<h\(level)>\(renderInline(text))</h\(level)>")
+                out.append("<h\(level)>\(renderInline(text, baseURL: baseURL))</h\(level)>")
                 i += 1
                 continue
             }
@@ -287,14 +519,14 @@ public enum LocalDocumentRenderer {
                 }
                 var html = "<div class=\"table-wrap\"><table><thead><tr>"
                 for h in headers {
-                    html += "<th>\(renderInline(h))</th>"
+                    html += "<th>\(renderInline(h, baseURL: baseURL))</th>"
                 }
                 html += "</tr></thead><tbody>"
                 for row in rows {
                     html += "<tr>"
                     for idx in 0..<max(headers.count, row.count) {
                         let cell = idx < row.count ? row[idx] : ""
-                        html += "<td>\(renderInline(cell))</td>"
+                        html += "<td>\(renderInline(cell, baseURL: baseURL))</td>"
                     }
                     html += "</tr>"
                 }
@@ -314,7 +546,7 @@ public enum LocalDocumentRenderer {
                     quoteLines.append(content)
                     i += 1
                 }
-                out.append("<blockquote><p>\(quoteLines.map(renderInline).joined(separator: "<br>"))</p></blockquote>")
+                out.append("<blockquote><p>\(quoteLines.map { renderInline($0, baseURL: baseURL) }.joined(separator: "<br>"))</p></blockquote>")
                 continue
             }
 
@@ -331,7 +563,7 @@ public enum LocalDocumentRenderer {
                         break
                     }
                 }
-                out.append("<ul>" + items.map { "<li>\(renderInline($0))</li>" }.joined() + "</ul>")
+                out.append("<ul>" + items.map { "<li>\(renderInline($0, baseURL: baseURL))</li>" }.joined() + "</ul>")
                 continue
             }
 
@@ -348,7 +580,7 @@ public enum LocalDocumentRenderer {
                         break
                     }
                 }
-                out.append("<ol>" + items.map { "<li>\(renderInline($0))</li>" }.joined() + "</ol>")
+                out.append("<ol>" + items.map { "<li>\(renderInline($0, baseURL: baseURL))</li>" }.joined() + "</ol>")
                 continue
             }
 
@@ -367,7 +599,7 @@ public enum LocalDocumentRenderer {
                 paraLines.append(nt)
                 i += 1
             }
-            out.append("<p>\(paraLines.map(renderInline).joined(separator: "<br>"))</p>")
+            out.append("<p>\(paraLines.map { renderInline($0, baseURL: baseURL) }.joined(separator: "<br>"))</p>")
         }
 
         return out.joined(separator: "\n")
@@ -428,9 +660,10 @@ public enum LocalDocumentRenderer {
         return String(line[line.index(after: afterDot)...])
     }
 
-    private static func renderInline(_ text: String) -> String {
+    private static func renderInline(_ text: String, baseURL: URL? = nil) -> String {
         // Protect inline code spans first so markdown syntax inside backticks is untouched.
         var codePlaceholders: [String] = []
+        var imagePlaceholders: [String] = []
         var working = ""
         var idx = text.startIndex
         while idx < text.endIndex {
@@ -451,6 +684,25 @@ public enum LocalDocumentRenderer {
 
         // Escape raw HTML in non-code text.
         var escaped = escapeHTML(working)
+
+        // Markdown images: ![alt](src) — convert BEFORE [label](href) so "!" isn't left behind.
+        if let imgRe = try? NSRegularExpression(pattern: #"\!\[([^\]]*)\]\(([^)\s]+)\)"#) {
+            let ns = escaped as NSString
+            let matches = imgRe.matches(in: escaped, range: NSRange(location: 0, length: ns.length))
+            for m in matches.reversed() {
+                let alt = ns.substring(with: m.range(at: 1))
+                let rawSrc = ns.substring(with: m.range(at: 2))
+                let replacement: String
+                if let safeSrc = resolveImageSrc(rawSrc, baseURL: baseURL) {
+                    replacement = "<img src=\"\(safeSrc)\" alt=\"\(alt)\">"
+                } else {
+                    replacement = alt
+                }
+                let token = "\u{0000}IMG\(imagePlaceholders.count)\u{0000}"
+                imagePlaceholders.append(replacement)
+                escaped = (escaped as NSString).replacingCharacters(in: m.range, with: token)
+            }
+        }
 
         // Markdown links: [label](href)
         if let linkRe = try? NSRegularExpression(pattern: #"\[([^\]]+)\]\(([^)\s]+)\)"#) {
@@ -483,11 +735,41 @@ public enum LocalDocumentRenderer {
             )
         }
 
-        // Restore inline code spans.
+        // Restore image tags and inline code spans.
+        for (i, htmlImg) in imagePlaceholders.enumerated() {
+            escaped = escaped.replacingOccurrences(of: "\u{0000}IMG\(i)\u{0000}", with: htmlImg)
+        }
         for (i, htmlCode) in codePlaceholders.enumerated() {
             escaped = escaped.replacingOccurrences(of: "\u{0000}CODE\(i)\u{0000}", with: htmlCode)
         }
         return escaped
+    }
+
+    private static func resolveImageSrc(_ escapedSrc: String, baseURL: URL?) -> String? {
+        let raw = escapedSrc
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return nil }
+        let lower = raw.lowercased()
+        if lower.hasPrefix("javascript:") || lower.hasPrefix("vbscript:") {
+            return nil
+        }
+        if lower.hasPrefix("data:") {
+            return lower.hasPrefix("data:image/") ? escapeHTML(raw) : nil
+        }
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("file://") {
+            return escapeHTML(raw)
+        }
+        if raw.hasPrefix("/") {
+            let fileURL = URL(fileURLWithPath: raw).standardizedFileURL
+            return escapeHTML(fileURL.absoluteString)
+        }
+        if let baseURL, baseURL.isFileURL {
+            let decoded = raw.removingPercentEncoding ?? raw
+            let resolved = URL(fileURLWithPath: decoded, relativeTo: baseURL).standardizedFileURL
+            return escapeHTML(resolved.absoluteString)
+        }
+        return escapeHTML(raw)
     }
 
     private static func sanitizeHref(_ href: String) -> String {

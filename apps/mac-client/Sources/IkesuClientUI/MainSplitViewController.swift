@@ -187,11 +187,23 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
     }
 
     func applyFrames() {
-        let bounds = splitView.bounds
-        guard bounds.width > 0, bounds.height > 0 else { return }
-
         let terminalView = terminalContainerVC.view
         let browserView = browserPane.view
+
+        let desiredSubviews: [NSView] = isBrowserCollapsed
+            ? [terminalView]
+            : (isBrowserOnLeft ? [browserView, terminalView] : [terminalView, browserView])
+        if splitView.subviews != desiredSubviews {
+            isApplyingLayout = true
+            splitView.subviews = desiredSubviews
+            isApplyingLayout = false
+        }
+        if !isBrowserCollapsed {
+            browserView.isHidden = false
+        }
+
+        let bounds = splitView.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return }
 
         isApplyingLayout = true
         defer {
@@ -200,19 +212,13 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         }
 
         if isBrowserCollapsed {
-            if splitView.subviews != [terminalView] {
-                splitView.subviews = [terminalView]
-            }
             terminalView.frame = NSRect(x: 0, y: 0, width: bounds.width, height: bounds.height)
+            splitView.needsLayout = true
+            splitView.layoutSubtreeIfNeeded()
             splitView.needsDisplay = true
             return
         }
 
-        let desired = isBrowserOnLeft ? [browserView, terminalView] : [terminalView, browserView]
-        if splitView.subviews != desired {
-            splitView.subviews = desired
-        }
-        browserView.isHidden = false
         let dividerWidth = splitView.dividerThickness
         let available = max(0, bounds.width - dividerWidth)
         let leftWidth: CGFloat
@@ -226,6 +232,13 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
 
         leftPaneView.frame = NSRect(x: 0, y: 0, width: leftWidth, height: bounds.height)
         rightPaneView.frame = NSRect(x: leftWidth + dividerWidth, y: 0, width: rightWidth, height: bounds.height)
+        // Sync NSSplitView's internal divider view/layer so switching between two spaces
+        // with different dividerRatios never leaves a ghost vertical divider inside the browser.
+        splitView.setPosition(leftWidth, ofDividerAt: 0)
+        leftPaneView.frame = NSRect(x: 0, y: 0, width: leftWidth, height: bounds.height)
+        rightPaneView.frame = NSRect(x: leftWidth + dividerWidth, y: 0, width: rightWidth, height: bounds.height)
+        splitView.needsLayout = true
+        splitView.layoutSubtreeIfNeeded()
         splitView.needsDisplay = true
     }
 
@@ -512,6 +525,60 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         terminalSurface.focus()
         onLayoutStateChanged?(isBrowserOnLeft, isBrowserCollapsed)
         onManualLayoutChanged?(isBrowserOnLeft, isBrowserCollapsed)
+    }
+
+    func closeActiveBrowserTabOrCollapse() {
+        guard !isBrowserCollapsed else { return }
+        if !browserPane.closeActiveBrowserTab() {
+            collapseBrowserPane()
+        }
+    }
+
+    func openNewBrowserTab() {
+        let wasCollapsed = isBrowserCollapsed
+        if wasCollapsed {
+            isBrowserCollapsed = false
+            mutateCurrentTabState { tab in
+                tab.open = true
+                tab.browserOnLeft = isBrowserOnLeft
+            }
+            applyFrames()
+            activateVisibleBrowserForCurrentContext()
+        }
+
+        if wasCollapsed && browserPane.isOnlyBlankTabInCurrentContext {
+            browserPane.focusURLBar()
+        } else {
+            browserPane.openNewBlankTab()
+        }
+
+        if wasCollapsed {
+            onLayoutStateChanged?(isBrowserOnLeft, isBrowserCollapsed)
+            onManualLayoutChanged?(isBrowserOnLeft, isBrowserCollapsed)
+        }
+    }
+
+    @discardableResult
+    func reopenClosedBrowserTab() -> Bool {
+        guard browserPane.hasClosedTabsInCurrentContext else { return false }
+        let wasCollapsed = isBrowserCollapsed
+        if wasCollapsed {
+            isBrowserCollapsed = false
+            mutateCurrentTabState { tab in
+                tab.open = true
+                tab.browserOnLeft = isBrowserOnLeft
+            }
+            applyFrames()
+            activateVisibleBrowserForCurrentContext()
+        }
+
+        guard browserPane.reopenLastClosedTab() else { return false }
+
+        if wasCollapsed {
+            onLayoutStateChanged?(isBrowserOnLeft, isBrowserCollapsed)
+            onManualLayoutChanged?(isBrowserOnLeft, isBrowserCollapsed)
+        }
+        return true
     }
 
     func showBrowserPane() {

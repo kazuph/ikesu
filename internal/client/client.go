@@ -385,6 +385,7 @@ func pump(conn net.Conn, in, out *os.File, leave func(), settings *localSettings
 			}
 			in.LegacySidebarControls = legacySidebarControls(w)
 			in.SidebarMenuRight = sidebarMenuRight(w)
+			in.LocalFileLinks = true // this client only attaches to its own machine
 			if err := inputSource.Prefix(in.Prefix, in.SidebarConfig.Experimental.SwitchASCIIInputSourceInPrefix); err != nil {
 				fmt.Fprintln(os.Stderr, "ikesu: input source:", err)
 			}

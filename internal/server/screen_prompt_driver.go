@@ -93,7 +93,7 @@ func (h *screenPromptHub) output(s *Server, pid int) {
 
 func (s *Server) screenPromptPollInterval() time.Duration {
 	for _, w := range s.screenPrompts.watches {
-		if w.preview != nil {
+		if w.preview != nil || (w.decisionID == "" && !w.agyDeadline.IsZero() && time.Now().Before(w.agyDeadline)) {
 			return eventWaitPoll
 		}
 	}

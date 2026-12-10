@@ -7,6 +7,8 @@ app.finishLaunching()
 let root=CommandLine.arguments[1]
 let image=root+"/image.png", video=root+"/video.mp4", website="https://example.com/link"
 let sources=[website,image,video]
+// A local media path is linked once the file is known to be there.
+for path in [image, video] { FileManager.default.createFile(atPath:path, contents:Data("x".utf8)) }
 let body=sources.joined(separator:"\n")
 let input:[String:Any]=["window_title":"本文リンク試験", "title":"リンク", "body":body,
   "options":[],"allow_text":false,"multi_select":false,"media_sources":sources]
@@ -24,7 +26,8 @@ DispatchQueue.main.async {
   content.layoutSubtreeIfNeeded()
   let text=labels(content).first {$0.string==body}!
   func click(_ index:Int) {
-    if index==sources.count+1 { controller.close();exit(0) }
+    // Links get no tab of their own any more: the body's links are the way in.
+    if index==sources.count { controller.close();exit(0) }
     // Restore the previous frontmost app so deactivation can complete.
     // Check every 50 ms and retry activation once per second.
     func waitUntilInactive(_ attempts:Int) {
@@ -47,7 +50,7 @@ DispatchQueue.main.async {
     let rect=manager.boundingRect(forGlyphRange:glyph,in:container)
     let point=target.convert(NSPoint(x:rect.midX+target.textContainerOrigin.x,y:rect.midY+target.textContainerOrigin.y),to:nil)
     let hit=content.hitTest(content.convert(point,from:nil))!
-    precondition(hit===target && hit.acceptsFirstMouse(for:nil),"link must accept first mouse")
+    precondition(hit===target && hit.acceptsFirstMouse(for:nil),"link must accept first mouse: hit \(type(of:hit)) \(hit.frame) target \(target.frame) point \(point) source \(source)")
     let down=NSEvent.mouseEvent(with:.leftMouseDown,location:point,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:panel.windowNumber,context:nil,eventNumber:index*2+1,clickCount:1,pressure:1)!
     let up=NSEvent.mouseEvent(with:.leftMouseUp,location:point,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:panel.windowNumber,context:nil,eventNumber:index*2+2,clickCount:1,pressure:0)!
     // Posting mouse-down can replace its position with the current cursor position.
@@ -63,6 +66,8 @@ DispatchQueue.main.async {
     }
     waitUntilInactive(200)
   }
-  click(0)
+  // Local paths are linked after their files are looked up off the main thread.
+  func start() { if controller.pendingFileLinks > 0 { DispatchQueue.main.asyncAfter(deadline:.now()+0.05) { start() } } else { click(0) } }
+  start()
 }
 app.run()
