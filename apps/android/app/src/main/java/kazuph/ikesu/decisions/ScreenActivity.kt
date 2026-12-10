@@ -228,6 +228,8 @@ class ScreenActivity : Activity() {
     private lateinit var offlineBannerButton: TextView
     private lateinit var view: TerminalCanvas
     private lateinit var status: TextView
+    /** Right of the PC's name up to 🔔: the shown space's name, smaller and on two lines when it is long. */
+    private lateinit var spaceLabel: TextView
     /** Top right: 🔔 and how many decisions wait. A tap goes to the decisions; the 🖥️ there comes back. */
     private lateinit var bell: TextView
     private val changes = object : android.content.BroadcastReceiver() { override fun onReceive(c: Context?, i: Intent?) { markBell(); refresh() } }
@@ -239,6 +241,25 @@ class ScreenActivity : Activity() {
         val all = DecisionState.sources.values
         source?.let { if (it in DecisionState.sources) return it }
         return (all.firstOrNull { it.connected && it.operable } ?: all.firstOrNull { it.connected } ?: all.firstOrNull())?.id
+    }
+
+    /** With a space name, the PC's name keeps to its own width (at most about half the row) and the name gets the
+     *  rest up to 🔔. Without one, the header is laid out as before: the status line has the whole middle. */
+    private fun showSpace(name: String) {
+        if (spaceLabel.text.toString() == name && spaceLabel.visibility == (if (name.isEmpty()) View.GONE else View.VISIBLE)) return
+        spaceLabel.text = name
+        spaceLabel.contentDescription = if (name.isEmpty()) null else "スペース $name"
+        spaceLabel.visibility = if (name.isEmpty()) View.GONE else View.VISIBLE
+        val dp = resources.displayMetrics.density
+        if (name.isEmpty()) {
+            status.maxWidth = Int.MAX_VALUE; status.maxLines = Int.MAX_VALUE; status.ellipsize = null
+            status.setPadding((12 * dp).toInt(), (6 * dp).toInt(), (20 * dp).toInt(), (6 * dp).toInt())
+            status.layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        } else {
+            status.maxWidth = (resources.displayMetrics.widthPixels * 0.45f).toInt(); status.maxLines = 1; status.ellipsize = android.text.TextUtils.TruncateAt.END
+            status.setPadding((12 * dp).toInt(), (6 * dp).toInt(), (8 * dp).toInt(), (6 * dp).toInt())
+            status.layoutParams = LinearLayout.LayoutParams(-2, -2)
+        }
     }
 
     private fun setStatusText(base: String) {
@@ -352,6 +373,10 @@ class ScreenActivity : Activity() {
     /** ikesu's menus and dialogs, shown as Android lists and dialogs (its ui.native_menus signal). */
     private var scanner = NativeUiScanner()
     private var paneLayout: TerminalPaneLayout? = null
+        set(value) {
+            field = value
+            if (::spaceLabel.isInitialized) showSpace(value?.space.orEmpty())
+        }
     private var native: AlertDialog? = null
     private var nativeShown: String? = null
     /** A menu row being chosen one step at a time (see MenuKeys.step), found again by its words in each new signal. */
@@ -393,6 +418,13 @@ class ScreenActivity : Activity() {
         }
         markBell()
         status = TextView(this).apply { text = formatScreenHeaderLabel(name, DecisionState.sources.size); setOnClickListener { choosePc() }; setTextColor(GREEN); textSize = 18f; setPadding((12 * dp).toInt(), (6 * dp).toInt(), (20 * dp).toInt(), (6 * dp).toInt()) }
+        // As tall as the buttons beside it, so the header keeps its height: a long name gets smaller, then a second line.
+        spaceLabel = TextView(this).apply {
+            setTextColor(Color.WHITE); gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; includeFontPadding = false
+            setAutoSizeTextTypeUniformWithConfiguration(9, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+            visibility = View.GONE
+        }
 
         // The owner's Termux layout (dotfiles/.termux/termux.properties), plus ⇧, ⌘, the ikesu prefix, voice, files and the keyboard.
         val rows = listOf(
@@ -428,6 +460,7 @@ class ScreenActivity : Activity() {
                     setOnClickListener { send(SIDEBAR_KEY) }
                 }, LinearLayout.LayoutParams((48 * dp).toInt(), (40 * dp).toInt()).apply { setMargins((8 * dp).toInt(), (2 * dp).toInt(), 0, (2 * dp).toInt()) })
                 addView(status, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(spaceLabel, LinearLayout.LayoutParams(0, (40 * dp).toInt(), 1f).apply { setMargins(0, (2 * dp).toInt(), (6 * dp).toInt(), (2 * dp).toInt()) })
                 addView(bell, LinearLayout.LayoutParams(-2, (40 * dp).toInt()).apply { setMargins(0, (2 * dp).toInt(), (6 * dp).toInt(), (2 * dp).toInt()) })
                 addView(gear, LinearLayout.LayoutParams(-2, (40 * dp).toInt()).apply { setMargins(0, (2 * dp).toInt(), (8 * dp).toInt(), (2 * dp).toInt()) })
             }, LinearLayout.LayoutParams(-1, -2))

@@ -19,6 +19,9 @@ type nativePanesPayload struct {
 	Rows   int          `json:"rows"`
 	Panes  []nativePane `json:"panes"`
 	Spaces bool         `json:"spaces"`
+	// Space is the shown space's name as the spaces list writes it, for the
+	// phone's header (its spaces list is hidden).
+	Space string `json:"space,omitempty"`
 }
 
 // NativePaneSignal belongs to one output stream. It only announces complete,
@@ -26,6 +29,20 @@ type nativePanesPayload struct {
 type NativePaneSignal struct {
 	last            string
 	blocked, spaces bool
+	space           string
+}
+
+// ActiveSpaceName is the shown space's name as the phone's spaces list writes it.
+func ActiveSpaceName(in Input) string {
+	s := in.State
+	if s == nil || s.ActiveWorkspace() == nil {
+		return ""
+	}
+	name := in.WorkspaceNames[s.Active]
+	if name == "" || s.Workspaces[s.Active].CustomName {
+		name = WorkspaceDisplayName(s.Workspaces[s.Active], in.Panes)
+	}
+	return name
 }
 
 func (s *NativePaneSignal) Next(enabled bool, in Input, cols, rows int, covered bool) []byte {
@@ -40,10 +57,11 @@ func (s *NativePaneSignal) Next(enabled bool, in Input, cols, rows int, covered 
 		(state != nil && (state.PopupVisible() || (state.Mobile() && in.MobileSwitcher)))
 	spaces := !covered && state != nil && in.Menu == nil && in.Dialog == nil &&
 		((state.Mobile() && in.MobileSwitcher) || (!state.Mobile() && state.SidebarVisible && state.SidebarArea().W > 0))
-	if blocked && s.blocked && s.last != "" && s.spaces == spaces {
+	space := ActiveSpaceName(in)
+	if blocked && s.blocked && s.last != "" && s.spaces == spaces && s.space == space {
 		return nil
 	}
-	p := nativePanesPayload{Kind: "panes", Cols: cols, Rows: rows, Panes: []nativePane{}, Spaces: spaces}
+	p := nativePanesPayload{Kind: "panes", Cols: cols, Rows: rows, Panes: []nativePane{}, Spaces: spaces, Space: space}
 	if !blocked {
 		for _, pr := range state.DisplayPaneRects() {
 			r := pr.Rect
@@ -59,7 +77,7 @@ func (s *NativePaneSignal) Next(enabled bool, in Input, cols, rows int, covered 
 	}
 	encoded, _ := json.Marshal(p)
 	current := string(encoded)
-	s.blocked, s.spaces = blocked, spaces
+	s.blocked, s.spaces, s.space = blocked, spaces, space
 	if current == s.last {
 		return nil
 	}

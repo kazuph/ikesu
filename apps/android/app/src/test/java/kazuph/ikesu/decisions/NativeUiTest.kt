@@ -3,6 +3,7 @@ package kazuph.ikesu.decisions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.json.JSONObject
 
 /** ikesu's menu signal is found even when split across chunks, and choosing an item gives the keys ikesu's menu reads. */
 class NativeUiTest {
@@ -40,5 +41,14 @@ class NativeUiTest {
         assertEquals("\u001b[B", String(MenuKeys.step(items, -1, 0)!!))
         assertNull(MenuKeys.step(items, 0, 2))
         assertNull(MenuKeys.step(items, 0, 1))
+    }
+
+    @Test
+    fun paneLayoutCarriesTheShownSpaceName() {
+        val named = TerminalPaneLayout.decode(JSONObject("""{"kind":"panes","cols":40,"rows":20,"panes":[],"spaces":false,"space":"  ikesu の Android ヘッダー "}"""))
+        assertEquals("ikesu の Android ヘッダー", named.space)
+        assertNull(TerminalPaneLayout.decode(JSONObject("""{"kind":"panes","cols":40,"rows":20,"panes":[],"spaces":false}""")).space)
+        assertNull(TerminalPaneLayout.decode(JSONObject("""{"kind":"panes","cols":40,"rows":20,"panes":[],"space":"  "}""")).space)
+        assertNull(TerminalPaneLayout.decode(JSONObject("""{"kind":"panes","cols":40,"rows":20,"panes":[],"space":3}""")).space)
     }
 }
