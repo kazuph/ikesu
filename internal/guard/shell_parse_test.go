@@ -21,6 +21,10 @@ func TestShellGrammarAndPrefixesUseExistingRules(t *testing.T) {
 		{"builtin command /bin/rm " + target, "ask"},
 		{"exec -a alias nohup nice -n 2 /bin/rm " + target, "ask"},
 		{"time -p /bin/rm " + target, "ask"},
+		{"direnv exec . /bin/rm " + target, "ask"},
+		{"direnv exec " + root + " nice -n 2 /bin/rm " + target, "ask"},
+		{"direnv exec . env -S 'git push --force'", "block"},
+		{"direnv exec . /bin/zsh -c 'ls'", "ask"},
 		{"false || /bin/rm " + target, "ask"},
 		{"true && /bin/rm " + target, "ask"},
 		{"printf ok; /bin/rm " + target, "ask"},
@@ -48,6 +52,8 @@ func TestShellGrammarAndPrefixesUseExistingRules(t *testing.T) {
 		{"for x in a b; do printf '%s' \"$x\"; done", "allow"},
 		{"command -v rm", "allow"},
 		{"env -u IKESU_GUARD_MARKER ls", "allow"},
+		{"direnv exec . ls", "allow"},
+		{"direnv export bash", "allow"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.line, func(t *testing.T) {

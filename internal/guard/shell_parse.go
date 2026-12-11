@@ -379,6 +379,14 @@ func unwrapCommand(i Input) (Input, error) {
 			if e != nil {
 				return i, e
 			}
+		case "direnv":
+			// direnv exec DIR CMD は、DIR の .envrc を読み込んでから CMD を走らせる。中の CMD を
+			// 判定する。読み込まれる変数は分からないので、子シェルの起動環境は変わったものとして扱う。
+			if len(args) < 3 || args[0] != "exec" {
+				return i, nil
+			}
+			args = args[2:]
+			i.ShellEnvChanged = true
 		case "ikesu":
 			// 箱（ikesu guard sandbox）は前置きと同じく中のコマンドを判定する。箱を広げる指定が
 			// あれば、ほどかずに規則（sandbox-widen）で確認にする。
