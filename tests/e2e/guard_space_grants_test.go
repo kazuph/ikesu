@@ -133,11 +133,11 @@ func TestGuardSpaceGrantAcrossHandoff(t *testing.T) {
 	}
 	answer(d, api.GuardSpace12h)
 	waitStatus(delegate, "0")
-	for n, command := range []string{"timeout 5 /usr/bin/git push", "timeout 5 aws s3 ls"} {
-		status := check(command, fmt.Sprintf("outward-%d", n))
+	for n, command := range []string{"trap : DEBUG", "rm -f " + guard.AsksPath(root)} {
+		status := check(command, fmt.Sprintf("boundary-%d", n))
 		d := pending()
 		if d.GuardSpace != nil || len(d.Options) != 2 {
-			t.Fatalf("outward command was offered a grant: %+v", d)
+			t.Fatalf("guard self-protection command was offered a grant: %+v", d)
 		}
 		answer(d, "reject")
 		waitStatus(status, "1")

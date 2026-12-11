@@ -9,6 +9,7 @@ import (
 
 type spaceAsk struct {
 	tier  int
+	rule  string
 	class string
 	key   grantKey
 	input Input
@@ -17,7 +18,7 @@ type spaceAsk struct {
 func makeSpaceAsk(i Input, v Verdict, key grantKey) spaceAsk {
 	// Input itself can point at the line verdict through the judgement.
 	i.judgement = nil
-	return spaceAsk{tier: v.effectiveTier(), class: v.GrantClass, key: key, input: i}
+	return spaceAsk{tier: v.effectiveTier(), rule: v.Rule, class: v.GrantClass, key: key, input: i}
 }
 
 func spaceAsks(i Input, v Verdict) []spaceAsk {
@@ -29,20 +30,24 @@ func spaceAsks(i Input, v Verdict) []spaceAsk {
 
 func spaceClasses(i Input, v Verdict, m Marker) []string {
 	identity := i.SpaceIdentity
-	if v.Tier != TierL3 || m.OutsidePane || identity == nil || !identity.Match ||
+	if m.OutsidePane || identity == nil || !identity.Match ||
 		identity.WorkspaceID == "" || identity.WorkspaceGeneration == "" {
 		return nil
 	}
 	var classes []string
 	for _, ask := range spaceAsks(i, v) {
-		if ask.tier != TierL3 {
+		if ask.tier == TierL1 {
 			continue
 		}
-		if !api.GuardGrantClass(ask.class) {
+		class := ask.class
+		if class == "" {
+			class = ask.rule
+		}
+		if !api.GuardGrantClass(class) {
 			return nil
 		}
-		if !slices.Contains(classes, ask.class) {
-			classes = append(classes, ask.class)
+		if !slices.Contains(classes, class) {
+			classes = append(classes, class)
 		}
 	}
 	slices.Sort(classes)
@@ -53,23 +58,36 @@ func matchSpaceGrants(root string, i Input, v Verdict, classes []string, now tim
 	if len(classes) == 0 {
 		return nil
 	}
-	grants := make([]api.GuardSpaceGrant, 0, len(classes))
-	for _, class := range classes {
+	var grants []api.GuardSpaceGrant
+	seen := map[string]bool{}
+	for _, ask := range spaceAsks(i, v) {
+		if ask.tier == TierL1 {
+			continue
+		}
+		class := ask.class
+		if class == "" {
+			class = ask.rule
+		}
 		index := slices.IndexFunc(i.SpaceIdentity.SpaceGrants, func(g api.GuardSpaceGrant) bool {
 			return g.Class == class && g.Expires.After(now)
 		})
-		if index == -1 {
-			return nil
+		if index != -1 {
+			if !seen[class] {
+				seen[class] = true
+				grants = append(grants, i.SpaceIdentity.SpaceGrants[index])
+			}
+			continue
 		}
-		grants = append(grants, i.SpaceIdentity.SpaceGrants[index])
-	}
-	for _, ask := range spaceAsks(i, v) {
 		if ask.tier == TierL2 {
 			individual := Verdict{Decision: "ask", Tier: TierL2, TempKey: ask.key.Temp, DayKey: ask.key.Day}
-			if applyGrants(root, individual, now).Decision != "allow" {
-				return nil
+			if applyGrants(root, individual, now).Decision == "allow" {
+				continue
 			}
 		}
+		return nil
+	}
+	if len(grants) == 0 {
+		return nil
 	}
 	return grants
 }
