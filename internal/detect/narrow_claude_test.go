@@ -15,7 +15,7 @@ func TestClaudeNarrowRealQuestionIsBlocked(t *testing.T) {
 	if d.State != Blocked || d.RuleID != "live_blocked_form" {
 		t.Fatal(d)
 	}
-	if m := manifestFor("claude"); m.version != "2026.10.14.1" {
+	if m := manifestFor("claude"); m.version != "2026.12.11.1" {
 		t.Fatal(m.version)
 	}
 }

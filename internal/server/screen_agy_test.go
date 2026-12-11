@@ -75,7 +75,7 @@ func TestAgyEditorInputStopsOnChange(t *testing.T) {
 				if stage == "text" {
 					expected = ""
 				}
-				if err := s.screenInputCheckedPaste(1, original.Signature(), data, true, &open, nil, stage == "text", &expected); err == nil {
+				if err := s.screenInputCheckedPaste(1, original.Signature(), data, true, &open, nil, stage == "text", &expected, nil); err == nil {
 					t.Fatal("changed state accepted")
 				}
 				if b, _ := os.ReadFile(input); len(b) != 0 {
