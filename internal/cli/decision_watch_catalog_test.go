@@ -165,9 +165,13 @@ func TestDecisionWatchAllMachinesFollowsCatalogOverSSH(t *testing.T) {
 	}
 	writer.Close()
 	t.Cleanup(func() {
-		reader.Close()
+		// Interrupt before closing the read end. A closed stdout also makes the
+		// watch exit, and an interrupt sent while it is already exiting (after
+		// it stops handling signals) kills it with "signal: interrupt".
 		_ = watch.Process.Signal(os.Interrupt)
-		if err := watch.Wait(); err != nil {
+		err := watch.Wait()
+		reader.Close()
+		if err != nil {
 			t.Errorf("watch did not exit cleanly: %v", err)
 		}
 	})
