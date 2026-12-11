@@ -48,6 +48,8 @@ func TestLineAssignmentsExpandInLaterCommands(t *testing.T) {
 		"R='/re po'; git -C $R push origin x:y",                      // would split into two words
 		"R='/repo/*'; git -C $R push origin x:y",                     // file-name expansion
 		"HOME=/repo; git -C $HOME push origin x:y",                   // the shell already has HOME
+		"R=/a; R=/b; git -C ${R:-/repo} push origin x:y",             // a default does not make it known
+		"IFS=/; R=/repo; git -C $R push origin x:y",                  // IFS changed in the line
 	} {
 		args, unresolved := gitArgs(line)
 		if !unresolved && !strings.Contains(args[1], "$") {

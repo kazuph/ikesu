@@ -160,6 +160,9 @@ func lineCommands(i Input, line string) ([]Input, error) {
 			if scriptWordUnknown(i, word) {
 				e = unresolvedScriptError{"スクリプト内で変わる変数です"}
 			}
+			if e == nil && i.usesClobbered(word) {
+				e = unresolvedScriptError{"行の中で入れ直す変数です"}
+			}
 			if e != nil {
 				next.Unresolved = true
 				var printed bytes.Buffer
@@ -385,8 +388,9 @@ func unwrapCommand(i Input) (Input, error) {
 			// direnv exec PATH ... は、PATH がフォルダなら次の引数を、ファイルならそのファイルを
 			// .envrc を読み込んだ環境で走らせる。direnv と同じく実行時のフォルダから種類を見て、
 			// 走るコマンドを判定する。種類が分からなければ確認にする。.envrc は direnv allow で
-			// 人が認めた内容なので（allow は確認にしている）、読み込まれる変数で中のコマンドの
-			// 判定は変えない。子シェル・インタプリタも、包まないときと同じに中身を判定する。
+			// 人が認めた内容（allow は確認にしている）。その .envrc が、走るプログラムや起動の
+			// 仕方を変えない変数を入れるだけだと読めたときに限り、中のコマンドを包まないときと
+			// 同じに判定する。読めなければ確認にする。
 			if len(args) < 2 || args[0] != "exec" {
 				return i, nil
 			}
@@ -396,6 +400,13 @@ func unwrapCommand(i Input) (Input, error) {
 			}
 			info, err := os.Stat(target)
 			if err != nil || !filepath.IsAbs(args[1]) && (i.Cwd == "" || i.CwdUncertain) {
+				return i, prefixError("direnv exec")
+			}
+			envDir := target
+			if !info.IsDir() {
+				envDir = filepath.Dir(target)
+			}
+			if !direnvEnvKnown(envDir) {
 				return i, prefixError("direnv exec")
 			}
 			if info.IsDir() {

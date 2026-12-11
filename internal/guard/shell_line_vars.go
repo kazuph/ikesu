@@ -62,10 +62,11 @@ func lineAssignments(i Input, tree *syntax.File) (map[string]lineAssignment, map
 		}
 		return true
 	})
-	if ifs, set := i.shellExpansionValues()["IFS"]; set && ifs != " \t\n" {
+	if ifs, set := i.shellExpansionValues()["IFS"]; set && ifs != " \t\n" || clobbered["IFS"] {
 		return nil, clobbered
 	}
 	tracked := map[*syntax.Assign]*syntax.CallExpr{}
+	var trackedOrder []*syntax.Assign
 	for _, top := range tree.Stmts {
 		stmt := top
 		for !stmt.Background && !stmt.Coprocess && !stmt.Negated {
@@ -84,6 +85,7 @@ func lineAssignments(i Input, tree *syntax.File) (map[string]lineAssignment, map
 		}
 		for _, a := range call.Assigns {
 			tracked[a] = call
+			trackedOrder = append(trackedOrder, a)
 		}
 	}
 	if len(tracked) == 0 {
@@ -125,7 +127,8 @@ func lineAssignments(i Input, tree *syntax.File) (map[string]lineAssignment, map
 	}
 	existing := i.shellExpansionValues()
 	out := map[string]lineAssignment{}
-	for a, call := range tracked {
+	for _, a := range trackedOrder {
+		call := tracked[a]
 		if a.Name == nil {
 			continue
 		}
@@ -160,16 +163,29 @@ const (
 // in bash and zsh. A leading = is zsh's command-path expansion.
 var lineAssignmentValue = regexp.MustCompile(`^[A-Za-z0-9_./:@%+,-][A-Za-z0-9_./:@%+,=-]*$`)
 
-// valuesAt adds the line's own assignments that have run before offset, and
-// drops names the line sets in a way the guard does not follow.
+// valuesAt adds the line's own assignments that have run before offset.
 func (i Input) valuesAt(values map[string]string, offset int) map[string]string {
-	for name := range i.lineClobbered {
-		delete(values, name)
-	}
 	for name, a := range i.lineAssigned {
 		if uint(offset) >= a.after {
 			values[name] = a.value
 		}
 	}
 	return values
+}
+
+// usesClobbered reports whether word reads a variable the line sets in a way
+// the guard does not follow. Such a word is unresolved, even with a default
+// like ${R:-x}, because the value at run time is not known.
+func (i Input) usesClobbered(word *syntax.Word) bool {
+	if len(i.lineClobbered) == 0 {
+		return false
+	}
+	found := false
+	syntax.Walk(word, func(node syntax.Node) bool {
+		if p, ok := node.(*syntax.ParamExp); ok && p.Param != nil && i.lineClobbered[p.Param.Value] {
+			found = true
+		}
+		return !found
+	})
+	return found
 }

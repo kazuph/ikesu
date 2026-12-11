@@ -71,6 +71,28 @@ func TestShellGrammarAndPrefixesUseExistingRules(t *testing.T) {
 			t.Errorf("%q: direct %s/%s, through direnv exec %s/%s", inner, direct.Decision, direct.Rule, wrapped.Decision, wrapped.Rule)
 		}
 	}
+	// Only a .envrc that just sets plain variables is followed; one that
+	// changes PATH or runs anything else makes direnv exec a confirmation.
+	for envrc, want := range map[string]bool{
+		"export FOO=1\n# note\nBAR='a b'\n": true,
+		"export PATH=/evil:$PATH\n":         false,
+		"export NODE_OPTIONS=--require=x\n": false,
+		"dotenv\n":                          false,
+		"source_up\n":                       false,
+	} {
+		dir := filepath.Join(t.TempDir(), "project")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".envrc"), []byte(envrc), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, v, _ := lineVerdict(Config{}, i, "direnv exec "+dir+" node "+script)
+		_, direct, _ := lineVerdict(Config{}, i, "node "+script)
+		if got := v.Decision == direct.Decision && v.Rule == direct.Rule; got != want {
+			t.Errorf(".envrc %q: direnv exec %s/%s, direct %s/%s", envrc, v.Decision, v.Rule, direct.Decision, direct.Rule)
+		}
+	}
 	uncertain := i
 	uncertain.CwdUncertain = true
 	if _, v, _ := lineVerdict(Config{}, uncertain, "direnv exec . ls"); v.Decision != "ask" {
