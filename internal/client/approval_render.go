@@ -209,7 +209,7 @@ func (s *approvalState) overlay(in *render.Input) {
 		if d.LateAnswer && d.AllowText {
 			parts = append(parts, "text t")
 		}
-		footer(append(parts, "confirm ↵", "scroll wheel/pgup/pgdn", "close esc")...)
+		footer(append(parts, "confirm ↵", "scroll pgup/pgdn", "close esc")...)
 	}
 	in.Approval = &render.Approval{Pane: pane, Title: title, Lines: lines, Kinds: kinds, Scroll: s.scroll, Follow: s.follow, Late: d.LateAnswer}
 }
