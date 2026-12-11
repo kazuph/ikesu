@@ -31,7 +31,7 @@ func TestGuardSpaceGrantWorkspaceGenerationAndClose(t *testing.T) {
 	}
 	check := func(gen string, want int) {
 		t.Helper()
-		if got := s.workspaceGrants(grant.WorkspaceID, gen, now); len(got) != want {
+		if got := s.workspaceGrants(grant.WorkspaceID, gen, now, time.Time{}); len(got) != want {
 			t.Fatalf("generation %q grants %v, want %d", gen, got, want)
 		}
 	}
@@ -56,8 +56,8 @@ func TestGuardSpaceGrantWorkspaceGenerationAndClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var disk []storedSpaceGrant
-	if err := json.Unmarshal(data, &disk); err != nil || len(disk) != 0 || len(s.spaceGrants) != 0 {
+	var disk storedGuardGrants
+	if err := json.Unmarshal(data, &disk); err != nil || len(disk.Grants) != 0 || len(s.spaceGrants) != 0 {
 		t.Fatalf("closed workspace left a grant: disk %s memory %+v (%v)", data, s.spaceGrants, err)
 	}
 }

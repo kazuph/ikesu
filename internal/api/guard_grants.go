@@ -71,3 +71,19 @@ func (d Decision) IsApproval() bool {
 	}
 	return false
 }
+
+const (
+	MethodGuardBridgeStatus = "guard.bridge-status"
+	MethodGuardBridgeEnsure = "guard.bridge-ensure"
+)
+
+type GuardBridgeStatusParams struct {
+	PID int `json:"pid"`
+}
+type GuardBridgeStatusResult struct {
+	Registered bool `json:"registered"`
+}
+type GuardBridgeEnsureParams struct {
+	PluginID  string `json:"plugin_id"`
+	CheckOnly bool   `json:"check_only,omitempty"`
+}

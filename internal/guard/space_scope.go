@@ -34,6 +34,46 @@ func pathWithin(root, path string) bool {
 	return root != "" && (root == path || strings.HasPrefix(path, strings.TrimRight(root, "/")+"/"))
 }
 
+// pathRelative also checks each existing ancestor's identity. On APFS the
+// same directory can be reached through a firmlink without any symlink.
+func pathRelative(root, path string) (string, bool) {
+	root, path = filepath.Clean(root), filepath.Clean(path)
+	if pathWithin(root, path) {
+		if guardPathCase(root) == guardPathCase(path) {
+			return ".", true
+		}
+		return strings.TrimPrefix(guardPathCase(path), strings.TrimRight(guardPathCase(root), "/")+"/"), true
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		info, err = os.Lstat(root)
+	}
+	if err != nil {
+		return "", false
+	}
+	for dir := path; ; dir = filepath.Dir(dir) {
+		entry, err := os.Stat(dir)
+		if err != nil {
+			entry, err = os.Lstat(dir)
+		}
+		if err == nil && os.SameFile(info, entry) {
+			rel, err := filepath.Rel(dir, path)
+			return rel, err == nil
+		}
+		if filepath.Dir(dir) == dir {
+			return "", false
+		}
+	}
+}
+
+func relatedPaths(a, b string) bool {
+	if _, ok := pathRelative(a, b); ok {
+		return true
+	}
+	_, ok := pathRelative(b, a)
+	return ok
+}
+
 // spacePath keeps the lexical path too: moving a link inside protected state
 // changes protected state even if its referent is elsewhere.
 func spacePath(i Input, operand string) bool {
@@ -57,12 +97,13 @@ func spacePath(i Input, operand string) bool {
 		homes = append(homes, guardPhysical(account.HomeDir))
 	}
 	for _, path := range []string{filepath.Clean(abs), resolved} {
-		if guardPath(i, path) {
+		if pathWithin("/System/Volumes", path) || guardPath(i, path) {
 			return false
 		}
 		for _, home := range homes {
-			rel, inside := strings.CutPrefix(guardPathCase(path), strings.TrimRight(guardPathCase(home), "/")+"/")
-			if pathWithin(path, home) || inside && strings.HasPrefix(rel, ".") {
+			rel, inside := pathRelative(home, path)
+			if _, above := pathRelative(path, home); above || inside && strings.HasPrefix(rel, ".") ||
+				relatedPaths(filepath.Join(home, "Library", "LaunchAgents"), path) {
 				return false
 			}
 		}
@@ -73,7 +114,7 @@ func spacePath(i Input, operand string) bool {
 				continue
 			}
 			resolved := guardPhysical(root)
-			if pathWithin(resolved, path) || pathWithin(path, resolved) {
+			if relatedPaths(resolved, path) {
 				return false
 			}
 		}
@@ -103,7 +144,7 @@ func spacePhysical(path string) (string, bool) {
 }
 
 func spaceTargets(i Input, operand string) ([]string, bool) {
-	if !filepath.IsAbs(operand) && (i.Cwd == "" || i.CwdUncertain) {
+	if strings.HasPrefix(operand, "=") || !filepath.IsAbs(operand) && (i.Cwd == "" || i.CwdUncertain || i.spaceMultiCommand) {
 		return nil, false
 	}
 	// Shells differ on globstar and extended patterns.

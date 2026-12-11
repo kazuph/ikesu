@@ -147,7 +147,7 @@ func (s *Server) guardIdentity(req *api.Request) api.Response {
 		if ws := s.spaceWorkspace(p.PaneID); ws != nil && ws.Generation != "" {
 			result.WorkspaceID = fmtWorkspaceID(ws.ID)
 			result.WorkspaceGeneration = ws.Generation
-			result.SpaceGrants = s.workspaceGrants(result.WorkspaceID, result.WorkspaceGeneration, time.Now())
+			result.SpaceGrants = s.workspaceGrants(result.WorkspaceID, result.WorkspaceGeneration, time.Now(), s.guardPaneEntered[s.app.State().PaneGeneration(n)])
 		}
 	}
 	return api.Success(req.ID, result)

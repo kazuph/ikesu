@@ -133,12 +133,22 @@ func lineStdoutID(a []string) string {
 
 func (r *runner) guardCommand(a []string) int {
 	if len(a) == 0 || a[0] == "--help" || a[0] == "-h" {
-		fmt.Fprintln(r.out(), "ikesu guard exec -- <cmd> [args...]\nikesu guard line -- <command line>\nikesu guard claude-prefix -- <command line>\nikesu guard check -- <cmd> [args...] [--cwd DIR] [--launch-dir DIR]\nikesu guard log [--lines N] [--json]\nikesu guard compare [--guard-log PATH] [--ai-guard-log PATH] [--window SEC] [--since EPOCH]\nikesu guard audit [--since 7d] [--json] [--html PATH] [--top N] [--replay] [--sandbox]\nikesu guard sandbox [--write DIR]... [--net] [--port N]... -- <cmd> [args...]\nikesu guard grants [--revoke <space> [class] | --revoke-all]\nikesu guard status")
+		fmt.Fprintln(r.out(), "ikesu guard exec -- <cmd> [args...]\nikesu guard line -- <command line>\nikesu guard claude-prefix -- <command line>\nikesu guard check -- <cmd> [args...] [--cwd DIR] [--launch-dir DIR]\nikesu guard log [--lines N] [--json]\nikesu guard compare [--guard-log PATH] [--ai-guard-log PATH] [--window SEC] [--since EPOCH]\nikesu guard audit [--since 7d] [--json] [--html PATH] [--top N] [--replay] [--sandbox]\nikesu guard sandbox [--write DIR]... [--net] [--port N]... -- <cmd> [args...]\nikesu guard grants [--revoke <space> [class] | --revoke-all]\nikesu guard bridge-refresh\nikesu guard status")
 		return 0
 	}
 	sub := a[0]
 	if sub == "grants" {
 		return r.guardGrants(a[1:])
+	}
+	if sub == "bridge-refresh" {
+		if len(a) != 1 {
+			return usageErr(r, "guard bridge-refresh takes no arguments")
+		}
+		if err := r.restartUpgradedBridges(r.o.Version, r.out()); err != nil {
+			fmt.Fprintln(r.errOut(), err)
+			return 1
+		}
+		return 0
 	}
 	var spaceIdentity *api.GuardIdentityResult
 	var outside *guard.Marker

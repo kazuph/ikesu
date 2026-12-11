@@ -46,6 +46,7 @@ func (c Config) Commands() []string {
 }
 
 type Input struct {
+	spaceMultiCommand  bool
 	SpaceIdentity      *api.GuardIdentityResult  `json:"-"`
 	VerifiedOutside    *Marker                   `json:"-"`
 	ApprovedInvocation func(string, string) bool `json:"-"`
@@ -280,8 +281,6 @@ func classifyRules(c Config, i Input) Verdict {
 	if reason, tier := boundaryTier(i); reason != "" {
 		v := askAt("guard-boundary", reason, tier, "")
 		switch cmd {
-		case "eval", "source", ".":
-			return v.withGrantClass("eval")
 		case "timeout", "stdbuf", "arch", "setsid", "ionice", "xargs", "find":
 			if delegateGrant(c, i, cmd) {
 				return v.withGrantClass("delegate")
@@ -437,7 +436,7 @@ const maxRemovalGlobMatches = 2000
 // widely (a leading * also matches dotfiles), so every match gets judged. Brace
 // and tilde expansion are not reproduced, so such arguments are refused.
 func expandRemovalArg(i Input, t string) ([]string, bool) {
-	if strings.HasPrefix(t, "~") || strings.Contains(t, "{") {
+	if strings.HasPrefix(t, "~") || strings.HasPrefix(t, "=") || strings.Contains(t, "{") {
 		return nil, false
 	}
 	if !strings.ContainsAny(t, "*?[") {

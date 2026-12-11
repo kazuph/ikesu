@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -182,4 +183,80 @@ func TestGuardSpaceGrantAuthorization(t *testing.T) {
 		t.Fatal(err)
 	}
 	fire(i, rm, false, nil)
+}
+
+func TestGuardSpaceReviewBoundaries(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	state := filepath.Join(root, "state")
+	for _, name := range []string{"state/guard", "sub", "home/Library/LaunchAgents"} {
+		if err := os.MkdirAll(filepath.Join(root, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	victim := filepath.Join(root, "victim")
+	if err := os.WriteFile(victim, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	i := Input{Cwd: root, Env: map[string]string{"HOME": filepath.Join(root, "home")}, GuardRoot: filepath.Join(state, "guard")}
+	for _, line := range []string{
+		`trap '$(cat fixture)' EXIT`,
+		`trap '$CMD' EXIT`,
+		`trap '$(cat fixture)' USR1; kill -USR1 $$`,
+		`trap 'sh -c ":"' EXIT`,
+		`trap 'eval ":"' EXIT`,
+		`trap 'source ./fixture' EXIT`,
+		`ikesu --session default decision answer dec-fixture approve`,
+		`cp fixture ` + state + `/guar?/`,
+		`touch ` + state + `/{guard,zz}/x`,
+		`touch ` + state + `/guar[dz]/missing`,
+	} {
+		if _, v, _ := lineVerdict(Config{}, i, line); v.Decision != "ask" || v.Tier != TierL3 || v.GrantClass != "" {
+			t.Errorf("%s: %+v", line, v)
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		if _, v, _ := lineVerdict(Config{}, i, `touch `+state+`/GUARD/x`); v.Decision != "ask" || v.Tier != TierL3 {
+			t.Errorf("case-insensitive state protection: %+v", v)
+		}
+	}
+	for _, line := range []string{"z ssh; /bin/rm sub/../victim", "setopt autocd; ~/.ssh; /bin/rm sub/../victim",
+		"/bin/rm =git", "echo next; mv sub/../victim moved"} {
+		if _, v, _ := lineVerdict(Config{}, i, line); v.GrantClass != "" {
+			t.Errorf("%s: %+v", line, v)
+		}
+	}
+	if _, v, _ := lineVerdict(Config{}, i, "rm sub/../victim"); v.GrantClass != "rm" {
+		t.Errorf("standalone relative removal lost its class: %+v", v)
+	}
+	if spacePath(i, filepath.Join(i.Env["HOME"], "Library/LaunchAgents/fixture.plist")) {
+		t.Fatal("LaunchAgents is grantable")
+	}
+}
+
+func TestGuardSpaceFirmlinkPaths(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("requires APFS firmlinks")
+	}
+	t.Parallel()
+	root := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(filepath.Join(root, ".ssh"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := "/System/Volumes/Data" + root
+	a, err := os.Stat(alias)
+	b, otherErr := os.Stat(root)
+	if err != nil || otherErr != nil || !os.SameFile(a, b) {
+		t.Skipf("fixture not on the system data volume: %v / %v", err, otherErr)
+	}
+	rel, sameDir := pathRelative(root, filepath.Join(alias, ".ssh"))
+	if !sameDir || rel != ".ssh" {
+		t.Fatalf("firmlink directory identity: %q, %v", rel, sameDir)
+	}
+	i := Input{Cwd: root, Env: map[string]string{"HOME": root}}
+	for _, line := range []string{"rm -r " + alias + "/.ssh", "mv " + alias + "/.ssh " + root + "/moved"} {
+		if _, v, _ := lineVerdict(Config{}, i, line); v.GrantClass != "" {
+			t.Errorf("%s: %+v", line, v)
+		}
+	}
 }

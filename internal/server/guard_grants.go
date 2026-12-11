@@ -19,9 +19,15 @@ import (
 // impact change can revoke this approval without touching another decision.
 type storedSpaceGrant struct {
 	api.GuardSpaceGrant
-	WorkspaceID         string `json:"workspace_id"`
-	WorkspaceGeneration string `json:"workspace_generation"`
-	DecisionID          string `json:"decision_id"`
+	WorkspaceID         string    `json:"workspace_id"`
+	WorkspaceGeneration string    `json:"workspace_generation"`
+	DecisionID          string    `json:"decision_id"`
+	Created             time.Time `json:"created,omitempty"`
+}
+
+type storedGuardGrants struct {
+	Grants      []storedSpaceGrant   `json:"grants"`
+	PaneEntered map[string]time.Time `json:"pane_entered,omitempty"`
 }
 
 func (s *Server) guardGrantsPath() string {
@@ -52,10 +58,15 @@ func (s *Server) loadGuardGrants() error {
 	if err != nil {
 		return err
 	}
-	var stored []storedSpaceGrant
-	if err := json.Unmarshal(data, &stored); err != nil {
-		return err
+	var file storedGuardGrants
+	if err := json.Unmarshal(data, &file); err != nil {
+		// The first release wrote the grants as a bare array.
+		if legacyErr := json.Unmarshal(data, &file.Grants); legacyErr != nil {
+			return err
+		}
 	}
+	s.guardPaneEntered = file.PaneEntered
+	stored := file.Grants
 	var active []storedSpaceGrant
 	if len(stored) > 0 {
 		store, err := s.db()
@@ -75,6 +86,7 @@ func (s *Server) loadGuardGrants() error {
 			duration := api.GuardSpaceDuration(*d.Answer.OptionID)
 			if duration > 0 && meta.WorkspaceID == g.WorkspaceID && meta.WorkspaceGeneration == g.WorkspaceGeneration &&
 				slices.Contains(meta.Classes, g.Class) && g.Expires.Equal(time.UnixMilli(d.Answer.AnsweredUnixMS).Add(duration)) {
+				g.Created = time.UnixMilli(d.Answer.AnsweredUnixMS).UTC()
 				active = append(active, g)
 			}
 		}
@@ -96,7 +108,7 @@ func (s *Server) saveGuardGrants(grants []storedSpaceGrant) error {
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	if err := json.NewEncoder(f).Encode(grants); err != nil {
+	if err := json.NewEncoder(f).Encode(storedGuardGrants{Grants: grants, PaneEntered: s.guardPaneEntered}); err != nil {
 		return err
 	}
 	if err := f.Sync(); err != nil {
@@ -133,10 +145,10 @@ func (s *Server) pruneGuardGrants() {
 	}
 }
 
-func (s *Server) workspaceGrants(id, generation string, now time.Time) []api.GuardSpaceGrant {
+func (s *Server) workspaceGrants(id, generation string, now, entered time.Time) []api.GuardSpaceGrant {
 	latest := map[string]time.Time{}
 	for _, g := range s.spaceGrants {
-		if g.WorkspaceID == id && g.WorkspaceGeneration == generation && g.Expires.After(now) && g.Expires.After(latest[g.Class]) {
+		if g.WorkspaceID == id && g.WorkspaceGeneration == generation && g.Expires.After(now) && !g.Created.Before(entered) && g.Expires.After(latest[g.Class]) {
 			latest[g.Class] = g.Expires
 		}
 	}
@@ -184,7 +196,7 @@ func (s *Server) guardGrantsRequest(req *api.Request) api.Response {
 	now := time.Now()
 	for _, ws := range s.app.State().Workspaces {
 		id := fmtWorkspaceID(ws.ID)
-		for _, grant := range s.workspaceGrants(id, ws.Generation, now) {
+		for _, grant := range s.workspaceGrants(id, ws.Generation, now, time.Time{}) {
 			out.Grants = append(out.Grants, api.GuardGrantInfo{GuardSpaceGrant: grant, WorkspaceID: id, WorkspaceLabel: ws.Name})
 		}
 	}
@@ -251,6 +263,7 @@ func (s *Server) guardAnswerSpace(d api.Decision, answer api.DecisionAnswer, dur
 		out = append(out, storedSpaceGrant{
 			GuardSpaceGrant: api.GuardSpaceGrant{Class: class, Expires: time.UnixMilli(answer.AnsweredUnixMS).Add(duration).UTC()},
 			WorkspaceID:     meta.WorkspaceID, WorkspaceGeneration: meta.WorkspaceGeneration, DecisionID: d.DecisionID,
+			Created: time.UnixMilli(answer.AnsweredUnixMS).UTC(),
 		})
 	}
 	return s.saveGuardGrants(out)
@@ -312,4 +325,18 @@ func (s *Server) spaceWorkspace(paneID string) *model.Workspace {
 		return nil
 	}
 	return s.app.State().Workspaces[ws]
+}
+
+func (s *Server) guardPaneMoved(pane int) {
+	generation := s.app.State().PaneGeneration(pane)
+	if generation == "" {
+		return
+	}
+	if s.guardPaneEntered == nil {
+		s.guardPaneEntered = map[string]time.Time{}
+	}
+	s.guardPaneEntered[generation] = time.Now().UTC()
+	if err := s.saveGuardGrants(s.spaceGrants); err != nil {
+		fmt.Fprintln(os.Stderr, "ikesu guard pane move:", err)
+	}
 }

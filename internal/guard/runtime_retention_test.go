@@ -104,11 +104,20 @@ func TestEnsureGenerationPrunesExpiredGenerations(t *testing.T) {
 	locked = false
 	prune := func(cutoff time.Time) {
 		t.Helper()
-		pruner, err := prepareGenerationPruner(a.Root, shell)
-		if err != nil {
-			t.Fatal(err)
+		// Production skips a busy sweep. This test needs both sweeps to
+		// finish, so wait for the lock and keep all retention assertions.
+		deadline := time.Now().Add(time.Second)
+		for {
+			pruner, err := prepareGenerationPruner(a.Root, shell)
+			if err == nil {
+				pruner.prune(shell, cutoff)
+				return
+			}
+			if !errors.Is(err, unix.EWOULDBLOCK) || time.Now().After(deadline) {
+				t.Fatal(err)
+			}
+			time.Sleep(5 * time.Millisecond)
 		}
-		pruner.prune(shell, cutoff)
 	}
 	prune(time.Now().Add(-generationRetention))
 	if _, err := os.Lstat(old); !os.IsNotExist(err) {

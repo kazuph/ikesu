@@ -133,13 +133,18 @@ func (s *Server) dispatchContext(ctx context.Context, req *api.Request) (respons
 		return stopping
 	}
 	switch req.Method {
-	case api.MethodGuardIdentity, api.MethodGuardGrants:
+	case api.MethodGuardBridgeStatus:
+		return s.guardBridgeStatus(req)
+	case api.MethodGuardIdentity, api.MethodGuardGrants, api.MethodGuardBridgeEnsure:
 		var resp api.Response
 		s.app.DoContext(ctx, func() {
-			if req.Method == api.MethodGuardIdentity {
+			switch req.Method {
+			case api.MethodGuardIdentity:
 				resp = s.guardIdentity(req)
-			} else {
+			case api.MethodGuardGrants:
 				resp = s.guardGrantsRequest(req)
+			case api.MethodGuardBridgeEnsure:
+				resp = s.guardBridgeEnsure(req)
 			}
 		})
 		return resp

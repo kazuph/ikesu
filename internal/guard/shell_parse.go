@@ -41,18 +41,8 @@ func lineCommands(i Input, line string) ([]Input, error) {
 	}
 	var commands []Input
 	setError := func(e error) {
-		if err == errSpaceTrap && e != errSpaceTrap {
-			if !unresolvedFailure(e) {
-				err = fmt.Errorf("%v: %v", e, errSpaceTrap)
-			}
-			return
-		}
-		if e == errSpaceTrap && err != nil && err != errSpaceTrap {
-			if unresolvedFailure(err) {
-				err = e
-			} else {
-				err = fmt.Errorf("%v: %v", err, errSpaceTrap)
-			}
+		if err == errSpaceTrap && e != errSpaceTrap || e == errSpaceTrap && err != nil && err != errSpaceTrap {
+			err = fmt.Errorf("%v: %v", err, e)
 			return
 		}
 		if i.scriptBody {
@@ -82,6 +72,9 @@ func lineCommands(i Input, line string) ([]Input, error) {
 		setError(e)
 	}
 	syntax.Walk(tree, func(node syntax.Node) bool {
+		if i.trapRegistration && dynamicTrapSyntax(node) {
+			setError(fmt.Errorf("トラップの実行内容を安全に確定できません"))
+		}
 		if redefinesTrapName(i, node, line) {
 			setError(fmt.Errorf("登録済みのトラップが呼ぶ名前を作り直す形は承認が必要です"))
 		}
@@ -210,8 +203,12 @@ func lineCommands(i Input, line string) ([]Input, error) {
 			next.AuthorizationEnv[key] = value
 		}
 		unwrapped, e := unwrapCommand(next)
-		if i.trapRegistration && !knownTrapCall(unwrapped) {
-			setError(errSpaceTrap)
+		if i.trapRegistration {
+			if unwrapped.Unresolved || unwrapped.CwdUncertain || i.shellFunctions[unwrapped.Command] || opaqueTrapCommand(unwrapped.Command) {
+				setError(fmt.Errorf("トラップの実行内容を安全に確定できません"))
+			} else if !knownTrapCall(unwrapped) {
+				setError(errSpaceTrap)
+			}
 		}
 		if i.trapBody && i.shellFunctions[unwrapped.Command] {
 			setError(fmt.Errorf("トラップから利用者の関数を呼ぶ形は承認が必要です"))
@@ -533,6 +530,7 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 	}
 	askedIdx := map[int]bool{}
 	for idx, command := range commands {
+		command.spaceMultiCommand = len(commands) != 1
 		v := result("allow", "default", "")
 		if !(i.runtimeLine && has([]string{"eval", "source", "."}, filepath.Base(command.Command))) {
 			v = Evaluate(c, command)

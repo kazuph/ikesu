@@ -115,6 +115,10 @@ type Server struct {
 	handedOff           bool
 	decisions           decisionHub
 	spaceGrants         []storedSpaceGrant
+	guardPaneEntered    map[string]time.Time
+	guardBridgeMu       sync.Mutex
+	guardBridgeEnsures  map[int]guardBridgeProcess
+	guardBridges        map[int]guardBridgeProcess
 	browser             browserHub
 	screenPrompts       screenPromptHub
 	plugins             *plugin.Engine
@@ -1338,7 +1342,7 @@ func (s *Server) attach(conn net.Conn) {
 				if _, start, err := guard.ApprovalProcess(peer.PID); peerStart != "" && start == peerStart && err == nil && latency.PeerIdentityOf(conn) == peer {
 					req.PeerPID = peer.PID
 				}
-				resp := s.decisionRequest(req)
+				resp := s.decisionRequestFromDisplay(req, c)
 				if resp.Err != nil {
 					c.post(clientMsg{Type: "decision_answer_result", Reason: resp.Err.Code + ": " + resp.Err.Message})
 				} else {

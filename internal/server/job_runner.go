@@ -261,7 +261,7 @@ func RunJobRunner() (int, error) {
 	return 0, nil
 }
 
-func (s *Server) startJobRunner(store *dispatch.Store, jobID, logPath, cwd string, argv []string) error {
+func (s *Server) startJobRunner(store *dispatch.Store, jobID, logPath, cwd string, argv []string, bridge guardBridgeProcess) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -325,6 +325,7 @@ func (s *Server) startJobRunner(store *dispatch.Store, jobID, logPath, cwd strin
 	if started.Error != "" {
 		return errors.New(started.Error)
 	}
+	s.registerGuardBridge(started.PID, started.Identity, bridge)
 	return enc.Encode(jobRunnerRelease{})
 }
 

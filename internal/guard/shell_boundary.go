@@ -40,12 +40,12 @@ func guardStateBases(i Input) []string {
 func otherGuardPath(i Input, path string) bool {
 	for _, base := range guardStateBases(i) {
 		for _, pair := range [][2]string{{filepath.Clean(base), filepath.Clean(path)}, {guardPhysical(base), guardPhysical(path)}} {
-			rel, err := filepath.Rel(pair[0], pair[1])
-			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			rel, ok := pathRelative(pair[0], pair[1])
+			if !ok {
 				continue
 			}
 			parts := strings.Split(filepath.ToSlash(rel), "/")
-			if parts[0] == "guard" || len(parts) > 1 && parts[1] == "guard" || grantFileUnder(pair[0], pair[1]) {
+			if guardPathCase(parts[0]) == "guard" || len(parts) > 1 && guardPathCase(parts[1]) == "guard" || grantFileUnder(pair[0], pair[1]) {
 				return true
 			}
 		}
@@ -87,14 +87,14 @@ func guardPath(i Input, path string) bool {
 		path = filepath.Join(i.Cwd, path)
 	}
 	for _, pair := range [][2]string{{filepath.Clean(root), filepath.Clean(path)}, {guardPhysical(root), guardPhysical(path)}} {
-		if pair[1] == pair[0] || strings.HasPrefix(pair[1], pair[0]+string(filepath.Separator)) {
+		if _, ok := pathRelative(pair[0], pair[1]); ok {
 			return true
 		}
 	}
 	// Grant files are server state, including the files belonging to other sessions.
 	base := filepath.Dir(root)
 	for _, pair := range [][2]string{{filepath.Clean(base), filepath.Clean(path)}, {guardPhysical(base), guardPhysical(path)}} {
-		if pathWithin(pair[1], pair[0]) || grantFileUnder(pair[0], pair[1]) {
+		if _, above := pathRelative(pair[1], pair[0]); above || grantFileUnder(pair[0], pair[1]) {
 			return true
 		}
 	}
@@ -114,10 +114,11 @@ func guardPath(i Input, path string) bool {
 }
 
 func grantFileUnder(state, path string) bool {
-	if !pathWithin(state, path) {
+	rel, inside := pathRelative(state, path)
+	if !inside {
 		return false
 	}
-	parts := strings.Split(strings.TrimPrefix(path, state+"/"), "/")
+	parts := strings.Split(rel, "/")
 	return len(parts) <= 2 && strings.EqualFold(parts[len(parts)-1], api.GuardGrantsFilename)
 }
 
@@ -125,36 +126,45 @@ func guardPathPattern(i Input, path string) bool {
 	if guardPath(i, path) {
 		return true
 	}
-	if !strings.ContainsAny(path, "*?[") {
+	wild := strings.IndexAny(path, "*?[{")
+	if wild < 0 || guardDirectory(i) == "" {
 		return false
 	}
-	matches, ok := expandRemovalArg(i, path)
-	if ok {
+	prefix := path[:wild]
+	dir := filepath.Dir(prefix)
+	if strings.HasSuffix(prefix, "/") {
+		dir = prefix
+	}
+	if !filepath.IsAbs(dir) {
+		if i.CwdUncertain {
+			return true
+		}
+		dir = filepath.Join(i.Cwd, dir)
+	}
+	dir = guardPhysical(dir)
+	base := filepath.Dir(guardDirectory(i))
+	if relatedPaths(dir, guardPhysical(base)) || guardPath(i, dir) {
+		return true
+	}
+	// Existing matches may point at another session's protected state via
+	// a sibling path or a link outside the current session directory.
+	if matches, ok := expandRemovalArg(i, strings.TrimRight(path, "/")); ok {
 		for _, match := range matches {
 			if guardPath(i, match) {
 				return true
 			}
 		}
 	}
-	// Unmodeled patterns (e.g. globstar) can still reach guarded state.
-	if !ok || strings.Contains(path, "**") || strings.Contains(path, "[!") {
-		prefix := path[:strings.IndexAny(path, "*?[")]
-		dir := filepath.Dir(prefix)
-		if strings.HasSuffix(prefix, "/") {
-			dir = prefix
-		}
-		if !filepath.IsAbs(dir) {
-			if i.CwdUncertain {
-				return true
-			}
-			dir = filepath.Join(i.Cwd, dir)
-		}
-		dir = guardPhysical(dir)
-		for _, base := range guardStateBases(i) {
-			base = guardPhysical(base)
-			if pathWithin(dir, base) || pathWithin(base, dir) {
-				return true
-			}
+	return false
+}
+
+func guardDecisionAnswer(cmd string, args []string) bool {
+	if cmd != "ikesu" && cmd != "herdr" {
+		return false
+	}
+	for n := 0; n+1 < len(args); n++ {
+		if args[n] == "decision" && args[n+1] == "answer" {
+			return true
 		}
 	}
 	return false
@@ -187,6 +197,9 @@ func boundaryTier(i Input) (string, int) {
 			return reason, TierL3
 		}
 	case "ikesu", "herdr":
+		if guardDecisionAnswer(cmd, args) {
+			return "guard の確認への回答には承認が必要です", TierL3
+		}
 		if len(args) >= 2 && args[0] == "guard" && args[1] == "claude-prefix" {
 			return "専用入口の実行内容は入口自身で全体を確認する必要があります", TierL3
 		}
@@ -413,7 +426,7 @@ func treeBoundary(i Input, tree *syntax.File) error {
 					} else if failure == nil || unresolvedFailure(failure) {
 						failure = unresolvedScriptError{"ディレクトリ変更を含む入力の書き込み先を安全に確定できません"}
 					}
-				} else if guardPath(i, path) {
+				} else if guardPathPattern(i, path) {
 					failure = fmt.Errorf("ガードの置き場所へのリダイレクトには承認が必要です")
 				}
 			}

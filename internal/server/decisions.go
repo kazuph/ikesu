@@ -10,6 +10,7 @@ import (
 	"math"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -176,7 +177,7 @@ func (s *Server) decisionReadOffLoop(req *api.Request) api.Response {
 		}
 		s.app.Do(func() {
 			for i := range ds {
-				ds[i] = s.withLateDelivery(ds[i])
+				ds[i] = s.guardDecisionForPeer(s.withLateDelivery(ds[i]), req.PeerPID)
 			}
 		})
 		return api.Success(req.ID, api.DecisionListResult{Type: "decision_list", Decisions: ds})
@@ -189,11 +190,15 @@ func (s *Server) decisionReadOffLoop(req *api.Request) api.Response {
 	if err != nil {
 		return decisionFailure(req.ID, err)
 	}
-	s.app.Do(func() { d = s.withLateDelivery(d) })
+	s.app.Do(func() { d = s.guardDecisionForPeer(s.withLateDelivery(d), req.PeerPID) })
 	return decisionResult(req.ID, d)
 }
 
 func (s *Server) decisionRequest(req *api.Request) api.Response {
+	return s.decisionRequestFromDisplay(req, nil)
+}
+
+func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientConn) api.Response {
 	s.initDecisionHub()
 	store, err := s.db()
 	if err != nil {
@@ -245,6 +250,9 @@ func (s *Server) decisionRequest(req *api.Request) api.Response {
 		s.completeDecisionOrigin(p.Origin)
 		binding := guardExecutionOrigin(req.PeerPID, p)
 		p.GuardSpace = guardSpaceMetadata(p, binding, current)
+		if p.Kind == "command_guard" && p.GuardSpace == nil {
+			p.Options = withoutSpaceOptions(api.Decision{Options: p.Options}).Options
+		}
 		d, err := store.CreateDecision(p, time.Now())
 		if err != nil {
 			return decisionFailure(req.ID, err)
@@ -277,8 +285,20 @@ func (s *Server) decisionRequest(req *api.Request) api.Response {
 		if err != nil {
 			return decisionFailure(req.ID, err)
 		}
-		if before.Kind == "command_guard" && !s.guardAnswerOutside(req.PeerPID) {
-			return api.Failure(req.ID, "permission_denied", "command guard decisions require an authenticated client outside all panes")
+		if before.Kind == "command_guard" {
+			if !s.guardAnswerOutside(req.PeerPID) {
+				return api.Failure(req.ID, "permission_denied", "command guard decisions require an authenticated client outside all panes")
+			}
+			wantsSpace := p.OptionID != nil && api.GuardSpaceDuration(*p.OptionID) > 0 ||
+				slices.ContainsFunc(p.OptionIDs, func(option string) bool { return api.GuardSpaceDuration(option) > 0 })
+			if wantsSpace {
+				s.mu.Lock()
+				attached := display != nil && s.clients[display]
+				s.mu.Unlock()
+				if !(attached && matchingExecutable(req.PeerPID, s.executable)) && !s.guardBridgeMatches(req.PeerPID) {
+					return api.Failure(req.ID, "permission_denied", "space grants require an attached display or a registered bridge")
+				}
+			}
 		}
 		var watch *screenPromptWatch
 		var pid int

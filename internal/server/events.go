@@ -171,6 +171,12 @@ func (s *Server) afterExec(cmd model.Command, prev *model.StateSnap) {
 		}
 	}
 	st := s.app.State()
+	if move, ok := cmd.(model.CmdMovePane); ok {
+		old, existed := prev.Panes[move.Pane]
+		if ws := s.spaceWorkspace(fmtPaneID(move.Pane)); existed && ws != nil && ws.ID != old.WSID {
+			s.guardPaneMoved(move.Pane)
+		}
+	}
 
 	prevWs := map[model.WorkspaceID]model.WsSnap{}
 	for _, w := range prev.Workspaces {
@@ -558,7 +564,7 @@ func (s *Server) serveEvents(conn net.Conn, req *api.Request) {
 		if !types[env.Event] {
 			continue
 		}
-		if !writeEvent(conn, env) {
+		if !writeEvent(conn, s.guardEventForPeer(env, req.PeerPID)) {
 			return
 		}
 	}
@@ -575,7 +581,7 @@ func (s *Server) serveEvents(conn net.Conn, req *api.Request) {
 		case <-s.sup.Done():
 			return
 		case env := <-sub.ch:
-			if !writeEvent(conn, env) {
+			if !writeEvent(conn, s.guardEventForPeer(env, req.PeerPID)) {
 				return
 			}
 		}
