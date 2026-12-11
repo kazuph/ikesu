@@ -21,7 +21,13 @@ import (
 	"github.com/kazuph/ikesu/internal/tui"
 )
 
-const version = "0.4.296"
+<<<<<<< HEAD
+const version = "0.4.295"
+||||||| 2ceecf2c
+const version = "0.4.293"
+=======
+const version = "0.4.294"
+>>>>>>> origin/main
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "__job-runner" {
