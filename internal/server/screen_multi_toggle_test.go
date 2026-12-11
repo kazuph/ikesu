@@ -65,6 +65,9 @@ func TestScreenPromptSpaceToggleRefusesCheckedFreeInput(t *testing.T) {
 	if keys, _ := os.ReadFile(input); len(keys) != 0 {
 		t.Fatalf("keys sent: %q", keys)
 	}
+	if got, err := s.store.Decision(d.DecisionID); err != nil || got.Status != "pending" {
+		t.Fatalf("decision after refusal: %+v %v", got, err)
+	}
 }
 
 func TestScreenPromptAnswersSpaceToggleMultiSelect(t *testing.T) {

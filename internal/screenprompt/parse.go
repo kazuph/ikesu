@@ -271,7 +271,7 @@ func ParseWithTextID(agent string, screen []string, textID string) *Prompt {
 			}
 			continue
 		}
-		if lower := strings.ToLower(trim); strings.Contains(lower, "enter to") || strings.Contains(lower, "esc to") || strings.Contains(lower, "space to toggle") {
+		if lower := strings.ToLower(trim); strings.Contains(lower, "enter to") || strings.Contains(lower, "esc to") || strings.Contains(lower, "space to toggle") && strings.Contains(lower, "to navigate") {
 			// The footer can be drawn on more than one line; read all of it.
 			p.SpaceToggle = p.Params.MultiSelect && strings.Contains(strings.ToLower(strings.Join(lines[first+index:], " ")), "space to toggle")
 			break

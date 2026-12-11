@@ -28,4 +28,9 @@ func TestClaudeMultiSelectSpaceToggleParses(t *testing.T) {
 	if q := Parse("claude", split); q == nil || !q.SpaceToggle {
 		t.Fatalf("split footer: %+v", q)
 	}
+	// An option description that mentions Space is not the footer.
+	wide := strings.Split(strings.Replace(strings.Join(fixture(t, "claude-multi-wide"), "\n"), "A concise overview.", "Use Space to toggle this setting.", 1), "\n")
+	if q := Parse("claude", wide); q == nil || q.SpaceToggle || q.Progress < 0 || len(q.Params.Options) != 2 {
+		t.Fatalf("description read as footer: %+v", q)
+	}
 }
