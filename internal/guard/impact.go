@@ -201,10 +201,15 @@ func unresolved(p string) bool {
 }
 
 func (i Input) impactPath(p string) string {
-	if filepath.IsAbs(p) {
-		return p
+	if !filepath.IsAbs(p) {
+		p = i.Cwd + "/" + p
 	}
-	return filepath.Join(i.Cwd, p)
+	// Lstat must see the link itself. The caller separately checks the
+	// original operand's slash to decide whether to count the referent.
+	if path := strings.TrimRight(p, "/"); path != "" {
+		return path
+	}
+	return "/"
 }
 
 type impactCounter struct {
@@ -549,7 +554,11 @@ func mvImpact(i Input) commandImpact {
 		return commandImpact{lines: []string{"- 移し先 " + showPath(dest) + ": 名前がまだ確定していないため数えられません"}}
 	}
 	destAbs := i.impactPath(dest)
-	destInfo, destErr := os.Stat(destAbs)
+	stat := os.Stat
+	if hasOption(opts, "-h") && !strings.HasSuffix(dest, "/") {
+		stat = os.Lstat
+	}
+	destInfo, destErr := stat(destAbs)
 	intoDir := destErr == nil && destInfo.IsDir() && !hasOption(opts, "-T", "--no-target-directory")
 	if !intoDir {
 		// フォルダへ移すときは、フォルダそのもの（ほかの出入りで変わる）ではなく、移した先の名前を見る。

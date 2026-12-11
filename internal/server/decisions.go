@@ -61,7 +61,7 @@ func decisionResult(id string, d api.Decision) api.Response {
 }
 func (s *Server) decisionChanged(kind string, d api.Decision) {
 	s.invalidatePendingDecisions()
-	if d.Status != "pending" && !(d.Status == "answered" && d.Answer != nil && d.Answer.OptionID != nil && (*d.Answer.OptionID == "approve" || *d.Answer.OptionID == "day_allow")) {
+	if d.Status != "pending" && !d.IsApproval() {
 		delete(s.decisions.guardBindings, d.DecisionID)
 	} else {
 		s.markGuardLineApproved(d, time.Now())
@@ -220,6 +220,7 @@ func (s *Server) decisionRequest(req *api.Request) api.Response {
 		if err := req.DecodeParams(&p); err != nil {
 			return decisionFailure(req.ID, &api.Error{Code: api.ErrInvalidRequest, Message: err.Error()})
 		}
+		var current api.GuardIdentityResult
 		if p.GuardContext != nil {
 			if p.Kind != "command_guard" || p.Origin == nil {
 				return api.Failure(req.ID, api.ErrInvalidRequest, "invalid guard decision context")
@@ -229,7 +230,6 @@ func (s *Server) decisionRequest(req *api.Request) api.Response {
 			if identityResp.Err != nil {
 				return identityResp
 			}
-			var current api.GuardIdentityResult
 			if json.Unmarshal(identityResp.Result, &current) != nil || current.Match != p.GuardContext.Match || current.PolicyDigest == "" || current.PolicyDigest != p.GuardContext.PolicyDigest {
 				return api.Failure(req.ID, "guard_identity_changed", "guard identity or policy changed")
 			}
@@ -243,11 +243,13 @@ func (s *Server) decisionRequest(req *api.Request) api.Response {
 			}
 		}
 		s.completeDecisionOrigin(p.Origin)
+		binding := guardExecutionOrigin(req.PeerPID, p)
+		p.GuardSpace = guardSpaceMetadata(p, binding, current)
 		d, err := store.CreateDecision(p, time.Now())
 		if err != nil {
 			return decisionFailure(req.ID, err)
 		}
-		s.bindGuardExecution(req.PeerPID, p, d)
+		s.storeGuardExecution(d.DecisionID, binding)
 		s.decisionChanged("decision_created", d)
 		if err := s.expireDecisions(store); err != nil {
 			return decisionFailure(req.ID, err)
@@ -275,6 +277,9 @@ func (s *Server) decisionRequest(req *api.Request) api.Response {
 		if err != nil {
 			return decisionFailure(req.ID, err)
 		}
+		if before.Kind == "command_guard" && !s.guardAnswerOutside(req.PeerPID) {
+			return api.Failure(req.ID, "permission_denied", "command guard decisions require an authenticated client outside all panes")
+		}
 		var watch *screenPromptWatch
 		var pid int
 		var lateText string
@@ -294,15 +299,21 @@ func (s *Server) decisionRequest(req *api.Request) api.Response {
 		if err != nil {
 			return decisionFailure(req.ID, err)
 		}
-		d, err := store.AnswerDecision(p, time.Now())
+		now := time.Now()
+		var d api.Decision
+		if before.Kind == "command_guard" {
+			d, err = s.answerGuardDecision(store, before, p, now)
+		} else {
+			d, err = store.AnswerDecision(p, now)
+		}
 		if err != nil {
 			return decisionFailure(req.ID, err)
 		}
-		if d.Kind == "command_guard" && d.Answer != nil && d.Answer.OptionID != nil && *d.Answer.OptionID == "day_allow" && d.Origin != nil {
+		if d.Kind == "command_guard" && d.IsApproval() && *d.Answer.OptionID == "day_allow" && d.Origin != nil {
 			root := s.guardRoot()
 			if n, ok := parsePaneID(d.Origin.PaneID); ok {
-				if r := s.sup.Get(n).GuardRoot(); r != "" {
-					root = r
+				if pane := s.sup.Get(n); pane != nil && pane.GuardRoot() != "" {
+					root = pane.GuardRoot()
 				}
 			}
 			added, err := guard.RecordDayApproval(root, d.Origin.Cwd)

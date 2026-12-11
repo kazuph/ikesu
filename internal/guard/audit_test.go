@@ -130,7 +130,8 @@ func TestAuditMergesDecisionsAndServerNote(t *testing.T) {
 	opt := "approve"
 	body := func(id, status, title string) api.Decision {
 		d := api.Decision{DecisionID: id, Kind: "command_guard", Title: title, Status: status, CreatedUnixMS: created.UnixMilli(),
-			Origin: &api.DecisionOrigin{Command: "gh pr merge 1", Cwd: "/work/app"}}
+			Origin:  &api.DecisionOrigin{Command: "gh pr merge 1", Cwd: "/work/app"},
+			Options: []api.DecisionOption{{ID: opt, Label: "承認", Role: "approve"}}}
 		if status == "answered" {
 			d.Answer = &api.DecisionAnswer{OptionID: &opt, AnsweredUnixMS: created.UnixMilli() + 7000}
 		}
@@ -326,8 +327,9 @@ func TestAuditWaitFailedReplacedByServerAnswer(t *testing.T) {
 	created := auditNow.Add(-time.Hour)
 	opt := "approve"
 	d := api.Decision{DecisionID: "d1", Kind: "command_guard", Title: "実行確認: gh — y（規則: gh-write）", Status: "answered", CreatedUnixMS: created.UnixMilli(),
-		Origin: &api.DecisionOrigin{Command: "gh pr merge 1", Cwd: "/work/app"},
-		Answer: &api.DecisionAnswer{OptionID: &opt, AnsweredUnixMS: created.UnixMilli() + 5000}}
+		Origin:  &api.DecisionOrigin{Command: "gh pr merge 1", Cwd: "/work/app"},
+		Options: []api.DecisionOption{{ID: opt, Label: "承認", Role: "approve"}},
+		Answer:  &api.DecisionAnswer{OptionID: &opt, AnsweredUnixMS: created.UnixMilli() + 5000}}
 	failed := ask("gh-write", "gh pr merge 1", OutcomeWaitFailed, time.Hour, func(r *AskRecord) { r.DecisionID = "d1" })
 	rep := auditOf(t, []AskRecord{failed}, d)
 	if rep.Total != 1 || rep.Outcomes[OutcomeApprove] != 1 || rep.Outcomes[OutcomeWaitFailed] != 0 {

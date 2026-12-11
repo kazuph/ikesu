@@ -266,5 +266,5 @@ func RejectStartup(i Input, failure error, output io.Writer) {
 		fmt.Fprintln(output, "guard log:", err)
 	}
 	// 人に聞かずに止めたものとして asks.jsonl にも残す（ikesu guard log --stopped で見る）。
-	recordAsk(root, i, marker, stopped, "startup", i.Line(), OutcomeBlocked, nil, time.Now(), failure.Error(), output)
+	_ = recordAsk(root, i, marker, stopped, "startup", i.Line(), OutcomeBlocked, nil, time.Now(), failure.Error(), output)
 }

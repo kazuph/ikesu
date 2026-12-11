@@ -133,17 +133,21 @@ func lineStdoutID(a []string) string {
 
 func (r *runner) guardCommand(a []string) int {
 	if len(a) == 0 || a[0] == "--help" || a[0] == "-h" {
-		fmt.Fprintln(r.out(), "ikesu guard exec -- <cmd> [args...]\nikesu guard line -- <command line>\nikesu guard claude-prefix -- <command line>\nikesu guard check -- <cmd> [args...] [--cwd DIR] [--launch-dir DIR]\nikesu guard log [--lines N] [--json]\nikesu guard compare [--guard-log PATH] [--ai-guard-log PATH] [--window SEC] [--since EPOCH]\nikesu guard audit [--since 7d] [--json] [--html PATH] [--top N] [--replay] [--sandbox]\nikesu guard sandbox [--write DIR]... [--net] [--port N]... -- <cmd> [args...]\nikesu guard status")
+		fmt.Fprintln(r.out(), "ikesu guard exec -- <cmd> [args...]\nikesu guard line -- <command line>\nikesu guard claude-prefix -- <command line>\nikesu guard check -- <cmd> [args...] [--cwd DIR] [--launch-dir DIR]\nikesu guard log [--lines N] [--json]\nikesu guard compare [--guard-log PATH] [--ai-guard-log PATH] [--window SEC] [--since EPOCH]\nikesu guard audit [--since 7d] [--json] [--html PATH] [--top N] [--replay] [--sandbox]\nikesu guard sandbox [--write DIR]... [--net] [--port N]... -- <cmd> [args...]\nikesu guard grants [--revoke <space> [class] | --revoke-all]\nikesu guard status")
 		return 0
 	}
 	sub := a[0]
+	if sub == "grants" {
+		return r.guardGrants(a[1:])
+	}
+	var spaceIdentity *api.GuardIdentityResult
 	var outside *guard.Marker
 	var identity *api.GuardIdentityContext
 	if sub == "refresh" || sub == "exec" || sub == "line" || sub == "claude-prefix" {
 		input := guard.Input{Command: "ikesu", Args: append([]string{"guard"}, a...), Env: guard.EnvMap(os.Environ())}
 		if input.Env["IKESU_GUARD_MARKER"] != "" {
 			var err error
-			outside, identity, err = r.guardIdentity(input)
+			outside, identity, spaceIdentity, err = r.guardIdentity(input)
 			if err != nil {
 				fmt.Fprintln(r.errOut(), "❌ 実行を停止しました: guard の本人確認に失敗しました:", err)
 				return 1
@@ -179,7 +183,7 @@ func (r *runner) guardCommand(a []string) int {
 	launch := r.o.getenv("IKESU_GUARD_LAUNCH_CWD")
 	via := "shim"
 	viaGiven := false
-	i := guard.Input{Cwd: cwd, LaunchCwd: launch, Env: guard.EnvMap(os.Environ()), VerifiedOutside: outside}
+	i := guard.Input{Cwd: cwd, LaunchCwd: launch, Env: guard.EnvMap(os.Environ()), VerifiedOutside: outside, SpaceIdentity: spaceIdentity}
 	// Generated entries pin the marker path. Keep diagnostics with that pane's
 	// assets even when its shell still carries the pre-handoff state directory.
 	if marker := i.Env["IKESU_GUARD_MARKER"]; marker != "" && (sub == "exec" || sub == "line" || sub == "claude-prefix") {
@@ -199,12 +203,21 @@ func (r *runner) guardCommand(a []string) int {
 		if err != nil || identity == nil {
 			return decision, err
 		}
-		_, current, err := r.guardIdentity(guard.Input{Env: guard.EnvMap(os.Environ())})
-		if err != nil {
-			return api.Decision{}, err
+		_, current, currentSpace, err := r.guardIdentity(guard.Input{Env: guard.EnvMap(os.Environ())})
+		changed := err != nil || *current != *identity
+		if decision.IsApproval() && api.GuardSpaceDuration(*decision.Answer.OptionID) != 0 {
+			changed = changed || decision.GuardSpace == nil || currentSpace == nil ||
+				currentSpace.WorkspaceID != decision.GuardSpace.WorkspaceID ||
+				currentSpace.WorkspaceGeneration != decision.GuardSpace.WorkspaceGeneration
+			if changed {
+				i.RevokeApproval(decision.DecisionID)
+			}
 		}
-		if *current != *identity {
-			return api.Decision{}, fmt.Errorf("guard identity changed while waiting")
+		if err != nil {
+			return decision, err
+		}
+		if changed {
+			return decision, fmt.Errorf("guard identity changed while waiting")
 		}
 		return decision, nil
 	}

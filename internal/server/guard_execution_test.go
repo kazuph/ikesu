@@ -19,16 +19,21 @@ func TestGuardExecutionBindingCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	live := guardExecutionBinding{Owner: os.Getpid(), ProcessStart: identity}
-	for _, status := range []string{"pending", "approve", "day_allow", "reject", "cancelled", "expired"} {
+	for _, status := range []string{"pending", "approve", "day_allow", api.GuardSpace12h, api.GuardSpace24h, "reject", "cancelled", "expired"} {
 		s.decisions.guardBindings = map[string]guardExecutionBinding{"test": live}
 		d := api.Decision{DecisionID: "test", Status: status}
-		if status == "approve" || status == "day_allow" || status == "reject" {
+		if status == "approve" || status == "day_allow" || api.GuardSpaceDuration(status) > 0 || status == "reject" {
 			answer := status
 			d.Status = "answered"
 			d.Answer = &api.DecisionAnswer{OptionID: &answer}
+			role := "approve"
+			if status == "reject" {
+				role = "reject"
+			}
+			d.Options = []api.DecisionOption{{ID: answer, Role: role}}
 		}
 		s.decisionChanged("decision_resolved", d)
-		want := status == "pending" || status == "approve" || status == "day_allow"
+		want := status == "pending" || status == "approve" || status == "day_allow" || api.GuardSpaceDuration(status) > 0
 		if (len(s.decisions.guardBindings) == 1) != want {
 			t.Fatalf("status=%s bindings=%d", status, len(s.decisions.guardBindings))
 		}

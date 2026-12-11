@@ -182,10 +182,12 @@ func (s *Server) afterExec(cmd model.Command, prev *model.StateSnap) {
 	}
 
 	// Closed workspaces first (their tabs and panes go with them).
+	closed := false
 	for _, pw := range prev.Workspaces {
 		if _, ok := curWs[pw.ID]; ok {
 			continue
 		}
+		closed = true
 		delete(s.workspaceMetadata, int(pw.ID))
 		s.browser.deleteWorkspaceURL(fmtWorkspaceID(int(pw.ID)))
 		for _, pt := range pw.Tabs {
@@ -195,6 +197,9 @@ func (s *Server) afterExec(cmd model.Command, prev *model.StateSnap) {
 		}
 		s.emitEvent("workspace_closed", ev("workspace_closed",
 			"workspace_id", fmtWorkspaceID(int(pw.ID))))
+	}
+	if closed {
+		s.pruneGuardGrants()
 	}
 	// Created workspaces.
 	for i, ws := range st.Workspaces {

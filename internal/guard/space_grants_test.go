@@ -1,0 +1,185 @@
+package guard
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kazuph/ikesu/internal/api"
+)
+
+func TestGuardSpaceGrantClass(t *testing.T) {
+	t.Parallel()
+	f := t.TempDir()
+	home, state, work := filepath.Join(f, "home"), filepath.Join(f, "state"), filepath.Join(f, "work")
+	for _, dir := range []string{home, filepath.Join(state, "guard"), filepath.Join(work, "repo/.git"), filepath.Join(work, "sub"), filepath.Join(home, ".ssh")} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{filepath.Join(work, "file"), filepath.Join(work, "repo/.git/config")} {
+		if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(home, filepath.Join(work, "home-link")); err != nil {
+		t.Fatal(err)
+	}
+	input := Input{Cwd: work, Env: map[string]string{"HOME": home, "PATH": "/usr/bin:/bin"}, GuardRoot: filepath.Join(state, "guard")}
+	for _, tc := range []struct {
+		name    string
+		command string
+		args    []string
+		class   string
+	}{
+		{"rm", "rm", []string{work + "/sub/../file"}, "rm"},
+		{"mv", "mv", []string{work + "/sub/../file", filepath.Join(work, "dest")}, "mv"},
+		{"symlink", "rm", []string{filepath.Join(work, "home-link")}, ""},
+		{"rm-root", "rm", []string{"/"}, ""},
+		{"rm-home", "rm", []string{home}, ""},
+		{"mv-ssh", "mv", []string{home + "/../home/.ssh", work + "/keys"}, ""},
+		{"mv-config-ikesu", "mv", []string{work + "/sub/../file", home + "/.config/ikesu"}, ""},
+		{"guard-state", "rm", []string{state}, ""},
+		{"guard-glob", "rm", []string{state + "/guar?"}, ""},
+		{"grant-file", "touch", []string{state + "/" + api.GuardGrantsFilename}, ""},
+		{"git-contents", "rm", []string{work + "/repo/.git/config"}, ""},
+		{"git-root", "mv", []string{work + "/repo", work + "/moved"}, ""},
+		{"timeout", "timeout", []string{"5", "/bin/echo", "ok"}, "delegate"},
+		{"stdbuf", "stdbuf", []string{"-oL", "/bin/echo", "ok"}, "delegate"},
+		{"arch", "arch", []string{"/bin/echo", "ok"}, "delegate"},
+		{"setsid", "setsid", []string{"/bin/echo", "ok"}, "delegate"},
+		{"ionice", "ionice", []string{"/bin/echo", "ok"}, "delegate"},
+		{"xargs", "xargs", []string{"-0", "/bin/echo"}, "delegate"},
+		{"find", "find", []string{".", "-exec", "/bin/echo", "{}", ";"}, "delegate"},
+		{"timeout-push", "timeout", []string{"5", "/usr/bin/git", "push"}, ""},
+		{"timeout-deploy", "timeout", []string{"5", "wrangler", "deploy"}, ""},
+		{"timeout-protected-rm", "timeout", []string{"5", "rm", home + "/.ssh"}, ""},
+		{"xargs-push", "xargs", []string{"git", "push"}, ""},
+		{"xargs-deploy", "xargs", []string{"wrangler", "deploy"}, ""},
+		{"xargs-rm", "xargs", []string{"rm", "/"}, ""},
+		{"find-push", "find", []string{".", "-exec", "git", "push", ";"}, ""},
+		{"find-deploy", "find", []string{".", "-exec", "wrangler", "deploy", ";"}, ""},
+		{"find-rm", "find", []string{".", "-exec", "rm", "/", ";"}, ""},
+		{"find-mixed", "find", []string{".", "-exec", "echo", "{}", ";", "-exec", "git", "push", ";"}, ""},
+		{"sudo", "sudo", []string{"echo", "ok"}, ""},
+		{"doas", "doas", []string{"echo", "ok"}, ""},
+		{"chroot", "chroot", []string{"/", "echo", "ok"}, ""},
+		{"eval", "eval", []string{"$BODY"}, ""},
+		{"source", "source", []string{"opaque.sh"}, ""},
+		{"dot", ".", []string{"opaque.sh"}, ""},
+		{"debug-trap", "trap", []string{":", "DEBUG"}, ""},
+		{"err-trap", "trap", []string{":", "ERR"}, ""},
+		{"return-trap", "trap", []string{":", "RETURN"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := input
+			in.Command, in.Args = tc.command, tc.args
+			v := Evaluate(Config{}, in)
+			if v.Decision != "ask" || v.GrantClass != tc.class {
+				t.Fatalf("verdict %+v; want ask with class %q", v, tc.class)
+			}
+			if (tc.name == "guard-glob" || tc.name == "grant-file") && v.Rule != "guard-boundary" {
+				t.Fatalf("protected state was not classified as a guard boundary: %+v", v)
+			}
+		})
+	}
+	_, unresolved, _ := lineVerdict(Config{}, input, `rm "$UNKNOWN_TARGET"`)
+	if unresolved.Decision != "ask" || unresolved.GrantClass != "" {
+		t.Fatalf("unresolved rm: %+v", unresolved)
+	}
+	in := input
+	in.trapRegistration = true
+	_, verdict, _ := lineVerdict(Config{}, in, "unknown_trap_function")
+	if verdict.GrantClass != "trap" || verdict.Decision != "ask" {
+		t.Fatalf("opaque ordinary trap: %+v", verdict)
+	}
+	_, verdict, _ = lineVerdict(Config{}, in, "unknown_trap_function; unset _ikesu_guard_debug")
+	for _, ask := range verdict.spaceAsks {
+		if ask.tier == TierL3 && ask.class == "" {
+			return
+		}
+	}
+	t.Fatalf("protected trap body became grantable: %+v", verdict)
+}
+
+func TestGuardSpaceGrantAuthorization(t *testing.T) {
+	root, env := tierAuthorizeRoot(t)
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	victim := dir + "/sub/../victim"
+	if err := os.WriteFile(victim, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env["AI_GUARD_REQUEST_REASON"] = "隔離したファイルの整理を確認する"
+	i := Input{Cwd: dir, Env: env, SpaceIdentity: &api.GuardIdentityResult{Match: true, WorkspaceID: "w1", WorkspaceGeneration: "generation"}}
+	rm := "rm " + victim
+	mv := "mv " + victim + " " + dir + "/dest"
+	l2 := "curl -X POST https://example.invalid/api"
+	l1 := "git clean -fd"
+	fire := func(in Input, line string, wantAllow bool, wantOptions []string) {
+		t.Helper()
+		var got []string
+		var out bytes.Buffer
+		await := func(p api.DecisionCreateParams, _ time.Duration) (api.Decision, error) {
+			for _, option := range p.Options {
+				got = append(got, option.ID)
+			}
+			if slices.Contains(got, api.GuardSpace12h) &&
+				(!strings.Contains(p.Options[1].Label, "このスペース") || len(p.GuardGrantClasses) == 0) {
+				t.Errorf("opaque grant options: %+v", p)
+			}
+			return api.Decision{Status: "cancelled"}, nil
+		}
+		if allowed := AuthorizeLine(Config{}, root, in, line, &out, await); allowed != wantAllow || !slices.Equal(got, wantOptions) {
+			t.Fatalf("%s: allowed=%v options=%v output=%s; want %v %v", line, allowed, got, &out, wantAllow, wantOptions)
+		}
+	}
+	spaceOpts := []string{"approve", api.GuardSpace12h, api.GuardSpace24h, "reject"}
+	plainOpts := []string{"approve", "reject"}
+	fire(i, rm, false, spaceOpts)
+	fire(i, rm+"; "+mv, false, spaceOpts)
+	fire(i, rm+"; aws s3 ls", false, plainOpts)
+	fire(i, "source ./opaque.sh", false, plainOpts)
+	i.SpaceIdentity.Match = false
+	fire(i, rm, false, plainOpts)
+	i.SpaceIdentity.Match = true
+	i.SpaceIdentity.SpaceGrants = []api.GuardSpaceGrant{{Class: "rm", Expires: time.Now().Add(time.Hour)}}
+	fire(i, rm+"; "+l1, true, nil)
+	fire(i, rm+"; "+mv, false, spaceOpts)
+	fire(i, rm+"; "+l2, false, spaceOpts)
+	_, v, _ := lineVerdict(Config{}, i, l2)
+	if err := WriteApproval(tempApprovalFile(root), v.GrantKeys[0].Temp, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	fire(i, rm+"; "+l2, true, nil)
+	i.SpaceIdentity.SpaceGrants[0].Expires = time.Now().Add(-time.Second)
+	fire(i, rm, false, spaceOpts)
+	i.SpaceIdentity.SpaceGrants[0].Expires = time.Now().Add(time.Hour)
+	records := readAskLines(t, root)
+	var allowed int
+	for _, r := range records {
+		if r.Outcome == OutcomeSpaceGrantAllow {
+			allowed++
+			if r.AllowedBy != "space-grant" || r.Workspace != "w1" || len(r.SpaceGrants) != 1 ||
+				r.AskedHuman == nil || *r.AskedHuman || r.RequestReason == "" || !strings.Contains(r.Impact, "ファイル 1 個") {
+				t.Errorf("audit record %+v", r)
+			}
+		}
+	}
+	if allowed != 2 {
+		t.Fatalf("want two separate allow records, got %d", allowed)
+	}
+	if err := os.Remove(AsksPath(root)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(AsksPath(root), 0700); err != nil {
+		t.Fatal(err)
+	}
+	fire(i, rm, false, nil)
+}

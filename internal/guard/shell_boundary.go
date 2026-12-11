@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/kazuph/ikesu/internal/api"
+
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -43,7 +45,7 @@ func otherGuardPath(i Input, path string) bool {
 				continue
 			}
 			parts := strings.Split(filepath.ToSlash(rel), "/")
-			if parts[0] == "guard" || len(parts) > 1 && parts[1] == "guard" {
+			if parts[0] == "guard" || len(parts) > 1 && parts[1] == "guard" || grantFileUnder(pair[0], pair[1]) {
 				return true
 			}
 		}
@@ -89,6 +91,13 @@ func guardPath(i Input, path string) bool {
 			return true
 		}
 	}
+	// Grant files are server state, including the files belonging to other sessions.
+	base := filepath.Dir(root)
+	for _, pair := range [][2]string{{filepath.Clean(base), filepath.Clean(path)}, {guardPhysical(base), guardPhysical(path)}} {
+		if pathWithin(pair[1], pair[0]) || grantFileUnder(pair[0], pair[1]) {
+			return true
+		}
+	}
 	if otherGuardPath(i, path) {
 		return true
 	}
@@ -99,6 +108,53 @@ func guardPath(i Input, path string) bool {
 		physical := guardPhysical(path)
 		if physical == target || strings.HasPrefix(target, physical+string(filepath.Separator)) {
 			return true
+		}
+	}
+	return false
+}
+
+func grantFileUnder(state, path string) bool {
+	if !pathWithin(state, path) {
+		return false
+	}
+	parts := strings.Split(strings.TrimPrefix(path, state+"/"), "/")
+	return len(parts) <= 2 && strings.EqualFold(parts[len(parts)-1], api.GuardGrantsFilename)
+}
+
+func guardPathPattern(i Input, path string) bool {
+	if guardPath(i, path) {
+		return true
+	}
+	if !strings.ContainsAny(path, "*?[") {
+		return false
+	}
+	matches, ok := expandRemovalArg(i, path)
+	if ok {
+		for _, match := range matches {
+			if guardPath(i, match) {
+				return true
+			}
+		}
+	}
+	// Unmodeled patterns (e.g. globstar) can still reach guarded state.
+	if !ok || strings.Contains(path, "**") || strings.Contains(path, "[!") {
+		prefix := path[:strings.IndexAny(path, "*?[")]
+		dir := filepath.Dir(prefix)
+		if strings.HasSuffix(prefix, "/") {
+			dir = prefix
+		}
+		if !filepath.IsAbs(dir) {
+			if i.CwdUncertain {
+				return true
+			}
+			dir = filepath.Join(i.Cwd, dir)
+		}
+		dir = guardPhysical(dir)
+		for _, base := range guardStateBases(i) {
+			base = guardPhysical(base)
+			if pathWithin(dir, base) || pathWithin(base, dir) {
+				return true
+			}
 		}
 	}
 	return false
@@ -217,11 +273,17 @@ func boundaryTier(i Input) (string, int) {
 		}
 	}
 	reason, tier := "", 0
+	operandsOnly := false
 	for _, path := range targets {
-		if !strings.HasPrefix(path, "-") && !filepath.IsAbs(path) && i.CwdUncertain && reason == "" {
+		if path == "--" && !operandsOnly {
+			operandsOnly = true
+			continue
+		}
+		operand := operandsOnly || !strings.HasPrefix(path, "-")
+		if operand && !filepath.IsAbs(path) && i.CwdUncertain && reason == "" {
 			reason, tier = "ディレクトリ変更を含む入力の書き込み先を安全に確定できません", relativeWriteTier(i, cmd, targets)
 		}
-		if !strings.HasPrefix(path, "-") && guardPath(i, path) {
+		if operand && guardPathPattern(i, path) {
 			return "ガードの目印・シム・起動ファイルへの操作には承認が必要です", TierL3
 		}
 	}

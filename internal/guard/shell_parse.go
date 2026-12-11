@@ -13,6 +13,8 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
+var errSpaceTrap = errors.New("トラップのコマンドを安全に確定できません")
+
 // Shell analysis never executes substitutions or invokes a shell. Script
 // operands use the bounded file reader; Walk visits function bodies as well.
 func lineCommands(i Input, line string) ([]Input, error) {
@@ -39,6 +41,20 @@ func lineCommands(i Input, line string) ([]Input, error) {
 	}
 	var commands []Input
 	setError := func(e error) {
+		if err == errSpaceTrap && e != errSpaceTrap {
+			if !unresolvedFailure(e) {
+				err = fmt.Errorf("%v: %v", e, errSpaceTrap)
+			}
+			return
+		}
+		if e == errSpaceTrap && err != nil && err != errSpaceTrap {
+			if unresolvedFailure(err) {
+				err = e
+			} else {
+				err = fmt.Errorf("%v: %v", err, errSpaceTrap)
+			}
+			return
+		}
 		if i.scriptBody {
 			if err == nil || scriptError(e).kind > scriptError(err).kind || scriptError(e).kind == scriptError(err).kind && errTier(e) > errTier(err) {
 				err = e
@@ -195,7 +211,7 @@ func lineCommands(i Input, line string) ([]Input, error) {
 		}
 		unwrapped, e := unwrapCommand(next)
 		if i.trapRegistration && !knownTrapCall(unwrapped) {
-			setError(fmt.Errorf("トラップのコマンドを安全に確定できません"))
+			setError(errSpaceTrap)
 		}
 		if i.trapBody && i.shellFunctions[unwrapped.Command] {
 			setError(fmt.Errorf("トラップから利用者の関数を呼ぶ形は承認が必要です"))
@@ -511,6 +527,10 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 	}
 	var undetermined []string
 	var grants []grantKey
+	var asks []spaceAsk
+	if best.Decision == "ask" {
+		asks = append(asks, makeSpaceAsk(i, best, grantKey{best.TempKey, best.DayKey}))
+	}
 	askedIdx := map[int]bool{}
 	for idx, command := range commands {
 		v := result("allow", "default", "")
@@ -549,6 +569,7 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 				continue
 			}
 			v = r.verdict.withTier(tierInfo{r.tier, r.dest, r.tierRule})
+			v.GrantClass = "" // The representative verdict cannot prove every ask in a script.
 			command.TriggerCommand = r.trigger
 		}
 		if v.Decision == "allow" && command.UnresolvedArg && has([]string{"rm", "rmdir", "rimraf", "trash"}, filepath.Base(command.Command)) {
@@ -563,7 +584,9 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 			}
 			own := command
 			own.RawLine = ""
-			grants = append(grants, grantKey{Temp: temporaryKey(c, own), Day: "day:" + physical(command.Cwd)})
+			key := grantKey{Temp: temporaryKey(c, own), Day: "day:" + physical(command.Cwd)}
+			grants = append(grants, key)
+			asks = append(asks, makeSpaceAsk(command, v, key))
 		}
 		if blocksRun(v.Decision) && !blocksRun(best.Decision) || v.Decision == "ask" && best.Decision == "allow" {
 			i, best = command, v
@@ -588,6 +611,12 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 		}
 		verdict := result("ask", "shell-line", err.Error()).withTier(maxTier)
 		verdict.GrantKeys = grants
+		parseVerdict := askAt("shell-line", err.Error(), errTier(err), "")
+		if err == errSpaceTrap {
+			parseVerdict = parseVerdict.withGrantClass("trap")
+			verdict.GrantClass = parseVerdict.GrantClass
+		}
+		verdict.spaceAsks = append(asks, makeSpaceAsk(i, parseVerdict, grantKey{}))
 		return i, verdict, err
 	}
 	if best.Rule == "danger-word-line" {
@@ -615,6 +644,7 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 	}
 	best = best.withTier(maxTier)
 	best.GrantKeys = grants
+	best.spaceAsks = asks
 	return i, best, nil
 }
 

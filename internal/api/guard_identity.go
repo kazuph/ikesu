@@ -13,10 +13,13 @@ type GuardIdentityParams struct {
 }
 
 type GuardIdentityResult struct {
-	Type         string          `json:"type"`
-	Match        bool            `json:"match"`
-	Policy       json.RawMessage `json:"policy"`
-	PolicyDigest string          `json:"policy_digest"`
+	WorkspaceID         string            `json:"workspace_id,omitempty"`
+	WorkspaceGeneration string            `json:"workspace_generation,omitempty"`
+	SpaceGrants         []GuardSpaceGrant `json:"space_grants,omitempty"`
+	Type                string            `json:"type"`
+	Match               bool              `json:"match"`
+	Policy              json.RawMessage   `json:"policy"`
+	PolicyDigest        string            `json:"policy_digest"`
 }
 
 type GuardIdentityContext struct {
