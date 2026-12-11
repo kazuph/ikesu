@@ -250,11 +250,14 @@ final class GhosttyRuntime {
             guard let raw = String(data: data, encoding: .utf8), !raw.isEmpty else {
                 return false
             }
+            let view = surfaceView(from: target)
             DispatchQueue.main.async {
+                view?.markOpenURLHandled()
+                let resolved = view?.resolveWrappedLink(rawURL: raw) ?? raw
                 let openExternally = GhosttyRuntime.shared.lastMouseClickHadShift
                 if let handler = GhosttyRuntime.shared.onOpenURL {
-                    handler(raw, openExternally)
-                } else if let url = URL(string: raw) ?? raw.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed).flatMap(URL.init(string:)) {
+                    handler(resolved, openExternally)
+                } else if let url = URL(string: resolved) ?? resolved.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed).flatMap(URL.init(string:)) {
                     NSWorkspace.shared.open(url)
                 }
             }
@@ -295,7 +298,8 @@ final class GhosttyRuntime {
             }
             if let view = surfaceView(from: target) {
                 DispatchQueue.main.async {
-                    view.updateHoveredLink(urlString)
+                    let resolved = urlString.flatMap { view.resolveWrappedLink(rawURL: $0) } ?? urlString
+                    view.updateHoveredLink(resolved)
                 }
             }
             return true
