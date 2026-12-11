@@ -94,6 +94,9 @@ func (s *Server) resolveBrowserWorkspaceIDOnLoop(req *api.Request, requested str
 		return fmtWorkspaceID(st.Workspaces[idx].ID), nil
 	}
 	if allowGlobal {
+		if _, wsIdx, _, scopeErr := s.callerScope(req); scopeErr == nil && wsIdx >= 0 && wsIdx < len(st.Workspaces) {
+			return fmtWorkspaceID(st.Workspaces[wsIdx].ID), nil
+		}
 		return s.browser.state.WorkspaceID, nil
 	}
 	_, wsIdx, _, scopeErr := s.callerScope(req)
@@ -129,7 +132,10 @@ func (s *Server) browserRequestOnLoop(req *api.Request) api.Response {
 		}
 	}
 
-	allowGlobal := req.Method == api.MethodBrowserStatus && p.Global
+	// Read-only browser.status outside a pane falls back to the last known
+	// snapshot (never st.Active) so existing/older `browser watch` clients keep
+	// receiving updates across server upgrades. Inside a pane, callerScope wins.
+	allowGlobal := req.Method == api.MethodBrowserStatus
 	wsID, wsErr := s.resolveBrowserWorkspaceIDOnLoop(req, p.WorkspaceID, allowGlobal)
 	if wsErr != nil {
 		return api.Failure(req.ID, wsErr.Code, wsErr.Message)
