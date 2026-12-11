@@ -60,7 +60,10 @@ func TestCallerScopeOutsidePaneReturnsTargetRequired(t *testing.T) {
 		params any
 	}{
 		{api.MethodBrowserOpen, api.BrowserCommandParams{URL: "https://example.com"}},
-		{api.MethodBrowserStatus, api.BrowserCommandParams{}},
+		{api.MethodBrowserClose, api.BrowserCommandParams{}},
+		{api.MethodBrowserSide, api.BrowserCommandParams{Side: "left"}},
+		{api.MethodBrowserURL, api.BrowserCommandParams{URL: "https://example.com"}},
+		{api.MethodBrowserReload, api.BrowserCommandParams{}},
 		{api.MethodPaneSplit, api.PaneSplitParams{Direction: "right"}},
 		{api.MethodPaneLayout, api.PaneLayoutParams{}},
 		{api.MethodLayoutExport, api.LayoutExportParams{}},
@@ -82,11 +85,12 @@ func TestCallerScopeOutsidePaneReturnsTargetRequired(t *testing.T) {
 		t.Fatalf("unexpected explicit browser open result: %+v", bs.Browser)
 	}
 
-	// Global browser.status snapshot (used by browser watch) succeeds outside a pane.
+	// Read-only browser.status succeeds outside a pane (for both new and legacy
+	// `browser watch` clients) without falling back to st.Active.
 	var snap api.BrowserStatusResult
-	apiOK(t, dir, api.MethodBrowserStatus, api.BrowserCommandParams{Global: true}, &snap)
+	apiOK(t, dir, api.MethodBrowserStatus, api.BrowserCommandParams{}, &snap)
 	if snap.Browser.WorkspaceURLs["s1"] != "https://explicit.example" {
-		t.Fatalf("unexpected global browser status: %+v", snap.Browser)
+		t.Fatalf("unexpected browser status snapshot: %+v", snap.Browser)
 	}
 }
 
