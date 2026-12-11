@@ -230,15 +230,7 @@ func (s *Server) paneSplit(req *api.Request, p api.PaneSplitParams) api.Response
 	// to logical order (SPEC G1); explicit target_pane_id splits that pane.
 	var wsIdx, targetTab, target int
 	implicit := true
-	switch {
-	case p.TargetPaneID != nil && *p.TargetPaneID != "":
-		pid, idx, ti, ok := s.findPane(*p.TargetPaneID)
-		if !ok {
-			return s.paneNotFound(id, *p.TargetPaneID)
-		}
-		target, wsIdx, targetTab = pid, idx, ti
-		implicit = false
-	case p.WorkspaceID != nil && *p.WorkspaceID != "":
+	if p.WorkspaceID != nil && *p.WorkspaceID != "" {
 		wsIdx = s.findWorkspace(*p.WorkspaceID)
 		if wsIdx < 0 {
 			return s.wsNotFound(id, *p.WorkspaceID)
@@ -246,16 +238,24 @@ func (s *Server) paneSplit(req *api.Request, p api.PaneSplitParams) api.Response
 		ws := st.Workspaces[wsIdx]
 		targetTab = ws.ActiveTab
 		target = ws.Tabs[targetTab].Layout.LastLeaf()
-	default:
+	}
+	if p.TargetPaneID != nil && *p.TargetPaneID != "" {
+		pid, idx, ti, ok := s.findPane(*p.TargetPaneID)
+		if !ok {
+			return s.paneNotFound(id, *p.TargetPaneID)
+		}
+		target, wsIdx, targetTab = pid, idx, ti
+		implicit = false
+	} else if p.WorkspaceID == nil || *p.WorkspaceID == "" {
 		_, wi, ti, scopeErr := s.callerScope(req)
 		if scopeErr != nil {
 			return api.Failure(id, scopeErr.Code, scopeErr.Message)
 		}
 		wsIdx = wi
+		targetTab = ti
 		ws := st.Workspaces[wsIdx]
-		targetTab = ws.ActiveTab
 		if targetTab < 0 || targetTab >= len(ws.Tabs) {
-			targetTab = ti
+			targetTab = ws.ActiveTab
 		}
 		target = ws.Tabs[targetTab].Layout.LastLeaf()
 	}

@@ -524,11 +524,7 @@ func (s *Server) layoutExport(req *api.Request, p api.LayoutExportParams) api.Re
 		if scopeErr != nil {
 			return api.Failure(id, scopeErr.Code, scopeErr.Message)
 		}
-		st := s.app.State()
-		wi, ti = w, st.Workspaces[w].ActiveTab
-		if ti < 0 || ti >= len(st.Workspaces[w].Tabs) {
-			ti = t
-		}
+		wi, ti = w, t
 	}
 	return api.Success(id, api.LayoutExportResult{
 		Type:   "layout_export",
@@ -556,11 +552,7 @@ func (s *Server) layoutSetSplitRatio(req *api.Request, p api.LayoutSetSplitRatio
 		if scopeErr != nil {
 			return api.Failure(id, scopeErr.Code, scopeErr.Message)
 		}
-		st := s.app.State()
-		wi, ti = w, st.Workspaces[w].ActiveTab
-		if ti < 0 || ti >= len(st.Workspaces[w].Tabs) {
-			ti = t
-		}
+		wi, ti = w, t
 	}
 	st := s.app.State()
 	l := st.Workspaces[wi].Tabs[ti].Layout
@@ -576,7 +568,8 @@ func (s *Server) layoutSetSplitRatio(req *api.Request, p api.LayoutSetSplitRatio
 
 func (s *Server) layoutApply(req *api.Request, p api.LayoutApplyParams) api.Response {
 	id := req.ID
-	var wi, ti = -1, -1
+	var wi int
+	ti := -1
 	switch {
 	case p.TabID != nil && *p.TabID != "":
 		w, t := s.findTab(*p.TabID)

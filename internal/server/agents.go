@@ -178,25 +178,32 @@ func (s *Server) agentStart(req *api.Request, p api.AgentStartParams) api.Respon
 		return api.Failure(id, api.ErrInvalidRequest, "argv must not be empty")
 	}
 	st := s.app.State()
-	wsIdx := -1
-	explicitTab := -1
-	if p.Split != nil && *p.Split != "" && p.TabID != nil && *p.TabID != "" {
-		wi, ti := s.findTab(*p.TabID)
-		if wi < 0 {
-			return s.tabNotFound(id, *p.TabID)
-		}
-		wsIdx, explicitTab = wi, ti
-	} else if p.WorkspaceID != nil && *p.WorkspaceID != "" {
+	var wsIdx int
+	defaultTab := -1
+	hasExplicitWS := p.WorkspaceID != nil && *p.WorkspaceID != ""
+	hasSplitTab := p.Split != nil && *p.Split != "" && p.TabID != nil && *p.TabID != ""
+	if hasExplicitWS {
 		wsIdx = s.findWorkspace(*p.WorkspaceID)
 		if wsIdx < 0 {
 			return s.wsNotFound(id, *p.WorkspaceID)
 		}
-	} else {
-		_, wi, _, scopeErr := s.callerScope(req)
+	} else if !hasSplitTab {
+		_, wi, ti, scopeErr := s.callerScope(req)
 		if scopeErr != nil {
 			return api.Failure(id, scopeErr.Code, scopeErr.Message)
 		}
 		wsIdx = wi
+		defaultTab = ti
+	}
+	if hasSplitTab {
+		wi, ti := s.findTab(*p.TabID)
+		if wi < 0 {
+			return s.tabNotFound(id, *p.TabID)
+		}
+		if !hasExplicitWS {
+			wsIdx = wi
+		}
+		defaultTab = ti
 	}
 	cwd := ""
 	if p.Cwd != nil {
@@ -221,11 +228,15 @@ func (s *Server) agentStart(req *api.Request, p api.AgentStartParams) api.Respon
 			return api.Failure(id, api.ErrInvalidRequest,
 				fmt.Sprintf("invalid split direction %q", *p.Split))
 		}
-		ws := st.Workspaces[wsIdx]
-		tabIdx = ws.ActiveTab
-		if explicitTab >= 0 {
-			tabIdx = explicitTab
+		if hasSplitTab {
+			wi, ti := s.findTab(*p.TabID)
+			wsIdx, tabIdx = wi, ti
+		} else if defaultTab >= 0 {
+			tabIdx = defaultTab
+		} else {
+			tabIdx = st.Workspaces[wsIdx].ActiveTab
 		}
+		ws := st.Workspaces[wsIdx]
 		// Implicit pane add: split the traversal-last leaf, appended to
 		// logical order (SPEC G1).
 		if err := s.app.ExecCmd(model.CmdSplitImplicit{

@@ -158,7 +158,7 @@ min_ikesu_version="0.1.0"
 [[actions]]
 id="ctx"
 title="Context"
-command=["/bin/sh","-c","printf '%s' \"$IKESU_PLUGIN_CONTEXT\""]
+command=["/bin/sh","-c","printf '%s' \"$IKESU_PLUGIN_CONTEXT_JSON\""]
 [[panes]]
 id="board"
 title="Board"
@@ -241,5 +241,51 @@ func TestCallerScopeProcessAncestryBeatsCallerPaneID(t *testing.T) {
 	}
 	if !strings.Contains(string(bResp.Result), `"workspace_id":"s1"`) {
 		t.Fatalf("expected workspace_id s1 in result, got %s", string(bResp.Result))
+	}
+}
+
+func TestCallerScopeSameSpaceTwoTabsTargetsCallerTab(t *testing.T) {
+	teststate.Lock(t)
+	dir, _ := startTestServer(t)
+
+	// Create tab 2 in s1 and focus it while p1 remains in tab 1 (s1:t1).
+	ws1 := "s1"
+	var tab2 api.TabCreatedResult
+	apiOK(t, dir, api.MethodTabCreate, api.TabCreateParams{WorkspaceID: &ws1, Focus: true}, &tab2)
+	if tab2.Tab.TabID == "s1:t1" {
+		t.Fatalf("expected second tab in s1, got %s", tab2.Tab.TabID)
+	}
+
+	// pane.split from p1 must split in s1:t1, not the active tab 2.
+	var split api.PaneInfoResult
+	apiOKWithCaller(t, dir, "p1", api.MethodPaneSplit, api.PaneSplitParams{Direction: "right"}, &split)
+	if split.Pane.TabID != "s1:t1" {
+		t.Fatalf("expected split in caller tab s1:t1, got %s", split.Pane.TabID)
+	}
+
+	// layout.export from p1 must export s1:t1, not active tab 2.
+	var exported api.LayoutExportResult
+	apiOKWithCaller(t, dir, "p1", api.MethodLayoutExport, api.LayoutExportParams{}, &exported)
+	if exported.Layout.TabID != "s1:t1" {
+		t.Fatalf("expected layout.export for caller tab s1:t1, got %s", exported.Layout.TabID)
+	}
+
+	// layout.set_split_ratio from p1 must mutate s1:t1, not active tab 2.
+	var ratioRes api.LayoutSplitRatioSetResult
+	apiOKWithCaller(t, dir, "p1", api.MethodLayoutSetSplitRatio, api.LayoutSetSplitRatioParams{Path: []bool{}, Ratio: 0.65}, &ratioRes)
+	if ratioRes.Layout.TabID != "s1:t1" || ratioRes.Layout.Root.Ratio != 0.65 {
+		t.Fatalf("expected split ratio updated on s1:t1, got %+v", ratioRes.Layout)
+	}
+
+	// agent.start --split from p1 must split in s1:t1, not active tab 2.
+	right := "right"
+	var started api.AgentStartedResult
+	apiOKWithCaller(t, dir, "p1", api.MethodAgentStart, api.AgentStartParams{
+		Name:  "tab1-agent",
+		Split: &right,
+		Argv:  []string{"/bin/sh", "-c", "sleep 5"},
+	}, &started)
+	if started.Agent.TabID != "s1:t1" {
+		t.Fatalf("expected agent.start --split in caller tab s1:t1, got %s", started.Agent.TabID)
 	}
 }
