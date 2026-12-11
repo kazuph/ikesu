@@ -455,7 +455,8 @@ func decisionOptions(v Verdict, classes ...string) []api.DecisionOption {
 	options := []api.DecisionOption{{ID: "approve", Label: "承認", Role: "approve"}}
 	if v.Tier != TierL3 {
 		options = append(options, api.DecisionOption{ID: "day_allow", Label: "1日許可", Role: "approve"})
-	} else if len(classes) > 0 {
+	}
+	if len(classes) > 0 {
 		scope := "（このスペースの " + strings.Join(classes, "・") + "）"
 		options = append(options,
 			api.DecisionOption{ID: api.GuardSpace12h, Label: "12時間任せる" + scope, Role: "approve"},

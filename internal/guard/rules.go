@@ -280,11 +280,8 @@ func classifyRules(c Config, i Input) Verdict {
 	}
 	if reason, tier := boundaryTier(i); reason != "" {
 		v := askAt("guard-boundary", reason, tier, "")
-		switch cmd {
-		case "timeout", "stdbuf", "arch", "setsid", "ionice", "xargs", "find":
-			if delegateGrant(c, i, cmd) {
-				return v.withGrantClass("delegate")
-			}
+		if strings.HasPrefix(reason, "実行を委譲する ") || strings.HasPrefix(reason, "direnv で ") || strings.HasPrefix(reason, "find が実行する") {
+			return v.withGrantClass("delegate")
 		}
 		return v
 	}
