@@ -121,6 +121,11 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 	if d.MultiSelect && (w.prompt.Progress < 0 || w.prompt.Cursor < 0) {
 		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "multi-select prompt has no supported cursor or Next/Submit row"}
 	}
+	if d.MultiSelect && w.prompt.TextID != "" && w.prompt.Checked[w.prompt.TextID] && p.Text == nil {
+		// The checked free input would be submitted with the answer. Refuse
+		// before the answer is recorded so the decision stays pending.
+		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "free input is already selected on screen"}
+	}
 	if !d.MultiSelect && len(answer.OptionIDs) > 1 {
 		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "single-choice screen cannot submit multiple options"}
 	}
@@ -197,10 +202,12 @@ func (s *Server) screenInput(pid int, signature, data string, verify bool, notes
 }
 
 func (s *Server) screenInputChecked(pid int, signature, data string, verify bool, notesOpen *bool, cursor *int) error {
-	return s.screenInputCheckedPaste(pid, signature, data, verify, notesOpen, cursor, false, nil)
+	return s.screenInputCheckedPaste(pid, signature, data, verify, notesOpen, cursor, false, nil, nil)
 }
 
-func (s *Server) screenInputCheckedPaste(pid int, signature, data string, verify bool, notesOpen *bool, cursor *int, paste bool, expectedText *string) error {
+// check, when set, inspects the same screen read that the cursor is checked
+// against, in the app-loop turn that writes data.
+func (s *Server) screenInputCheckedPaste(pid int, signature, data string, verify bool, notesOpen *bool, cursor *int, paste bool, expectedText *string, check func(*screenprompt.Prompt) error) error {
 	err := fmt.Errorf("server stopped before input delivery")
 	s.app.Do(func() {
 		pane := s.sup.Get(pid)
@@ -237,6 +244,11 @@ func (s *Server) screenInputCheckedPaste(pid int, signature, data string, verify
 			if cursor != nil && p.Cursor != *cursor {
 				err = fmt.Errorf("selected option changed before input delivery")
 				return
+			}
+			if check != nil {
+				if err = check(p); err != nil {
+					return
+				}
 			}
 			if p.CodexQuestion || p.AgyQuestion {
 				expected := notesOpen != nil && *notesOpen
@@ -376,11 +388,23 @@ func (s *Server) deliverScreenAnswer(pid int, signature string, prompt *screenpr
 	for _, id := range ids {
 		desired[id] = true
 	}
+	if prompt.TextID != "" && prompt.Checked[prompt.TextID] && answer.Text == nil {
+		// A free input already checked on screen would be submitted too.
+		return fmt.Errorf("free input is already selected on screen")
+	}
 	for _, o := range prompt.Params.Options {
 		if prompt.Checked[o.ID] == desired[o.ID] {
 			continue
 		}
-		if err := s.screenInput(pid, signature, o.ID, true, nil); err != nil {
+		if prompt.SpaceToggle {
+			// The footer names Space as the toggle: move to the row and press it.
+			if err := s.navigateScreenRow(pid, signature, o.ID); err != nil {
+				return err
+			}
+			if err := s.inputOnRow(pid, signature, o.ID, " ", nil); err != nil {
+				return err
+			}
+		} else if err := s.screenInput(pid, signature, o.ID, true, nil); err != nil {
 			return err
 		}
 		if err := s.screenInputDelay(); err != nil {
@@ -424,7 +448,40 @@ func (s *Server) deliverScreenAnswer(pid int, signature string, prompt *screenpr
 	if err := s.navigateScreenRow(pid, signature, "progress"); err != nil {
 		return err
 	}
-	return s.screenInput(pid, signature, "\r", true, nil)
+	// Press Enter only on the screen where the cursor is on Next/Submit and
+	// every check matches the answer, read in the same turn as the write.
+	wantText := answer.Text != nil
+	return s.inputOnRow(pid, signature, "progress", "\r", func(p *screenprompt.Prompt) error {
+		for _, o := range p.Params.Options {
+			if p.Checked[o.ID] != desired[o.ID] {
+				return fmt.Errorf("multi-select check state changed before submitting")
+			}
+		}
+		if p.TextID != "" && p.Checked[p.TextID] != wantText {
+			return fmt.Errorf("free input selection changed before submitting")
+		}
+		return nil
+	})
+}
+
+// inputOnRow sends data only while the cursor is on row; the cursor is checked
+// in the same app-loop turn as the write.
+func (s *Server) inputOnRow(pid int, signature, row, data string, check func(*screenprompt.Prompt) error) error {
+	var current *screenprompt.Prompt
+	s.app.Do(func() { current = s.readScreenPrompt(pid) })
+	if current == nil || current.Signature() != signature {
+		return fmt.Errorf("question changed during input delivery")
+	}
+	target := -1
+	for i, id := range current.Items {
+		if id == row {
+			target = i
+		}
+	}
+	if target < 0 {
+		return fmt.Errorf("multi-select row is unavailable")
+	}
+	return s.screenInputCheckedPaste(pid, signature, data, true, nil, &target, false, nil, check)
 }
 
 // Number keys toggle multi-select checks without moving its cursor. Free
