@@ -56,6 +56,8 @@ type Input struct {
 	trapNames            map[string]bool
 	evalDepth            int
 	shellVariables       map[string]string
+	lineAssigned         map[string]lineAssignment // plain top-level assignments earlier in the line
+	lineClobbered        map[string]bool           // other names the line sets in the shell
 	shellPID             string
 	shellArrays          map[string]map[int]string
 	probePrivate         bool
