@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/kazuph/ikesu/internal/api"
@@ -137,15 +138,38 @@ func (a *App) agentPane(agent string) {
 			return
 		}
 		a.lastSpawnError = nil
-		_ = a.exec(model.CmdSplitPane{
+		// The focus can be elsewhere when the login PATH arrives late, so a
+		// failed start closes the pane this split created, not the focused one.
+		before := map[int]bool{}
+		for _, t := range a.st.Workspaces[wi].Tabs {
+			for _, id := range t.Layout.PaneIDs() {
+				before[id] = true
+			}
+		}
+		failed, err := a.execCollectingSpawns(model.CmdSplitPane{
 			Workspace: wi, Pane: target, Dir: layout.Vertical,
 			Ratio: 0.5, Focus: true, Cwd: cwd, Env: env, Argv: append([]string{}, argv...), AgentCommand: true,
 		})
-		pid := a.focusedPane()
-		if a.lastSpawnError != nil {
-			err := a.lastSpawnError
-			_ = a.exec(model.CmdClosePane{Pane: pid})
+		if err != nil {
 			a.worktreeError(err)
+			return
+		}
+		if err := a.discardFailedPanes(failed); err != nil {
+			a.worktreeError(errors.Unwrap(err))
+			return
+		}
+		pid := -1
+		if w, _ := a.st.FindPane(target); w >= 0 {
+			for _, t := range a.st.Workspaces[w].Tabs {
+				for _, id := range t.Layout.PaneIDs() {
+					if !before[id] {
+						pid = id
+					}
+				}
+			}
+		}
+		if pid < 0 {
+			a.worktreeError(fmt.Errorf("agent pane was not created"))
 			return
 		}
 		if p := a.sup.Get(pid); p != nil {

@@ -142,10 +142,8 @@ func (a *App) runKeyCommand(binding config.PluginKeyBinding) {
 	}
 	if p := a.sup.Get(a.focusedPane()); p != nil {
 		p.PollProcess()
-		if current := p.Snapshot().Cwd; current != "" {
+		if current := p.SpawnCwd(); current != "" {
 			cwd = current
-		} else {
-			cwd = p.SpawnCwd()
 		}
 	}
 	shell := "/bin/sh"

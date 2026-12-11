@@ -385,6 +385,8 @@ type App struct {
 	spin                                     int
 	lastDraw                                 time.Time
 	lastSpawnError                           error
+	spawnFailed                              map[int]spawnFailure
+	spawnBatch                               map[int]error
 	dirty                                    bool
 	quit                                     bool
 
@@ -462,6 +464,7 @@ func (a *App) SetCellPixels(xp, yp int) {
 func NewApp(st *model.AppState, sup *runtime.Supervisor, out io.Writer, cwd string) *App {
 	a := &App{
 		loopTiming:          &loopTiming{},
+		restoreWarnings:     map[int]string{}, // shared by every attached screen
 		st:                  st,
 		sup:                 sup,
 		out:                 out,

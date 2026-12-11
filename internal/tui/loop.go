@@ -3,6 +3,8 @@ package tui
 import "github.com/kazuph/ikesu/internal/benchstage"
 
 import (
+	"fmt"
+
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/vt"
 	"github.com/kazuph/ikesu/internal/detect"
@@ -13,6 +15,7 @@ import (
 	"github.com/kazuph/ikesu/internal/status"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -312,6 +315,133 @@ func (a *App) copiedFlashAt(now time.Time) string {
 	return ""
 }
 
+// closeFailedSpawns closes a pane whose process never started, so it does
+// not stay blank with nothing running in it. A caller that rolls back its
+// own failed spawn closes the pane in the same turn; whatever is still left
+// by the next tick is closed here, and the reason is shown.
+func (a *App) closeFailedSpawns() {
+	for id, failure := range a.spawnFailed {
+		delete(a.spawnFailed, id)
+		if a.closeDeadPane(id, failure.err) {
+			// The pane may belong to a space another screen is showing, so
+			// the notice does not point at any pane.
+			failure.ui.ShowToast("pane failed to start", failure.err.Error(), "error", -1)
+		}
+	}
+}
+
+// closeDeadPane closes pane id when it has no process. A failed start is not
+// a space the user closed, so it is not kept in the closed-space history.
+// When the pane cannot be closed (the last pane, with no home shell to
+// replace it), it stays with the reason shown inside it. It reports whether
+// the pane had no process.
+func (a *App) closeDeadPane(id int, cause error) bool {
+	if a.sup.Get(id) != nil {
+		return false
+	}
+	switch {
+	case a.st.Overlay != nil && a.st.Overlay.PaneID == id:
+		a.execWithoutClosedRecord(model.CmdCloseOverlay{})
+	case a.st.PopupByPane(id) != nil:
+		a.execWithoutClosedRecord(model.CmdClosePopup{Pane: id})
+	default:
+		if wi, _ := a.st.FindPane(id); wi < 0 {
+			return false
+		}
+		a.execWithoutClosedRecord(model.CmdPaneExited{Pane: id})
+		if wi, _ := a.st.FindPane(id); wi >= 0 && a.sup.Get(id) == nil {
+			if a.restoreWarnings == nil {
+				a.restoreWarnings = map[int]string{}
+			}
+			a.restoreWarnings[id] = cause.Error()
+		}
+	}
+	return true
+}
+
+// ExecCmdStarted runs cmd like ExecCmd, but a pane whose process did not
+// start is closed in the same call and its error is returned, so an API
+// caller never receives the id of a pane that is about to disappear.
+func (a *App) ExecCmdStarted(cmd model.Command) error {
+	failed, err := a.execCollectingSpawns(cmd)
+	if err != nil {
+		return err
+	}
+	return a.discardFailedPanes(failed)
+}
+
+// execCollectingSpawns runs cmd and returns the panes it tried to start
+// whose process did not start, keyed by pane id.
+func (a *App) execCollectingSpawns(cmd model.Command) (map[int]error, error) {
+	outer := a.spawnBatch
+	batch := map[int]error{}
+	a.spawnBatch = batch
+	err := a.exec(cmd)
+	a.spawnBatch = outer
+	for id, e := range batch {
+		if outer != nil {
+			outer[id] = e
+		}
+	}
+	return batch, err
+}
+
+// discardFailedPanes closes the given panes that still have no process and
+// returns the first error in pane order.
+func (a *App) discardFailedPanes(failed map[int]error) error {
+	ids := make([]int, 0, len(failed))
+	for id := range failed {
+		ids = append(ids, id)
+	}
+	sort.Ints(ids)
+	owner := a.spawnOwner()
+	for _, id := range ids {
+		delete(owner.spawnFailed, id)
+		a.closeDeadPane(id, failed[id])
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	return &SpawnError{Pane: ids[0], Err: failed[ids[0]]}
+}
+
+// DiscardPanes closes the given panes without a closed-space record. It
+// removes the rest of a layout whose other panes did not start.
+func (a *App) DiscardPanes(ids []int) {
+	for _, id := range ids {
+		delete(a.spawnOwner().spawnFailed, id)
+		if wi, _ := a.st.FindPane(id); wi >= 0 {
+			a.execWithoutClosedRecord(model.CmdClosePane{Pane: id})
+		}
+	}
+}
+
+// SpawnError reports a pane whose process did not start.
+type SpawnError struct {
+	Pane int
+	Err  error
+}
+
+func (e *SpawnError) Error() string {
+	return fmt.Sprintf("pane p%d failed to start: %v", e.Pane, e.Err)
+}
+func (e *SpawnError) Unwrap() error { return e.Err }
+
+// spawnFailure remembers why a pane did not start and which screen asked for it.
+type spawnFailure struct {
+	err error
+	ui  *App
+}
+
+// spawnOwner is the App whose loop ticks; every attached screen shares its
+// panes, so failed spawns are tracked there.
+func (a *App) spawnOwner() *App {
+	if a.viewerOwner != nil {
+		return a.viewerOwner
+	}
+	return a
+}
+
 // onTick handles periodic work: spinner animation, copied-flash expiry,
 // foreground-process polling, and detection.
 func (a *App) onTick() {
@@ -322,6 +452,7 @@ func (a *App) onTick() {
 	now := time.Now()
 	a.flushSidebarDividerClicks(now)
 	a.expirePaneScrollbars(now)
+	a.closeFailedSpawns()
 	for _, ev := range a.sup.TakePendingChanges() {
 		a.onRuntimeEvent(ev)
 	}
@@ -530,8 +661,19 @@ func (a *App) effect(e model.Effect) {
 		}
 		if _, err := spawn(e.Pane, e.Cwd, r.W, r.H, env, e.Argv); err != nil {
 			a.lastSpawnError = err
+			owner := a.spawnOwner()
+			if owner.spawnFailed == nil {
+				owner.spawnFailed = map[int]spawnFailure{}
+			}
+			owner.spawnFailed[e.Pane] = spawnFailure{err: err, ui: a}
+			if a.spawnBatch != nil {
+				a.spawnBatch[e.Pane] = err
+			}
+		} else {
+			delete(a.spawnOwner().spawnFailed, e.Pane)
 		}
 	case model.EffKillPane:
+		delete(a.spawnOwner().spawnFailed, e.Pane)
 		a.forgetPaneFocus(e.Pane)
 		a.forgetClosedSizeTabs()
 		a.removeEditorFile(e.Pane)
