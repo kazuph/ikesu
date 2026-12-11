@@ -380,7 +380,15 @@ func (s *Server) deliverScreenAnswer(pid int, signature string, prompt *screenpr
 		if prompt.Checked[o.ID] == desired[o.ID] {
 			continue
 		}
-		if err := s.screenInput(pid, signature, o.ID, true, nil); err != nil {
+		key := o.ID
+		if prompt.SpaceToggle {
+			// The footer names Space as the toggle: move to the row and press it.
+			if err := s.navigateScreenRow(pid, signature, o.ID); err != nil {
+				return err
+			}
+			key = " "
+		}
+		if err := s.screenInput(pid, signature, key, true, nil); err != nil {
 			return err
 		}
 		if err := s.screenInputDelay(); err != nil {

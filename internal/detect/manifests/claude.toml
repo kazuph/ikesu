@@ -1,5 +1,5 @@
 id = "claude"
-version = "2026.10.14.1"
+version = "2026.12.11.1"
 min_engine_version = 2
 updated_at = "2026-10-14T00:00:00Z"
 aliases = ["claude-code"]
@@ -87,6 +87,13 @@ any = [
     { contains = ["esc to cancel"] },
     { any = [
       { contains = ["enter to confirm"] },
+      # A single multi-select question: "↑/↓ to navigate · Space to toggle · Esc to cancel".
+      { contains = ["space to toggle"], any = [
+        { contains = ["↑/↓ to navigate"] },
+        { contains = ["↑↓ to navigate"] },
+        { contains = ["arrow keys to navigate"] },
+        { contains = ["arrows to navigate"] },
+      ] },
       { contains = ["enter to select"], any = [
         { contains = ["tab/arrow keys to navigate"] },
         { contains = ["arrow keys to navigate"] },
