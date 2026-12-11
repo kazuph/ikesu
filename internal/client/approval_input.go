@@ -32,7 +32,17 @@ func (m *machineClient) approvalInputEvent(event input.Event) (bool, error) {
 		case input.KindMouseRelease:
 			m.suppressRelease = false
 			return true, nil
-		case input.KindKeyRelease, input.KindMouseClick, input.KindMouseWheel, input.KindMouseMotion:
+		case input.KindMouseWheel:
+			switch event.Mouse.Button {
+			case uv.MouseWheelUp:
+				state.scrollBy(-3)
+			case uv.MouseWheelDown:
+				state.scrollBy(3)
+			default:
+				return true, nil
+			}
+			return true, m.paint()
+		case input.KindKeyRelease, input.KindMouseClick, input.KindMouseMotion:
 			return true, nil
 		case input.KindKey:
 			key := event.Key
@@ -71,9 +81,13 @@ func (m *machineClient) approvalInputEvent(event input.Event) (bool, error) {
 			case key.Code == uv.KeyDown && key.Mod == 0:
 				state.moveSelection(1)
 			case key.Code == uv.KeyPgUp:
-				state.scroll, state.follow = max(0, state.scroll-5), false
+				state.scrollBy(-5)
 			case key.Code == uv.KeyPgDown:
-				state.scroll, state.follow = state.scroll+5, false
+				state.scrollBy(5)
+			case key.Code == uv.KeyHome && key.Mod == 0:
+				state.scrollBy(-state.scroll)
+			case key.Code == uv.KeyEnd && key.Mod == 0:
+				state.scrollBy(state.maxScroll - state.scroll)
 			case !decision.LateAnswer && state.selectedReject() && decision.AllowText && key.Code == uv.KeyBackspace:
 				_, n := utf8.DecodeLastRuneInString(state.reason)
 				if n > 0 {

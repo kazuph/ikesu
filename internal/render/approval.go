@@ -150,7 +150,8 @@ func drawApproval(f *Frame, in Input, out *Output) {
 	if width >= 11 {
 		f.Text(x+width-11, y, " esc close ", uv.Style{Fg: f.Palette.SurfDim, Bg: f.Palette.Accent, Attrs: uv.AttrBold}, x+width)
 	}
-	start := max(0, min(in.Approval.Scroll, max(0, len(in.Approval.Lines)-(height-1))))
+	maxStart := max(0, len(in.Approval.Lines)-(height-1))
+	start := max(0, min(in.Approval.Scroll, maxStart))
 	if in.Approval.Follow && height > 1 {
 		for i, kind := range in.Approval.Kinds {
 			if !kind.Selected {
@@ -215,6 +216,15 @@ func drawApproval(f *Frame, in Input, out *Output) {
 			f.Text(x, y+1+i, ansi.Truncate(line, kind.Prefix, ""), prefix, x+width)
 		}
 	}
+	start = max(0, min(start, maxStart))
+	// Show on the frame that more lines are above or below.
+	if start > 0 && width > 8 {
+		f.Text(x+2, r.Y, " ↑ more ", uv.Style{Fg: color, Bg: f.Palette.PopupBG, Attrs: uv.AttrBold}, x+width)
+	}
+	if start < maxStart && width > 30 {
+		f.Text(x+2, r.Y+r.H-1, " ↓ more (wheel / pgdn) ", uv.Style{Fg: color, Bg: f.Palette.PopupBG, Attrs: uv.AttrBold}, x+width)
+	}
 	out.ApprovalRect = r
+	out.ApprovalScroll, out.ApprovalMaxScroll = start, maxStart
 	out.AnchorVisible = false
 }

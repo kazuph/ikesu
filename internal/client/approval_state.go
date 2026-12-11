@@ -24,9 +24,15 @@ type approvalState struct {
 	textMode  bool
 	reason    string
 	scroll    int
+	maxScroll int // from the last painted frame
 	follow    bool
 	waiting   bool
 	painted   string
+}
+
+// scrollBy moves the shown lines, kept between the top and the last full page.
+func (s *approvalState) scrollBy(n int) {
+	s.scroll, s.follow = max(0, min(s.scroll+n, s.maxScroll)), false
 }
 
 func (s *approvalState) update(p *endpoint.DecisionProjection, focused string, now, lastInput time.Time) {
