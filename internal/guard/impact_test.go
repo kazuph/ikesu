@@ -250,6 +250,21 @@ func TestAuthorizeLineRmImpactUsesExpandedArgs(t *testing.T) {
 	}
 }
 
+// 返事の後に数え直して増えた対象（承認画面で見せていないもの）だけを返す。
+func TestImpactAddedListsOnlyNewTargets(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a.log"), filepath.Join(dir, "b.log")
+	before := commandImpact{targets: []impactTarget{snapshotTarget(a)}}
+	now := commandImpact{targets: []impactTarget{snapshotTarget(a), snapshotTarget(b), snapshotTarget(b)}}
+	if got := before.added(now); len(got) != 1 || !strings.Contains(got[0], "b.log") {
+		t.Fatalf("added=%v", got)
+	}
+	if got := now.added(before); len(got) != 0 {
+		t.Fatalf("removed targets reported as added: %v", got)
+	}
+}
+
 // index 版 4 の名前の圧縮は git 独自の可変長の数。前の名前と 128 字以上重なる長い名前でも読める。
 func TestRmImpactIndexV4LongNames(t *testing.T) {
 	t.Parallel()

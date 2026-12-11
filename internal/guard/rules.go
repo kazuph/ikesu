@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/kazuph/ikesu/internal/api"
 )
 
 type Config struct {
@@ -44,6 +46,8 @@ func (c Config) Commands() []string {
 }
 
 type Input struct {
+	spaceMultiCommand  bool
+	SpaceIdentity      *api.GuardIdentityResult  `json:"-"`
 	VerifiedOutside    *Marker                   `json:"-"`
 	ApprovedInvocation func(string, string) bool `json:"-"`
 	// RevokeApproval は、承認のあとで中身が変わった判断待ち（id）の承認をサーバーで無効にする。
@@ -109,10 +113,14 @@ type Verdict struct {
 	DayKey     string `json:"-"`
 	Suppressed string `json:"suppressed_by"`
 	// ティア（1〜3。ask 以外は 0）・宛先・ティアを決めた規則名・通した理由。判定の JSON には出さず、記録にだけ書く。
-	Tier      int    `json:"-"`
-	Dest      string `json:"-"`
-	TierRule  string `json:"-"`
-	AllowedBy string `json:"-"`
+	Tier        int    `json:"-"`
+	Dest        string `json:"-"`
+	TierRule    string `json:"-"`
+	AllowedBy   string `json:"-"`
+	GrantClass  string `json:"-"`
+	spaceAsks   []spaceAsk
+	spaceGrants []api.GuardSpaceGrant
+	spaceImpact string
 	// 行の中の ask のコマンドごとの許可の鍵。一時許可・1日許可は、全部に有効な許可があるときだけ当てる。
 	GrantKeys []grantKey `json:"-"`
 }
@@ -261,7 +269,9 @@ func classifyRules(c Config, i Input) Verdict {
 			// 箱の中のコマンドも、箱の外と同じく判定する（包むだけで判定を抜けられないように）。
 			in := i
 			in.Command, in.Args = inner[0], inner[1:]
-			return classifyRules(c, in)
+			v := classifyRules(c, in)
+			v.GrantClass = "" // Direct exec has no parsed inner command for an impact check.
+			return v
 		}
 	}
 	// zsh の set -k は INTERACTIVE_COMMENTS なので、zsh の行では止めない。
@@ -269,7 +279,14 @@ func classifyRules(c Config, i Input) Verdict {
 		return result("block", "shell-keyword", "set -k（keyword）を有効にすると、guard の判定の関数の中の変数が作られず、判定が自分自身を呼び続けてプロセスがあふれます。承認では解除できません。NAME=値 はコマンドの前に書いてください。")
 	}
 	if reason, tier := boundaryTier(i); reason != "" {
-		return askAt("guard-boundary", reason, tier, "")
+		v := askAt("guard-boundary", reason, tier, "")
+		switch cmd {
+		case "timeout", "stdbuf", "arch", "setsid", "ionice", "xargs", "find":
+			if delegateGrant(c, i, cmd) {
+				return v.withGrantClass("delegate")
+			}
+		}
+		return v
 	}
 	if cmd == "git" {
 		switch arg(a, 0) {
@@ -346,14 +363,24 @@ func commandRules(c Config, i Input, cmd string, a []string) Verdict {
 			}
 			for _, target := range targets {
 				if !safeRemovalWithProbes(i, target, probes) {
-					return askAt("rm-paths", "削除操作は確認が必要です", TierL3, "")
+					v := askAt("rm-paths", "削除操作は確認が必要です", TierL3, "")
+					if cmd == "rm" {
+						if _, ok := destructiveSpaceArgs(i, "rm"); ok {
+							v = v.withGrantClass("rm")
+						}
+					}
+					return v
 				}
 			}
 		}
 		return allow
 	case "mv":
 		if !safeMove(i, a) {
-			return askAt("mv-paths", "移動は確認が必要です", TierL3, "")
+			v := askAt("mv-paths", "移動は確認が必要です", TierL3, "")
+			if _, ok := destructiveSpaceArgs(i, "mv"); ok {
+				v = v.withGrantClass("mv")
+			}
+			return v
 		}
 	case "dd", "mkfs", "fdisk", "diskutil", "format", "parted", "gparted":
 		return askL3
@@ -409,7 +436,7 @@ const maxRemovalGlobMatches = 2000
 // widely (a leading * also matches dotfiles), so every match gets judged. Brace
 // and tilde expansion are not reproduced, so such arguments are refused.
 func expandRemovalArg(i Input, t string) ([]string, bool) {
-	if strings.HasPrefix(t, "~") || strings.Contains(t, "{") {
+	if strings.HasPrefix(t, "~") || strings.HasPrefix(t, "=") || strings.Contains(t, "{") {
 		return nil, false
 	}
 	if !strings.ContainsAny(t, "*?[") {

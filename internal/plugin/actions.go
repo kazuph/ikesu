@@ -6,6 +6,7 @@ import (
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/childenv"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -44,6 +45,7 @@ type CommandLog struct {
 // Engine owns running out-of-process commands; the Store owns shared data.
 // Wait allows the server to finish recording logs before shutdown.
 type Engine struct {
+	StartCommand        func(Installed, []string, *exec.Cmd) error
 	Store               *Store
 	SocketPath, BinPath string
 	ConfigPath          string
@@ -247,7 +249,11 @@ func (e *Engine) start(p Installed, argv []string, action, event string, context
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if err = cmd.Start(); err != nil {
+	start := cmd.Start
+	if e.StartCommand != nil {
+		start = func() error { return e.StartCommand(p, argv, cmd) }
+	}
+	if err = start(); err != nil {
 		finished := time.Now().UnixMilli()
 		msg := err.Error()
 		log.Status = "failed"

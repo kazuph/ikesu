@@ -12,6 +12,7 @@ import (
 	"github.com/kazuph/ikesu/internal/runtime"
 	"github.com/kazuph/ikesu/internal/tui"
 	"golang.org/x/sys/unix"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -35,6 +36,8 @@ type handoffIdentity struct {
 	Version  string
 }
 type handoffState struct {
+	GuardBridges          map[int]guardBridgeProcess
+	GuardPaneEntered      map[string]time.Time
 	App                   tui.HandoffState
 	Panes                 []runtime.PaneTransfer
 	PaneMetadata          map[int]*paneMetadata
@@ -338,6 +341,11 @@ func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLi
 	s.pluginQueueMu.Lock()
 	state.PluginEvents = append([]pluginEventWork(nil), s.pluginQueue...)
 	s.pluginQueueMu.Unlock()
+	s.guardBridgeMu.Lock()
+	pruneGuardBridgeProcesses(s.guardBridges)
+	state.GuardBridges = maps.Clone(s.guardBridges)
+	state.GuardPaneEntered = maps.Clone(s.guardPaneEntered)
+	s.guardBridgeMu.Unlock()
 	state.PendingClipboard = s.pendingClipboard
 	state.AgentLaunches = map[int]launchTransfer{}
 	for id, l := range s.agentLaunches {
@@ -429,6 +437,8 @@ func (s *Server) restoreLive(in *handoffImport, socket string) error {
 		}
 	}
 	s.app.RestoreHandoff(in.State.App)
+	s.guardBridges = in.State.GuardBridges
+	s.guardPaneEntered = in.State.GuardPaneEntered
 	s.paneMetadata, s.workspaceMetadata, s.reportSources = in.State.PaneMetadata, in.State.WorkspaceMetadata, in.State.ReportSources
 	for pid := range s.paneMetadata {
 		if s.sup.Get(pid) != nil {

@@ -1,0 +1,215 @@
+package server
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/kazuph/ikesu/internal/api"
+	"github.com/kazuph/ikesu/internal/guard"
+	"github.com/kazuph/ikesu/internal/plugin"
+)
+
+type guardBridgeProcess struct {
+	Kind, Start, Binary string
+}
+
+var officialBridgePlugins = map[string]struct{ kind, wrapper string }{
+	"kazuph.slack-decisions":      {"slack", "0a875c9f873eae80967683d56c48ca22a0e70c60bf12fb7cd61021b28b054a51"},
+	"kazuph.mac-dialog-decisions": {"mac-dialog", "d0ff2ff23f6b4ca929bba19c8c106cd4d130dea0d216c1ba42855e5e2361c32e"},
+	"kazuph.android":              {"android", "26c8fd6344f18f0cdac67f3d8e1bc89c3b11aa2b99f803394b86a9f18c68b788"},
+}
+
+func officialBridge(p plugin.Installed, argv []string) string {
+	if !slices.Equal(argv, []string{"./ensure-daemon"}) {
+		return ""
+	}
+	bridge := officialBridgePlugins[p.ID]
+	if bridge.kind == "" {
+		return ""
+	}
+	// Even for a linked developer checkout, match the shipped wrapper.
+	// The server then runs its own executable instead of the writable file.
+	body, err := os.ReadFile(filepath.Join(p.Root, "ensure-daemon"))
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(body)) != bridge.wrapper {
+		return ""
+	}
+	return bridge.kind
+}
+
+func (s *Server) startGuardPlugin(p plugin.Installed, argv []string, cmd *exec.Cmd) error {
+	kind := officialBridge(p, argv)
+	if kind == "" || s.executable == "" {
+		return cmd.Start()
+	}
+	cmd.Path = s.executable
+	cmd.Args = []string{s.executable, "bridge", kind, "ensure"}
+	path := os.Getenv("PATH")
+	for _, entry := range cmd.Env {
+		if value, ok := strings.CutPrefix(entry, "PATH="); ok {
+			path = value
+		}
+	}
+	cmd.Env = append(cmd.Env, "IKESU_BIN_PATH="+s.executable,
+		"PATH="+filepath.Join(os.Getenv("HOME"), ".local/bin")+":/opt/homebrew/bin:/usr/local/bin:"+path)
+	s.guardBridgeMu.Lock()
+	defer s.guardBridgeMu.Unlock()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	_, start, err := guard.ApprovalProcess(cmd.Process.Pid)
+	if err == nil && start != "" {
+		if s.guardBridgeEnsures == nil {
+			s.guardBridgeEnsures = map[int]guardBridgeProcess{}
+		}
+		pruneGuardBridgeProcesses(s.guardBridgeEnsures)
+		s.guardBridgeEnsures[cmd.Process.Pid] = guardBridgeProcess{Kind: kind, Start: start, Binary: s.executable}
+	}
+	return nil
+}
+
+func pruneGuardBridgeProcesses(processes map[int]guardBridgeProcess) {
+	for pid, p := range processes {
+		if _, start, err := guard.ApprovalProcess(pid); err != nil || start != p.Start {
+			delete(processes, pid)
+		}
+	}
+}
+
+func matchingExecutable(pid int, path string) bool {
+	exe, err := guard.ApprovalExecutable(pid)
+	if err != nil {
+		return false
+	}
+	actual, err := os.Stat(exe)
+	if err != nil {
+		return false
+	}
+	expected, err := os.Stat(path)
+	return err == nil && os.SameFile(actual, expected)
+}
+
+func (s *Server) guardBridgeLaunch(peer int, argv []string) guardBridgeProcess {
+	if len(argv) < 4 {
+		return guardBridgeProcess{}
+	}
+	cmd := argv[len(argv)-4:]
+	if cmd[1] != "bridge" || cmd[3] != "run" {
+		return guardBridgeProcess{}
+	}
+	chain, err := guardAncestry(peer)
+	if err != nil {
+		return guardBridgeProcess{}
+	}
+	s.guardBridgeMu.Lock()
+	defer s.guardBridgeMu.Unlock()
+	for _, entry := range chain {
+		p := s.guardBridgeEnsures[entry.pid]
+		if p.Start != entry.start || p.Kind != cmd[2] || p.Binary != cmd[0] || !matchingExecutable(entry.pid, p.Binary) {
+			continue
+		}
+		argv := guardArgv(guardProcArgs(entry.pid))
+		if len(argv) == 4 && slices.Equal(argv[1:], []string{"bridge", p.Kind, "ensure"}) {
+			return p
+		}
+	}
+	return guardBridgeProcess{}
+}
+
+func (s *Server) registerGuardBridge(pid int, started string, launch guardBridgeProcess) {
+	if launch.Kind == "" {
+		return
+	}
+	_, start, err := guard.ApprovalProcess(pid)
+	if err != nil || start == "" || start != started {
+		return
+	}
+	launch.Start = start
+	s.guardBridgeMu.Lock()
+	defer s.guardBridgeMu.Unlock()
+	if s.guardBridges == nil {
+		s.guardBridges = map[int]guardBridgeProcess{}
+	}
+	pruneGuardBridgeProcesses(s.guardBridges)
+	s.guardBridges[pid] = launch
+}
+
+func (s *Server) guardBridgeMatches(peer int) bool {
+	chain, err := guardAncestry(peer)
+	if err != nil {
+		return false
+	}
+	s.guardBridgeMu.Lock()
+	defer s.guardBridgeMu.Unlock()
+	for _, entry := range chain {
+		p := s.guardBridges[entry.pid]
+		if p.Start != entry.start || !matchingExecutable(entry.pid, p.Binary) {
+			continue
+		}
+		argv := guardArgv(guardProcArgs(entry.pid))
+		if len(argv) == 4 && slices.Equal(argv[1:], []string{"bridge", p.Kind, "run"}) {
+			return true
+		}
+	}
+	return false
+}
+
+func isSpaceOption(o api.DecisionOption) bool {
+	return api.GuardSpaceDuration(o.ID) != 0
+}
+
+func withoutSpaceOptions(d api.Decision) api.Decision {
+	d.Options = slices.DeleteFunc(slices.Clone(d.Options), isSpaceOption)
+	return d
+}
+
+func (s *Server) guardDecisionForPeer(d api.Decision, peer int) api.Decision {
+	if d.Kind == "command_guard" && d.Status == "pending" && slices.ContainsFunc(d.Options, isSpaceOption) && !s.guardBridgeMatches(peer) {
+		return withoutSpaceOptions(d)
+	}
+	return d
+}
+
+func (s *Server) guardEventForPeer(env api.EventEnvelope, peer int) api.EventEnvelope {
+	if env.Event == "decision_created" {
+		var d api.Decision
+		if json.Unmarshal(env.Data, &d) == nil && d.Kind == "command_guard" {
+			env.Data = api.MarshalParams(s.guardDecisionForPeer(d, peer))
+		}
+	}
+	return env
+}
+
+func (s *Server) guardBridgeEnsure(req *api.Request) api.Response {
+	var p api.GuardBridgeEnsureParams
+	if err := req.DecodeParams(&p); err != nil {
+		return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
+	}
+	engine := s.ensurePlugins()
+	owner, action, _, err := engine.Store.ResolveAction(p.PluginID, "start")
+	if err != nil {
+		return api.Failure(req.ID, "guard_bridge_unavailable", err.Error())
+	}
+	if !owner.Enabled || officialBridge(owner, action.Command) == "" {
+		return api.Failure(req.ID, "guard_bridge_unavailable", "the official bridge start action is unavailable")
+	}
+	if !p.CheckOnly {
+		if _, _, err := engine.Invoke(p.PluginID, action.ID, s.pluginContext(req.ID, nil)); err != nil {
+			return api.Failure(req.ID, "guard_bridge_start", err.Error())
+		}
+	}
+	return api.Success(req.ID, api.OkResult{Type: "ok"})
+}
+
+func (s *Server) guardBridgeStatus(req *api.Request) api.Response {
+	var p api.GuardBridgeStatusParams
+	if err := req.DecodeParams(&p); err != nil || p.PID <= 1 {
+		return api.Failure(req.ID, api.ErrInvalidRequest, "bridge process ID is required")
+	}
+	return api.Success(req.ID, api.GuardBridgeStatusResult{Registered: s.guardBridgeMatches(p.PID)})
+}

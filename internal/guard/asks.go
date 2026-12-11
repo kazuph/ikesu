@@ -16,14 +16,17 @@ import (
 // AskRecord は「聞かれた1件とその結果」。<root>/guard/asks.jsonl に1行ずつ追記し、
 // 見直し（ikesu guard audit）の材料にする。
 type AskRecord struct {
-	TS         string    `json:"ts"`
-	TSEpoch    int64     `json:"ts_epoch"`
-	DecisionID string    `json:"decision_id,omitempty"`
-	Rule       string    `json:"rule"`
-	Reason     string    `json:"reason,omitempty"`
-	Command    string    `json:"command"`
-	Units      []AskUnit `json:"units,omitempty"`
-	Cwd        string    `json:"cwd,omitempty"`
+	SpaceGrants     []api.GuardSpaceGrant `json:"space_grants,omitempty"`
+	SpaceGrantHours int                   `json:"space_grant_hours,omitempty"`
+	Impact          string                `json:"impact,omitempty"`
+	TS              string                `json:"ts"`
+	TSEpoch         int64                 `json:"ts_epoch"`
+	DecisionID      string                `json:"decision_id,omitempty"`
+	Rule            string                `json:"rule"`
+	Reason          string                `json:"reason,omitempty"`
+	Command         string                `json:"command"`
+	Units           []AskUnit             `json:"units,omitempty"`
+	Cwd             string                `json:"cwd,omitempty"`
 	// Repo は cwd を含むリポジトリ。リポジトリの外なら空で、この版からは空でも項目を書く。
 	Repo       string `json:"repo"`
 	PaneID     string `json:"pane_id,omitempty"`
@@ -61,16 +64,18 @@ type AskUnit struct {
 
 // 結果の名前。
 const (
-	OutcomeApprove   = "approve"
-	OutcomeDayAllow  = "day_allow"
-	OutcomeReject    = "reject"
-	OutcomeExpired   = "expired"
-	OutcomeCancelled = "cancelled"
-	OutcomeNoReason  = "no_reason"
-	OutcomeNoServer  = "no_server"
-	OutcomeL1Allow   = "l1_allow" // L1 でペインの中だったので、聞かずに通した
-	OutcomeBlocked   = "blocked"  // block 判定。人に聞かずに止めた
-	OutcomeDenied    = "denied"   // deny 判定。人に聞かずに止めた
+	OutcomeApprove         = "approve"
+	OutcomeDayAllow        = "day_allow"
+	OutcomeSpaceGrant      = "space_grant"
+	OutcomeSpaceGrantAllow = "space_grant_allow"
+	OutcomeReject          = "reject"
+	OutcomeExpired         = "expired"
+	OutcomeCancelled       = "cancelled"
+	OutcomeNoReason        = "no_reason"
+	OutcomeNoServer        = "no_server"
+	OutcomeL1Allow         = "l1_allow" // L1 でペインの中だったので、聞かずに通した
+	OutcomeBlocked         = "blocked"  // block 判定。人に聞かずに止めた
+	OutcomeDenied          = "denied"   // deny 判定。人に聞かずに止めた
 	// OutcomeWaitFailed は、判断待ちを作った後、返事を待つ間にサーバーとの通信が切れたもの。
 	// 人の画面に出た可能性があるので asked_human は true。
 	OutcomeWaitFailed = "wait_failed"
@@ -82,7 +87,7 @@ const (
 // askedHumanOutcome は、その結果が人の判断（または判断待ちの期限切れ・取り消し）によるものか。
 func askedHumanOutcome(outcome string) bool {
 	switch outcome {
-	case OutcomeApprove, OutcomeDayAllow, OutcomeReject, OutcomeExpired, OutcomeCancelled, OutcomeWaitFailed, OutcomeChangedAfterApproval:
+	case OutcomeApprove, OutcomeDayAllow, OutcomeSpaceGrant, OutcomeReject, OutcomeExpired, OutcomeCancelled, OutcomeWaitFailed, OutcomeChangedAfterApproval:
 		return true
 	}
 	return false
@@ -197,7 +202,7 @@ func askUnits(units []api.CommandUnit) []AskUnit {
 
 // recordAsk は判定の結果を asks.jsonl に残す。失敗しても判定は変えず、stderr に1行だけ出す。
 // detail は止めたときにエージェントへ返した理由の補足（無ければ空）。
-func recordAsk(root string, i Input, m Marker, v Verdict, via, command, outcome string, d *api.Decision, started time.Time, detail string, errOut io.Writer) {
+func recordAsk(root string, i Input, m Marker, v Verdict, via, command, outcome string, d *api.Decision, started time.Time, detail string, errOut io.Writer) error {
 	now := time.Now()
 	r := AskRecord{
 		TS: now.UTC().Format(time.RFC3339), TSEpoch: now.Unix(),
@@ -212,6 +217,8 @@ func recordAsk(root string, i Input, m Marker, v Verdict, via, command, outcome 
 		Detail:        truncateRunes(i.redact(detail), 1000),
 	}
 	switch outcome {
+	case OutcomeSpaceGrantAllow:
+		r.AllowedBy, r.SpaceGrants, r.Impact = v.AllowedBy, v.spaceGrants, truncateRunes(i.redact(v.spaceImpact), 2000)
 	case OutcomeL1Allow:
 		r.AllowedBy = "l1-default"
 	case OutcomeApprove, OutcomeDayAllow:
@@ -224,9 +231,11 @@ func recordAsk(root string, i Input, m Marker, v Verdict, via, command, outcome 
 		}
 		r.ShownOn, r.DecisionLatencyMS = decisionLatency(*d)
 	}
-	if e := AppendAsk(root, r); e != nil {
-		_, _ = errOut.Write([]byte("guard asks log: " + e.Error() + "\n"))
+	err := AppendAsk(root, r)
+	if err != nil {
+		_, _ = errOut.Write([]byte("guard asks log: " + err.Error() + "\n"))
 	}
+	return err
 }
 
 func boolPtr(b bool) *bool { return &b }

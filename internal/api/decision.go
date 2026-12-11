@@ -72,22 +72,23 @@ type DecisionDelivery struct {
 	Reason string `json:"reason,omitempty"`
 }
 type Decision struct {
-	DecisionID    string            `json:"decision_id"`
-	Kind          string            `json:"kind"`
-	Title         string            `json:"title"`
-	Body          *string           `json:"body"`
-	Attachments   []string          `json:"attachments,omitempty"`
-	Options       []DecisionOption  `json:"options"`
-	AllowText     bool              `json:"allow_text"`
-	MultiSelect   bool              `json:"multi_select"`
-	QuestionLabel *string           `json:"question_label,omitempty"`
-	Origin        *DecisionOrigin   `json:"origin"`
-	CreatedUnixMS int64             `json:"created_unix_ms"`
-	ExpiresUnixMS *int64            `json:"expires_unix_ms"`
-	Status        string            `json:"status"`
-	Answer        *DecisionAnswer   `json:"answer"`
-	Delivery      *DecisionDelivery `json:"delivery,omitempty"`
-	LateAnswer    bool              `json:"late_answer,omitempty"`
+	GuardSpace    *GuardSpaceDecision `json:"guard_space,omitempty"`
+	DecisionID    string              `json:"decision_id"`
+	Kind          string              `json:"kind"`
+	Title         string              `json:"title"`
+	Body          *string             `json:"body"`
+	Attachments   []string            `json:"attachments,omitempty"`
+	Options       []DecisionOption    `json:"options"`
+	AllowText     bool                `json:"allow_text"`
+	MultiSelect   bool                `json:"multi_select"`
+	QuestionLabel *string             `json:"question_label,omitempty"`
+	Origin        *DecisionOrigin     `json:"origin"`
+	CreatedUnixMS int64               `json:"created_unix_ms"`
+	ExpiresUnixMS *int64              `json:"expires_unix_ms"`
+	Status        string              `json:"status"`
+	Answer        *DecisionAnswer     `json:"answer"`
+	Delivery      *DecisionDelivery   `json:"delivery,omitempty"`
+	LateAnswer    bool                `json:"late_answer,omitempty"`
 	// Reach は送り先ごとの「届いた」記録（channel は mac-panel・android・slack）。
 	Reach map[string]DecisionReach `json:"reach,omitempty"`
 }
@@ -141,8 +142,10 @@ type GuardRevokeResult struct {
 }
 
 type DecisionCreateParams struct {
-	GuardContext   *GuardIdentityContext `json:"guard_context,omitempty"`
-	GuardExecution *GuardExecutionClaim  `json:"guard_execution,omitempty"`
+	GuardGrantClasses []string              `json:"guard_grant_classes,omitempty"`
+	GuardSpace        *GuardSpaceDecision   `json:"-"`
+	GuardContext      *GuardIdentityContext `json:"guard_context,omitempty"`
+	GuardExecution    *GuardExecutionClaim  `json:"guard_execution,omitempty"`
 	// 行の承認が通す、行の中の ask のコマンドごとの claim（規則名は GuardLineApprovedRule）。
 	GuardExecutions []GuardExecutionClaim `json:"guard_executions,omitempty"`
 	Kind            string                `json:"kind"`

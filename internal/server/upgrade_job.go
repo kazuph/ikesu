@@ -26,7 +26,7 @@ func (s *Server) startUpgradeJob(id string, machines []api.UpgradeMachine) api.R
 	return s.runStartJob(id, api.RunStartParams{
 		Label: api.UpgradeJobLabel,
 		Argv:  []string{s.executable, "--session", s.session, "upgrade", "--all-machines", "--confirmed-machines", string(confirmed)},
-	}, true)
+	}, true, guardBridgeProcess{})
 }
 
 type upgradeNotice struct{ title, body, kind string }

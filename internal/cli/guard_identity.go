@@ -55,78 +55,77 @@ func guardLineStart(i guard.Input) bool {
 	return false
 }
 
-func (r *runner) guardIdentity(i guard.Input) (*guard.Marker, *api.GuardIdentityContext, error) {
+func (r *runner) guardIdentity(i guard.Input) (*guard.Marker, *api.GuardIdentityContext, *api.GuardIdentityResult, error) {
 	const maxAttempts = 40
 	const retryInterval = 25 * time.Millisecond
 	pid := os.Getpid()
 	_, start, err := guard.ApprovalProcess(pid)
 	if err != nil || start == "" {
-		return nil, nil, fmt.Errorf("cannot inspect guard process identity")
+		return nil, nil, nil, fmt.Errorf("cannot inspect guard process identity")
 	}
 	deadline := time.Now().Add(requestTimeout)
 	var response api.Response
 	for attempt := 1; ; attempt++ {
 		data, err := r.requestBefore("cli:guard:identity", api.MethodGuardIdentity, api.GuardIdentityParams{PaneID: i.Env["IKESU_PANE_ID"], PID: pid, StartTime: start, LineStart: guardLineStart(i)}, deadline)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		response = api.Response{}
 		if err := json.Unmarshal(data, &response); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if response.ID != "cli:guard:identity" {
-			return nil, nil, fmt.Errorf("invalid guard response id")
+			return nil, nil, nil, fmt.Errorf("invalid guard response id")
 		}
 		if response.Err == nil {
 			break
 		}
 		if response.Err.Code != "server_stopping" {
-			return nil, nil, fmt.Errorf("%s: %s", response.Err.Code, response.Err.Message)
+			return nil, nil, nil, fmt.Errorf("%s: %s", response.Err.Code, response.Err.Message)
 		}
 		if attempt >= maxAttempts {
-			return nil, nil, fmt.Errorf("%s: retry limit reached", response.Err.Code)
+			return nil, nil, nil, fmt.Errorf("%s: retry limit reached", response.Err.Code)
 		}
 		// During handoff the retiring server can return this response.
 		// Reconnect only for this response and within the original deadline.
 		if time.Until(deadline) <= retryInterval {
-			return nil, nil, os.ErrDeadlineExceeded
+			return nil, nil, nil, os.ErrDeadlineExceeded
 		}
 		time.Sleep(retryInterval)
 	}
 	var wire struct {
-		Type         string          `json:"type"`
-		Match        *bool           `json:"match"`
-		Policy       json.RawMessage `json:"policy"`
-		PolicyDigest string          `json:"policy_digest"`
+		api.GuardIdentityResult
+		Match *bool `json:"match"`
 	}
 	if err := json.Unmarshal(response.Result, &wire); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if wire.Type != "guard_identity" || wire.Match == nil || len(wire.Policy) == 0 || string(wire.Policy) == "null" {
-		return nil, nil, fmt.Errorf("invalid guard identity response")
+		return nil, nil, nil, fmt.Errorf("invalid guard identity response")
 	}
 	digest := sha256.Sum256(wire.Policy)
 	if wire.PolicyDigest != hex.EncodeToString(digest[:]) {
-		return nil, nil, fmt.Errorf("invalid guard policy digest")
+		return nil, nil, nil, fmt.Errorf("invalid guard policy digest")
 	}
 	policy, err := decodeGuardPolicy(wire.Policy)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	context := &api.GuardIdentityContext{PaneID: i.Env["IKESU_PANE_ID"], Match: *wire.Match, PolicyDigest: wire.PolicyDigest, PID: pid, StartTime: start}
 	if *wire.Match {
 		marker, active, err := guard.ReadMarker(i)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if !active || !reflect.DeepEqual(marker.Policy, &policy) {
-			return nil, nil, fmt.Errorf("guard marker policy mismatch")
+			return nil, nil, nil, fmt.Errorf("guard marker policy mismatch")
 		}
-		return nil, context, nil
+		wire.GuardIdentityResult.Match = true
+		return nil, context, &wire.GuardIdentityResult, nil
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return &guard.Marker{OutsidePane: true, Cwd: cwd, Socket: r.socketPath(), Mode: policy.EffectiveMode(), Policy: &policy}, context, nil
+	return &guard.Marker{OutsidePane: true, Cwd: cwd, Socket: r.socketPath(), Mode: policy.EffectiveMode(), Policy: &policy}, context, nil, nil
 }
