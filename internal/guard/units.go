@@ -147,6 +147,9 @@ func unitLabel(stmt *syntax.Stmt) string {
 	for n, w := range call.Args {
 		words[n], known[n] = literalWord(w)
 	}
+	if len(words) > 2 && known[0] && known[1] && filepath.Base(words[0]) == "direnv" && words[1] == "exec" {
+		words, known = words[3:], known[3:]
+	}
 	for len(words) > 0 && known[0] && labelPrefixes[filepath.Base(words[0])] {
 		prefix := filepath.Base(words[0])
 		words, known = words[1:], known[1:]

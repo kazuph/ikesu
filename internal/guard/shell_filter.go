@@ -124,7 +124,7 @@ var plainLineOnlyNames = map[string]bool{}
 
 func init() {
 	for _, list := range [][]string{
-		strings.Fields("env command builtin exec eval source . nice nohup time timeout stdbuf sudo doas arch chroot setsid ionice xargs find"),
+		strings.Fields("env command builtin exec eval source . nice nohup time timeout stdbuf sudo doas arch chroot setsid ionice xargs find direnv"),
 		strings.Fields("sh bash zsh dash ksh fish python python2 python3 perl ruby node osascript"),
 		wideScanAlways, wideScanRecursive,
 		strings.Fields("trap unset unsetenv setenv export typeset declare local readonly unfunction functions alias unalias set setopt unsetopt shopt chmod chown chgrp sed truncate mkdir install"),

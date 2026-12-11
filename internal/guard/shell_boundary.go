@@ -136,6 +136,11 @@ func boundaryTier(i Input) (string, int) {
 		}
 	case "eval", "source", ".", "xargs", "sudo", "doas", "timeout", "stdbuf", "arch", "chroot", "setsid", "ionice":
 		return "実行を委譲する " + cmd + " の中身を安全に確定できません", TierL3
+	case "direnv":
+		// direnv exec は .envrc を人が認めた内容として扱うので、認める操作は人に聞く。
+		if has([]string{"allow", "permit", "grant", "edit"}, arg(args, 0)) {
+			return "direnv で .envrc を認める操作には承認が必要です", TierL3
+		}
 	case "find":
 		for _, a := range args {
 			if has([]string{"-exec", "-execdir", "-ok", "-okdir"}, a) {

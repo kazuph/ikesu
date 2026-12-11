@@ -184,7 +184,7 @@ func TestCommandUnitsBestLineIsAsk(t *testing.T) {
 func TestCommandLabels(t *testing.T) {
 	for line, want := range map[string]string{
 		"git status": "読む", "git -C /x log": "読む", "git commit -m x": "書く", "git reset --hard": "消す", "git clean -fd": "消す", "git push": "外へ送る",
-		"sudo rm -rf x": "消す", "env A=1 nice -n 5 cat x": "読む", "echo hi > out.txt": "書く", "echo hi 2>/dev/null": "読む",
+		"sudo rm -rf x": "消す", "direnv exec . rm -rf x": "消す", "direnv exec /a git status": "読む", "env A=1 nice -n 5 cat x": "読む", "echo hi > out.txt": "書く", "echo hi 2>/dev/null": "読む",
 		"FOO=1": "書く", "$CMD x": "不明", "ssh host ls": "別マシン", "scp a h:/b": "別マシン", "scp a b": "実行",
 		"curl https://x": "実行", "curl -d a https://x": "外へ送る", "sed -i s/a/b/ f": "書く", "sed s/a/b/ f": "実行",
 		"gh pr list": "読む", "gh pr create": "外へ送る", "gh pr merge 1": "外へ送る", "gh issue view 3": "読む", "gh run watch 1": "読む", "gh repo view": "読む", "gh release list": "読む", "gh search prs x": "読む", "gh auth status": "読む",

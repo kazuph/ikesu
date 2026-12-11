@@ -21,6 +21,14 @@ func TestShellGrammarAndPrefixesUseExistingRules(t *testing.T) {
 		{"builtin command /bin/rm " + target, "ask"},
 		{"exec -a alias nohup nice -n 2 /bin/rm " + target, "ask"},
 		{"time -p /bin/rm " + target, "ask"},
+		{"direnv exec . /bin/rm " + target, "ask"},
+		{"direnv exec " + root + " nice -n 2 /bin/rm " + target, "ask"},
+		{"direnv exec . env -S 'git push --force'", "block"},
+		{"direnv exec . /bin/zsh -c 'ls'", "ask"},
+		{"direnv exec /bin/rm " + target, "ask"}, // a file operand is the command itself
+		{"direnv exec missing-dir ls", "ask"},
+		{"direnv allow", "ask"},
+		{"direnv allow .", "ask"},
 		{"false || /bin/rm " + target, "ask"},
 		{"true && /bin/rm " + target, "ask"},
 		{"printf ok; /bin/rm " + target, "ask"},
@@ -48,6 +56,13 @@ func TestShellGrammarAndPrefixesUseExistingRules(t *testing.T) {
 		{"for x in a b; do printf '%s' \"$x\"; done", "allow"},
 		{"command -v rm", "allow"},
 		{"env -u IKESU_GUARD_MARKER ls", "allow"},
+		{"direnv exec . ls", "allow"},
+		{"direnv export bash", "allow"},
+	}
+	uncertain := i
+	uncertain.CwdUncertain = true
+	if _, v, _ := lineVerdict(Config{}, uncertain, "direnv exec . ls"); v.Decision != "ask" {
+		t.Fatalf("relative direnv exec operand with an uncertain cwd: %s/%s", v.Decision, v.Rule)
 	}
 	for _, tc := range cases {
 		t.Run(tc.line, func(t *testing.T) {

@@ -82,7 +82,7 @@ func (a *Assets) debugHook(shell string) string {
   case "$_ikesu_guard_line" in *'$'*|*'`+"`"+`'*) return 0;; esac;; esac
  case "$_ikesu_guard_word" in
  %s) return 0;;
- xargs|find|sh|bash|zsh|dash|ksh|env|command|builtin|exec|eval|source|.|sudo|doas|timeout|stdbuf|arch|chroot|setsid|ionice|_ikesu_guard_*) return 0;;
+ xargs|find|sh|bash|zsh|dash|ksh|env|command|builtin|exec|eval|source|direnv|.|sudo|doas|timeout|stdbuf|arch|chroot|setsid|ionice|_ikesu_guard_*) return 0;;
  trap|unset|unsetenv|setenv|export|typeset|declare|local|readonly|unfunction|functions|alias|unalias|set|setopt|unsetopt|shopt|chmod|chown|chgrp|sed|truncate|mkdir|install) return 0;;
  esac
  return 1
