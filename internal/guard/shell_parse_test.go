@@ -24,7 +24,6 @@ func TestShellGrammarAndPrefixesUseExistingRules(t *testing.T) {
 		{"direnv exec . /bin/rm " + target, "ask"},
 		{"direnv exec " + root + " nice -n 2 /bin/rm " + target, "ask"},
 		{"direnv exec . env -S 'git push --force'", "block"},
-		{"direnv exec . /bin/zsh -c 'ls'", "ask"},
 		{"direnv exec /bin/rm " + target, "ask"}, // a file operand is the command itself
 		{"direnv exec missing-dir ls", "ask"},
 		{"direnv allow", "ask"},
@@ -58,6 +57,19 @@ func TestShellGrammarAndPrefixesUseExistingRules(t *testing.T) {
 		{"env -u IKESU_GUARD_MARKER ls", "allow"},
 		{"direnv exec . ls", "allow"},
 		{"direnv export bash", "allow"},
+	}
+	// direnv exec judges the inner command the same as when it is run directly,
+	// interpreters and scripts included (the .envrc is one a person allowed).
+	script := filepath.Join(root, "start.mjs")
+	if err := os.WriteFile(script, []byte("console.log('listening')\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, inner := range []string{"/bin/zsh -c 'ls'", "node " + script, "python3 -c 'print(1)'", "/bin/zsh -c '/bin/rm " + target + "'"} {
+		_, direct, _ := lineVerdict(Config{}, i, inner)
+		_, wrapped, _ := lineVerdict(Config{}, i, "direnv exec "+root+" "+inner)
+		if direct.Decision != wrapped.Decision || direct.Rule != wrapped.Rule {
+			t.Errorf("%q: direct %s/%s, through direnv exec %s/%s", inner, direct.Decision, direct.Rule, wrapped.Decision, wrapped.Rule)
+		}
 	}
 	uncertain := i
 	uncertain.CwdUncertain = true

@@ -23,10 +23,10 @@ func TestLineAssignmentsExpandInLaterCommands(t *testing.T) {
 		return nil, false
 	}
 	for _, line := range []string{
+		"R='/repo'; git -C $R push origin x:y",
 		"R=/repo; git -C $R push origin x:y",
 		"R=/repo && git -C $R push origin x:y",
 		"R=/repo; git -C $R fetch -q origin; AI_GUARD_REQUEST_REASON='why' git -C $R push origin x:y 2>&1 | tail -1",
-		"R=/re; R=\"$R\"po; git -C $R push origin x:y",
 	} {
 		args, unresolved := gitArgs(line)
 		if args[1] != "/repo" || unresolved {
@@ -34,16 +34,20 @@ func TestLineAssignmentsExpandInLaterCommands(t *testing.T) {
 		}
 	}
 	for _, line := range []string{
-		"git -C $R push origin x:y; R=/repo",                   // used before it is set
-		"false || R=/repo; git -C $R push origin x:y",          // set only when false fails
-		"R=/repo | cat; git -C $R push origin x:y",             // a pipeline runs it in a subshell
-		"(R=/repo); git -C $R push origin x:y",                 // subshell
-		"R=/repo; for R in /other; do :; done; git -C $R push", // the loop sets it again
-		"R=/repo; read R; git -C $R push origin x:y",           // read sets it again
-		"R=/repo; eval \"$X\"; git -C $R push origin x:y",      // eval may set anything
-		"R=/repo; f() { R=/x; }; f; git -C $R push origin x:y", // a function may set it
-		"R=$(pwd); git -C $R push origin x:y",                  // not a literal value
-		"R=/repo; : \"${R:=/x}\"; git -C $R push origin x:y",   // ${R:=} may set it
+		"git -C $R push origin x:y; R=/repo",                         // used before it is set
+		"false || R=/repo; git -C $R push origin x:y",                // set only when false fails
+		"R=/repo | cat; git -C $R push origin x:y",                   // a pipeline runs it in a subshell
+		"(R=/repo); git -C $R push origin x:y",                       // subshell
+		"R=/repo; for R in /other; do :; done; git -C $R push",       // the loop sets it again
+		"R=/repo; read R; git -C $R push origin x:y",                 // read sets it again
+		"R=/repo; eval \"$X\"; git -C $R push origin x:y",            // eval may set anything
+		"R=/repo; f() { R=/x; }; f; git -C $R push origin x:y",       // a function may set it
+		"R=$(pwd); git -C $R push origin x:y",                        // not a literal value
+		"R=/repo; : \"${R:=/x}\"; git -C $R push origin x:y",         // ${R:=} may set it
+		"R=/a; git -C $R status; R=/repo; git -C $R push origin x:y", // set twice
+		"R='/re po'; git -C $R push origin x:y",                      // would split into two words
+		"R='/repo/*'; git -C $R push origin x:y",                     // file-name expansion
+		"HOME=/repo; git -C $HOME push origin x:y",                   // the shell already has HOME
 	} {
 		args, unresolved := gitArgs(line)
 		if !unresolved && !strings.Contains(args[1], "$") {

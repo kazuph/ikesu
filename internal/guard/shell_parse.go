@@ -25,7 +25,7 @@ func lineCommands(i Input, line string) ([]Input, error) {
 		return nil, fmt.Errorf("シェルの構文を分解できません: %w", err)
 	}
 	i.GuardRoot = guardDirectory(i)
-	i.lineAssigned = lineAssignments(i, tree)
+	i.lineAssigned, i.lineClobbered = lineAssignments(i, tree)
 	originalCwd := i.Cwd
 	cdCall := (*syntax.CallExpr)(nil)
 	if newCwd, call, ok := literalCdChain(i, tree); ok && !i.CwdUncertain {
@@ -386,7 +386,7 @@ func unwrapCommand(i Input) (Input, error) {
 			// .envrc を読み込んだ環境で走らせる。direnv と同じく実行時のフォルダから種類を見て、
 			// 走るコマンドを判定する。種類が分からなければ確認にする。.envrc は direnv allow で
 			// 人が認めた内容なので（allow は確認にしている）、読み込まれる変数で中のコマンドの
-			// 判定は変えない。ただし子シェル・インタプリタの起動環境は変わったものとして扱う。
+			// 判定は変えない。子シェル・インタプリタも、包まないときと同じに中身を判定する。
 			if len(args) < 2 || args[0] != "exec" {
 				return i, nil
 			}
@@ -406,7 +406,6 @@ func unwrapCommand(i Input) (Input, error) {
 			} else {
 				args = args[1:]
 			}
-			i.ShellEnvChanged = true
 		case "ikesu":
 			// 箱（ikesu guard sandbox）は前置きと同じく中のコマンドを判定する。箱を広げる指定が
 			// あれば、ほどかずに規則（sandbox-widen）で確認にする。

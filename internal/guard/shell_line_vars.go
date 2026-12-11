@@ -1,7 +1,8 @@
 package guard
 
 import (
-	"mvdan.cc/sh/v3/expand"
+	"regexp"
+
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -13,19 +14,58 @@ type lineAssignment struct {
 	after uint // the assignment ends here; only later commands see it
 }
 
-// lineAssignments collects variables the shell is sure to have set when a
-// later command of the line runs. Only a whole top-level statement, or the
-// first command of a top-level && / || chain, counts: both always run and
-// run in the current shell. A variable is left out when the line could set
-// it anywhere else (another assignment, a loop, read, arithmetic, ${X:=}) or
-// when the line can run code the guard cannot see (eval, source, functions,
-// traps). Values must be literal after expanding what is already known.
-func lineAssignments(i Input, tree *syntax.File) map[string]lineAssignment {
+// lineAssignments collects variables the shell is sure to hold when a later
+// command of the line runs. A variable counts only when all of these hold:
+//   - It is set exactly once in the line, by a whole top-level statement or by
+//     the first command of a top-level && / || chain (both always run, in the
+//     current shell).
+//   - The value is a plain literal made of path-like characters, so splitting
+//     and file-name expansion leave it one unchanged word in bash and zsh.
+//   - The shell had no variable of that name before the line (no attributes
+//     such as nameref, array or integer can apply), and IFS is the default.
+//   - The line runs no code the guard cannot see (eval, source, functions and
+//     their calls, traps, declarations, read, arithmetic, ${X:=} and similar).
+//
+// Anything else leaves the variable unresolved, as before.
+//
+// It also returns the names the line sets in the shell in any other way. A
+// later command must not expand such a name to the value from before the line.
+func lineAssignments(i Input, tree *syntax.File) (map[string]lineAssignment, map[string]bool) {
 	if i.runtimeLine || i.scriptBody {
-		return nil
+		return nil, nil
 	}
-	tracked := map[*syntax.Assign]bool{}
-	var order []*syntax.CallExpr
+	clobbered := map[string]bool{}
+	syntax.Walk(tree, func(node syntax.Node) bool {
+		switch n := node.(type) {
+		case *syntax.CallExpr:
+			if len(n.Args) == 0 {
+				for _, a := range n.Assigns {
+					if a.Name != nil {
+						clobbered[a.Name.Value] = true
+					}
+				}
+			}
+		case *syntax.DeclClause:
+			for _, a := range n.Args {
+				if a.Name != nil {
+					clobbered[a.Name.Value] = true
+				}
+			}
+		case *syntax.ForClause:
+			if it, ok := n.Loop.(*syntax.WordIter); ok && it.Name != nil {
+				clobbered[it.Name.Value] = true
+			}
+		case *syntax.ParamExp:
+			if n.Exp != nil && n.Param != nil && (n.Exp.Op == syntax.AssignUnset || n.Exp.Op == syntax.AssignUnsetOrNull) {
+				clobbered[n.Param.Value] = true
+			}
+		}
+		return true
+	})
+	if ifs, set := i.shellExpansionValues()["IFS"]; set && ifs != " \t\n" {
+		return nil, clobbered
+	}
+	tracked := map[*syntax.Assign]*syntax.CallExpr{}
 	for _, top := range tree.Stmts {
 		stmt := top
 		for !stmt.Background && !stmt.Coprocess && !stmt.Negated {
@@ -42,21 +82,21 @@ func lineAssignments(i Input, tree *syntax.File) map[string]lineAssignment {
 		if !ok || len(call.Args) != 0 || len(call.Assigns) == 0 {
 			continue
 		}
-		order = append(order, call)
 		for _, a := range call.Assigns {
-			tracked[a] = true
+			tracked[a] = call
 		}
 	}
-	if len(order) == 0 {
-		return nil
+	if len(tracked) == 0 {
+		return nil, clobbered
 	}
+	assigned := map[string]int{}
 	poisoned := map[string]bool{}
 	opaque := false
 	syntax.Walk(tree, func(node syntax.Node) bool {
 		switch n := node.(type) {
 		case *syntax.Assign:
-			if n.Name != nil && !tracked[n] {
-				poisoned[n.Name.Value] = true
+			if n.Name != nil {
+				assigned[n.Name.Value]++
 			}
 		case *syntax.ForClause:
 			if it, ok := n.Loop.(*syntax.WordIter); ok && it.Name != nil {
@@ -64,67 +104,68 @@ func lineAssignments(i Input, tree *syntax.File) map[string]lineAssignment {
 			} else {
 				opaque = true // C-style loops assign in arithmetic
 			}
-		case *syntax.ArithmExp, *syntax.ArithmCmd, *syntax.LetClause:
+		case *syntax.ArithmExp, *syntax.ArithmCmd, *syntax.LetClause, *syntax.FuncDecl, *syntax.DeclClause, *syntax.CoprocClause:
 			opaque = true
 		case *syntax.ParamExp:
-			if n.Exp != nil && (n.Exp.Op == syntax.AssignUnset || n.Exp.Op == syntax.AssignUnsetOrNull) && n.Param != nil {
+			if n.Exp != nil && n.Param != nil && (n.Exp.Op == syntax.AssignUnset || n.Exp.Op == syntax.AssignUnsetOrNull) {
 				poisoned[n.Param.Value] = true
 			}
-		case *syntax.FuncDecl, *syntax.DeclClause:
-			opaque = true
 		case *syntax.CallExpr:
 			if len(n.Args) > 0 {
-				if name, ok := claudeLiteral(n.Args[0]); !ok || has([]string{"eval", "source", ".", "read", "readarray", "mapfile", "getopts", "printf", "unset", "trap", "typeset", "declare", "local", "export", "readonly", "let", "builtin", "command", "exec", "vared", "zparseopts", "select"}, name) {
-					if ok && name == "printf" {
-						for _, w := range n.Args[1:] {
-							if v, ok := claudeLiteral(w); ok && v == "-v" {
-								opaque = true
-							}
-						}
-					} else {
-						opaque = true
-					}
+				name, ok := claudeLiteral(n.Args[0])
+				if !ok || i.shellFunctions[name] || has([]string{"eval", "source", ".", "read", "readarray", "mapfile", "getopts", "printf", "unset", "trap", "typeset", "declare", "local", "export", "readonly", "let", "builtin", "command", "exec", "vared", "zparseopts", "select", "print", "enable", "emulate", "setopt", "unsetopt", "shopt", "set", "alias", "unalias", "autoload", "functions", "unfunction"}, name) {
+					opaque = true
 				}
 			}
 		}
 		return !opaque
 	})
 	if opaque {
-		return nil
+		return nil, clobbered
 	}
-	values := i.shellExpansionValues()
-	cfg := &expand.Config{NoUnset: true}
+	existing := i.shellExpansionValues()
 	out := map[string]lineAssignment{}
-	for _, call := range order {
-		for _, a := range call.Assigns {
-			name := ""
-			if a.Name != nil {
-				name = a.Name.Value
-			}
-			if name == "" || a.Append || a.Naked || a.Index != nil || a.Array != nil || a.Value == nil || poisoned[name] {
-				poisoned[name] = true
-				delete(out, name)
-				continue
-			}
-			cfg.Env = expand.ListEnviron(environment(values)...)
-			value, err := i.runtimeLiteral(cfg, a.Value)
-			if err != nil {
-				poisoned[name] = true
-				delete(out, name)
-				continue
-			}
-			values[name] = value
-			out[name] = lineAssignment{value: value, after: call.End().Offset()}
+	for a, call := range tracked {
+		if a.Name == nil {
+			continue
 		}
+		name := a.Name.Value
+		if assigned[name] != 1 || poisoned[name] || a.Append || a.Naked || a.Index != nil || a.Array != nil || a.Value == nil || len(out) >= maxLineAssignments {
+			continue
+		}
+		if _, ok := existing[name]; ok {
+			continue
+		}
+		if _, ok := i.Env[name]; ok {
+			continue
+		}
+		value, ok := claudeLiteral(a.Value)
+		if !ok || len(value) > maxLineAssignmentValue || !lineAssignmentValue.MatchString(value) {
+			continue
+		}
+		out[name] = lineAssignment{value: value, after: call.End().Offset()}
 	}
-	for name := range poisoned {
-		delete(out, name)
+	for name := range out {
+		delete(clobbered, name)
 	}
-	return out
+	return out, clobbered
 }
 
-// valuesAt adds the line's own assignments that have run before offset.
+const (
+	maxLineAssignments     = 32
+	maxLineAssignmentValue = 4096
+)
+
+// Characters that stay one word through splitting and file-name expansion
+// in bash and zsh. A leading = is zsh's command-path expansion.
+var lineAssignmentValue = regexp.MustCompile(`^[A-Za-z0-9_./:@%+,-][A-Za-z0-9_./:@%+,=-]*$`)
+
+// valuesAt adds the line's own assignments that have run before offset, and
+// drops names the line sets in a way the guard does not follow.
 func (i Input) valuesAt(values map[string]string, offset int) map[string]string {
+	for name := range i.lineClobbered {
+		delete(values, name)
+	}
 	for name, a := range i.lineAssigned {
 		if uint(offset) >= a.after {
 			values[name] = a.value
