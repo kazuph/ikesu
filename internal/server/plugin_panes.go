@@ -82,29 +82,38 @@ func (s *Server) pluginPaneRequest(req *api.Request) api.Response {
 		p.Placement = entry.Placement
 	}
 	st := s.app.State()
-	wi := st.Active
-	target := st.FocusedPane()
+	wi := -1
+	ti := -1
+	target := 0
 	if p.WorkspaceID != "" {
 		wi = s.findWorkspace(p.WorkspaceID)
 		if wi < 0 {
 			return s.wsNotFound(req.ID, p.WorkspaceID)
 		}
+		ti = st.Workspaces[wi].ActiveTab
 		target = st.Workspaces[wi].ActiveLayout().Focused()
 	}
 	if p.TargetPaneID != "" {
-		pid, w, _, ok := s.findPane(p.TargetPaneID)
+		pid, w, t, ok := s.findPane(p.TargetPaneID)
 		if !ok {
 			return s.paneNotFound(req.ID, p.TargetPaneID)
 		}
 		if p.WorkspaceID != "" && wi != w {
 			return api.Failure(req.ID, api.ErrInvalidRequest, "target pane is outside requested workspace")
 		}
-		wi, target = w, pid
+		wi, ti, target = w, t, pid
+	}
+	if wi < 0 {
+		pid, w, t, scopeErr := s.callerScope(req)
+		if scopeErr != nil {
+			return api.Failure(req.ID, scopeErr.Code, scopeErr.Message)
+		}
+		wi, ti, target = w, t, pid
 	}
 	if p.Cwd == "" {
 		p.Cwd = owner.Root
 	}
-	ctx := s.pluginContext(req.ID, nil)
+	ctx := s.pluginContextForScope(req.ID, nil, wi, ti, target)
 	rawEnv, err := engine.Environment(owner, ctx, p.Env)
 	if err != nil {
 		return fail(err)

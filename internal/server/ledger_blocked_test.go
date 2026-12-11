@@ -423,7 +423,8 @@ func TestServerShutdownSavesLedgerUnlockedDuringLastBackoff(t *testing.T) {
 	setLedgerTestTimeouts(t, 50*time.Millisecond, 300*time.Millisecond)
 	dir, done := startLedgerTestEndpoint(t)
 	defer stopServer(t, dir, done)
-	apiOK(t, dir, api.MethodPaneSplit, api.PaneSplitParams{Direction: "right"}, nil)
+	ws1 := "s1"
+	apiOK(t, dir, api.MethodPaneSplit, api.PaneSplitParams{WorkspaceID: &ws1, Direction: "right"}, nil)
 	writer := lockTestLedger(t, "test")
 	defer writer.Close()
 	reportAgent(t, dir, "p1", "codex", "last-backoff-first")
@@ -469,8 +470,9 @@ func TestServerShutdownGivesUpLockedLedgerWrite(t *testing.T) {
 	logFile := captureLedgerStderr(t)
 	dir, done := startLedgerTestEndpoint(t)
 	defer stopServer(t, dir, done)
+	ws1 := "s1"
 	for range 2 {
-		apiOK(t, dir, api.MethodPaneSplit, api.PaneSplitParams{Direction: "right"}, nil)
+		apiOK(t, dir, api.MethodPaneSplit, api.PaneSplitParams{WorkspaceID: &ws1, Direction: "right"}, nil)
 	}
 	writer := lockTestLedger(t, "test")
 	defer writer.Close()

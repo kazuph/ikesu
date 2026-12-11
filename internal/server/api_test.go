@@ -151,9 +151,10 @@ func TestPaneAPISplitReadSend(t *testing.T) {
 	}
 
 	// split right → 2 panes (focus=false by default, like herdr)
+	ws1 := "s1"
 	var split api.PaneInfoResult
 	apiOK(t, dir, api.MethodPaneSplit,
-		api.PaneSplitParams{Direction: "right"}, &split)
+		api.PaneSplitParams{WorkspaceID: &ws1, Direction: "right"}, &split)
 	p2 := split.Pane.PaneID
 	if p2 == p1 || p2 == "" {
 		t.Fatalf("split pane id = %q", p2)
@@ -170,7 +171,7 @@ func TestPaneAPISplitReadSend(t *testing.T) {
 	// split down with focus
 	var split2 api.PaneInfoResult
 	apiOK(t, dir, api.MethodPaneSplit,
-		api.PaneSplitParams{Direction: "down", Focus: true}, &split2)
+		api.PaneSplitParams{WorkspaceID: &ws1, Direction: "down", Focus: true}, &split2)
 	if !split2.Pane.Focused {
 		t.Fatal("split with focus=true should focus the new pane")
 	}
@@ -348,9 +349,11 @@ func TestTabAPI(t *testing.T) {
 	}
 
 	// Create a second tab without focus.
+	ws1 := "s1"
 	var created api.TabCreatedResult
 	apiOK(t, dir, api.MethodTabCreate, api.TabCreateParams{
-		Label: strPtr("shells"),
+		WorkspaceID: &ws1,
+		Label:       strPtr("shells"),
 	}, &created)
 	if created.Tab.TabID == tab1 {
 		t.Fatal("new tab reuses tab1 id")

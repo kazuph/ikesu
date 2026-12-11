@@ -186,7 +186,7 @@ func TestLiveHandoffDecisionsPluginsAgentAndGuard(t *testing.T) {
 			Pane api.PaneInfo `json:"pane"`
 		} `json:"plugin_pane"`
 	}
-	s.rpc("plugin.pane.open", map[string]any{"plugin_id": "handoff.first", "entrypoint": "board", "placement": "split", "focus": false}, &opened)
+	s.rpc("plugin.pane.open", map[string]any{"plugin_id": "handoff.first", "entrypoint": "board", "placement": "split", "workspace_id": "s1", "focus": false}, &opened)
 	var pending, expiry api.DecisionResult
 	options := []api.DecisionOption{{ID: "yes", Label: "Yes", Role: "approve"}}
 	s.rpc(api.MethodDecisionCreate, api.DecisionCreateParams{Kind: "ask", Title: "Retained question", Options: options}, &pending)

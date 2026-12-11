@@ -233,28 +233,45 @@ func (s *Server) resumePluginWorker() {
 	s.wakePluginWorker()
 }
 func (s *Server) pluginContext(requestID string, supplied plugin.Context) plugin.Context {
+	st := s.app.State()
+	wi := -1
+	ti := -1
+	if ws := st.ActiveWorkspace(); ws != nil {
+		wi = st.Active
+		ti = ws.ActiveTab
+	}
+	return s.pluginContextForScope(requestID, supplied, wi, ti, st.FocusedPane())
+}
+
+func (s *Server) pluginContextForScope(requestID string, supplied plugin.Context, wi, ti, paneID int) plugin.Context {
 	context := plugin.Context{}
 	st := s.app.State()
-	ws := st.ActiveWorkspace()
-	if ws != nil {
+	if st != nil && wi >= 0 && wi < len(st.Workspaces) {
+		ws := st.Workspaces[wi]
 		context["workspace_id"] = fmtWorkspaceID(ws.ID)
 		context["workspace_label"] = ws.Name
 		context["workspace_cwd"] = ws.Cwd
 		if ws.Worktree != nil {
 			context["worktree"] = ws.Worktree
 		}
-		if tab := ws.TabRef(); tab != nil {
+		if ti >= 0 && ti < len(ws.Tabs) {
+			tab := ws.Tabs[ti]
+			context["tab_id"] = fmtTabID(ws.ID, tab.ID)
+			context["tab_label"] = tab.Name
+		} else if tab := ws.TabRef(); tab != nil {
 			context["tab_id"] = fmtTabID(ws.ID, tab.ID)
 			context["tab_label"] = tab.Name
 		}
-		if pane, ok := s.paneInfo(st.FocusedPane()); ok {
-			context["focused_pane_id"] = pane.PaneID
-			context["focused_pane_status"] = pane.AgentStatus
-			if pane.Agent != nil {
-				context["focused_pane_agent"] = *pane.Agent
-			}
-			if pane.Cwd != nil {
-				context["focused_pane_cwd"] = *pane.Cwd
+		if paneID > 0 {
+			if pane, ok := s.paneInfo(paneID); ok {
+				context["focused_pane_id"] = pane.PaneID
+				context["focused_pane_status"] = pane.AgentStatus
+				if pane.Agent != nil {
+					context["focused_pane_agent"] = *pane.Agent
+				}
+				if pane.Cwd != nil {
+					context["focused_pane_cwd"] = *pane.Cwd
+				}
 			}
 		}
 	}
@@ -311,7 +328,11 @@ func (s *Server) pluginRequest(req *api.Request) api.Response {
 		if p.ActionID == "" {
 			return api.Failure(req.ID, api.ErrInvalidRequest, "action_id is required")
 		}
-		context := s.pluginContext(req.ID, p.Context)
+		wi, ti, pid := -1, -1, 0
+		if pane, w, t, scopeErr := s.callerScope(req); scopeErr == nil {
+			wi, ti, pid = w, t, pane
+		}
+		context := s.pluginContextForScope(req.ID, p.Context, wi, ti, pid)
 		action, log, err := engine.Invoke(p.PluginID, p.ActionID, context)
 		if err != nil {
 			return fail(err)

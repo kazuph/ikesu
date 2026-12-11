@@ -116,6 +116,7 @@ const (
 	ErrUnsupportedWait   = "unsupported_event_wait_match"
 	ErrTimeout           = "timeout"
 	ErrSplitNotFound     = "split_not_found"
+	ErrTargetRequired    = "target_required"
 	ErrStaleContent      = "stale_content"
 	ErrCopyMotion        = "copy_motion_unavailable"
 )
@@ -137,10 +138,11 @@ func (e *Error) Error() string {
 //
 //	{"id": "...", "method": "...", "params": {...}}
 type Request struct {
-	PeerPID int             `json:"-"`
-	ID      string          `json:"id"`
-	Method  string          `json:"method"`
-	Params  json.RawMessage `json:"params"`
+	PeerPID      int             `json:"-"`
+	ID           string          `json:"id"`
+	Method       string          `json:"method"`
+	Params       json.RawMessage `json:"params"`
+	CallerPaneID string          `json:"caller_pane_id,omitempty"`
 }
 
 // MarshalParams encodes params for a request; nil becomes {}.

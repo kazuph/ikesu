@@ -35,14 +35,21 @@ func (s *Server) tabGet(id, ref string) api.Response {
 	return api.Success(id, api.TabInfoResult{Type: "tab_info", Tab: s.tabInfo(wi, ti)})
 }
 
-func (s *Server) tabCreate(id string, p api.TabCreateParams) api.Response {
+func (s *Server) tabCreate(req *api.Request, p api.TabCreateParams) api.Response {
+	id := req.ID
 	st := s.app.State()
-	wsIdx := st.Active
+	var wsIdx int
 	if p.WorkspaceID != nil && *p.WorkspaceID != "" {
 		wsIdx = s.findWorkspace(*p.WorkspaceID)
 		if wsIdx < 0 {
 			return s.wsNotFound(id, *p.WorkspaceID)
 		}
+	} else {
+		_, wi, _, scopeErr := s.callerScope(req)
+		if scopeErr != nil {
+			return api.Failure(id, scopeErr.Code, scopeErr.Message)
+		}
+		wsIdx = wi
 	}
 	cwd := ""
 	if p.Cwd != nil {

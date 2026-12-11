@@ -172,17 +172,38 @@ func (s *Server) agentSend(id string, p api.AgentSendParams) api.Response {
 
 // agentStart opens a pane running argv directly (a real agent process,
 // not a shell wrapper), in the requested workspace/tab or a split.
-func (s *Server) agentStart(id string, p api.AgentStartParams) api.Response {
+func (s *Server) agentStart(req *api.Request, p api.AgentStartParams) api.Response {
+	id := req.ID
 	if len(p.Argv) == 0 {
 		return api.Failure(id, api.ErrInvalidRequest, "argv must not be empty")
 	}
 	st := s.app.State()
-	wsIdx := st.Active
-	if p.WorkspaceID != nil && *p.WorkspaceID != "" {
+	var wsIdx int
+	defaultTab := -1
+	hasExplicitWS := p.WorkspaceID != nil && *p.WorkspaceID != ""
+	hasSplitTab := p.Split != nil && *p.Split != "" && p.TabID != nil && *p.TabID != ""
+	if hasExplicitWS {
 		wsIdx = s.findWorkspace(*p.WorkspaceID)
 		if wsIdx < 0 {
 			return s.wsNotFound(id, *p.WorkspaceID)
 		}
+	} else if !hasSplitTab {
+		_, wi, ti, scopeErr := s.callerScope(req)
+		if scopeErr != nil {
+			return api.Failure(id, scopeErr.Code, scopeErr.Message)
+		}
+		wsIdx = wi
+		defaultTab = ti
+	}
+	if hasSplitTab {
+		wi, ti := s.findTab(*p.TabID)
+		if wi < 0 {
+			return s.tabNotFound(id, *p.TabID)
+		}
+		if !hasExplicitWS {
+			wsIdx = wi
+		}
+		defaultTab = ti
 	}
 	cwd := ""
 	if p.Cwd != nil {
@@ -207,16 +228,15 @@ func (s *Server) agentStart(id string, p api.AgentStartParams) api.Response {
 			return api.Failure(id, api.ErrInvalidRequest,
 				fmt.Sprintf("invalid split direction %q", *p.Split))
 		}
-		ws := st.Workspaces[wsIdx]
-		tabIdx = ws.ActiveTab
-		if p.TabID != nil && *p.TabID != "" {
+		if hasSplitTab {
 			wi, ti := s.findTab(*p.TabID)
-			if wi < 0 {
-				return s.tabNotFound(id, *p.TabID)
-			}
 			wsIdx, tabIdx = wi, ti
-			ws = st.Workspaces[wsIdx]
+		} else if defaultTab >= 0 {
+			tabIdx = defaultTab
+		} else {
+			tabIdx = st.Workspaces[wsIdx].ActiveTab
 		}
+		ws := st.Workspaces[wsIdx]
 		// Implicit pane add: split the traversal-last leaf, appended to
 		// logical order (SPEC G1).
 		if err := s.app.ExecCmd(model.CmdSplitImplicit{

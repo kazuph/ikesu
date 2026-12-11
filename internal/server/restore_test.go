@@ -161,7 +161,8 @@ func TestAgentRestoreDryRunDistinctIDs(t *testing.T) {
 
 	dir, done := startServerAt(t, "rest")
 
-	apiOK(t, dir, api.MethodPaneSplit, api.PaneSplitParams{Direction: "right", Focus: true}, nil)
+	ws1 := "s1"
+	apiOK(t, dir, api.MethodPaneSplit, api.PaneSplitParams{WorkspaceID: &ws1, Direction: "right", Focus: true}, nil)
 	ids := paneIDs(t, dir)
 	if len(ids) != 2 {
 		t.Fatalf("panes = %v, want 2", ids)

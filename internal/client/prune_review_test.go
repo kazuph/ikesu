@@ -239,6 +239,7 @@ func TestPruneRevalidatesAfterMeasurementAndReservesDuringRemoval(t *testing.T) 
 	if err := os.Symlink(child, alias); err != nil {
 		t.Fatal(err)
 	}
+	ws1 := "s1"
 	nested, branch := filepath.Join(alias, "new-worktree"), "new-worktree"
 	for _, request := range []struct {
 		method string
@@ -246,8 +247,8 @@ func TestPruneRevalidatesAfterMeasurementAndReservesDuringRemoval(t *testing.T) 
 	}{
 		{api.MethodWorkspaceCreate, api.WorkspaceCreateParams{Cwd: &path}},
 		{api.MethodWorkspaceCreate, api.WorkspaceCreateParams{Cwd: &child}},
-		{api.MethodTabCreate, api.TabCreateParams{Cwd: &child}},
-		{api.MethodPaneSplit, api.PaneSplitParams{Cwd: &child, Direction: "right"}},
+		{api.MethodTabCreate, api.TabCreateParams{WorkspaceID: &ws1, Cwd: &child}},
+		{api.MethodPaneSplit, api.PaneSplitParams{WorkspaceID: &ws1, Cwd: &child, Direction: "right"}},
 		{api.MethodWorktreeOpen, api.WorktreeOpenParams{Cwd: &path, Path: &path}},
 		{api.MethodWorktreeCreate, api.WorktreeCreateParams{Cwd: &path, Path: &nested, Branch: &branch}},
 	} {

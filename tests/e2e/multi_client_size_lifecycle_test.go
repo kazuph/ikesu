@@ -106,8 +106,9 @@ func TestMultiClientFrozenHiddenPTYAcrossDetachAndLiveHandoff(t *testing.T) {
 			if before.Cols >= 196 || before.Rows != 46 || before.X != before.Cols*8 || before.Y != before.Rows*16 {
 				t.Fatal("large display geometry not established", before)
 			}
+			ws1 := "s1"
 			var tab api.TabCreatedResult
-			s.rpc(api.MethodTabCreate, api.TabCreateParams{Focus: true}, &tab)
+			s.rpc(api.MethodTabCreate, api.TabCreateParams{WorkspaceID: &ws1, Focus: true}, &tab)
 			client, stop := sizeClient(t, s)
 			if _, err := client.WriteString("\x1b[<35;40;10M"); err != nil {
 				t.Fatal(err)

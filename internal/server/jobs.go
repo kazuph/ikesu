@@ -150,7 +150,7 @@ func (s *Server) runStartPane(id string, p api.RunStartParams) api.Response {
 	if p.Cwd != "" {
 		cwd = &p.Cwd
 	}
-	split := s.paneSplit(id, api.PaneSplitParams{TargetPaneID: &caller, Direction: p.Pane.Direction, Cwd: cwd, Env: map[string]string{}})
+	split := s.paneSplit(&api.Request{ID: id}, api.PaneSplitParams{TargetPaneID: &caller, Direction: p.Pane.Direction, Cwd: cwd, Env: map[string]string{}})
 	if split.Err != nil {
 		return split
 	}

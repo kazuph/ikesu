@@ -36,7 +36,7 @@ command=["/bin/cat"]
 				Pane       api.PaneInfo `json:"pane"`
 			} `json:"plugin_pane"`
 		}
-		apiOK(t, dir, "plugin.pane.open", map[string]any{"plugin_id": "pane.test", "entrypoint": "board", "placement": placement, "focus": true}, &opened)
+		apiOK(t, dir, "plugin.pane.open", map[string]any{"plugin_id": "pane.test", "entrypoint": "board", "placement": placement, "workspace_id": "s1", "focus": true}, &opened)
 		if opened.Type != "plugin_pane_opened" || opened.PluginPane.PluginID != "pane.test" || opened.PluginPane.Entrypoint != "board" || opened.PluginPane.Pane.PaneID == "" {
 			t.Fatal(opened)
 		}
@@ -50,11 +50,13 @@ command=["/bin/cat"]
 		}
 	}
 	for i := 0; i < 2; i++ {
+		wsID := "s1"
 		if i == 1 {
 			apiOK(t, dir, "workspace.create", api.WorkspaceCreateParams{Focus: true}, nil)
+			wsID = "s2"
 		}
 		var result api.OkResult
-		apiOK(t, dir, "plugin.pane.open", map[string]any{"plugin_id": "pane.test", "entrypoint": "board", "placement": "popup", "width": 40, "height": "50%"}, &result)
+		apiOK(t, dir, "plugin.pane.open", map[string]any{"plugin_id": "pane.test", "entrypoint": "board", "placement": "popup", "workspace_id": wsID, "width": 40, "height": "50%"}, &result)
 		if result.Type != "ok" {
 			t.Fatal(result)
 		}
@@ -67,7 +69,7 @@ command=["/bin/cat"]
 			Pane api.PaneInfo `json:"pane"`
 		} `json:"plugin_pane"`
 	}
-	apiOK(t, dir, "plugin.pane.open", map[string]any{"plugin_id": "pane.test", "entrypoint": "board", "placement": "split", "focus": false}, &moved)
+	apiOK(t, dir, "plugin.pane.open", map[string]any{"plugin_id": "pane.test", "entrypoint": "board", "placement": "split", "workspace_id": "s1", "focus": false}, &moved)
 	pid := moved.PluginPane.Pane.PaneID
 	apiOK(t, dir, "pane.move", map[string]any{"pane_id": pid, "destination": map[string]any{"type": "new_tab", "workspace_id": "s2"}, "focus": false}, nil)
 	var focused struct {
@@ -82,7 +84,7 @@ command=["/bin/cat"]
 	}
 	apiOK(t, dir, "plugin.pane.close", map[string]any{"pane_id": pid}, nil)
 	apiOK(t, dir, "plugin.disable", map[string]any{"plugin_id": "pane.test"}, nil)
-	rejected := apiReq(t, dir, "plugin.pane.open", map[string]any{"plugin_id": "pane.test", "entrypoint": "board"})
+	rejected := apiReq(t, dir, "plugin.pane.open", map[string]any{"plugin_id": "pane.test", "entrypoint": "board", "workspace_id": "s1"})
 	if rejected.Err == nil || rejected.Err.Code != "plugin_disabled" {
 		t.Fatal(rejected)
 	}

@@ -91,7 +91,7 @@ command=["/bin/sh","-c","printf '%s' \"$IKESU_PLUGIN_EVENT\""]
 		Context plugin.Context    `json:"context"`
 		Log     plugin.CommandLog `json:"log"`
 	}
-	apiOK(t, dir, "plugin.action.invoke", map[string]any{"action_id": "socket.test.context"}, &invoked)
+	apiOKWithCaller(t, dir, "p1", "plugin.action.invoke", map[string]any{"action_id": "socket.test.context"}, &invoked)
 	if invoked.Type != "plugin_action_invoked" || invoked.Action.ActionID != "socket.test.context" || invoked.Context["focused_pane_id"] != "p1" || invoked.Context["workspace_id"] != "s1" || invoked.Context["tab_id"] != "s1:t1" {
 		t.Fatal(invoked)
 	}

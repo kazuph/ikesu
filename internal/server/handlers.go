@@ -105,7 +105,7 @@ func (s *Server) dispatchOnLoop(req *api.Request) api.Response {
 		if err := req.DecodeParams(&p); err != nil {
 			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
 		}
-		return s.tabCreate(req.ID, p)
+		return s.tabCreate(req, p)
 	case api.MethodTabFocus:
 		var p api.TabTarget
 		if err := req.DecodeParams(&p); err != nil {
@@ -166,7 +166,7 @@ func (s *Server) dispatchOnLoop(req *api.Request) api.Response {
 		if err := req.DecodeParams(&p); err != nil {
 			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
 		}
-		return s.paneSplit(req.ID, p)
+		return s.paneSplit(req, p)
 	case api.MethodPaneClose:
 		var p api.PaneTarget
 		if err := req.DecodeParams(&p); err != nil {
@@ -203,43 +203,43 @@ func (s *Server) dispatchOnLoop(req *api.Request) api.Response {
 		if err := req.DecodeParams(&p); err != nil {
 			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
 		}
-		return s.paneLayout(req.ID, p)
+		return s.paneLayout(req, p)
 	case api.MethodPaneNeighbor:
 		var p api.PaneNeighborParams
 		if err := req.DecodeParams(&p); err != nil {
 			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
 		}
-		return s.paneNeighbor(req.ID, p)
+		return s.paneNeighbor(req, p)
 	case api.MethodPaneEdges:
 		var p api.PaneEdgesParams
 		if err := req.DecodeParams(&p); err != nil {
 			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
 		}
-		return s.paneEdges(req.ID, p)
+		return s.paneEdges(req, p)
 	case api.MethodPaneFocusDir:
 		var p api.PaneFocusDirectionParams
 		if err := req.DecodeParams(&p); err != nil {
 			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
 		}
-		return s.paneFocusDirection(req.ID, p)
+		return s.paneFocusDirection(req, p)
 	case api.MethodPaneResize:
 		var p api.PaneResizeParams
 		if err := req.DecodeParams(&p); err != nil {
 			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
 		}
-		return s.paneResize(req.ID, p)
+		return s.paneResize(req, p)
 	case api.MethodPaneSwap:
 		var p api.PaneSwapParams
 		if err := req.DecodeParams(&p); err != nil {
 			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
 		}
-		return s.paneSwap(req.ID, p)
+		return s.paneSwap(req, p)
 	case api.MethodPaneZoom:
 		var p api.PaneZoomParams
 		if err := req.DecodeParams(&p); err != nil {
 			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
 		}
-		return s.paneZoom(req.ID, p)
+		return s.paneZoom(req, p)
 	case api.MethodPaneMove:
 		var p api.PaneMoveParams
 		if err := req.DecodeParams(&p); err != nil {
@@ -275,19 +275,19 @@ func (s *Server) dispatchOnLoop(req *api.Request) api.Response {
 		if err := req.DecodeParams(&p); err != nil {
 			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
 		}
-		return s.layoutExport(req.ID, p)
+		return s.layoutExport(req, p)
 	case api.MethodLayoutApply:
 		var p api.LayoutApplyParams
 		if err := req.DecodeParams(&p); err != nil {
 			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
 		}
-		return s.layoutApply(req.ID, p)
+		return s.layoutApply(req, p)
 	case api.MethodLayoutSetSplitRatio:
 		var p api.LayoutSetSplitRatioParams
 		if err := req.DecodeParams(&p); err != nil {
 			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
 		}
-		return s.layoutSetSplitRatio(req.ID, p)
+		return s.layoutSetSplitRatio(req, p)
 
 	case api.MethodMsgInbox:
 		var p api.MsgInboxParams
@@ -349,7 +349,7 @@ func (s *Server) dispatchOnLoop(req *api.Request) api.Response {
 		if err := req.DecodeParams(&p); err != nil {
 			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
 		}
-		return s.agentStart(req.ID, p)
+		return s.agentStart(req, p)
 	case api.MethodAgentRename:
 		var p api.AgentRenameParams
 		if err := req.DecodeParams(&p); err != nil {

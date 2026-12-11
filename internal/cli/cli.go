@@ -164,6 +164,20 @@ func (r *runner) request(id, method string, params any) ([]byte, error) {
 	return r.requestBefore(id, method, params, time.Time{})
 }
 
+func (r *runner) callerPaneID() string {
+	paneID := strings.TrimSpace(r.o.getenv("IKESU_PANE_ID"))
+	if paneID == "" {
+		return ""
+	}
+	if r.o.Explicit {
+		inheritedSocket := strings.TrimSpace(r.o.getenv("IKESU_SOCKET_PATH"))
+		if inheritedSocket == "" || filepath.Clean(r.socketPath()) != filepath.Clean(inheritedSocket) {
+			return ""
+		}
+	}
+	return paneID
+}
+
 func (r *runner) requestBefore(id, method string, params any, deadline time.Time) ([]byte, error) {
 	dialTimeout := 3 * time.Second
 	if !deadline.IsZero() {
@@ -193,9 +207,10 @@ func (r *runner) requestBefore(id, method string, params any, deadline time.Time
 		}
 	}
 	if err := api.WriteRequest(conn, api.Request{
-		ID:     id,
-		Method: method,
-		Params: api.MarshalParams(params),
+		ID:           id,
+		Method:       method,
+		Params:       api.MarshalParams(params),
+		CallerPaneID: r.callerPaneID(),
 	}); err != nil {
 		return nil, err
 	}
