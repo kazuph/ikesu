@@ -137,4 +137,20 @@ final class WrappedTerminalLinkResolverTests: XCTestCase {
         )
         XCTAssertEqual(withoutExists, fileURL)
     }
+
+    func testTrimsFullwidthParenGarbageFromGhosttyFileURLWhenPrefixExists() {
+        let fullPath = "/Users/kazuph/Downloads/MOSS-Image_2ヶ月の進化と参照生成の現在地.html"
+        let brokenGhosttyURL = "file:///Users/kazuph/Downloads/MOSS-Image_2%E3%83%B6%E6%9C%88%E3%81%AE%E9%80%B2%E5%8C%96%E3%81%A8%E5%8F%82%E7%85%A7%E7%94%9F%E6%88%90%E3%81%AE%E7%8F%BE%E5%9C%A8%E5%9C%B0.html%EF%BC%8815,924"
+        let lines = [
+            " spaces │ : /Users/kazuph/Downloads/MOSS-Image_2ヶ月の進化と参照生成の現在地.html（15,924 bytes） │",
+        ]
+        let got = WrappedTerminalLinkResolver.resolve(
+            lines: lines,
+            clickRow: 0,
+            clickCol: 20,
+            ghosttyURL: brokenGhosttyURL,
+            fileExists: { $0 == fullPath }
+        )
+        XCTAssertEqual(got, URL(fileURLWithPath: fullPath).absoluteString)
+    }
 }
