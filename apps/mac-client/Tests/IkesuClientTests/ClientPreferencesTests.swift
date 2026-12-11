@@ -386,5 +386,13 @@ final class ClientPreferencesTests: XCTestCase {
         XCTAssertFalse(splitVC.isBrowserCollapsed)
         XCTAssertTrue(splitVC.isBrowserOnLeft)
         XCTAssertEqual(browser.urlField.stringValue, "https://s133.example.test")
+
+        // Switching to s102 applies the queued background open event for s102.
+        let ctxS102 = BrowserTabContext(workspaceID: "s102", workspaceLabel: "ikesu", tabID: "t1")
+        splitVC.switchBrowserContext(ctxS102)
+        pumpRunLoop()
+        XCTAssertFalse(splitVC.isBrowserCollapsed)
+        XCTAssertFalse(splitVC.isBrowserOnLeft)
+        XCTAssertEqual(browser.urlField.stringValue, "https://s102.example.test")
     }
 }

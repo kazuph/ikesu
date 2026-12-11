@@ -112,6 +112,9 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
     var onDroppedText: ((String) -> Void)?
     private(set) var fontZoomSteps: Int
     private(set) var hoveredLinkURL: String?
+    private var lastMouseCell: (col: Int, row: Int)?
+    private var lastMouseDownPoint: NSPoint?
+    private var openURLHandledForCurrentClick = false
     private(set) var currentProgressState: TerminalProgressState = .hidden
 
     private let hoveredLinkContainer = NonInteractiveOverlayView()
@@ -598,11 +601,67 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
         let topLeft = clampToBounds
             ? GhosttyMouseCoordinate.clampedTopLeftPoint(localPoint: local, boundsSize: bounds.size)
             : GhosttyMouseCoordinate.topLeftPoint(localPoint: local, boundsHeight: bounds.height)
+        updateLastMouseCell(topLeft: topLeft, surface: surface)
         ghostty_surface_mouse_pos(
             surface,
             Double(topLeft.x),
             Double(topLeft.y),
             ghosttyMouseMods(for: event.modifierFlags)
+        )
+    }
+
+    private func updateLastMouseCell(topLeft: NSPoint, surface: ghostty_surface_t) {
+        let size = ghostty_surface_size(surface)
+        guard size.columns > 0, size.rows > 0, bounds.width > 0, bounds.height > 0 else { return }
+        let cellW = Double(bounds.width) / Double(size.columns)
+        let cellH = Double(bounds.height) / Double(size.rows)
+        guard cellW > 0, cellH > 0 else { return }
+        let col = max(0, min(Int(size.columns) - 1, Int(Double(topLeft.x) / cellW)))
+        let row = max(0, min(Int(size.rows) - 1, Int(Double(topLeft.y) / cellH)))
+        lastMouseCell = (col: col, row: row)
+    }
+
+    func markOpenURLHandled() {
+        openURLHandledForCurrentClick = true
+    }
+
+    func resolveWrappedLink(rawURL: String?) -> String? {
+        guard let surface, let cell = lastMouseCell else { return rawURL }
+        let size = ghostty_surface_size(surface)
+        guard size.columns > 0, size.rows > 0 else { return rawURL }
+        let maxRow = Int(size.rows) - 1
+        let startRow = max(0, cell.row - 6)
+        let endRow = min(maxRow, cell.row + 6)
+        let lastCol = UInt32(size.columns - 1)
+
+        var lines: [String] = []
+        lines.reserveCapacity(endRow - startRow + 1)
+        for r in startRow...endRow {
+            let sel = ghostty_selection_s(
+                top_left: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: UInt32(r)),
+                bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: lastCol, y: UInt32(r)),
+                rectangle: false
+            )
+            var text = ghostty_text_s()
+            if ghostty_surface_read_text(surface, sel, &text) {
+                let lineStr: String
+                if let ptr = text.text, text.text_len > 0 {
+                    let data = Data(bytes: ptr, count: Int(text.text_len))
+                    lineStr = (String(data: data, encoding: .utf8) ?? "").replacingOccurrences(of: "\n", with: "")
+                } else {
+                    lineStr = ""
+                }
+                ghostty_surface_free_text(surface, &text)
+                lines.append(lineStr)
+            } else {
+                lines.append("")
+            }
+        }
+        return WrappedTerminalLinkResolver.resolve(
+            lines: lines,
+            clickRow: cell.row - startRow,
+            clickCol: cell.col,
+            ghosttyURL: rawURL
         )
     }
 
@@ -626,6 +685,8 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         GhosttyRuntime.shared.lastMouseClickHadShift = event.modifierFlags.contains(.shift)
+        lastMouseDownPoint = event.locationInWindow
+        openURLHandledForCurrentClick = false
         pressedMouseButtonsMask |= (1 << 0)
         sendMousePos(with: event)
         guard let surface else { return }
@@ -648,6 +709,24 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
             GHOSTTY_MOUSE_LEFT,
             ghosttyMouseMods(for: event.modifierFlags)
         )
+        let isCmdClick: Bool
+        if event.modifierFlags.contains(.command), let down = lastMouseDownPoint {
+            let dx = event.locationInWindow.x - down.x
+            let dy = event.locationInWindow.y - down.y
+            isCmdClick = (dx * dx + dy * dy) <= 16.0
+        } else {
+            isCmdClick = false
+        }
+        if isCmdClick {
+            let openExternally = event.modifierFlags.contains(.shift)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.openURLHandledForCurrentClick else { return }
+                if let resolved = self.resolveWrappedLink(rawURL: nil) {
+                    self.openURLHandledForCurrentClick = true
+                    GhosttyRuntime.shared.onOpenURL?(resolved, openExternally)
+                }
+            }
+        }
         onNavigationHint?()
     }
 

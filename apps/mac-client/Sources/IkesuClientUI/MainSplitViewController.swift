@@ -68,10 +68,20 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
     let splitView: NSSplitView
     private let preferencesStore: ClientPreferencesStore?
 
+    private struct PendingWorkspaceBrowserUpdate {
+        var open: Bool
+        var browserOnLeft: Bool
+        var url: String?
+        var action: String
+        var reloadSeq: UInt64
+        var revision: UInt64
+    }
+
     private(set) var terminalContainerVC: TerminalContainerViewController!
     private(set) var isBrowserOnLeft: Bool
     private var dividerRatio: CGFloat
     private(set) var isBrowserCollapsed: Bool
+    private var pendingWorkspaceBrowserUpdates: [String: PendingWorkspaceBrowserUpdate] = [:]
     private(set) var currentBrowserContext: BrowserTabContext?
     private var inMemoryTabStates: [String: TabBrowserState] = [:]
     private var isApplyingLayout = false
@@ -319,6 +329,16 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
 
     func switchBrowserContext(_ context: BrowserTabContext) {
         currentBrowserContext = context
+        let pending = pendingWorkspaceBrowserUpdates.removeValue(forKey: context.workspaceID)
+        if let pending {
+            mutateTabState(for: context.key) { tab in
+                tab.open = pending.open
+                tab.browserOnLeft = pending.browserOnLeft
+                if let url = pending.url, !url.isEmpty, pending.action == "open" || pending.action == "url" {
+                    tab.url = url
+                }
+            }
+        }
         let state = tabState(for: context.key)
 
         if let storedRatio = state.dividerRatio, storedRatio.isFinite {
@@ -361,6 +381,18 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
             pageZoom: state.pageZoom,
             isVisible: state.open
         )
+
+        if let pending {
+            if let url = pending.url, !url.isEmpty, pending.action == "open" || pending.action == "url" {
+                if pending.open || pending.action == "url" {
+                    browserPane.openURL(url, inNewTab: pending.action == "open", persistToWorkspace: false)
+                }
+            }
+            if pending.reloadSeq > lastAppliedReloadSeq {
+                lastAppliedReloadSeq = pending.reloadSeq
+                browserPane.reloadPage()
+            }
+        }
     }
 
     // MARK: - Actions
@@ -421,12 +453,6 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
             lastAppliedBrowserRevision = state.revision
         }
 
-        if let targetWS = state.workspaceID, !targetWS.isEmpty,
-           let currentWS = currentBrowserContext?.workspaceID, !currentWS.isEmpty,
-           targetWS != currentWS {
-            return
-        }
-
         let effectiveURL: String
         if let targetWS = state.workspaceID, !targetWS.isEmpty, let byWS = state.workspaceURLs {
             effectiveURL = byWS[targetWS] ?? ""
@@ -434,11 +460,40 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
             effectiveURL = state.url
         }
 
-        let wasCollapsed = isBrowserCollapsed
         let targetLeft = state.side.lowercased() == "left"
+        let action = event.action ?? ""
+
+        if let targetWS = state.workspaceID, !targetWS.isEmpty {
+            let currentWS = currentBrowserContext?.workspaceID ?? ""
+            if currentWS.isEmpty || targetWS != currentWS {
+                var merged = pendingWorkspaceBrowserUpdates[targetWS] ?? PendingWorkspaceBrowserUpdate(
+                    open: state.open,
+                    browserOnLeft: targetLeft,
+                    url: nil,
+                    action: action,
+                    reloadSeq: state.reloadSeq,
+                    revision: state.revision
+                )
+                merged.open = state.open
+                merged.browserOnLeft = targetLeft
+                if !effectiveURL.isEmpty, action == "open" || action == "url" {
+                    merged.url = effectiveURL
+                    merged.action = action
+                } else if merged.url == nil && !effectiveURL.isEmpty {
+                    merged.url = effectiveURL
+                }
+                merged.reloadSeq = max(merged.reloadSeq, state.reloadSeq)
+                merged.revision = max(merged.revision, state.revision)
+                pendingWorkspaceBrowserUpdates[targetWS] = merged
+                if !currentWS.isEmpty {
+                    return
+                }
+            }
+        }
+
+        let wasCollapsed = isBrowserCollapsed
         setBrowserLayout(open: state.open, browserOnLeft: targetLeft)
 
-        let action = event.action ?? ""
         mutateCurrentTabState { tab in
             tab.open = state.open
             tab.browserOnLeft = targetLeft
