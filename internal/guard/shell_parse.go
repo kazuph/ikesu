@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -380,12 +381,30 @@ func unwrapCommand(i Input) (Input, error) {
 				return i, e
 			}
 		case "direnv":
-			// direnv exec DIR CMD は、DIR の .envrc を読み込んでから CMD を走らせる。中の CMD を
-			// 判定する。読み込まれる変数は分からないので、子シェルの起動環境は変わったものとして扱う。
-			if len(args) < 3 || args[0] != "exec" {
+			// direnv exec PATH ... は、PATH がフォルダなら次の引数を、ファイルならそのファイルを
+			// .envrc を読み込んだ環境で走らせる。direnv と同じく実行時のフォルダから種類を見て、
+			// 走るコマンドを判定する。種類が分からなければ確認にする。.envrc は direnv allow で
+			// 人が認めた内容なので（allow は確認にしている）、読み込まれる変数で中のコマンドの
+			// 判定は変えない。ただし子シェル・インタプリタの起動環境は変わったものとして扱う。
+			if len(args) < 2 || args[0] != "exec" {
 				return i, nil
 			}
-			args = args[2:]
+			target := args[1]
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(i.Cwd, target)
+			}
+			info, err := os.Stat(target)
+			if err != nil || i.Cwd == "" && !filepath.IsAbs(args[1]) {
+				return i, prefixError("direnv exec")
+			}
+			if info.IsDir() {
+				if len(args) < 3 {
+					return i, nil
+				}
+				args = args[2:]
+			} else {
+				args = args[1:]
+			}
 			i.ShellEnvChanged = true
 		case "ikesu":
 			// 箱（ikesu guard sandbox）は前置きと同じく中のコマンドを判定する。箱を広げる指定が

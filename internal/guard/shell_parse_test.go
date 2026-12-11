@@ -25,6 +25,10 @@ func TestShellGrammarAndPrefixesUseExistingRules(t *testing.T) {
 		{"direnv exec " + root + " nice -n 2 /bin/rm " + target, "ask"},
 		{"direnv exec . env -S 'git push --force'", "block"},
 		{"direnv exec . /bin/zsh -c 'ls'", "ask"},
+		{"direnv exec /bin/rm " + target, "ask"}, // a file operand is the command itself
+		{"direnv exec missing-dir ls", "ask"},
+		{"direnv allow", "ask"},
+		{"direnv allow .", "ask"},
 		{"false || /bin/rm " + target, "ask"},
 		{"true && /bin/rm " + target, "ask"},
 		{"printf ok; /bin/rm " + target, "ask"},
