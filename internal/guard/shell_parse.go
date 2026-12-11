@@ -25,6 +25,7 @@ func lineCommands(i Input, line string) ([]Input, error) {
 		return nil, fmt.Errorf("シェルの構文を分解できません: %w", err)
 	}
 	i.GuardRoot = guardDirectory(i)
+	i.lineAssigned = lineAssignments(i, tree)
 	originalCwd := i.Cwd
 	cdCall := (*syntax.CallExpr)(nil)
 	if newCwd, call, ok := literalCdChain(i, tree); ok && !i.CwdUncertain {
@@ -121,7 +122,7 @@ func lineCommands(i Input, line string) ([]Input, error) {
 		next.scriptKnownArgs = nil
 		next.Env = EnvMap(environment(i.Env))
 		next.RawLine = line
-		values := i.shellExpansionValues()
+		values := i.valuesAt(i.shellExpansionValues(), callOffset)
 		cfg := &expand.Config{NoUnset: true}
 		for _, assignment := range call.Assigns {
 			if startupVariable(assignment.Name.Value) || assignment.Name.Value == "PATH" {
@@ -150,7 +151,7 @@ func lineCommands(i Input, line string) ([]Input, error) {
 			}
 		}
 		// Shell words expand in the parent environment, before prefix assignments.
-		cfg.Env = expand.ListEnviron(environment(i.shellExpansionValues())...)
+		cfg.Env = expand.ListEnviron(environment(i.valuesAt(i.shellExpansionValues(), callOffset))...)
 		var argv []string
 		unknownCommand := false
 		unknownWords := map[string]bool{}
