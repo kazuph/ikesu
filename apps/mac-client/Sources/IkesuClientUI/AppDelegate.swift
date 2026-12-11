@@ -101,11 +101,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
            let iconImage = NSImage(contentsOfFile: iconPath) {
             NSApp.applicationIconImage = iconImage
         }
+        preferencesStore = ClientPreferencesStore()
         setupMenuBar()
 
         let theme = IkesuThemeLoader.loadFromDefaultConfig()
         let urlStore = WorkspaceURLStore()
-        preferencesStore = ClientPreferencesStore()
         let prefs = preferencesStore.snapshot()
         let initialBrowserCollapsed = (options.initialURL == nil)
         let initialBrowserOnLeft = options.browserOnLeft || prefs.browserOnLeft
@@ -414,7 +414,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             action: #selector(toggleOpenMarkdownWithYunomi(_:)),
             keyEquivalent: ""
         )
-        yunomiItem.state = preferencesStore.snapshot().openMarkdownWithYunomi ? .on : .off
+        yunomiItem.state = (preferencesStore?.snapshot().openMarkdownWithYunomi ?? true) ? .on : .off
         viewMenu.addItem(yunomiItem)
         yunomiMarkdownMenuItem = yunomiItem
         viewMenu.addItem(NSMenuItem.separator())
