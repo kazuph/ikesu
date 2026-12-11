@@ -80,7 +80,8 @@ public enum WrappedTerminalLinkResolver {
         let relRow = clickRow - topRow
 
         // If Ghostty gave us a URL that doesn't appear on screen (e.g. an OSC 8
-        // link with custom anchor text like "[Open PR]"), preserve it untouched.
+        // link with custom anchor text like "[Open PR]"), preserve it untouched
+        // (except trimming over-eager trailing annotation on non-existent file:// paths).
         if let raw = ghosttyURL, !raw.isEmpty {
             let displayForm = displayComparable(raw)
             let rowTrimmed = block[relRow].trimmingCharacters(in: .whitespaces)
@@ -88,7 +89,7 @@ public enum WrappedTerminalLinkResolver {
                 || rowTrimmed.contains(raw)
                 || (displayForm.count >= 8 && rowTrimmed.contains(String(displayForm.prefix(16))))
             if !onScreen {
-                return ghosttyURL
+                return trimGhosttyOverEagerFilePath(raw, fileExists: fileExists)
             }
         }
 
@@ -105,20 +106,39 @@ public enum WrappedTerminalLinkResolver {
         }
 
         if let raw = ghosttyURL, !raw.isEmpty {
-            // Only replace Ghostty's URL if we actually produced a strictly better/longer
-            // link containing it (or a valid existing file path that completes it).
             let rawDisplay = displayComparable(raw)
             let stitchedDisplay = displayComparable(stitched)
+            // If Ghostty/OSC8 handed us a non-existent file path with trailing
+            // annotation garbage (e.g. "...foo.html（15,924"), prefer the trimmed
+            // existing file path even when it is shorter than `raw`.
+            if !isValidExistingPath(rawDisplay, fileExists: fileExists),
+               isValidExistingPath(stitchedDisplay, fileExists: fileExists) {
+                return normalizeResult(stitched, preferFileURL: raw.hasPrefix("file://"))
+            }
             if stitchedDisplay.count > rawDisplay.count && stitchedDisplay.contains(rawDisplay) {
                 return normalizeResult(stitched, preferFileURL: raw.hasPrefix("file://"))
             }
             if stitchedDisplay.count > rawDisplay.count && isValidExistingPath(stitchedDisplay, fileExists: fileExists) {
                 return normalizeResult(stitched, preferFileURL: true)
             }
-            return ghosttyURL
+            return trimGhosttyOverEagerFilePath(raw, fileExists: fileExists)
         }
 
         return normalizeResult(stitched, preferFileURL: false)
+    }
+
+    private static func trimGhosttyOverEagerFilePath(_ raw: String, fileExists: (String) -> Bool) -> String {
+        let display = displayComparable(raw)
+        guard isFilePathLike(display), !isValidExistingPath(display, fileExists: fileExists) else {
+            return raw
+        }
+        if let idx = display.firstIndex(where: { $0 == "(" || $0 == "（" || $0 == "[" || $0 == "【" || $0 == "「" || $0 == "、" || $0 == "。" }) {
+            let prefix = String(display[..<idx])
+            if !prefix.isEmpty && isValidExistingPath(prefix, fileExists: fileExists) {
+                return normalizeResult(prefix, preferFileURL: raw.hasPrefix("file://"))
+            }
+        }
+        return raw
     }
 
     // MARK: - Stitching
