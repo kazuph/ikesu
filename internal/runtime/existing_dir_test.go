@@ -18,6 +18,7 @@ func TestExistingDirUsesNearestExistingAncestor(t *testing.T) {
 		{root, root},
 		{filepath.Join(root, "gone", "deeper"), root},
 		{filepath.Join(file, "child"), root},
+		{file, root}, // the directory was replaced by a file of the same name
 	} {
 		if got := ExistingDir(c.in); got != c.want {
 			t.Errorf("ExistingDir(%q) = %q, want %q", c.in, got, c.want)

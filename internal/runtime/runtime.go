@@ -1003,8 +1003,8 @@ func itoa(i int) string {
 // is returned instead.
 func (p *Pane) SpawnCwd() string { return ExistingDir(p.Snapshot().Cwd) }
 
-// ExistingDir returns path unless it is known to be missing; then it returns
-// the nearest ancestor directory. A path that cannot be checked for another
+// ExistingDir returns path unless it is known not to be a directory (missing,
+// or replaced by a file); then it returns the nearest ancestor directory. A path that cannot be checked for another
 // reason (no permission, I/O error) is returned unchanged, so starting there
 // reports the real error. An empty path stays empty.
 func ExistingDir(path string) string {
@@ -1013,7 +1013,7 @@ func ExistingDir(path string) string {
 	}
 	for dir := path; ; {
 		info, err := os.Stat(dir)
-		if err == nil && (info.IsDir() || dir == path) {
+		if err == nil && info.IsDir() {
 			return dir
 		}
 		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {

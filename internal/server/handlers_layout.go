@@ -7,6 +7,7 @@ package server
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/layout"
@@ -575,10 +576,17 @@ func (s *Server) layoutApply(id string, p api.LayoutApplyParams) api.Response {
 	if p.TabLabel != nil {
 		tabLabel = *p.TabLabel
 	}
+	// Applying can replace the current tab, so a leaf that cannot start is
+	// rejected before anything is closed.
+	if err := layoutCwdsExist(p.Root); err != nil {
+		return api.Failure(id, "spawn_failed", err.Error())
+	}
 	if err := s.app.ExecCmdStarted(model.CmdApplyLayout{
 		Workspace: wi, Tab: ti, Root: root,
 		TabLabel: tabLabel, Focus: p.Focus, Out: out,
 	}); err != nil {
+		// None of the new layout is kept when part of it did not start.
+		s.app.DiscardPanes(out.PaneIDs)
 		return spawnFailure(id, err)
 	}
 	if len(out.PaneIDs) == 0 {
@@ -595,6 +603,24 @@ func (s *Server) layoutApply(id string, p api.LayoutApplyParams) api.Response {
 		Root:          fillAppliedTree(p.Root, out.PaneIDs, ws.Cwd),
 	}
 	return api.Success(id, api.LayoutApplyResult{Type: "layout_apply", Layout: desc})
+}
+
+// layoutCwdsExist reports the first leaf whose cwd is not a directory.
+func layoutCwdsExist(n *api.LayoutNode) error {
+	if n == nil {
+		return nil
+	}
+	if n.Cwd != nil && *n.Cwd != "" {
+		if info, err := os.Stat(*n.Cwd); err != nil {
+			return fmt.Errorf("pane cwd %s: %w", *n.Cwd, err)
+		} else if !info.IsDir() {
+			return fmt.Errorf("pane cwd %s is not a directory", *n.Cwd)
+		}
+	}
+	if err := layoutCwdsExist(n.First); err != nil {
+		return err
+	}
+	return layoutCwdsExist(n.Second)
 }
 
 // applyNodeOf converts the wire tree into model form.

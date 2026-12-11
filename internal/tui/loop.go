@@ -405,6 +405,17 @@ func (a *App) discardFailedPanes(failed map[int]error) error {
 	return &SpawnError{Pane: ids[0], Err: failed[ids[0]]}
 }
 
+// DiscardPanes closes the given panes without a closed-space record. It
+// removes the rest of a layout whose other panes did not start.
+func (a *App) DiscardPanes(ids []int) {
+	for _, id := range ids {
+		delete(a.spawnOwner().spawnFailed, id)
+		if wi, _ := a.st.FindPane(id); wi >= 0 {
+			a.execWithoutClosedRecord(model.CmdClosePane{Pane: id})
+		}
+	}
+}
+
 // SpawnError reports a pane whose process did not start.
 type SpawnError struct {
 	Pane int

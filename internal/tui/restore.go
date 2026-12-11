@@ -101,7 +101,11 @@ func (a *App) SessionRecords() map[int]AgentRecord {
 // StartInitialPane would have run. It returns the ids of panes carrying
 // an agent record so the caller can schedule exact session resume.
 func (a *App) RestoreSession(f *session.File) []int {
-	a.restoreWarnings = make(map[int]string)
+	// Clear in place: attached screens share this map.
+	if a.restoreWarnings == nil {
+		a.restoreWarnings = map[int]string{}
+	}
+	clear(a.restoreWarnings)
 	cols, rows := a.st.Cols, a.st.Rows // terminal size is runtime, not saved
 	a.st = model.Restore(f)
 	a.st.Cols, a.st.Rows = cols, rows
