@@ -59,6 +59,11 @@ func TestShellGrammarAndPrefixesUseExistingRules(t *testing.T) {
 		{"direnv exec . ls", "allow"},
 		{"direnv export bash", "allow"},
 	}
+	uncertain := i
+	uncertain.CwdUncertain = true
+	if _, v, _ := lineVerdict(Config{}, uncertain, "direnv exec . ls"); v.Decision != "ask" {
+		t.Fatalf("relative direnv exec operand with an uncertain cwd: %s/%s", v.Decision, v.Rule)
+	}
 	for _, tc := range cases {
 		t.Run(tc.line, func(t *testing.T) {
 			_, v, _ := lineVerdict(Config{}, i, tc.line)

@@ -394,7 +394,7 @@ func unwrapCommand(i Input) (Input, error) {
 				target = filepath.Join(i.Cwd, target)
 			}
 			info, err := os.Stat(target)
-			if err != nil || i.Cwd == "" && !filepath.IsAbs(args[1]) {
+			if err != nil || !filepath.IsAbs(args[1]) && (i.Cwd == "" || i.CwdUncertain) {
 				return i, prefixError("direnv exec")
 			}
 			if info.IsDir() {
