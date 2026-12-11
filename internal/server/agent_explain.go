@@ -21,6 +21,6 @@ func (s *Server) agentExplain(id, target string) api.Response {
 	if agent == "" {
 		return api.Failure(id, "agent_explain_unavailable", fmt.Sprintf("agent target %s does not have a detected agent label", target))
 	}
-	e := detect.Explain(agent, detect.Input{Screen: p.ScreenText(), OSCTitle: sn.OSCTitle, OSCProgress: sn.OSCProgress, ProgramStatus: sn.ProgramStatus})
+	e := detect.Explain(agent, detect.Input{Screen: p.ScreenText(), OSCTitle: sn.OSCTitle, OSCProgress: sn.OSCProgress, ProgramStatus: sn.ProgramStatus[agent]})
 	return api.Success(id, api.AgentExplainResult{Type: "agent_explain", Explain: e})
 }

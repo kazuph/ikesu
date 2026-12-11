@@ -37,17 +37,18 @@ state = "idle"
 priority = 940
 region = "osc_program_status"
 visible_idle = true
-regex = ['(?:^|:)state=(?:idle|done)(?::|$)']
+regex = ['(?:^|:)state=(?:idle|done|error)(?::|$)']
 
 # Without the report (pi started outside ikesu, or before this version), read
 # the busy line pi 1.9 draws as the editor's top border: a rule with a braille
-# spinner, and a label for running, retrying, compacting or summarizing, or the
-# spinner alone when the line is narrow. Only a whole line of rule characters
-# near the bottom counts, so a quoted line in a reply does not.
+# spinner and an optional label ("── ⠋ Working ───", "───⠋───" when narrow,
+# "… ↑ 3 more ──" when the editor scrolls), followed by the editor's lines and
+# its bottom border. The editor's borders start at column 0, while pi indents
+# every line of a reply, so a quoted busy line in a reply does not count.
 [[rules]]
 id = "working_spinner_rule"
 state = "working"
 priority = 110
-region = "bottom_non_empty_lines(24)"
+region = "bottom_non_empty_lines(40)"
 visible_working = true
-line_regex = ['^\s*─+\s+[\x{2800}-\x{28FF}](?:\s+(?:Working|Retrying|Compacting context|Auto-compacting|Summarizing branch)\b[^─]*)?\s+─+\s*$']
+regex = ['(?m)^─+[ \t]*[\x{2800}-\x{28FF}](?:[^\n]*[^─\n])?─+[ \t]*\n(?:(?:[^─\n][^\n]*)?\n)*─']
