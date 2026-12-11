@@ -244,12 +244,16 @@ type CopyMark struct {
 type Output struct {
 	PaneViewports map[int]PaneViewport `json:",omitempty"`
 	ApprovalRect  layout.Rect
-	AnswerRects   map[int]layout.Rect
-	Frame         *Frame
-	AnchorX       int
-	AnchorY       int
-	AnchorVisible bool
-	AnchorShape   int
+	// ApprovalScroll is the first approval line shown; ApprovalMaxScroll is the
+	// largest first line that still fills the dialog.
+	ApprovalScroll    int `json:",omitempty"`
+	ApprovalMaxScroll int `json:",omitempty"`
+	AnswerRects       map[int]layout.Rect
+	Frame             *Frame
+	AnchorX           int
+	AnchorY           int
+	AnchorVisible     bool
+	AnchorShape       int
 	// TabHits maps each tab of the active workspace to its bar rect;
 	// NewTabRect is the "+" button. Both feed the mouse layer.
 	TabScroll, TabScrollLeft, TabScrollRight int
