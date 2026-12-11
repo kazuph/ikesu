@@ -2,6 +2,4 @@
 
 package runtime
 
-const raceEnabled = false
-
 const raceSlowdown = 1
