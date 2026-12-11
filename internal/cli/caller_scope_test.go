@@ -25,6 +25,9 @@ func TestHelpIncludesTargetingGuidance(t *testing.T) {
 		"target_required",
 		"ikesu browser open http://localhost:5173",
 		"ikesu pane split --direction right",
+		"## Desktop App (Ikesu.app)",
+		"Ikesu.app",
+		"yunomi",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("top-level help missing %q", want)
