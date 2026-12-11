@@ -112,6 +112,7 @@ type Pane struct {
 	procCwd            string
 	oscTitle           string
 	oscProgress        string
+	programStatus      string // last OSC 7501 report, such as "state=working:app=pi"
 	clipboard          []string
 	altScreen          bool
 	mouseTracking      bool
@@ -140,6 +141,7 @@ type Snapshot struct {
 	Cwd              string
 	OSCTitle         string
 	OSCProgress      string
+	ProgramStatus    string `json:",omitempty"`
 	AltScreen        bool
 	MouseTracking    bool
 	MouseMotion      bool
@@ -438,6 +440,12 @@ func (p *Pane) flushPTYBatch(chunk []byte) {
 			p.oscTitle = e[1]
 		case "9":
 			p.oscProgress = e[1]
+		case "7501":
+			// A program's own status report (pi): "state=working:app=pi:...".
+			// "?" is its query for support, not a status.
+			if !strings.HasPrefix(e[1], "?") {
+				p.programStatus = e[1]
+			}
 		}
 	}
 	p.writeRecorded(chunk)
@@ -763,6 +771,7 @@ func (p *Pane) snapshotLocked() Snapshot {
 		Cwd:              p.procCwdOrDefault(),
 		OSCTitle:         p.oscTitle,
 		OSCProgress:      p.oscProgress,
+		ProgramStatus:    p.programStatus,
 		AltScreen:        p.altScreen,
 		MouseTracking:    p.mouseTracking,
 		MouseMotion:      p.mouseMotion,
@@ -929,6 +938,7 @@ func (p *Pane) applyProcessObservation(obs processObservation) {
 		// A new foreground process must not inherit OSC evidence.
 		p.oscTitle = ""
 		p.oscProgress = ""
+		p.programStatus = ""
 	}
 	effective := p.effectiveAgent()
 	if effective == "" && p.guardStarted != "" {
@@ -950,7 +960,7 @@ func (p *Pane) applyProcessObservation(obs processObservation) {
 // PollProcess; exposed for tests).
 func (p *Pane) ClearOSC() {
 	p.mu.Lock()
-	p.oscTitle, p.oscProgress = "", ""
+	p.oscTitle, p.oscProgress, p.programStatus = "", "", ""
 	p.mu.Unlock()
 }
 

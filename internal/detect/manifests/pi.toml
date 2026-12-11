@@ -12,12 +12,42 @@ region = "whole_recent"
 visible_working = true
 contains = ["Working..."]
 
-# pi 1.9 draws its busy line as a rule with a braille spinner:
-# "── ⠋ Working ──────". The spinner character changes every frame.
+# pi reports its own state with OSC 7501 ("state=working:app=pi:msg=…")
+# when the terminal reads it; ikesu sets PI_PROGRAM_STATUS=1 for its panes.
+# The report wins over anything drawn on the screen.
+[[rules]]
+id = "program_status_blocked"
+state = "blocked"
+priority = 960
+region = "osc_program_status"
+visible_blocker = true
+regex = ['(?:^|:)state=blocked(?::|$)']
+
+[[rules]]
+id = "program_status_working"
+state = "working"
+priority = 950
+region = "osc_program_status"
+visible_working = true
+regex = ['(?:^|:)state=working(?::|$)']
+
+[[rules]]
+id = "program_status_idle"
+state = "idle"
+priority = 940
+region = "osc_program_status"
+visible_idle = true
+regex = ['(?:^|:)state=(?:idle|done)(?::|$)']
+
+# Without the report (pi started outside ikesu, or before this version), read
+# the busy line pi 1.9 draws as the editor's top border: a rule with a braille
+# spinner, and a label for running, retrying, compacting or summarizing, or the
+# spinner alone when the line is narrow. Only a whole line of rule characters
+# near the bottom counts, so a quoted line in a reply does not.
 [[rules]]
 id = "working_spinner_rule"
 state = "working"
 priority = 110
-region = "whole_recent"
+region = "bottom_non_empty_lines(24)"
 visible_working = true
-line_regex = ['^\s*─+\s+[\x{2800}-\x{28FF}]\s+Working\b']
+line_regex = ['^\s*─+\s+[\x{2800}-\x{28FF}](?:\s+(?:Working|Retrying|Compacting context|Auto-compacting|Summarizing branch)\b[^─]*)?\s+─+\s*$']

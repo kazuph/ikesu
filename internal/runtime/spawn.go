@@ -83,6 +83,9 @@ func (s *Supervisor) spawnWith(id int, cwd string, cols, rows int, extra, argv, 
 		"TERM=xterm-256color",
 		"COLORTERM=truecolor",
 		"IKESU=1",
+		// pi reports its own state (working, blocked, idle) with OSC 7501
+		// when it knows the terminal reads it; ikesu does.
+		"PI_PROGRAM_STATUS=1",
 		"IKESU_PANE_ID=p"+itoa(id),
 	)
 	cmd.Env = env
@@ -183,6 +186,16 @@ func (s *Supervisor) newPane(id int, cwd string, cols, rows int) *Pane {
 	p.writer.ready = make(chan struct{}, 1)
 	emu.SetResponseWriter(responseWriter{p})
 	s.setupGraphics(p)
+	emu.RegisterOscHandler(7501, func(data []byte) bool {
+		// A program asks whether the terminal reads its OSC 7501 status
+		// reports ("ESC ] 7501 ; ? ST"). Answering lets pi report even in a
+		// pane started before PI_PROGRAM_STATUS was set. The reports
+		// themselves are read from the output stream (flushPTYBatch).
+		if bytes.Equal(data, []byte("7501;?")) {
+			_, _ = responseWriter{p}.Write([]byte("\x1b]7501;?\x1b\\"))
+		}
+		return true
+	})
 	emu.RegisterOscHandler(52, func(data []byte) bool {
 		// The emulator owns the complete OSC parser; the title observer
 		// intentionally truncates text and cannot carry clipboard payloads.

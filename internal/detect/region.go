@@ -80,7 +80,7 @@ var bottomNRe = regexp.MustCompile(`^(bottom_lines|bottom_non_empty_lines)\((\d+
 func knownRegion(name string) bool {
 	name = strings.TrimSpace(name)
 	switch name {
-	case "osc_title", "osc_progress", "whole_recent",
+	case "osc_title", "osc_progress", "osc_program_status", "whole_recent",
 		"after_last_prompt_marker", "before_current_prompt_marker",
 		"whole_recent_without_current_prompt_marker",
 		"current_prompt_block_marker", "after_current_prompt_block_marker",
@@ -99,6 +99,9 @@ func regionText(in Input, name string) string {
 	}
 	if name == "osc_progress" {
 		return in.OSCProgress
+	}
+	if name == "osc_program_status" {
+		return in.ProgramStatus
 	}
 	if m := bottomNRe.FindStringSubmatch(name); m != nil {
 		n := atoiOr(m[2], 0)
