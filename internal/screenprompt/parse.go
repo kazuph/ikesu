@@ -36,6 +36,9 @@ type Prompt struct {
 	Progress        int
 	HasPreview      bool
 	Preview         *string
+	// SpaceToggle is set when the footer says Space toggles a check (Claude
+	// Code's single multi-select question). Number keys are not relied on then.
+	SpaceToggle bool
 }
 
 var numberedQuestionLabel = regexp.MustCompile(`^Question [0-9]+/[0-9]+$`)
@@ -207,7 +210,7 @@ func ParseWithTextID(agent string, screen []string, textID string) *Prompt {
 	lastOption := -1
 	previousDescription := ""
 	seen := map[string]bool{}
-	for _, line := range lines[first:] {
+	for index, line := range lines[first:] {
 		trim := strings.TrimSpace(line)
 		if strings.HasPrefix(trim, "Notes: press") {
 			lastOption = -1
@@ -268,7 +271,9 @@ func ParseWithTextID(agent string, screen []string, textID string) *Prompt {
 			}
 			continue
 		}
-		if strings.Contains(strings.ToLower(trim), "enter to") || strings.Contains(strings.ToLower(trim), "esc to") {
+		if lower := strings.ToLower(trim); strings.Contains(lower, "enter to") || strings.Contains(lower, "esc to") || strings.Contains(lower, "space to toggle") && strings.Contains(lower, "to navigate") {
+			// The footer can be drawn on more than one line; read all of it.
+			p.SpaceToggle = p.Params.MultiSelect && strings.Contains(strings.ToLower(strings.Join(lines[first+index:], " ")), "space to toggle")
 			break
 		}
 		if trim == "" || solidRule(trim) || strings.HasPrefix(trim, "╌") {

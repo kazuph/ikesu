@@ -69,7 +69,7 @@ func (s *Server) deliverAgyWriteIn(pid int, signature string, prompt *screenprom
 	}
 	open := true
 	empty := ""
-	if err := s.screenInputCheckedPaste(pid, signature, text, true, &open, nil, true, &empty); err != nil {
+	if err := s.screenInputCheckedPaste(pid, signature, text, true, &open, nil, true, &empty, nil); err != nil {
 		return err
 	}
 	deadline = time.Now().Add(multiSelectSettle)
@@ -120,5 +120,5 @@ func (s *Server) deliverAgyWriteIn(pid int, signature string, prompt *screenprom
 			return fmt.Errorf("server stopped during input delivery")
 		}
 	}
-	return s.screenInputCheckedPaste(pid, signature, "\r", true, &open, nil, false, &text)
+	return s.screenInputCheckedPaste(pid, signature, "\r", true, &open, nil, false, &text, nil)
 }
