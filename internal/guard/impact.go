@@ -72,6 +72,22 @@ func (c commandImpact) changed() []string {
 	return append(out, changedScripts(c.scripts)...)
 }
 
+// added は、now にあって c に無い対象（返事を待つ間にグロブが新しく一致したものなど）。
+func (c commandImpact) added(now commandImpact) []string {
+	seen := map[string]bool{}
+	for _, t := range c.targets {
+		seen[t.path] = true
+	}
+	var out []string
+	for _, t := range now.targets {
+		if !seen[t.path] {
+			seen[t.path] = true
+			out = append(out, showPath(t.path))
+		}
+	}
+	return out
+}
+
 // text は承認画面の本文に足す文。何も分からなければ空。
 func (c commandImpact) text() string {
 	if len(c.lines) == 0 {

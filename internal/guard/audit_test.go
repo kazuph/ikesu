@@ -341,3 +341,16 @@ func TestAuditWaitFailedReplacedByServerAnswer(t *testing.T) {
 		t.Fatalf("total=%d outcomes=%v", rep.Total, rep.Outcomes)
 	}
 }
+
+// スペース許可を選んだ後で取り消した判断は、space_grant と changed_after_approval の2行が残るが、
+// 人が答えたのは1回なので取り消しの1件として数える。
+func TestAuditSpaceGrantRevokedCountsOnce(t *testing.T) {
+	t.Parallel()
+	granted := ask("rm-paths", "rm /work/a", OutcomeSpaceGrant, time.Hour, func(r *AskRecord) { r.DecisionID = "d1" })
+	revoked := ask("rm-paths", "rm /work/a", OutcomeChangedAfterApproval, time.Hour, func(r *AskRecord) { r.DecisionID = "d1" })
+	other := ask("rm-paths", "rm /work/b", OutcomeSpaceGrant, time.Hour, func(r *AskRecord) { r.DecisionID = "d2" })
+	rep := auditOf(t, []AskRecord{granted, revoked, other})
+	if rep.Total != 2 || rep.Outcomes[OutcomeChangedAfterApproval] != 1 || rep.Outcomes[OutcomeSpaceGrant] != 1 {
+		t.Fatalf("total=%d outcomes=%v", rep.Total, rep.Outcomes)
+	}
+}

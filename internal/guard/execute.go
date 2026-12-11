@@ -302,21 +302,25 @@ func authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 	// 文まで飲み込んで、人に見せるべき行を隠さないため）。
 	body = i.redact(body)
 	// rm・mv は、消えるものの数・大きさ・git で戻せるかを添え、見せた対象を承認に結びつける。
-	var impact commandImpact
-	if len(classes) != 0 {
-		var ok bool
-		impact, ok = spaceGrantImpact(i, v)
-		if !ok {
-			fmt.Fprintln(errOut, "❌ 実行を停止しました: スペース許可の対象が変わりました")
-			return false
+	// countImpact は承認画面に出す影響を数える。返事の後にもう一度数え、グロブが新しく
+	// 一致したファイルなど、見せていない対象が増えていないかを確かめる。
+	countImpact := func() (commandImpact, bool) {
+		if len(classes) != 0 {
+			return spaceGrantImpact(i, v)
 		}
-	} else if i.judgement != nil && i.judgement.commands > 1 {
-		// 前の cd や別の rm で対象が変わるため、1つのコマンドだけの行でしか数えない。
-		if name := filepath.Base(i.Command); name == "rm" || name == "mv" {
-			impact.lines = []string{"- この行にはほかのコマンドもあるため、数えていません（前のコマンドで対象が変わることがあるため）"}
+		if i.judgement != nil && i.judgement.commands > 1 {
+			// 前の cd や別の rm で対象が変わるため、1つのコマンドだけの行でしか数えない。
+			if name := filepath.Base(i.Command); name == "rm" || name == "mv" {
+				return commandImpact{lines: []string{"- この行にはほかのコマンドもあるため、数えていません（前のコマンドで対象が変わることがあるため）"}}, true
+			}
+			return commandImpact{}, true
 		}
-	} else {
-		impact = impactOf(i)
+		return impactOf(i), true
+	}
+	impact, counted := countImpact()
+	if !counted {
+		fmt.Fprintln(errOut, "❌ 実行を停止しました: スペース許可の対象が変わりました")
+		return false
 	}
 	if text := impact.text(); text != "" {
 		if body != "" {
@@ -373,10 +377,10 @@ func authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 	}
 	if d.IsApproval() {
 		changed := impact.changed()
-		if api.GuardSpaceDuration(choice) > 0 {
-			if _, ok := spaceGrantImpact(i, v); !ok {
-				changed = append(changed, "スペース許可の対象範囲")
-			}
+		if now, ok := countImpact(); !ok {
+			changed = append(changed, "スペース許可の対象範囲")
+		} else {
+			changed = append(changed, impact.added(now)...)
 		}
 		if len(changed) > 0 {
 			detail := "承認のあとで対象が変わりました: " + strings.Join(changed, "、")

@@ -125,6 +125,10 @@ func (s *Server) saveGuardGrants(grants []storedSpaceGrant) error {
 }
 
 func (s *Server) dropGuardGrants(match func(storedSpaceGrant) bool) (int, error) {
+	// The prune runs every second; copy only when something goes.
+	if !slices.ContainsFunc(s.spaceGrants, match) {
+		return 0, nil
+	}
 	var kept []storedSpaceGrant
 	for _, g := range s.spaceGrants {
 		if !match(g) {

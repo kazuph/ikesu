@@ -328,11 +328,23 @@ func BuildAudit(o AuditOptions) (*AuditReport, error) {
 	seen := map[string]bool{}
 	// 返事を待つ間に通信が切れた行は、サーバーに残った本当の答えがあればそちらに置き換える。
 	waitFailed := map[string]int{}
+	// スペース許可を選んだ後で対象が変わって取り消した判断は、サーバーの space_grant と guard の
+	// changed_after_approval の2行が残る。人が答えたのは1回なので、取り消しの1件として数える。
+	spaceGranted := map[string]int{}
 	var all []AskRecord
 	for _, r := range o.Asks {
 		// 人に聞かずに止めた block・deny は見直しの束に入れない（ikesu guard log --stopped で見る）。
 		if r.TSEpoch < sinceEpoch || r.Outcome == OutcomeBlocked || r.Outcome == OutcomeDenied {
 			continue
+		}
+		if r.DecisionID != "" && (r.Outcome == OutcomeSpaceGrant || r.Outcome == OutcomeChangedAfterApproval) {
+			if at, ok := spaceGranted[r.DecisionID]; ok {
+				if r.Outcome == OutcomeChangedAfterApproval {
+					all[at] = r
+				}
+				continue
+			}
+			spaceGranted[r.DecisionID] = len(all)
 		}
 		if r.DecisionID != "" {
 			if r.Outcome == OutcomeWaitFailed {
