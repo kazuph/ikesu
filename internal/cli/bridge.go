@@ -251,10 +251,14 @@ func (r *runner) bridgeMacDialogCLI(args []string) int {
 				extraEnv = append(extraEnv, key+"="+v)
 			}
 		}
+		ikesuBin := core.ResolvedExecutable()
+		if ikesuBin == "" {
+			ikesuBin = cfg.IkesuBin
+		}
 		if err := core.EnsureDaemon(core.EnsureOptions{
 			BridgeName: "mac-dialog",
 			Label:      macdialog.RunLabel,
-			IkesuBin:   cfg.IkesuBin,
+			IkesuBin:   ikesuBin,
 			ConfigDir:  cfg.ConfigDir,
 			StateDir:   cfg.StateDir,
 			ExtraEnv:   extraEnv,
