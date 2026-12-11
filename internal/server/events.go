@@ -171,11 +171,21 @@ func (s *Server) afterExec(cmd model.Command, prev *model.StateSnap) {
 		}
 	}
 	st := s.app.State()
-	if move, ok := cmd.(model.CmdMovePane); ok {
-		old, existed := prev.Panes[move.Pane]
-		if ws := s.spaceWorkspace(fmtPaneID(move.Pane)); existed && ws != nil && ws.ID != old.WSID {
-			s.guardPaneMoved(move.Pane)
+	// A pane that now sits in another space entered it now, however it got
+	// there (a pane move, or its whole tab moved): grants written there
+	// before do not cover it.
+	var enteredSpace []int
+	for _, ws := range st.Workspaces {
+		for _, t := range ws.Tabs {
+			for _, pid := range t.Layout.PaneIDs() {
+				if old, existed := prev.Panes[pid]; existed && old.WSID != ws.ID {
+					enteredSpace = append(enteredSpace, pid)
+				}
+			}
 		}
+	}
+	if len(enteredSpace) > 0 {
+		s.guardPanesMoved(enteredSpace)
 	}
 
 	prevWs := map[model.WorkspaceID]model.WsSnap{}

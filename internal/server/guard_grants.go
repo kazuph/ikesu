@@ -65,7 +65,18 @@ func (s *Server) loadGuardGrants() error {
 			return err
 		}
 	}
-	s.guardPaneEntered = file.PaneEntered
+	// A live handoff brings the newest entry times; a failed save may have left
+	// the file older, so keep the later of the two.
+	entered := file.PaneEntered
+	for generation, at := range s.guardPaneEntered {
+		if entered == nil {
+			entered = map[string]time.Time{}
+		}
+		if at.After(entered[generation]) {
+			entered[generation] = at
+		}
+	}
+	s.guardPaneEntered = entered
 	stored := file.Grants
 	var active []storedSpaceGrant
 	if len(stored) > 0 {
@@ -175,7 +186,10 @@ func (s *Server) guardGrantsRequest(req *api.Request) api.Response {
 	out := api.GuardGrantsResult{Grants: []api.GuardGrantInfo{}}
 	if p.Workspace != "" || p.RevokeAll {
 		ref := p.Workspace
-		if ref != "" && s.findWorkspace(ref) < 0 {
+		if idx := s.findWorkspace(ref); ref != "" && idx >= 0 {
+			// s3, w3 and 3 name the same space; grants store the canonical ID.
+			ref = fmtWorkspaceID(s.app.State().Workspaces[idx].ID)
+		} else if ref != "" {
 			for _, ws := range s.app.State().Workspaces {
 				if ws.Name != p.Workspace {
 					continue
@@ -331,15 +345,21 @@ func (s *Server) spaceWorkspace(paneID string) *model.Workspace {
 	return s.app.State().Workspaces[ws]
 }
 
-func (s *Server) guardPaneMoved(pane int) {
-	generation := s.app.State().PaneGeneration(pane)
-	if generation == "" {
-		return
+// guardPanesMoved records when panes entered their current space. The record
+// stays in memory and travels with a live handoff even if saving it fails, so
+// a failed save never lets an older grant cover a moved pane.
+func (s *Server) guardPanesMoved(panes []int) {
+	now := time.Now().UTC()
+	for _, pane := range panes {
+		generation := s.app.State().PaneGeneration(pane)
+		if generation == "" {
+			continue
+		}
+		if s.guardPaneEntered == nil {
+			s.guardPaneEntered = map[string]time.Time{}
+		}
+		s.guardPaneEntered[generation] = now
 	}
-	if s.guardPaneEntered == nil {
-		s.guardPaneEntered = map[string]time.Time{}
-	}
-	s.guardPaneEntered[generation] = time.Now().UTC()
 	if err := s.saveGuardGrants(s.spaceGrants); err != nil {
 		fmt.Fprintln(os.Stderr, "ikesu guard pane move:", err)
 	}

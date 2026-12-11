@@ -3,11 +3,13 @@ package server
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/guard"
+	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/teststate"
 )
 
@@ -108,5 +110,83 @@ func TestGuardSpaceGrantRevocationPreservesOtherDecision(t *testing.T) {
 	if !s.revokeGuardExecution(os.Getpid(), api.GuardRevokeParams{DecisionID: d.DecisionID, PaneID: "p1"}) ||
 		len(s.spaceGrants) != 1 || s.spaceGrants[0].DecisionID != other.DecisionID {
 		t.Fatalf("revoking %s affected the wrong grant: %+v", d.DecisionID, s.spaceGrants)
+	}
+}
+
+// A pane whose whole tab moves into another space entered that space then,
+// like a pane moved on its own; the entry time survives a failed save by
+// travelling with the live handoff.
+func TestGuardSpaceTabMoveRecordsEntryAndSurvivesFailedSave(t *testing.T) {
+	teststate.Lock(t)
+	s := newTestServer(t, "guard-tab-move")
+	t.Cleanup(s.sup.KillAll)
+	s.app.SetPostExecHook(s.afterExec)
+	s.app.ExecCmd(model.CmdNewWorkspace{Cwd: t.TempDir(), Name: "source", NoFocus: true})
+	st := s.app.State()
+	if len(st.Workspaces) != 2 {
+		t.Fatalf("workspaces = %d", len(st.Workspaces))
+	}
+	pane := st.Workspaces[1].Tabs[0].Layout.PaneIDs()[0]
+	generation := st.PaneGeneration(pane)
+	if generation == "" {
+		t.Fatal("pane has no generation")
+	}
+	// Saving fails: the grants path is a directory.
+	if err := os.MkdirAll(s.guardGrantsPath(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now().UTC()
+	s.app.ExecCmd(model.CmdMoveTabToWorkspace{Workspace: 1, Index: 0, Dest: 0})
+	if ws := s.spaceWorkspace(fmtPaneID(pane)); ws == nil || ws.ID != s.app.State().Workspaces[0].ID {
+		t.Fatalf("tab did not move: %+v", ws)
+	}
+	entered := s.guardPaneEntered[generation]
+	if entered.Before(before) {
+		t.Fatalf("tab move did not record entry: %v (before %v)", entered, before)
+	}
+	// An older grant of the destination does not cover the moved pane.
+	dest := s.app.State().Workspaces[0]
+	s.spaceGrants = []storedSpaceGrant{{WorkspaceID: fmtWorkspaceID(dest.ID), WorkspaceGeneration: dest.Generation,
+		GuardSpaceGrant: api.GuardSpaceGrant{Class: "rm", Expires: time.Now().Add(time.Hour)}, Created: before.Add(-time.Minute)}}
+	if got := s.workspaceGrants(fmtWorkspaceID(dest.ID), dest.Generation, time.Now(), entered); len(got) != 0 {
+		t.Fatalf("pre-move grant covers the moved pane: %+v", got)
+	}
+	// The next server reads the stale file but keeps the handed-off entry.
+	if err := os.Remove(s.guardGrantsPath()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.guardGrantsPath(), []byte(`{"grants":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var state handoffState
+	state.GuardPaneEntered = map[string]time.Time{generation: entered}
+	s.guardPaneEntered = state.GuardPaneEntered
+	if err := s.loadGuardGrants(); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.guardPaneEntered[generation]; !got.Equal(entered) {
+		t.Fatalf("handed-off entry lost on load: %v, want %v", got, entered)
+	}
+}
+
+// Another spelling of the space ID revokes its grants too.
+func TestGuardSpaceGrantRevokeAcceptsIDSpellings(t *testing.T) {
+	teststate.Lock(t)
+	s := newTestServer(t, "guard-revoke-id")
+	t.Cleanup(s.sup.KillAll)
+	ws := s.app.State().ActiveWorkspace()
+	ws.Generation = "generation"
+	id := fmtWorkspaceID(ws.ID)
+	for _, spelling := range []string{"w" + strings.TrimPrefix(id, "s"), strings.TrimPrefix(id, "s")} {
+		grant := storedSpaceGrant{WorkspaceID: id, WorkspaceGeneration: ws.Generation,
+			GuardSpaceGrant: api.GuardSpaceGrant{Class: "rm", Expires: time.Now().Add(time.Hour)}}
+		if err := s.saveGuardGrants([]storedSpaceGrant{grant}); err != nil {
+			t.Fatal(err)
+		}
+		resp := s.guardGrantsRequest(&api.Request{ID: "1", Params: api.MarshalParams(api.GuardGrantsParams{Workspace: spelling})})
+		var out api.GuardGrantsResult
+		if resp.Err != nil || json.Unmarshal(resp.Result, &out) != nil || out.Revoked != 1 || len(s.spaceGrants) != 0 {
+			t.Fatalf("%s: revoked %d, left %+v (%+v)", spelling, out.Revoked, s.spaceGrants, resp.Err)
+		}
 	}
 }

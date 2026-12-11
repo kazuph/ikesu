@@ -80,7 +80,17 @@ func (r *runner) restartUpgradedBridges(targetVersion string, out io.Writer) err
 	} {
 		dir := filepath.Join(root, item.id)
 		info, alive := core.OwnerAlive(dir)
-		if !alive || info.Bridge != item.kind {
+		if !alive {
+			// A refresh that stopped this bridge and then failed to start the new
+			// one leaves the marker; start it now rather than treat it as off.
+			if _, err := os.Stat(filepath.Join(dir, bridgeRestartMarker)); err == nil {
+				if err := r.startUpgradedBridge(dir, item.kind, "stopped", item.id, targetVersion, out); err != nil {
+					failures = append(failures, fmt.Errorf("%s bridge: %w", item.kind, err))
+				}
+			}
+			continue
+		}
+		if info.Bridge != item.kind {
 			continue
 		}
 		if err := r.restartUpgradedBridge(dir, info, item.id, targetVersion, out); err != nil {
@@ -103,21 +113,35 @@ func (r *runner) restartUpgradedBridge(dir string, info core.DaemonInfo, pluginI
 	if _, err := r.bridgeUpgradeRequest(api.MethodGuardBridgeEnsure, params); err != nil {
 		return err
 	}
+	// The marker survives until the new bridge registers, so a retry after a
+	// failed start brings the bridge back instead of skipping a stopped one.
+	if err := os.WriteFile(filepath.Join(dir, bridgeRestartMarker), []byte(info.Version+"\n"), 0o600); err != nil {
+		return err
+	}
 	if err := stopBridgeForUpgrade(dir, info); err != nil {
 		return err
 	}
+	return r.startUpgradedBridge(dir, info.Bridge, info.Version, pluginID, version, out)
+}
+
+// bridgeRestartMarker marks a bridge that bridge-refresh stopped and has not
+// yet seen registered under the new version.
+const bridgeRestartMarker = "upgrade-restart"
+
+func (r *runner) startUpgradedBridge(dir, kind, oldVersion, pluginID, version string, out io.Writer) error {
 	_ = os.Remove(filepath.Join(dir, "starting.json"))
-	params.CheckOnly = false
+	params := api.GuardBridgeEnsureParams{PluginID: pluginID}
 	if _, err := r.bridgeUpgradeRequest(api.MethodGuardBridgeEnsure, params); err != nil {
 		return err
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if next, alive := core.OwnerAlive(dir); alive && next.Bridge == info.Bridge && next.Version == version {
+		if next, alive := core.OwnerAlive(dir); alive && next.Bridge == kind && next.Version == version {
 			if ok, err := r.bridgeRegistered(next.PID); err != nil {
 				return err
 			} else if ok {
-				fmt.Fprintf(out, "bridge %s: %s -> %s, registered (%d)\n", info.Bridge, info.Version, version, next.PID)
+				_ = os.Remove(filepath.Join(dir, bridgeRestartMarker))
+				fmt.Fprintf(out, "bridge %s: %s -> %s, registered (%d)\n", kind, oldVersion, version, next.PID)
 				return nil
 			}
 		}
