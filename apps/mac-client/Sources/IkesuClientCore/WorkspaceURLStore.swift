@@ -7,7 +7,10 @@ public enum URLNormalizer {
         guard !trimmed.isEmpty else { return nil }
 
         if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") {
-            return trimmed
+            if URL(string: trimmed) != nil {
+                return trimmed
+            }
+            return trimmed.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? trimmed
         }
         if trimmed.hasPrefix("file://") {
             if URL(string: trimmed) != nil {
