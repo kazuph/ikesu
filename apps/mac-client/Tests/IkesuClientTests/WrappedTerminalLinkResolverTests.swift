@@ -109,4 +109,32 @@ final class WrappedTerminalLinkResolverTests: XCTestCase {
         )
         XCTAssertEqual(got, "https://example.com/very/long/path/that/hits/the/border/")
     }
+
+    func testDoesNotAppendParentheticalSizeAnnotationAfterFilePath() {
+        let fullPath = "/Users/kazuph/Downloads/MOSS-Image_2ヶ月の進化と参照生成の現在地.html"
+        let lines = [
+            " spaces │ : /Users/kazuph/Downloads/MOSS-Image_2ヶ月の進化と参照生成の現在地.html │",
+            "        │ (15,924 bytes / 2026-12-11)                                             │",
+        ]
+        let fileURL = URL(fileURLWithPath: fullPath).absoluteString
+
+        // Both when file exists on disk and when fileExists is false, "(15,924" must not be appended.
+        let withExists = WrappedTerminalLinkResolver.resolve(
+            lines: lines,
+            clickRow: 0,
+            clickCol: 20,
+            ghosttyURL: fileURL,
+            fileExists: { $0 == fullPath }
+        )
+        XCTAssertEqual(withExists, fileURL)
+
+        let withoutExists = WrappedTerminalLinkResolver.resolve(
+            lines: lines,
+            clickRow: 0,
+            clickCol: 20,
+            ghosttyURL: fileURL,
+            fileExists: { _ in false }
+        )
+        XCTAssertEqual(withoutExists, fileURL)
+    }
 }
