@@ -4,8 +4,8 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/charmbracelet/x/vt"
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/teststate"
@@ -58,13 +58,21 @@ func TestMobileViewerAutoFitsOnOpenResizeSwitchTapAndRestoresDesktopOnDetach(t *
 		t.Fatalf("expected tabB desktop width %v, got %v", desktopSize, got)
 	}
 
-	// Write a wide line at desktop width to verify reflow preserves the right tail on mobile attach.
+	// Print a wide line through the real PTY at desktop width so the read buffer
+	// records its logical row width before mobile reflow.
 	wideTail := "RIGHT_EDGE_VISIBLE_ON_PHONE"
 	wideLine := strings.Repeat("X", 120) + wideTail
 	pA := a.sup.Get(paneA)
-	pA.WithEmu(func(e *vt.Emulator) {
-		_, _ = e.Write([]byte(wideLine + "\r\n"))
-	})
+	if _, err := pA.WriteToPTY([]byte("printf '\\n%s\\n' '" + wideLine + "'\r")); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(pA.ScreenText(), wideTail) {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for desktop wide line %q, got:\n%s", wideTail, pA.ScreenText())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 
 	// 1. Mobile attach immediately claims size ownership and reflows Tab A to phone width.
 	mobile := mobileTestViewer(t, a, 67, 49)
@@ -76,8 +84,9 @@ func TestMobileViewerAutoFitsOnOpenResizeSwitchTapAndRestoresDesktopOnDetach(t *
 	if mobileOpenSize[0] > 67 || mobileOpenSize[0] < 50 {
 		t.Fatalf("expected mobile pane width in [50,67], got %v", mobileOpenSize)
 	}
-	// Verify the wide line reflowed cleanly without losing the right tail.
-	if screen := pA.ScreenText(); !strings.Contains(screen, wideTail) {
+	// Verify the wide line reflowed cleanly without losing the right tail
+	// (joining soft-wrapped rows so a wrap boundary inside wideTail is allowed).
+	if screen := pA.ScreenText(); !strings.Contains(strings.ReplaceAll(screen, "\n", ""), wideTail) {
 		t.Fatalf("expected reflowed mobile screen to contain %q, got:\n%s", wideTail, screen)
 	}
 
