@@ -25,6 +25,7 @@ func lineCommands(i Input, line string) ([]Input, error) {
 		return nil, fmt.Errorf("シェルの構文を分解できません: %w", err)
 	}
 	i.GuardRoot = guardDirectory(i)
+	i.lineAssigned, i.lineClobbered = lineAssignments(i, tree)
 	originalCwd := i.Cwd
 	cdCall := (*syntax.CallExpr)(nil)
 	if newCwd, call, ok := literalCdChain(i, tree); ok && !i.CwdUncertain {
@@ -121,7 +122,7 @@ func lineCommands(i Input, line string) ([]Input, error) {
 		next.scriptKnownArgs = nil
 		next.Env = EnvMap(environment(i.Env))
 		next.RawLine = line
-		values := i.shellExpansionValues()
+		values := i.valuesAt(i.shellExpansionValues(), callOffset)
 		cfg := &expand.Config{NoUnset: true}
 		for _, assignment := range call.Assigns {
 			if startupVariable(assignment.Name.Value) || assignment.Name.Value == "PATH" {
@@ -150,7 +151,7 @@ func lineCommands(i Input, line string) ([]Input, error) {
 			}
 		}
 		// Shell words expand in the parent environment, before prefix assignments.
-		cfg.Env = expand.ListEnviron(environment(i.shellExpansionValues())...)
+		cfg.Env = expand.ListEnviron(environment(i.valuesAt(i.shellExpansionValues(), callOffset))...)
 		var argv []string
 		unknownCommand := false
 		unknownWords := map[string]bool{}
@@ -158,6 +159,9 @@ func lineCommands(i Input, line string) ([]Input, error) {
 			value, e := i.runtimeLiteral(cfg, word)
 			if scriptWordUnknown(i, word) {
 				e = unresolvedScriptError{"スクリプト内で変わる変数です"}
+			}
+			if e == nil && i.usesClobbered(word) {
+				e = unresolvedScriptError{"行の中で入れ直す変数です"}
 			}
 			if e != nil {
 				next.Unresolved = true
@@ -384,8 +388,9 @@ func unwrapCommand(i Input) (Input, error) {
 			// direnv exec PATH ... は、PATH がフォルダなら次の引数を、ファイルならそのファイルを
 			// .envrc を読み込んだ環境で走らせる。direnv と同じく実行時のフォルダから種類を見て、
 			// 走るコマンドを判定する。種類が分からなければ確認にする。.envrc は direnv allow で
-			// 人が認めた内容なので（allow は確認にしている）、読み込まれる変数で中のコマンドの
-			// 判定は変えない。ただし子シェル・インタプリタの起動環境は変わったものとして扱う。
+			// 人が認めた内容（allow は確認にしている）。その .envrc が、走るプログラムや起動の
+			// 仕方を変えない変数を入れるだけだと読めたときに限り、中のコマンドを包まないときと
+			// 同じに判定する。読めなければ確認にする。
 			if len(args) < 2 || args[0] != "exec" {
 				return i, nil
 			}
@@ -397,6 +402,13 @@ func unwrapCommand(i Input) (Input, error) {
 			if err != nil || !filepath.IsAbs(args[1]) && (i.Cwd == "" || i.CwdUncertain) {
 				return i, prefixError("direnv exec")
 			}
+			envDir := target
+			if !info.IsDir() {
+				envDir = filepath.Dir(target)
+			}
+			if !direnvEnvKnown(envDir) {
+				return i, prefixError("direnv exec")
+			}
 			if info.IsDir() {
 				if len(args) < 3 {
 					return i, nil
@@ -405,7 +417,6 @@ func unwrapCommand(i Input) (Input, error) {
 			} else {
 				args = args[1:]
 			}
-			i.ShellEnvChanged = true
 		case "ikesu":
 			// 箱（ikesu guard sandbox）は前置きと同じく中のコマンドを判定する。箱を広げる指定が
 			// あれば、ほどかずに規則（sandbox-widen）で確認にする。
