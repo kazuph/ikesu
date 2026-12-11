@@ -101,7 +101,11 @@ func (a *App) SessionRecords() map[int]AgentRecord {
 // StartInitialPane would have run. It returns the ids of panes carrying
 // an agent record so the caller can schedule exact session resume.
 func (a *App) RestoreSession(f *session.File) []int {
-	a.restoreWarnings = make(map[int]string)
+	// Clear in place: attached screens share this map.
+	if a.restoreWarnings == nil {
+		a.restoreWarnings = map[int]string{}
+	}
+	clear(a.restoreWarnings)
 	cols, rows := a.st.Cols, a.st.Rows // terminal size is runtime, not saved
 	a.st = model.Restore(f)
 	a.st.Cols, a.st.Rows = cols, rows
@@ -283,7 +287,13 @@ func (a *App) respawnShell(pid int) {
 	}
 	a.sup.Kill(pid)
 	r := a.rectForPane(pid)
-	_, _ = a.sup.Spawn(pid, cwd, max(r.W, 1), max(r.H, 1))
+	if _, err := a.sup.Spawn(pid, cwd, max(r.W, 1), max(r.H, 1)); err != nil {
+		// Keep the pane and its resumable session; show why it is empty.
+		if a.restoreWarnings == nil {
+			a.restoreWarnings = map[int]string{}
+		}
+		a.restoreWarnings[pid] = err.Error()
+	}
 	// The terminal side is now a bare shell: keep the agent label (the
 	// pane stays a restorable owner) but drop the stale reported state.
 	if r0, ok := a.reported[pid]; ok && r0.agent != "" {

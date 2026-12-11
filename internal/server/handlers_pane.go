@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/kazuph/ikesu/internal/platform"
 	"github.com/kazuph/ikesu/internal/runtime"
 	"github.com/kazuph/ikesu/internal/session"
+	"github.com/kazuph/ikesu/internal/tui"
 )
 
 func (s *Server) paneList(id string, p api.PaneListParams) api.Response {
@@ -261,20 +263,20 @@ func (s *Server) paneSplit(id string, p api.PaneSplitParams) api.Response {
 	}
 	var newID int
 	if implicit {
-		if err := s.app.ExecCmd(model.CmdSplitImplicit{
+		if err := s.app.ExecCmdStarted(model.CmdSplitImplicit{
 			Workspace: wsIdx, Tab: targetTab, Dir: dir,
 			Ratio: ratio, Focus: p.Focus, Cwd: cwd, Env: p.Env,
 		}); err != nil {
-			return api.Failure(id, api.ErrInvalidRequest, err.Error())
+			return spawnFailure(id, err)
 		}
 		pids := st.Workspaces[wsIdx].Tabs[targetTab].Layout.PaneIDs()
 		newID = pids[len(pids)-1]
 	} else {
-		if err := s.app.ExecCmd(model.CmdSplitPane{
+		if err := s.app.ExecCmdStarted(model.CmdSplitPane{
 			Workspace: wsIdx, Pane: target, Dir: dir,
 			Ratio: ratio, Focus: p.Focus, Cwd: cwd, Env: p.Env,
 		}); err != nil {
-			return api.Failure(id, api.ErrInvalidRequest, err.Error())
+			return spawnFailure(id, err)
 		}
 		// New pane is inserted right after target in the tab's logical
 		// order (PaneIDs keeps creation order).
@@ -288,6 +290,16 @@ func (s *Server) paneSplit(id string, p api.PaneSplitParams) api.Response {
 	}
 	info, _ := s.paneInfo(newID)
 	return api.Success(id, api.PaneInfoResult{Type: "pane_info", Pane: info})
+}
+
+// spawnFailure answers a request whose pane process did not start; the
+// pane was already closed, so no id of it is returned.
+func spawnFailure(id string, err error) api.Response {
+	var spawn *tui.SpawnError
+	if errors.As(err, &spawn) {
+		return api.Failure(id, "spawn_failed", err.Error())
+	}
+	return api.Failure(id, api.ErrInvalidRequest, err.Error())
 }
 
 func (s *Server) paneClose(id, ref string) api.Response {

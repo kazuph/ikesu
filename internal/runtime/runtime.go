@@ -9,8 +9,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -996,7 +998,34 @@ func itoa(i int) string {
 }
 
 // SpawnCwd returns the best-known cwd of a pane (for new workspaces).
-func (p *Pane) SpawnCwd() string { return p.Snapshot().Cwd }
+// A shell can keep a directory that was deleted after it entered it; a new
+// process cannot start there, so the nearest directory that still exists
+// is returned instead.
+func (p *Pane) SpawnCwd() string { return ExistingDir(p.Snapshot().Cwd) }
+
+// ExistingDir returns path unless it is known not to be a directory (missing,
+// or replaced by a file); then it returns the nearest ancestor directory. A path that cannot be checked for another
+// reason (no permission, I/O error) is returned unchanged, so starting there
+// reports the real error. An empty path stays empty.
+func ExistingDir(path string) string {
+	if path == "" {
+		return ""
+	}
+	for dir := path; ; {
+		info, err := os.Stat(dir)
+		if err == nil && info.IsDir() {
+			return dir
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return path
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return path
+		}
+		dir = parent
+	}
+}
 
 // LiveCwds probes the shell and every member of the current foreground
 // process group. A pipeline stage can change directory independently.
@@ -1015,7 +1044,7 @@ func (p *Pane) LiveCwds() []string {
 		}
 	}
 	if len(cwds) == 0 {
-		cwds = append(cwds, p.SpawnCwd())
+		cwds = append(cwds, p.Snapshot().Cwd)
 	}
 	return cwds
 }

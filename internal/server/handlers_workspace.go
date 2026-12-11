@@ -38,8 +38,18 @@ func (s *Server) wsCreate(id string, p api.WorkspaceCreateParams) api.Response {
 	if cwd == "" {
 		cwd = s.cwd
 	}
-	if err := s.app.ExecCmd(model.CmdNewWorkspace{Cwd: cwd, Env: p.Env, NoFocus: !p.Focus, Section: section}); err != nil {
-		return api.Failure(id, api.ErrInvalidRequest, err.Error())
+	selected := -1
+	if ws := st.ActiveWorkspace(); ws != nil {
+		selected = ws.ID
+	}
+	if err := s.app.ExecCmdStarted(model.CmdNewWorkspace{Cwd: cwd, Env: p.Env, NoFocus: !p.Focus, Section: section}); err != nil {
+		// The failed space is gone; select the space that was selected before.
+		for i, ws := range s.app.State().Workspaces {
+			if ws.ID == selected && s.app.State().Active != i {
+				_ = s.app.ExecCmd(model.CmdSelectWorkspace{Index: i})
+			}
+		}
+		return spawnFailure(id, err)
 	}
 	idx := len(st.Workspaces) - 1
 	ws := st.Workspaces[idx]
