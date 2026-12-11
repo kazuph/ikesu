@@ -192,10 +192,18 @@ func DecisionAsk(d api.Decision) (AskRecord, bool) {
 			end = d.Answer.AnsweredUnixMS
 		}
 		switch {
-		case choice == "approve":
-			r.Outcome = OutcomeApprove
-		case choice == "day_allow":
+		case d.IsApproval() && api.GuardSpaceDuration(choice) > 0 && d.GuardSpace != nil:
+			duration := api.GuardSpaceDuration(choice)
+			r.Outcome, r.Tier, r.AllowedBy = OutcomeSpaceGrant, TierL3, "approve"
+			r.SpaceGrantHours = int(duration / time.Hour)
+			r.Workspace = d.GuardSpace.WorkspaceID
+			for _, class := range d.GuardSpace.Classes {
+				r.SpaceGrants = append(r.SpaceGrants, api.GuardSpaceGrant{Class: class, Expires: time.UnixMilli(end).Add(duration).UTC()})
+			}
+		case d.IsApproval() && choice == "day_allow":
 			r.Outcome = OutcomeDayAllow
+		case d.IsApproval():
+			r.Outcome = OutcomeApprove
 		case choice == "" && text == "":
 			r.Outcome = OutcomeCancelled
 		default:
@@ -211,6 +219,7 @@ func DecisionAsk(d api.Decision) (AskRecord, bool) {
 	if o := d.Origin; o != nil {
 		r.Rule, r.Reason = o.GuardRule, o.GuardReason
 		r.Command, r.Cwd, r.PaneID, r.Agent = o.Command, o.Cwd, o.PaneID, o.Agent
+		r.RequestReason = o.Reason
 		r.Units = askUnits(o.CommandUnits)
 	}
 	if r.Rule == "" {
@@ -282,7 +291,7 @@ func classifyBundle(b *Bundle, loc *time.Location) string {
 	if o[OutcomeExpired] > 0 {
 		return ClassAbsent
 	}
-	allowed := o[OutcomeApprove]+o[OutcomeDayAllow] == b.Count
+	allowed := o[OutcomeApprove]+o[OutcomeDayAllow]+o[OutcomeSpaceGrant]+o[OutcomeSpaceGrantAllow] == b.Count
 	if (b.Kind == KindUnjudged || b.Kind == KindBoundary) && allowed {
 		return ClassSkippable
 	}
@@ -319,11 +328,23 @@ func BuildAudit(o AuditOptions) (*AuditReport, error) {
 	seen := map[string]bool{}
 	// 返事を待つ間に通信が切れた行は、サーバーに残った本当の答えがあればそちらに置き換える。
 	waitFailed := map[string]int{}
+	// スペース許可を選んだ後で対象が変わって取り消した判断は、サーバーの space_grant と guard の
+	// changed_after_approval の2行が残る。人が答えたのは1回なので、取り消しの1件として数える。
+	spaceGranted := map[string]int{}
 	var all []AskRecord
 	for _, r := range o.Asks {
 		// 人に聞かずに止めた block・deny は見直しの束に入れない（ikesu guard log --stopped で見る）。
 		if r.TSEpoch < sinceEpoch || r.Outcome == OutcomeBlocked || r.Outcome == OutcomeDenied {
 			continue
+		}
+		if r.DecisionID != "" && (r.Outcome == OutcomeSpaceGrant || r.Outcome == OutcomeChangedAfterApproval) {
+			if at, ok := spaceGranted[r.DecisionID]; ok {
+				if r.Outcome == OutcomeChangedAfterApproval {
+					all[at] = r
+				}
+				continue
+			}
+			spaceGranted[r.DecisionID] = len(all)
 		}
 		if r.DecisionID != "" {
 			if r.Outcome == OutcomeWaitFailed {
@@ -561,7 +582,7 @@ func fmtWait(ms int64) string {
 	return fmt.Sprintf("%.1f分", float64(ms)/60000)
 }
 
-var outcomeOrder = []string{OutcomeL1Allow, OutcomeApprove, OutcomeDayAllow, OutcomeReject, OutcomeExpired, OutcomeCancelled, OutcomeNoReason, OutcomeNoServer, OutcomeWaitFailed, OutcomeChangedAfterApproval}
+var outcomeOrder = []string{OutcomeL1Allow, OutcomeApprove, OutcomeDayAllow, OutcomeSpaceGrant, OutcomeSpaceGrantAllow, OutcomeReject, OutcomeExpired, OutcomeCancelled, OutcomeNoReason, OutcomeNoServer, OutcomeWaitFailed, OutcomeChangedAfterApproval}
 
 func outcomeText(m map[string]int) string {
 	var parts []string

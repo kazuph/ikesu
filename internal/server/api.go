@@ -132,9 +132,21 @@ func (s *Server) dispatchContext(ctx context.Context, req *api.Request) (respons
 	if s.closing.Load() != 0 {
 		return stopping
 	}
-	if req.Method == api.MethodGuardIdentity {
+	switch req.Method {
+	case api.MethodGuardBridgeStatus:
+		return s.guardBridgeStatus(req)
+	case api.MethodGuardIdentity, api.MethodGuardGrants, api.MethodGuardBridgeEnsure:
 		var resp api.Response
-		s.app.DoContext(ctx, func() { resp = s.guardIdentity(req) })
+		s.app.DoContext(ctx, func() {
+			switch req.Method {
+			case api.MethodGuardIdentity:
+				resp = s.guardIdentity(req)
+			case api.MethodGuardGrants:
+				resp = s.guardGrantsRequest(req)
+			case api.MethodGuardBridgeEnsure:
+				resp = s.guardBridgeEnsure(req)
+			}
+		})
 		return resp
 	}
 	if response, blocked := s.rejectOverlayLayoutRequestContext(ctx, req); blocked {

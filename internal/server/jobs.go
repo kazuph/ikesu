@@ -58,11 +58,11 @@ func (s *Server) jobLogPath(jobID, label string) string {
 
 // runStart handles run.start: insert the row, spawn the detached process,
 // and hand execution and logging to a detached runner.
-func (s *Server) runStart(id string, p api.RunStartParams) api.Response {
-	return s.runStartJob(id, p, false)
+func (s *Server) runStart(id string, p api.RunStartParams, peer int) api.Response {
+	return s.runStartJob(id, p, false, s.guardBridgeLaunch(peer, p.Argv))
 }
 
-func (s *Server) runStartJob(id string, p api.RunStartParams, upgrade bool) api.Response {
+func (s *Server) runStartJob(id string, p api.RunStartParams, upgrade bool, bridge guardBridgeProcess) api.Response {
 	if len(p.Argv) == 0 || strings.TrimSpace(p.Argv[0]) == "" {
 		return api.Failure(id, api.ErrInvalidRequest, "argv must not be empty")
 	}
@@ -121,7 +121,7 @@ func (s *Server) runStartJob(id string, p api.RunStartParams, upgrade bool) api.
 		return api.Failure(id, api.ErrJobStore, err.Error())
 	}
 
-	if err := s.startJobRunner(store, jobID, logPath, cwd, p.Argv); err != nil {
+	if err := s.startJobRunner(store, jobID, logPath, cwd, p.Argv, bridge); err != nil {
 		s.finishJob(store, jobID, nil)
 		return api.Failure(id, api.ErrJobStore, err.Error())
 	}

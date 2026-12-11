@@ -293,7 +293,7 @@ func TestLineApprovalOwnerFromVia(t *testing.T) {
 		guardProcArgs = func(int) []string { return tc.argv }
 		d := answeredDecision(t, s, "pending")
 		params := api.DecisionCreateParams{Kind: "command_guard", Origin: &api.DecisionOrigin{PaneID: "p1"}, GuardExecutions: []api.GuardExecutionClaim{{CommandHash: claimOfString("a"), Rule: api.GuardLineApprovedRule}}}
-		s.bindGuardExecution(peer, params, d)
+		s.storeGuardExecution(d.DecisionID, guardExecutionOrigin(peer, params))
 		b, ok := s.decisions.guardBindings[d.DecisionID]
 		if !ok || b.Owner != tc.wantOwner {
 			t.Errorf("%v: binding=%+v ok=%v want owner %d", tc.argv, b, ok, tc.wantOwner)
@@ -418,7 +418,7 @@ func TestGuardExecBindsWithoutClaims(t *testing.T) {
 	defer func() { guardProcArgs = saved }()
 	guardProcArgs = func(int) []string { return []string{exe, "guard", "exec", "--", "rm", "x"} }
 	d := answeredDecision(t, s, "pending")
-	s.bindGuardExecution(peer, api.DecisionCreateParams{Kind: "command_guard", Origin: &api.DecisionOrigin{PaneID: "p1"}}, d)
+	s.storeGuardExecution(d.DecisionID, guardExecutionOrigin(peer, api.DecisionCreateParams{Kind: "command_guard", Origin: &api.DecisionOrigin{PaneID: "p1"}}))
 	b, ok := s.decisions.guardBindings[d.DecisionID]
 	if !ok || b.Owner != peer || len(b.Claims) != 0 {
 		t.Fatalf("binding=%+v ok=%v", b, ok)

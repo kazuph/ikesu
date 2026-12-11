@@ -127,6 +127,7 @@ def upgrade(args, env, home, entry):
     if binary_version(target, env) != actual:
         raise RuntimeError('retained executable version mismatch')
     print(f'retained: {actual} ({target})', flush=True)
+    bridge_session = None
     for session in args.session or ['default']:
         current = ping(target, session, env)
         if current is None:
@@ -139,6 +140,14 @@ def upgrade(args, env, home, entry):
                                + result.stdout + result.stderr)
         if ping(target, session, env) != actual:
             raise RuntimeError('handoff version verification failed for ' + session)
+        if bridge_session is None:
+            bridge_session = session
+    if bridge_session is not None:
+        guard_help = checked([target, 'guard', '--help'], env)
+        if 'ikesu guard bridge-refresh' in guard_help:
+            result = checked([target, '--session', bridge_session, 'guard', 'bridge-refresh'], env)
+            if result:
+                print(result, flush=True)
     entry.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.ikesu-link-', dir=entry.parent) as root:
         replacement = Path(root) / 'ikesu'

@@ -72,6 +72,22 @@ func (c commandImpact) changed() []string {
 	return append(out, changedScripts(c.scripts)...)
 }
 
+// added は、now にあって c に無い対象（返事を待つ間にグロブが新しく一致したものなど）。
+func (c commandImpact) added(now commandImpact) []string {
+	seen := map[string]bool{}
+	for _, t := range c.targets {
+		seen[t.path] = true
+	}
+	var out []string
+	for _, t := range now.targets {
+		if !seen[t.path] {
+			seen[t.path] = true
+			out = append(out, showPath(t.path))
+		}
+	}
+	return out
+}
+
 // text は承認画面の本文に足す文。何も分からなければ空。
 func (c commandImpact) text() string {
 	if len(c.lines) == 0 {
@@ -201,10 +217,15 @@ func unresolved(p string) bool {
 }
 
 func (i Input) impactPath(p string) string {
-	if filepath.IsAbs(p) {
-		return p
+	if !filepath.IsAbs(p) {
+		p = i.Cwd + "/" + p
 	}
-	return filepath.Join(i.Cwd, p)
+	// Lstat must see the link itself. The caller separately checks the
+	// original operand's slash to decide whether to count the referent.
+	if path := strings.TrimRight(p, "/"); path != "" {
+		return path
+	}
+	return "/"
 }
 
 type impactCounter struct {
@@ -549,7 +570,11 @@ func mvImpact(i Input) commandImpact {
 		return commandImpact{lines: []string{"- 移し先 " + showPath(dest) + ": 名前がまだ確定していないため数えられません"}}
 	}
 	destAbs := i.impactPath(dest)
-	destInfo, destErr := os.Stat(destAbs)
+	stat := os.Stat
+	if hasOption(opts, "-h") && !strings.HasSuffix(dest, "/") {
+		stat = os.Lstat
+	}
+	destInfo, destErr := stat(destAbs)
 	intoDir := destErr == nil && destInfo.IsDir() && !hasOption(opts, "-T", "--no-target-directory")
 	if !intoDir {
 		// フォルダへ移すときは、フォルダそのもの（ほかの出入りで変わる）ではなく、移した先の名前を見る。

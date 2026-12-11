@@ -97,7 +97,7 @@ func (s *Store) createDecision(p api.DecisionCreateParams, now time.Time, paneID
 			}
 		}
 	}
-	d = api.Decision{DecisionID: "dec-" + hex.EncodeToString(id[:]), Kind: p.Kind, Title: p.Title, Body: p.Body, Attachments: attachments, Options: p.Options, AllowText: p.AllowText, MultiSelect: p.MultiSelect, QuestionLabel: p.QuestionLabel, Origin: p.Origin, CreatedUnixMS: ms, Status: "pending"}
+	d = api.Decision{GuardSpace: p.GuardSpace, DecisionID: "dec-" + hex.EncodeToString(id[:]), Kind: p.Kind, Title: p.Title, Body: p.Body, Attachments: attachments, Options: p.Options, AllowText: p.AllowText, MultiSelect: p.MultiSelect, QuestionLabel: p.QuestionLabel, Origin: p.Origin, CreatedUnixMS: ms, Status: "pending"}
 	if p.TimeoutMS != nil {
 		expiry := ms + int64(*p.TimeoutMS)
 		d.ExpiresUnixMS = &expiry
@@ -381,6 +381,24 @@ func ValidateDecisionAnswer(d api.Decision, p api.DecisionAnswerParams) (api.Dec
 func (s *Store) AnswerDecision(p api.DecisionAnswerParams, now time.Time) (api.Decision, error) {
 	return s.resolveDecision(p.DecisionID, "answered", &p, now)
 }
+
+// RevokeGuardSpaceDecision prevents an invalidated grant from being
+// restored even if rewriting the grant file fails.
+func (s *Store) RevokeGuardSpaceDecision(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.decisionLocked(id)
+	if err != nil || d.GuardSpace == nil || d.GuardSpace.Revoked {
+		return err
+	}
+	d.GuardSpace.Revoked = true
+	raw, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	return s.execLocked(`UPDATE decisions SET record=? WHERE decision_id=? AND status='answered'`, string(raw), id)
+}
+
 func (s *Store) CancelDecision(id string, now time.Time) (api.Decision, error) {
 	return s.resolveDecision(id, "cancelled", nil, now)
 }

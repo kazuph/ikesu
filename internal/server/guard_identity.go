@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/guard"
@@ -141,7 +142,15 @@ func (s *Server) guardIdentity(req *api.Request) api.Response {
 	}
 	policy := api.MarshalParams(s.cfg.GuardConfig())
 	digest := sha256.Sum256(policy)
-	return api.Success(req.ID, api.GuardIdentityResult{Type: "guard_identity", Match: match, Policy: policy, PolicyDigest: hex.EncodeToString(digest[:])})
+	result := api.GuardIdentityResult{Type: "guard_identity", Match: match, Policy: policy, PolicyDigest: hex.EncodeToString(digest[:])}
+	if match {
+		if ws := s.spaceWorkspace(p.PaneID); ws != nil && ws.Generation != "" {
+			result.WorkspaceID = fmtWorkspaceID(ws.ID)
+			result.WorkspaceGeneration = ws.Generation
+			result.SpaceGrants = s.workspaceGrants(result.WorkspaceID, result.WorkspaceGeneration, time.Now(), s.guardPaneEntered[s.app.State().PaneGeneration(n)])
+		}
+	}
+	return api.Success(req.ID, result)
 }
 
 // guardRoot は、このサーバーが新しいペインの guard の作業フォルダを置く場所。default のセッションは

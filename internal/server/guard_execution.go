@@ -8,6 +8,7 @@ import (
 	"github.com/kazuph/ikesu/internal/guard"
 	"github.com/kazuph/ikesu/internal/platform"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -65,16 +66,26 @@ func validClaimHash(hash string) bool {
 	return err == nil && len(decoded) == sha256.Size
 }
 
-func (s *Server) bindGuardExecution(peer int, params api.DecisionCreateParams, decision api.Decision) {
+func (s *Server) storeGuardExecution(id string, binding guardExecutionBinding) {
+	if binding.Owner <= 1 {
+		return
+	}
+	if s.decisions.guardBindings == nil {
+		s.decisions.guardBindings = map[string]guardExecutionBinding{}
+	}
+	s.decisions.guardBindings[id] = binding
+}
+
+func guardExecutionOrigin(peer int, params api.DecisionCreateParams) guardExecutionBinding {
 	// claim の無い確認も束にする（承認のあとで中身が変わったとき、その確認の「1日許可」で
 	// サーバーが書いた許可を消せるように）。claim が無い束は、何も通さない。
 	if peer <= 1 || params.Kind != "command_guard" || params.Origin == nil {
-		return
+		return guardExecutionBinding{}
 	}
 	var claims []api.GuardExecutionClaim
 	if params.GuardExecution != nil {
 		if !validClaimHash(params.GuardExecution.CommandHash) {
-			return
+			return guardExecutionBinding{}
 		}
 		claims = append(claims, *params.GuardExecution)
 	}
@@ -83,7 +94,7 @@ func (s *Server) bindGuardExecution(peer int, params api.DecisionCreateParams, d
 			break
 		}
 		if claim.Rule != api.GuardLineApprovedRule || !validClaimHash(claim.CommandHash) {
-			return
+			return guardExecutionBinding{}
 		}
 		claims = append(claims, claim)
 	}
@@ -91,45 +102,42 @@ func (s *Server) bindGuardExecution(peer int, params api.DecisionCreateParams, d
 	// must be this actual CLI binary running a guard entry point.
 	executable, err := guard.ApprovalExecutable(peer)
 	if err != nil {
-		return
+		return guardExecutionBinding{}
 	}
 	actual, err := os.Stat(executable)
 	if err != nil {
-		return
+		return guardExecutionBinding{}
 	}
 	ownPath, err := os.Executable()
 	if err != nil {
-		return
+		return guardExecutionBinding{}
 	}
 	own, err := os.Stat(ownPath)
 	if err != nil || !os.SameFile(actual, own) {
-		return
+		return guardExecutionBinding{}
 	}
 	argv := guardArgv(guardProcArgs(peer))
 	if len(argv) < 3 || argv[1] != "guard" || (argv[2] != "claude-prefix" && argv[2] != "line" && argv[2] != "exec") {
-		return
+		return guardExecutionBinding{}
 	}
 	parent, identity, err := guard.ApprovalProcess(peer)
 	if err != nil {
-		return
+		return guardExecutionBinding{}
 	}
 	owner := peer
 	if _, ok := guardLineViaOf(argv); ok {
 		// 行の判定は短い子プロセスなので、持ち主は親のシェルにする。
 		parentParent, parentStart, err := guard.ApprovalProcess(parent)
 		if err != nil || parent <= 1 || parentStart == "" || parentParent < 1 || !guardStartBefore(parentStart, identity) {
-			return
+			return guardExecutionBinding{}
 		}
 		again, _, err := guard.ApprovalProcess(peer)
 		if err != nil || again != parent {
-			return
+			return guardExecutionBinding{}
 		}
 		owner, identity = parent, parentStart
 	}
-	if s.decisions.guardBindings == nil {
-		s.decisions.guardBindings = map[string]guardExecutionBinding{}
-	}
-	s.decisions.guardBindings[decision.DecisionID] = guardExecutionBinding{Owner: owner, ProcessStart: identity, Pane: params.Origin.PaneID, Claims: claims}
+	return guardExecutionBinding{Owner: owner, ProcessStart: identity, Pane: params.Origin.PaneID, Claims: claims}
 }
 
 // guardAncestors は、peer とその祖先のプロセスの開始時刻。
@@ -164,7 +172,7 @@ func (s *Server) guardExecutionApproved(peer int, params api.GuardApprovedParams
 			continue
 		}
 		decision, err := store.Decision(id)
-		if err == nil && decision.Status == "answered" && decision.Answer != nil && decision.Answer.OptionID != nil && (*decision.Answer.OptionID == "approve" || *decision.Answer.OptionID == "day_allow") {
+		if err == nil && decision.IsApproval() && (decision.GuardSpace == nil || !decision.GuardSpace.Revoked) {
 			return true
 		}
 	}
@@ -183,7 +191,7 @@ func (b guardExecutionBinding) hasClaim(claim api.GuardExecutionClaim) bool {
 // 承認された判断待ちの行の claim に、承認の時刻を入れる。
 func (s *Server) markGuardLineApproved(d api.Decision, now time.Time) {
 	binding, ok := s.decisions.guardBindings[d.DecisionID]
-	if !ok || d.Status != "answered" || d.Answer == nil || d.Answer.OptionID == nil || (*d.Answer.OptionID != "approve" && *d.Answer.OptionID != "day_allow") {
+	if !ok || !d.IsApproval() {
 		return
 	}
 	if binding.ApprovedAt.IsZero() {
@@ -224,21 +232,37 @@ func (s *Server) noteGuardDayApproval(id, root, cwd string, added bool) {
 // コマンドをもう一度打っても通さず、改めて確認を出すため。消せるのは、その判断待ちを出した
 // guard の持ち主（またはその子孫）だけ。この判断待ちで新しく書いた1日許可も消す。
 func (s *Server) revokeGuardExecution(peer int, params api.GuardRevokeParams) bool {
-	binding, ok := s.decisions.guardBindings[params.DecisionID]
-	// ペインの外の確認は、サーバーがペインを空にしている。
-	if !ok || binding.Pane != "" && params.PaneID != binding.Pane || guardAncestors(peer)[binding.Owner] != binding.ProcessStart {
-		return false
-	}
-	// 無効にできるのは、承認された確認だけ（返事を待つ間に消して、承認を素通りさせない）。
+	binding, bound := s.decisions.guardBindings[params.DecisionID]
 	store, err := s.db()
 	if err != nil {
 		return false
 	}
 	d, err := store.Decision(params.DecisionID)
-	if err != nil || d.Status != "answered" || d.Answer == nil || d.Answer.OptionID == nil || (*d.Answer.OptionID != "approve" && *d.Answer.OptionID != "day_allow") {
+	if err != nil || !d.IsApproval() {
+		return false
+	}
+	// The durable metadata lets the original guard invalidate a space
+	// grant even after a live handoff has replaced in-memory bindings.
+	if !bound && d.GuardSpace != nil && d.Origin != nil {
+		binding = guardExecutionBinding{Owner: d.GuardSpace.Owner, ProcessStart: d.GuardSpace.ProcessStart, Pane: d.Origin.PaneID}
+	}
+	if binding.Owner <= 1 || binding.Pane != "" && params.PaneID != binding.Pane ||
+		guardAncestors(peer)[binding.Owner] != binding.ProcessStart {
 		return false
 	}
 	delete(s.decisions.guardBindings, params.DecisionID)
+	if d.GuardSpace != nil && api.GuardSpaceDuration(*d.Answer.OptionID) > 0 {
+		recordErr := store.RevokeGuardSpaceDecision(params.DecisionID)
+		match := func(g storedSpaceGrant) bool { return g.DecisionID == params.DecisionID }
+		if _, err := s.dropGuardGrants(match); err != nil {
+			s.spaceGrants = slices.DeleteFunc(s.spaceGrants, match)
+			fmt.Fprintln(os.Stderr, "ikesu guard space approval revoke:", err)
+			if recordErr != nil {
+				fmt.Fprintln(os.Stderr, "ikesu guard space decision revoke:", recordErr)
+				return false
+			}
+		}
+	}
 	if binding.DayRoot != "" {
 		if err := guard.RevokeDayApproval(binding.DayRoot, binding.DayCwd); err != nil {
 			fmt.Fprintln(os.Stderr, "ikesu guard day approval revoke:", err)

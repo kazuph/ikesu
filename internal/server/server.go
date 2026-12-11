@@ -26,6 +26,7 @@ import (
 	"github.com/kazuph/ikesu/internal/dispatch"
 	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/filewatch"
+	"github.com/kazuph/ikesu/internal/guard"
 	"github.com/kazuph/ikesu/internal/latency"
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/plugin"
@@ -113,6 +114,11 @@ type Server struct {
 	pendingClipboard    []clipboardTransfer
 	handedOff           bool
 	decisions           decisionHub
+	spaceGrants         []storedSpaceGrant
+	guardPaneEntered    map[string]time.Time
+	guardBridgeMu       sync.Mutex
+	guardBridgeEnsures  map[int]guardBridgeProcess
+	guardBridges        map[int]guardBridgeProcess
 	browser             browserHub
 	screenPrompts       screenPromptHub
 	plugins             *plugin.Engine
@@ -758,6 +764,9 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 	s.app.State().SetPaneReservations(reservations)
 	s.app.State().EnsurePaneGenerations()
 	s.migrateLegacyPaneGenerations()
+	if err := s.loadGuardGrants(); err != nil {
+		fmt.Fprintln(os.Stderr, "ikesu guard grants load:", err)
+	}
 
 	if imported == nil {
 		s.app.StartOnboarding()
@@ -1008,6 +1017,8 @@ func (s *Server) clientLoop() {
 // attach negotiates display capabilities before adding an independent viewer.
 func (s *Server) attach(conn net.Conn) {
 	c := &clientConn{conn: conn}
+	peer := latency.PeerIdentityOf(conn)
+	_, peerStart, _ := guard.ApprovalProcess(peer.PID)
 	c.onWriteFail = s.dropConn
 	if s.trace != nil {
 		c.id = int(clientSequence.Add(1))
@@ -1327,7 +1338,11 @@ func (s *Server) attach(conn net.Conn) {
 				}
 				p := *m.DecisionAnswer
 				p.Responder = "client"
-				resp := s.decisionRequest(&api.Request{ID: "client:decision:answer", Method: api.MethodDecisionAnswer, Params: api.MarshalParams(p)})
+				req := &api.Request{ID: "client:decision:answer", Method: api.MethodDecisionAnswer, Params: api.MarshalParams(p)}
+				if _, start, err := guard.ApprovalProcess(peer.PID); peerStart != "" && start == peerStart && err == nil && latency.PeerIdentityOf(conn) == peer {
+					req.PeerPID = peer.PID
+				}
+				resp := s.decisionRequestFromDisplay(req, c)
 				if resp.Err != nil {
 					c.post(clientMsg{Type: "decision_answer_result", Reason: resp.Err.Code + ": " + resp.Err.Message})
 				} else {

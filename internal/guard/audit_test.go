@@ -130,7 +130,8 @@ func TestAuditMergesDecisionsAndServerNote(t *testing.T) {
 	opt := "approve"
 	body := func(id, status, title string) api.Decision {
 		d := api.Decision{DecisionID: id, Kind: "command_guard", Title: title, Status: status, CreatedUnixMS: created.UnixMilli(),
-			Origin: &api.DecisionOrigin{Command: "gh pr merge 1", Cwd: "/work/app"}}
+			Origin:  &api.DecisionOrigin{Command: "gh pr merge 1", Cwd: "/work/app"},
+			Options: []api.DecisionOption{{ID: opt, Label: "承認", Role: "approve"}}}
 		if status == "answered" {
 			d.Answer = &api.DecisionAnswer{OptionID: &opt, AnsweredUnixMS: created.UnixMilli() + 7000}
 		}
@@ -326,8 +327,9 @@ func TestAuditWaitFailedReplacedByServerAnswer(t *testing.T) {
 	created := auditNow.Add(-time.Hour)
 	opt := "approve"
 	d := api.Decision{DecisionID: "d1", Kind: "command_guard", Title: "実行確認: gh — y（規則: gh-write）", Status: "answered", CreatedUnixMS: created.UnixMilli(),
-		Origin: &api.DecisionOrigin{Command: "gh pr merge 1", Cwd: "/work/app"},
-		Answer: &api.DecisionAnswer{OptionID: &opt, AnsweredUnixMS: created.UnixMilli() + 5000}}
+		Origin:  &api.DecisionOrigin{Command: "gh pr merge 1", Cwd: "/work/app"},
+		Options: []api.DecisionOption{{ID: opt, Label: "承認", Role: "approve"}},
+		Answer:  &api.DecisionAnswer{OptionID: &opt, AnsweredUnixMS: created.UnixMilli() + 5000}}
 	failed := ask("gh-write", "gh pr merge 1", OutcomeWaitFailed, time.Hour, func(r *AskRecord) { r.DecisionID = "d1" })
 	rep := auditOf(t, []AskRecord{failed}, d)
 	if rep.Total != 1 || rep.Outcomes[OutcomeApprove] != 1 || rep.Outcomes[OutcomeWaitFailed] != 0 {
@@ -336,6 +338,19 @@ func TestAuditWaitFailedReplacedByServerAnswer(t *testing.T) {
 	// サーバーに答えが無ければ wait_failed のまま残る。
 	rep = auditOf(t, []AskRecord{failed})
 	if rep.Total != 1 || rep.Outcomes[OutcomeWaitFailed] != 1 {
+		t.Fatalf("total=%d outcomes=%v", rep.Total, rep.Outcomes)
+	}
+}
+
+// スペース許可を選んだ後で取り消した判断は、space_grant と changed_after_approval の2行が残るが、
+// 人が答えたのは1回なので取り消しの1件として数える。
+func TestAuditSpaceGrantRevokedCountsOnce(t *testing.T) {
+	t.Parallel()
+	granted := ask("rm-paths", "rm /work/a", OutcomeSpaceGrant, time.Hour, func(r *AskRecord) { r.DecisionID = "d1" })
+	revoked := ask("rm-paths", "rm /work/a", OutcomeChangedAfterApproval, time.Hour, func(r *AskRecord) { r.DecisionID = "d1" })
+	other := ask("rm-paths", "rm /work/b", OutcomeSpaceGrant, time.Hour, func(r *AskRecord) { r.DecisionID = "d2" })
+	rep := auditOf(t, []AskRecord{granted, revoked, other})
+	if rep.Total != 2 || rep.Outcomes[OutcomeChangedAfterApproval] != 1 || rep.Outcomes[OutcomeSpaceGrant] != 1 {
 		t.Fatalf("total=%d outcomes=%v", rep.Total, rep.Outcomes)
 	}
 }

@@ -1,0 +1,89 @@
+package api
+
+import "time"
+
+const (
+	MethodGuardGrants   = "guard.grants"
+	GuardGrantsFilename = "guard-space-grants.json"
+	GuardSpace12h       = "space_12h"
+	GuardSpace24h       = "space_24h"
+)
+
+func GuardSpaceDuration(option string) time.Duration {
+	switch option {
+	case GuardSpace12h:
+		return 12 * time.Hour
+	case GuardSpace24h:
+		return 24 * time.Hour
+	}
+	return 0
+}
+
+// GuardGrantClass is the allowlist shared by the guard and its server.
+func GuardGrantClass(class string) bool {
+	switch class {
+	case "rm", "mv", "delegate", "trap":
+		return true
+	}
+	return false
+}
+
+type GuardSpaceGrant struct {
+	Class   string    `json:"class"`
+	Expires time.Time `json:"expires"`
+}
+
+type GuardGrantInfo struct {
+	GuardSpaceGrant
+	WorkspaceID    string `json:"workspace_id"`
+	WorkspaceLabel string `json:"workspace_label,omitempty"`
+}
+
+type GuardGrantsParams struct {
+	Workspace string `json:"workspace,omitempty"`
+	Class     string `json:"class,omitempty"`
+	RevokeAll bool   `json:"revoke_all,omitempty"`
+}
+
+type GuardGrantsResult struct {
+	Grants  []GuardGrantInfo `json:"grants"`
+	Revoked int              `json:"revoked,omitempty"`
+}
+
+// GuardSpaceDecision is written by the server after authenticating the guard entry.
+type GuardSpaceDecision struct {
+	WorkspaceID         string   `json:"workspace_id"`
+	WorkspaceGeneration string   `json:"workspace_generation"`
+	Classes             []string `json:"classes"`
+	Owner               int      `json:"owner"`
+	ProcessStart        string   `json:"process_start"`
+	Revoked             bool     `json:"revoked,omitempty"`
+}
+
+func (d Decision) IsApproval() bool {
+	if d.Status != "answered" || d.Answer == nil || d.Answer.OptionID == nil {
+		return false
+	}
+	for _, option := range d.Options {
+		if option.ID == *d.Answer.OptionID {
+			return option.Role == "approve"
+		}
+	}
+	return false
+}
+
+const (
+	MethodGuardBridgeStatus = "guard.bridge-status"
+	MethodGuardBridgeEnsure = "guard.bridge-ensure"
+)
+
+type GuardBridgeStatusParams struct {
+	PID int `json:"pid"`
+}
+type GuardBridgeStatusResult struct {
+	Registered bool `json:"registered"`
+}
+type GuardBridgeEnsureParams struct {
+	PluginID  string `json:"plugin_id"`
+	CheckOnly bool   `json:"check_only,omitempty"`
+}

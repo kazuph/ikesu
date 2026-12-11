@@ -165,17 +165,32 @@ func trapActionCommands(i Input, action string) ([]Input, error) {
 	// A registration does not know the variable values at trap execution.
 	i.shellVariables, i.shellArrays, i.Env, i.AuthorizationEnv = nil, nil, nil, nil
 	commands, err := lineCommands(i, action)
-	if err == nil {
-		for _, cmd := range commands {
-			if cmd.Unresolved || cmd.CwdUncertain {
-				return commands, fmt.Errorf("トラップの実行時の引数・書き込み先を安全に確定できません")
-			}
+	for _, cmd := range commands {
+		if cmd.Unresolved || cmd.CwdUncertain {
+			return commands, fmt.Errorf("トラップの実行時の引数・書き込み先を安全に確定できません")
 		}
 	}
 	if unresolvedFailure(err) {
 		err = fmt.Errorf("トラップの実行内容を安全に確定できません: %v", err)
 	}
 	return commands, err
+}
+
+func dynamicTrapSyntax(node syntax.Node) bool {
+	switch n := node.(type) {
+	case *syntax.CmdSubst, *syntax.ProcSubst:
+		return true
+	case *syntax.CallExpr:
+		if len(n.Args) > 0 {
+			_, literal := claudeLiteral(n.Args[0])
+			return !literal
+		}
+	}
+	return false
+}
+
+func opaqueTrapCommand(command string) bool {
+	return has([]string{"eval", "source", ".", "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "ash"}, filepath.Base(command))
 }
 
 func knownTrapCall(i Input) bool {

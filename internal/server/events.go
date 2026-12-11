@@ -171,6 +171,22 @@ func (s *Server) afterExec(cmd model.Command, prev *model.StateSnap) {
 		}
 	}
 	st := s.app.State()
+	// A pane that now sits in another space entered it now, however it got
+	// there (a pane move, or its whole tab moved): grants written there
+	// before do not cover it.
+	var enteredSpace []int
+	for _, ws := range st.Workspaces {
+		for _, t := range ws.Tabs {
+			for _, pid := range t.Layout.PaneIDs() {
+				if old, existed := prev.Panes[pid]; existed && old.WSID != ws.ID {
+					enteredSpace = append(enteredSpace, pid)
+				}
+			}
+		}
+	}
+	if len(enteredSpace) > 0 {
+		s.guardPanesMoved(enteredSpace)
+	}
 
 	prevWs := map[model.WorkspaceID]model.WsSnap{}
 	for _, w := range prev.Workspaces {
@@ -182,10 +198,12 @@ func (s *Server) afterExec(cmd model.Command, prev *model.StateSnap) {
 	}
 
 	// Closed workspaces first (their tabs and panes go with them).
+	closed := false
 	for _, pw := range prev.Workspaces {
 		if _, ok := curWs[pw.ID]; ok {
 			continue
 		}
+		closed = true
 		delete(s.workspaceMetadata, int(pw.ID))
 		s.browser.deleteWorkspaceURL(fmtWorkspaceID(int(pw.ID)))
 		for _, pt := range pw.Tabs {
@@ -195,6 +213,9 @@ func (s *Server) afterExec(cmd model.Command, prev *model.StateSnap) {
 		}
 		s.emitEvent("workspace_closed", ev("workspace_closed",
 			"workspace_id", fmtWorkspaceID(int(pw.ID))))
+	}
+	if closed {
+		s.pruneGuardGrants()
 	}
 	// Created workspaces.
 	for i, ws := range st.Workspaces {
@@ -553,7 +574,7 @@ func (s *Server) serveEvents(conn net.Conn, req *api.Request) {
 		if !types[env.Event] {
 			continue
 		}
-		if !writeEvent(conn, env) {
+		if !writeEvent(conn, s.guardEventForPeer(env, req.PeerPID)) {
 			return
 		}
 	}
@@ -570,7 +591,7 @@ func (s *Server) serveEvents(conn net.Conn, req *api.Request) {
 		case <-s.sup.Done():
 			return
 		case env := <-sub.ch:
-			if !writeEvent(conn, env) {
+			if !writeEvent(conn, s.guardEventForPeer(env, req.PeerPID)) {
 				return
 			}
 		}

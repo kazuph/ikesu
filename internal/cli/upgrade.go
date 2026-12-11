@@ -265,12 +265,19 @@ func upgradeLocal(home, entry string, opts upgradeOptions, out, warnings io.Writ
 	probe = target
 	fmt.Fprintf(out, "retained: %s (%s)\n", version, target)
 	changed := false
+	var bridgeSession string
 	for _, session := range opts.sessions {
 		current, err := upgradePing(target, session)
 		if err != nil {
 			return false, err
 		}
-		if current == "" || current == version {
+		if current == "" {
+			continue
+		}
+		if bridgeSession == "" {
+			bridgeSession = session
+		}
+		if current == version {
 			continue
 		}
 		if _, err := checkedUpgradeCommand(childenv.Command(target, "--session", session, "server", "live-handoff", "--import-exe", target, "--expected-version", version)); err != nil {
@@ -280,6 +287,15 @@ func upgradeLocal(home, entry string, opts upgradeOptions, out, warnings io.Writ
 			return false, fmt.Errorf("handoff version verification failed for %s: %s (%v)", session, current, err)
 		}
 		changed = true
+	}
+	if bridgeSession != "" {
+		result, err := checkedUpgradeCommand(childenv.Command(target, "--session", bridgeSession, "guard", "bridge-refresh"))
+		if err != nil {
+			return false, fmt.Errorf("bridge registration verification failed for %s: %w", bridgeSession, err)
+		}
+		if result != "" {
+			fmt.Fprintln(out, result)
+		}
 	}
 	watches := findDecisionWatches(home, warnings)
 	if link, err := os.Readlink(entry); err != nil || link != target {
@@ -294,7 +310,6 @@ func upgradeLocal(home, entry string, opts upgradeOptions, out, warnings io.Writ
 	}
 	*after = actual
 	observeDecisionWatches(watches, version, out, warnings)
-	restartUpgradedBridges(home, target, version, out, warnings)
 	return changed, nil
 }
 
