@@ -14,6 +14,7 @@ import (
 	"github.com/kazuph/ikesu/internal/layout"
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/render"
+	"github.com/kazuph/ikesu/internal/runtime"
 )
 
 // isCtrlB detects the prefix key.
@@ -310,7 +311,9 @@ func (a *App) newWorkspaceInSection(section model.Section) {
 			cwd = cached
 		}
 	}
-	cwd = a.newPaneCwd(cwd)
+	// The cached cwd can be a directory the space's shell entered and that
+	// was deleted later; a shell cannot start there.
+	cwd = runtime.ExistingDir(a.newPaneCwd(cwd))
 	_ = a.exec(model.CmdNewWorkspace{Cwd: cwd, Name: filepath.Base(cwd), Section: section, InsertAfterActive: true})
 }
 

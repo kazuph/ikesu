@@ -312,6 +312,46 @@ func (a *App) copiedFlashAt(now time.Time) string {
 	return ""
 }
 
+// closeFailedSpawns closes a pane whose process never started, so it does
+// not stay blank with nothing running in it. A caller that rolls back its
+// own failed spawn closes the pane in the same turn; whatever is still left
+// by the next tick is closed here, and the reason is shown.
+func (a *App) closeFailedSpawns() {
+	for id, failure := range a.spawnFailed {
+		delete(a.spawnFailed, id)
+		if a.sup.Get(id) != nil {
+			continue
+		}
+		switch {
+		case a.st.Overlay != nil && a.st.Overlay.PaneID == id:
+			_ = a.exec(model.CmdCloseOverlay{})
+		case a.st.PopupByPane(id) != nil:
+			_ = a.exec(model.CmdClosePopup{Pane: id})
+		default:
+			if wi, _ := a.st.FindPane(id); wi < 0 {
+				continue
+			}
+			_ = a.exec(model.CmdPaneExited{Pane: id})
+		}
+		failure.ui.ShowToast("pane failed to start", failure.err.Error(), "error", failure.ui.focusedPane())
+	}
+}
+
+// spawnFailure remembers why a pane did not start and which screen asked for it.
+type spawnFailure struct {
+	err error
+	ui  *App
+}
+
+// spawnOwner is the App whose loop ticks; every attached screen shares its
+// panes, so failed spawns are tracked there.
+func (a *App) spawnOwner() *App {
+	if a.viewerOwner != nil {
+		return a.viewerOwner
+	}
+	return a
+}
+
 // onTick handles periodic work: spinner animation, copied-flash expiry,
 // foreground-process polling, and detection.
 func (a *App) onTick() {
@@ -322,6 +362,7 @@ func (a *App) onTick() {
 	now := time.Now()
 	a.flushSidebarDividerClicks(now)
 	a.expirePaneScrollbars(now)
+	a.closeFailedSpawns()
 	for _, ev := range a.sup.TakePendingChanges() {
 		a.onRuntimeEvent(ev)
 	}
@@ -530,8 +571,16 @@ func (a *App) effect(e model.Effect) {
 		}
 		if _, err := spawn(e.Pane, e.Cwd, r.W, r.H, env, e.Argv); err != nil {
 			a.lastSpawnError = err
+			owner := a.spawnOwner()
+			if owner.spawnFailed == nil {
+				owner.spawnFailed = map[int]spawnFailure{}
+			}
+			owner.spawnFailed[e.Pane] = spawnFailure{err: err, ui: a}
+		} else {
+			delete(a.spawnOwner().spawnFailed, e.Pane)
 		}
 	case model.EffKillPane:
+		delete(a.spawnOwner().spawnFailed, e.Pane)
 		a.forgetPaneFocus(e.Pane)
 		a.forgetClosedSizeTabs()
 		a.removeEditorFile(e.Pane)

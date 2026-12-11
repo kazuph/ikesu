@@ -385,6 +385,7 @@ type App struct {
 	spin                                     int
 	lastDraw                                 time.Time
 	lastSpawnError                           error
+	spawnFailed                              map[int]spawnFailure
 	dirty                                    bool
 	quit                                     bool
 
