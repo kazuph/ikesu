@@ -1,7 +1,7 @@
 id = "pi"
-version = "2026.06.10.1"
+version = "2026.12.11.1"
 min_engine_version = 1
-updated_at = "2026-06-10T00:00:00Z"
+updated_at = "2026-12-11T00:00:00Z"
 aliases = ["herdr:pi"]
 
 [[rules]]
@@ -11,3 +11,44 @@ priority = 100
 region = "whole_recent"
 visible_working = true
 contains = ["Working..."]
+
+# pi reports its own state with OSC 7501 ("state=working:app=pi:msg=…")
+# when the terminal reads it; ikesu sets PI_PROGRAM_STATUS=1 for its panes.
+# The report wins over anything drawn on the screen.
+[[rules]]
+id = "program_status_blocked"
+state = "blocked"
+priority = 960
+region = "osc_program_status"
+visible_blocker = true
+regex = ['(?:^|:)state=blocked(?::|$)']
+
+[[rules]]
+id = "program_status_working"
+state = "working"
+priority = 950
+region = "osc_program_status"
+visible_working = true
+regex = ['(?:^|:)state=working(?::|$)']
+
+[[rules]]
+id = "program_status_idle"
+state = "idle"
+priority = 940
+region = "osc_program_status"
+visible_idle = true
+regex = ['(?:^|:)state=(?:idle|done|error)(?::|$)']
+
+# Without the report (pi started outside ikesu, or before this version), read
+# the busy line pi 1.9 draws as the editor's top border: a rule with a braille
+# spinner and an optional label ("── ⠋ Working ───", "───⠋───" when narrow,
+# "… ↑ 3 more ──" when the editor scrolls), followed by the editor's lines and
+# its bottom border. The editor's borders start at column 0, while pi indents
+# every line of a reply, so a quoted busy line in a reply does not count.
+[[rules]]
+id = "working_spinner_rule"
+state = "working"
+priority = 110
+region = "bottom_non_empty_lines(40)"
+visible_working = true
+regex = ['(?m)^─+[ \t]*[\x{2800}-\x{28FF}](?:[^\n]*[^─\n])?─+[ \t]*\n(?:(?:[^─\n][^\n]*)?\n)*─']

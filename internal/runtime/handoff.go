@@ -7,6 +7,7 @@ import (
 	"github.com/kazuph/ikesu/internal/guard"
 	"github.com/kazuph/ikesu/internal/kitty"
 	"golang.org/x/sys/unix"
+	"maps"
 	"os"
 	"sort"
 	"time"
@@ -236,7 +237,7 @@ func (s *Supervisor) ImportHandoff(states []PaneTransfer, files []*os.File) erro
 		}
 		q := v.Snapshot
 		p.fgPID, p.procName, p.agentID, p.procCwd = q.FgPID, q.ProcName, q.AgentID, q.Cwd
-		p.oscTitle, p.oscProgress, p.altScreen = q.OSCTitle, q.OSCProgress, q.AltScreen
+		p.oscTitle, p.oscProgress, p.programStatus, p.altScreen = q.OSCTitle, q.OSCProgress, maps.Clone(q.ProgramStatus), q.AltScreen
 		p.mouseTracking, p.mouseMotion, p.appCursorKeys = q.MouseTracking, q.MouseMotion, q.AppCursorKeys
 		p.cursor, p.scrollbarVisible, p.dead = q.Cursor, q.ScrollbarVisible, q.Dead
 		p.importedExited.Store(q.Dead)

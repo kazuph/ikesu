@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -112,6 +113,7 @@ type Pane struct {
 	procCwd            string
 	oscTitle           string
 	oscProgress        string
+	programStatus      map[string]string // last OSC 7501 report per app, such as "pi" → "state=working:app=pi"
 	clipboard          []string
 	altScreen          bool
 	mouseTracking      bool
@@ -140,6 +142,7 @@ type Snapshot struct {
 	Cwd              string
 	OSCTitle         string
 	OSCProgress      string
+	ProgramStatus    map[string]string `json:",omitempty"`
 	AltScreen        bool
 	MouseTracking    bool
 	MouseMotion      bool
@@ -763,6 +766,7 @@ func (p *Pane) snapshotLocked() Snapshot {
 		Cwd:              p.procCwdOrDefault(),
 		OSCTitle:         p.oscTitle,
 		OSCProgress:      p.oscProgress,
+		ProgramStatus:    maps.Clone(p.programStatus),
 		AltScreen:        p.altScreen,
 		MouseTracking:    p.mouseTracking,
 		MouseMotion:      p.mouseMotion,
@@ -929,6 +933,8 @@ func (p *Pane) applyProcessObservation(obs processObservation) {
 		// A new foreground process must not inherit OSC evidence.
 		p.oscTitle = ""
 		p.oscProgress = ""
+		// OSC 7501 reports are kept: each carries its app, and a new pi sends
+		// its own report as it starts, possibly before this observation.
 	}
 	effective := p.effectiveAgent()
 	if effective == "" && p.guardStarted != "" {
@@ -950,7 +956,7 @@ func (p *Pane) applyProcessObservation(obs processObservation) {
 // PollProcess; exposed for tests).
 func (p *Pane) ClearOSC() {
 	p.mu.Lock()
-	p.oscTitle, p.oscProgress = "", ""
+	p.oscTitle, p.oscProgress, p.programStatus = "", "", nil
 	p.mu.Unlock()
 }
 
