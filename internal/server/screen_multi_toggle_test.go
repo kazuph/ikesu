@@ -48,6 +48,25 @@ func (ts *toggleScreen) picture(base string) string {
 	return strings.Join(lines, "\n")
 }
 
+// A free input already checked on screen would be submitted with the answer,
+// so an answer without text is refused and no key is sent.
+func TestScreenPromptSpaceToggleRefusesCheckedFreeInput(t *testing.T) {
+	teststate.Lock(t)
+	s, p, input := screenTerminal(t, "claude-multi-toggle", "claude")
+	paintScreen(p, strings.Replace(screenDialog(t, "claude-multi-toggle"), "4. [ ] Type", "4. [✔] Type", 1))
+	scanScreen(s)
+	d := screenRecord(t, s)
+	resp := s.dispatch(&api.Request{ID: "answer", Method: api.MethodDecisionAnswer, Params: api.MarshalParams(api.DecisionAnswerParams{
+		DecisionID: d.DecisionID, OptionIDs: []string{"1"},
+	})})
+	if resp.Err == nil {
+		t.Fatal("answer submitted with a checked free input")
+	}
+	if keys, _ := os.ReadFile(input); len(keys) != 0 {
+		t.Fatalf("keys sent: %q", keys)
+	}
+}
+
 func TestScreenPromptAnswersSpaceToggleMultiSelect(t *testing.T) {
 	teststate.Lock(t)
 	s, p, input := screenTerminal(t, "claude-multi-toggle", "claude")

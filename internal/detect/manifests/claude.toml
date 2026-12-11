@@ -88,7 +88,7 @@ any = [
     { any = [
       { contains = ["enter to confirm"] },
       # A single multi-select question: "↑/↓ to navigate · Space to toggle · Esc to cancel".
-      { contains = ["space to toggle"], any = [
+      { contains = ["space to toggle"], line_regex = ['^\s*(?:❯\s*)?\d+\.\s+\[.\]\s'], any = [
         { contains = ["↑/↓ to navigate"] },
         { contains = ["↑↓ to navigate"] },
         { contains = ["arrow keys to navigate"] },

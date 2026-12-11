@@ -210,7 +210,7 @@ func ParseWithTextID(agent string, screen []string, textID string) *Prompt {
 	lastOption := -1
 	previousDescription := ""
 	seen := map[string]bool{}
-	for _, line := range lines[first:] {
+	for index, line := range lines[first:] {
 		trim := strings.TrimSpace(line)
 		if strings.HasPrefix(trim, "Notes: press") {
 			lastOption = -1
@@ -271,8 +271,9 @@ func ParseWithTextID(agent string, screen []string, textID string) *Prompt {
 			}
 			continue
 		}
-		if strings.Contains(strings.ToLower(trim), "enter to") || strings.Contains(strings.ToLower(trim), "esc to") {
-			p.SpaceToggle = p.Params.MultiSelect && strings.Contains(strings.ToLower(trim), "space to toggle")
+		if lower := strings.ToLower(trim); strings.Contains(lower, "enter to") || strings.Contains(lower, "esc to") || strings.Contains(lower, "space to toggle") {
+			// The footer can be drawn on more than one line; read all of it.
+			p.SpaceToggle = p.Params.MultiSelect && strings.Contains(strings.ToLower(strings.Join(lines[first+index:], " ")), "space to toggle")
 			break
 		}
 		if trim == "" || solidRule(trim) || strings.HasPrefix(trim, "╌") {

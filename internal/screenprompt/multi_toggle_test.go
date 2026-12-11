@@ -1,6 +1,9 @@
 package screenprompt
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestClaudeMultiSelectSpaceToggleParses(t *testing.T) {
 	p := Parse("claude", fixture(t, "claude-multi-toggle"))
@@ -12,5 +15,17 @@ func TestClaudeMultiSelectSpaceToggleParses(t *testing.T) {
 	}
 	if q := Parse("claude", fixture(t, "claude-multi-wide")); q == nil || q.SpaceToggle {
 		t.Fatal("tabbed questions keep number-key toggles")
+	}
+	// A footer drawn over two lines still names Space as the toggle.
+	var split []string
+	for _, line := range fixture(t, "claude-multi-toggle") {
+		if strings.Contains(line, "Space to toggle") {
+			split = append(split, " ↑/↓ to navigate · Space to toggle", " Esc to cancel")
+			continue
+		}
+		split = append(split, line)
+	}
+	if q := Parse("claude", split); q == nil || !q.SpaceToggle {
+		t.Fatalf("split footer: %+v", q)
 	}
 }
