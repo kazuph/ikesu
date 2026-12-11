@@ -46,7 +46,7 @@ final class GhosttyLinkClickTests: XCTestCase {
         window.makeFirstResponder(view)
 
         var opened: [(String, Bool)] = []
-        GhosttyRuntime.shared.onOpenURL = { raw, external in opened.append((raw, external)) }
+        GhosttyRuntime.shared.onOpenURL = { raw, external, _ in opened.append((raw, external)) }
 
         let enable = reporting ? "printf '\\033[?1000h\\033[?1002h\\033[?1003h\\033[?1006h'; " : ""
         let osc = ProcessInfo.processInfo.environment["IKESU_LINKTEST_OSC8"]
@@ -114,7 +114,7 @@ final class GhosttyLinkClickTests: XCTestCase {
         window.contentView = view
         window.makeFirstResponder(view)
         var opened: [(String, Bool)] = []
-        GhosttyRuntime.shared.onOpenURL = { raw, external in opened.append((raw, external)) }
+        GhosttyRuntime.shared.onOpenURL = { raw, external, _ in opened.append((raw, external)) }
         view.configureAndStart(executable: ikesu, args: ["--no-session"], environment: ["SHELL=" + shell, "IKESU_DESKTOP_APP=" + (env["IKESU_LINKTEST_DESKTOP"] ?? "")], currentDirectory: "/tmp")
         spin(6.0)
         guard let s = view.surface else { return XCTFail("no surface") }
