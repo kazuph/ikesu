@@ -14,7 +14,7 @@ final class GhosttyRuntime {
 
     var onBellRang: (() -> Void)?
     var onDesktopNotification: ((_ title: String, _ body: String) -> Void)?
-    var onOpenURL: ((_ rawURL: String, _ openExternally: Bool) -> Void)?
+    var onOpenURL: ((_ rawURL: String, _ openExternally: Bool, _ sourcePaneID: String?) -> Void)?
     var onProgressReport: ((_ state: TerminalProgressState) -> Void)?
     var lastMouseClickHadShift: Bool = false
 
@@ -254,9 +254,10 @@ final class GhosttyRuntime {
             DispatchQueue.main.async {
                 view?.markOpenURLHandled()
                 let resolved = view?.resolveWrappedLink(rawURL: raw) ?? raw
+                let sourcePaneID = view?.clickedPaneID()
                 let openExternally = GhosttyRuntime.shared.lastMouseClickHadShift
                 if let handler = GhosttyRuntime.shared.onOpenURL {
-                    handler(resolved, openExternally)
+                    handler(resolved, openExternally, sourcePaneID)
                 } else if let url = URL(string: resolved) ?? resolved.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed).flatMap(URL.init(string:)) {
                     NSWorkspace.shared.open(url)
                 }

@@ -87,6 +87,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     private var attentionState = AttentionBadgeState()
     private let appUpdater = AppUpdater()
     private var checkUpdatesMenuItem: NSMenuItem?
+    private var yunomiMarkdownMenuItem: NSMenuItem?
+    private let yunomiManager = YunomiSessionManager()
 
     init(options: LaunchOptions) {
         self.options = options
@@ -186,7 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         GhosttyRuntime.shared.onProgressReport = { [weak self] state in
             self?.updateDockProgress(state)
         }
-        GhosttyRuntime.shared.onOpenURL = { [weak self, weak splitVC] rawURL, openExternally in
+        GhosttyRuntime.shared.onOpenURL = { [weak self, weak splitVC] rawURL, openExternally, sourcePaneID in
             if openExternally {
                 if let normalized = URLNormalizer.normalize(rawURL), let url = URL(string: normalized) {
                     NSWorkspace.shared.open(url)
@@ -194,6 +196,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
                     NSWorkspace.shared.open(url)
                 }
             } else {
+                if let self,
+                   self.preferencesStore.snapshot().openMarkdownWithYunomi,
+                   let mdPath = YunomiMarkdownPolicy.localMarkdownFilePath(from: rawURL),
+                   FileManager.default.fileExists(atPath: mdPath) {
+                    let targetPaneID = sourcePaneID ?? self.bridge?.activeFocusedPaneID
+                    let ikesuBin = self.bridge?.ikesuBin ?? self.options.ikesuBin ?? "ikesu"
+                    let sessionName = self.bridge?.sessionName ?? self.options.sessionName
+                    NSApp.activate(ignoringOtherApps: true)
+                    self.window?.makeKeyAndOrderFront(nil)
+                    self.yunomiManager.openMarkdown(
+                        filePath: mdPath,
+                        paneID: targetPaneID,
+                        ikesuBin: ikesuBin,
+                        sessionName: sessionName
+                    ) { [weak splitVC] yunomiURL in
+                        if let yunomiURL {
+                            splitVC?.openURLInBrowser(yunomiURL, inNewTab: true)
+                        } else {
+                            splitVC?.openURLInBrowser(rawURL, inNewTab: true)
+                        }
+                    }
+                    return
+                }
                 splitVC?.openURLInBrowser(rawURL, inNewTab: true)
                 NSApp.activate(ignoringOtherApps: true)
                 self?.window?.makeKeyAndOrderFront(nil)
@@ -318,6 +343,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        yunomiManager.shutdownAll()
         appUpdater.stop()
         bridge?.stop()
         terminalSurface?.terminate()
@@ -383,6 +409,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         let commentItem = NSMenuItem(title: "選択箇所にコメント", action: #selector(commentOnSelection(_:)), keyEquivalent: "m")
         commentItem.keyEquivalentModifierMask = [.command, .shift]
         viewMenu.addItem(commentItem)
+        let yunomiItem = NSMenuItem(
+            title: "Markdown を yunomi で開く",
+            action: #selector(toggleOpenMarkdownWithYunomi(_:)),
+            keyEquivalent: ""
+        )
+        yunomiItem.state = preferencesStore.snapshot().openMarkdownWithYunomi ? .on : .off
+        viewMenu.addItem(yunomiItem)
+        yunomiMarkdownMenuItem = yunomiItem
         viewMenu.addItem(NSMenuItem.separator())
         viewMenu.addItem(NSMenuItem(title: "拡大", action: #selector(zoomInActivePane(_:)), keyEquivalent: "+"))
         viewMenu.addItem(NSMenuItem(title: "縮小", action: #selector(zoomOutActivePane(_:)), keyEquivalent: "-"))
@@ -456,6 +490,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
 
     @objc private func commentOnSelection(_ sender: Any?) {
         splitVC.browserPane.openCommentDialogForCurrentSelection()
+    }
+
+    @objc private func toggleOpenMarkdownWithYunomi(_ sender: Any?) {
+        let next = !preferencesStore.snapshot().openMarkdownWithYunomi
+        preferencesStore.setOpenMarkdownWithYunomi(next)
+        yunomiMarkdownMenuItem?.state = next ? .on : .off
     }
 
     @objc private func zoomInActivePane(_ sender: Any?) {
