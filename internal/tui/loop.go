@@ -257,7 +257,7 @@ func (a *App) detectPane(pid int, visible bool, now time.Time) {
 	}
 	sn := p.Snapshot()
 	agentID := sn.ScreenAgent()
-	in := detect.Input{OSCTitle: sn.OSCTitle, OSCProgress: sn.OSCProgress}
+	in := detect.Input{OSCTitle: sn.OSCTitle, OSCProgress: sn.OSCProgress, ProgramStatus: sn.ProgramStatus[agentID]}
 	if agentID != "" {
 		in.Screen = p.ScreenText()
 	}
