@@ -107,7 +107,8 @@ func TestIkesuZoomSurvivesSavedSessionRestart(t *testing.T) {
 	teststate.Setenv(t, "IKESU_STATE_DIR", base)
 	teststate.Setenv(t, "SHELL", "/bin/sh")
 	dir, done := startServerAt(t, "zoom-persist")
-	apiOK(t, dir, api.MethodPaneSplit, api.PaneSplitParams{Direction: "right", Focus: true}, nil)
+	ws1 := "s1"
+	apiOK(t, dir, api.MethodPaneSplit, api.PaneSplitParams{WorkspaceID: &ws1, Direction: "right", Focus: true}, nil)
 	ids := paneIDs(t, dir)
 	pid := ids[1]
 	apiOK(t, dir, api.MethodPaneZoom, api.PaneZoomParams{PaneID: &pid, Mode: "on"}, nil)

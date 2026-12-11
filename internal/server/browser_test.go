@@ -15,7 +15,7 @@ func TestBrowserLifecycleEventsValidationAndWorkspacePurge(t *testing.T) {
 	defer stopServer(t, dir, done)
 
 	var status api.BrowserStatusResult
-	apiOK(t, dir, api.MethodBrowserStatus, api.BrowserCommandParams{}, &status)
+	apiOK(t, dir, api.MethodBrowserStatus, api.BrowserCommandParams{WorkspaceID: "s1"}, &status)
 	if !status.Browser.Open || status.Browser.Side != "right" || status.Browser.Revision != 0 {
 		t.Fatalf("unexpected default status: %+v", status)
 	}
@@ -24,8 +24,9 @@ func TestBrowserLifecycleEventsValidationAndWorkspacePurge(t *testing.T) {
 	defer conn.Close()
 
 	apiOK(t, dir, api.MethodBrowserOpen, api.BrowserCommandParams{
-		URL:  "localhost:5173/preview",
-		Side: "left",
+		URL:         "localhost:5173/preview",
+		Side:        "left",
+		WorkspaceID: "s1",
 	}, &status)
 	if !status.Browser.Open || status.Browser.Side != "left" || status.Browser.URL != "http://localhost:5173/preview" {
 		t.Fatalf("unexpected open result: %+v", status)
@@ -54,50 +55,50 @@ func TestBrowserLifecycleEventsValidationAndWorkspacePurge(t *testing.T) {
 	}
 
 	// Host matching must not treat localhost.example.org as loopback http://
-	apiOK(t, dir, api.MethodBrowserURL, api.BrowserCommandParams{URL: "localhost.example.org/docs"}, &status)
+	apiOK(t, dir, api.MethodBrowserURL, api.BrowserCommandParams{URL: "localhost.example.org/docs", WorkspaceID: "s1"}, &status)
 	if status.Browser.URL != "https://localhost.example.org/docs" {
 		t.Fatalf("localhost.example.org normalized to %q, want https://localhost.example.org/docs", status.Browser.URL)
 	}
 
 	prevRev := status.Browser.Revision
-	if resp := apiReq(t, dir, api.MethodBrowserURL, api.BrowserCommandParams{URL: "https://"}); resp.Err == nil {
+	if resp := apiReq(t, dir, api.MethodBrowserURL, api.BrowserCommandParams{URL: "https://", WorkspaceID: "s1"}); resp.Err == nil {
 		t.Fatalf("expected error for invalid https://")
 	}
-	apiOK(t, dir, api.MethodBrowserStatus, api.BrowserCommandParams{}, &status)
+	apiOK(t, dir, api.MethodBrowserStatus, api.BrowserCommandParams{WorkspaceID: "s1"}, &status)
 	if status.Browser.Revision != prevRev {
 		t.Fatalf("invalid url changed revision from %d to %d", prevRev, status.Browser.Revision)
 	}
 
-	apiOK(t, dir, api.MethodBrowserSide, api.BrowserCommandParams{Side: "swap"}, &status)
+	apiOK(t, dir, api.MethodBrowserSide, api.BrowserCommandParams{Side: "swap", WorkspaceID: "s1"}, &status)
 	if status.Browser.Side != "right" || !status.Browser.Open {
 		t.Fatalf("swap failed: %+v", status)
 	}
 
-	apiOK(t, dir, api.MethodBrowserClose, api.BrowserCommandParams{}, &status)
+	apiOK(t, dir, api.MethodBrowserClose, api.BrowserCommandParams{WorkspaceID: "s1"}, &status)
 	if status.Browser.Open {
 		t.Fatalf("close failed: %+v", status)
 	}
-	if resp := apiReq(t, dir, api.MethodBrowserOpen, api.BrowserCommandParams{Side: "invalid"}); resp.Err == nil {
+	if resp := apiReq(t, dir, api.MethodBrowserOpen, api.BrowserCommandParams{Side: "invalid", WorkspaceID: "s1"}); resp.Err == nil {
 		t.Fatalf("expected error for invalid side on open")
 	}
-	apiOK(t, dir, api.MethodBrowserStatus, api.BrowserCommandParams{}, &status)
+	apiOK(t, dir, api.MethodBrowserStatus, api.BrowserCommandParams{WorkspaceID: "s1"}, &status)
 	if status.Browser.Open {
 		t.Fatalf("invalid open side mutated Open to true: %+v", status)
 	}
-	if resp := apiReq(t, dir, api.MethodBrowserOpen, api.BrowserCommandParams{URL: "https://"}); resp.Err == nil {
+	if resp := apiReq(t, dir, api.MethodBrowserOpen, api.BrowserCommandParams{URL: "https://", WorkspaceID: "s1"}); resp.Err == nil {
 		t.Fatalf("expected error for invalid url on open")
 	}
-	apiOK(t, dir, api.MethodBrowserStatus, api.BrowserCommandParams{}, &status)
+	apiOK(t, dir, api.MethodBrowserStatus, api.BrowserCommandParams{WorkspaceID: "s1"}, &status)
 	if status.Browser.Open {
 		t.Fatalf("invalid open url mutated Open to true: %+v", status)
 	}
 
 	prevRev = status.Browser.Revision
-	if resp := apiReq(t, dir, api.MethodBrowserURL, api.BrowserCommandParams{URL: "https://:443"}); resp.Err == nil {
+	if resp := apiReq(t, dir, api.MethodBrowserURL, api.BrowserCommandParams{URL: "https://:443", WorkspaceID: "s1"}); resp.Err == nil {
 		t.Fatalf("expected error for hostless https://:443")
 	}
 	var afterPortOnly api.BrowserStatusResult
-	apiOK(t, dir, api.MethodBrowserStatus, api.BrowserCommandParams{}, &afterPortOnly)
+	apiOK(t, dir, api.MethodBrowserStatus, api.BrowserCommandParams{WorkspaceID: "s1"}, &afterPortOnly)
 	if afterPortOnly.Browser.Revision != prevRev {
 		t.Fatalf("hostless url changed revision from %d to %d", prevRev, afterPortOnly.Browser.Revision)
 	}
@@ -113,7 +114,7 @@ func TestBrowserLifecycleEventsValidationAndWorkspacePurge(t *testing.T) {
 	}
 	apiOK(t, dir, api.MethodWorkspaceClose, api.WorkspaceTarget{WorkspaceID: wsID}, nil)
 	var afterClose api.BrowserStatusResult
-	apiOK(t, dir, api.MethodBrowserStatus, api.BrowserCommandParams{}, &afterClose)
+	apiOK(t, dir, api.MethodBrowserStatus, api.BrowserCommandParams{WorkspaceID: "s1"}, &afterClose)
 	if _, exists := afterClose.Browser.WorkspaceURLs[wsID]; exists {
 		t.Fatalf("expected closed workspace %s URL purged, still present: %+v", wsID, afterClose.Browser.WorkspaceURLs)
 	}
@@ -128,9 +129,9 @@ func TestBrowserLifecycleEventsValidationAndWorkspacePurge(t *testing.T) {
 		go func(idx int) {
 			defer wg.Done()
 			if idx%2 == 0 {
-				apiReq(t, dir, api.MethodBrowserSide, api.BrowserCommandParams{Side: "swap"})
+				apiReq(t, dir, api.MethodBrowserSide, api.BrowserCommandParams{Side: "swap", WorkspaceID: "s1"})
 			} else {
-				apiReq(t, dir, api.MethodBrowserReload, api.BrowserCommandParams{})
+				apiReq(t, dir, api.MethodBrowserReload, api.BrowserCommandParams{WorkspaceID: "s1"})
 			}
 		}(i)
 		go func() {

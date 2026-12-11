@@ -138,7 +138,8 @@ func (s *Server) nodeDescription(n *layout.Node) *api.LayoutNode {
 
 func strp(v string) *string { return &v }
 
-func (s *Server) paneLayout(id string, p api.PaneLayoutParams) api.Response {
+func (s *Server) paneLayout(req *api.Request, p api.PaneLayoutParams) api.Response {
+	id := req.ID
 	ref := ""
 	if p.PaneID != nil {
 		ref = *p.PaneID
@@ -150,14 +151,15 @@ func (s *Server) paneLayout(id string, p api.PaneLayoutParams) api.Response {
 		}
 		return api.Success(id, api.PaneLayoutResult{Type: "pane_layout", Layout: s.layoutSnapshot(wi, ti)})
 	}
-	_, wi, ti, ok := s.resolvePane(ref)
-	if !ok {
-		return s.paneNotFound(id, ref)
+	_, wi, ti, err := s.resolvePane(req, ref)
+	if err != nil {
+		return api.Failure(id, err.Code, err.Message)
 	}
 	return api.Success(id, api.PaneLayoutResult{Type: "pane_layout", Layout: s.layoutSnapshot(wi, ti)})
 }
 
-func (s *Server) paneNeighbor(id string, p api.PaneNeighborParams) api.Response {
+func (s *Server) paneNeighbor(req *api.Request, p api.PaneNeighborParams) api.Response {
+	id := req.ID
 	dir, ok := navDirOf(p.Direction)
 	if !ok {
 		return api.Failure(id, api.ErrInvalidRequest, fmt.Sprintf("invalid direction %q", p.Direction))
@@ -166,9 +168,9 @@ func (s *Server) paneNeighbor(id string, p api.PaneNeighborParams) api.Response 
 	if p.PaneID != nil {
 		ref = *p.PaneID
 	}
-	pid, wi, ti, ok := s.resolvePane(ref)
-	if !ok {
-		return s.paneNotFound(id, ref)
+	pid, wi, ti, err := s.resolvePane(req, ref)
+	if err != nil {
+		return api.Failure(id, err.Code, err.Message)
 	}
 	st := s.app.State()
 	l := st.Workspaces[wi].Tabs[ti].Layout
@@ -188,14 +190,15 @@ func (s *Server) paneNeighbor(id string, p api.PaneNeighborParams) api.Response 
 	})
 }
 
-func (s *Server) paneEdges(id string, p api.PaneEdgesParams) api.Response {
+func (s *Server) paneEdges(req *api.Request, p api.PaneEdgesParams) api.Response {
+	id := req.ID
 	ref := ""
 	if p.PaneID != nil {
 		ref = *p.PaneID
 	}
-	pid, wi, ti, ok := s.resolvePane(ref)
-	if !ok {
-		return s.paneNotFound(id, ref)
+	pid, wi, ti, err := s.resolvePane(req, ref)
+	if err != nil {
+		return api.Failure(id, err.Code, err.Message)
 	}
 	st := s.app.State()
 	lft, rgt, up, dwn := st.Workspaces[wi].Tabs[ti].Layout.Edges(pid, st.PanesArea())
@@ -209,7 +212,8 @@ func (s *Server) paneEdges(id string, p api.PaneEdgesParams) api.Response {
 	})
 }
 
-func (s *Server) paneFocusDirection(id string, p api.PaneFocusDirectionParams) api.Response {
+func (s *Server) paneFocusDirection(req *api.Request, p api.PaneFocusDirectionParams) api.Response {
+	id := req.ID
 	dir, ok := navDirOf(p.Direction)
 	if !ok {
 		return api.Failure(id, api.ErrInvalidRequest, fmt.Sprintf("invalid direction %q", p.Direction))
@@ -218,9 +222,9 @@ func (s *Server) paneFocusDirection(id string, p api.PaneFocusDirectionParams) a
 	if p.PaneID != nil {
 		ref = *p.PaneID
 	}
-	pid, wi, ti, ok := s.resolvePane(ref)
-	if !ok {
-		return s.paneNotFound(id, ref)
+	pid, wi, ti, err := s.resolvePane(req, ref)
+	if err != nil {
+		return api.Failure(id, err.Code, err.Message)
 	}
 	out := &model.FocusDirOutcome{Focus: -1}
 	_ = s.app.ExecCmd(model.CmdFocusPaneDir{Pane: pid, Dir: dir, Out: out})
@@ -240,7 +244,8 @@ func (s *Server) paneFocusDirection(id string, p api.PaneFocusDirectionParams) a
 	})
 }
 
-func (s *Server) paneResize(id string, p api.PaneResizeParams) api.Response {
+func (s *Server) paneResize(req *api.Request, p api.PaneResizeParams) api.Response {
+	id := req.ID
 	dir, ok := navDirOf(p.Direction)
 	if !ok {
 		return api.Failure(id, api.ErrInvalidRequest, fmt.Sprintf("invalid direction %q", p.Direction))
@@ -249,9 +254,9 @@ func (s *Server) paneResize(id string, p api.PaneResizeParams) api.Response {
 	if p.PaneID != nil {
 		ref = *p.PaneID
 	}
-	pid, wi, ti, ok := s.resolvePane(ref)
-	if !ok {
-		return s.paneNotFound(id, ref)
+	pid, wi, ti, err := s.resolvePane(req, ref)
+	if err != nil {
+		return api.Failure(id, err.Code, err.Message)
 	}
 	amount := 0.05
 	if p.Amount != nil {
@@ -272,7 +277,8 @@ func (s *Server) paneResize(id string, p api.PaneResizeParams) api.Response {
 	})
 }
 
-func (s *Server) paneSwap(id string, p api.PaneSwapParams) api.Response {
+func (s *Server) paneSwap(req *api.Request, p api.PaneSwapParams) api.Response {
+	id := req.ID
 	st := s.app.State()
 	out := &model.SwapOutcome{Target: -1}
 	var src int
@@ -286,9 +292,9 @@ func (s *Server) paneSwap(id string, p api.PaneSwapParams) api.Response {
 		if p.PaneID != nil {
 			ref = *p.PaneID
 		}
-		pid, w, t, ok := s.resolvePane(ref)
-		if !ok {
-			return s.paneNotFound(id, ref)
+		pid, w, t, err := s.resolvePane(req, ref)
+		if err != nil {
+			return api.Failure(id, err.Code, err.Message)
 		}
 		src, wi, ti = pid, w, t
 		_ = s.app.ExecCmd(model.CmdSwapDir{Pane: pid, Dir: dir, Out: out})
@@ -297,9 +303,9 @@ func (s *Server) paneSwap(id string, p api.PaneSwapParams) api.Response {
 		if p.SourcePaneID != nil {
 			srcRef = *p.SourcePaneID
 		}
-		a, w, t, ok := s.resolvePane(srcRef)
-		if !ok {
-			return s.paneNotFound(id, srcRef)
+		a, w, t, err := s.resolvePane(req, srcRef)
+		if err != nil {
+			return api.Failure(id, err.Code, err.Message)
 		}
 		if p.TargetPaneID == nil || *p.TargetPaneID == "" {
 			return api.Failure(id, api.ErrInvalidRequest,
@@ -329,14 +335,15 @@ func (s *Server) paneSwap(id string, p api.PaneSwapParams) api.Response {
 	})
 }
 
-func (s *Server) paneZoom(id string, p api.PaneZoomParams) api.Response {
+func (s *Server) paneZoom(req *api.Request, p api.PaneZoomParams) api.Response {
+	id := req.ID
 	ref := ""
 	if p.PaneID != nil {
 		ref = *p.PaneID
 	}
-	pid, wi, ti, ok := s.resolvePane(ref)
-	if !ok {
-		return s.paneNotFound(id, ref)
+	pid, wi, ti, err := s.resolvePane(req, ref)
+	if err != nil {
+		return api.Failure(id, err.Code, err.Message)
 	}
 	out := &model.ZoomOutcome{}
 	_ = s.app.ExecCmd(model.CmdZoomPane{Pane: pid, Mode: p.Mode, Out: out})
@@ -497,7 +504,8 @@ func (s *Server) paneMove(id string, p api.PaneMoveParams) api.Response {
 
 func ptr[T any](v T) *T { return &v }
 
-func (s *Server) layoutExport(id string, p api.LayoutExportParams) api.Response {
+func (s *Server) layoutExport(req *api.Request, p api.LayoutExportParams) api.Response {
+	id := req.ID
 	var wi, ti int
 	switch {
 	case p.TabID != nil && *p.TabID != "":
@@ -512,8 +520,15 @@ func (s *Server) layoutExport(id string, p api.LayoutExportParams) api.Response 
 		}
 		wi, ti = w, t
 	default:
+		_, w, t, scopeErr := s.callerScope(req)
+		if scopeErr != nil {
+			return api.Failure(id, scopeErr.Code, scopeErr.Message)
+		}
 		st := s.app.State()
-		wi, ti = st.Active, st.Workspaces[st.Active].ActiveTab
+		wi, ti = w, st.Workspaces[w].ActiveTab
+		if ti < 0 || ti >= len(st.Workspaces[w].Tabs) {
+			ti = t
+		}
 	}
 	return api.Success(id, api.LayoutExportResult{
 		Type:   "layout_export",
@@ -521,7 +536,8 @@ func (s *Server) layoutExport(id string, p api.LayoutExportParams) api.Response 
 	})
 }
 
-func (s *Server) layoutSetSplitRatio(id string, p api.LayoutSetSplitRatioParams) api.Response {
+func (s *Server) layoutSetSplitRatio(req *api.Request, p api.LayoutSetSplitRatioParams) api.Response {
+	id := req.ID
 	var wi, ti int
 	switch {
 	case p.TabID != nil && *p.TabID != "":
@@ -536,8 +552,15 @@ func (s *Server) layoutSetSplitRatio(id string, p api.LayoutSetSplitRatioParams)
 		}
 		wi, ti = w, t
 	default:
+		_, w, t, scopeErr := s.callerScope(req)
+		if scopeErr != nil {
+			return api.Failure(id, scopeErr.Code, scopeErr.Message)
+		}
 		st := s.app.State()
-		wi, ti = st.Active, st.Workspaces[st.Active].ActiveTab
+		wi, ti = w, st.Workspaces[w].ActiveTab
+		if ti < 0 || ti >= len(st.Workspaces[w].Tabs) {
+			ti = t
+		}
 	}
 	st := s.app.State()
 	l := st.Workspaces[wi].Tabs[ti].Layout
@@ -551,9 +574,9 @@ func (s *Server) layoutSetSplitRatio(id string, p api.LayoutSetSplitRatioParams)
 	})
 }
 
-func (s *Server) layoutApply(id string, p api.LayoutApplyParams) api.Response {
-	st := s.app.State()
-	var wi, ti = st.Active, -1
+func (s *Server) layoutApply(req *api.Request, p api.LayoutApplyParams) api.Response {
+	id := req.ID
+	var wi, ti = -1, -1
 	switch {
 	case p.TabID != nil && *p.TabID != "":
 		w, t := s.findTab(*p.TabID)
@@ -566,6 +589,12 @@ func (s *Server) layoutApply(id string, p api.LayoutApplyParams) api.Response {
 		if wi < 0 {
 			return s.wsNotFound(id, *p.WorkspaceID)
 		}
+	default:
+		_, w, _, scopeErr := s.callerScope(req)
+		if scopeErr != nil {
+			return api.Failure(id, scopeErr.Code, scopeErr.Message)
+		}
+		wi = w
 	}
 	root, ok := applyNodeOf(p.Root)
 	if !ok {
@@ -592,7 +621,7 @@ func (s *Server) layoutApply(id string, p api.LayoutApplyParams) api.Response {
 	if len(out.PaneIDs) == 0 {
 		return api.Failure(id, api.ErrInvalidRequest, "layout apply produced no panes")
 	}
-	st = s.app.State()
+	st := s.app.State()
 	ws := st.Workspaces[out.WsIdx]
 	tab := ws.Tabs[out.TabIdx]
 	desc := api.LayoutDescription{

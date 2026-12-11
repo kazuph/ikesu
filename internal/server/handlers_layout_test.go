@@ -14,8 +14,9 @@ import (
 // splitRight adds one pane via pane.split and returns its id.
 func splitRight(t *testing.T, dir string) api.PaneInfoResult {
 	t.Helper()
+	ws1 := "s1"
 	var res api.PaneInfoResult
-	apiOK(t, dir, api.MethodPaneSplit, api.PaneSplitParams{Direction: "right"}, &res)
+	apiOK(t, dir, api.MethodPaneSplit, api.PaneSplitParams{WorkspaceID: &ws1, Direction: "right"}, &res)
 	return res
 }
 
@@ -26,8 +27,9 @@ func TestPaneLayoutSnapshotShape(t *testing.T) {
 	defer stopServer(t, dir, done)
 
 	splitRight(t, dir)
+	tab1 := "s1:t1"
 	var res api.PaneLayoutResult
-	apiOK(t, dir, api.MethodPaneLayout, api.PaneLayoutParams{}, &res)
+	apiOK(t, dir, api.MethodPaneLayout, api.PaneLayoutParams{TabID: &tab1}, &res)
 	if res.Type != "pane_layout" {
 		t.Fatalf("type = %q", res.Type)
 	}
@@ -151,7 +153,7 @@ func TestPaneArrangeOps(t *testing.T) {
 		PaneID: first, Arrangement: "rotate_forward",
 	}, &arr)
 	var ex api.LayoutExportResult
-	apiOK(t, dir, api.MethodLayoutExport, api.LayoutExportParams{}, &ex)
+	apiOK(t, dir, api.MethodLayoutExport, api.LayoutExportParams{PaneID: &first}, &ex)
 	root := ex.Layout.Root
 	got := [3]string{*root.First.PaneID, *root.Second.First.PaneID, *root.Second.Second.PaneID}
 	want := [3]string{third, first, second}
@@ -163,7 +165,7 @@ func TestPaneArrangeOps(t *testing.T) {
 	apiOK(t, dir, api.MethodPaneArrange, api.PaneArrangeParams{
 		PaneID: first, Arrangement: "move_left",
 	}, &arr)
-	apiOK(t, dir, api.MethodLayoutExport, api.LayoutExportParams{}, &ex)
+	apiOK(t, dir, api.MethodLayoutExport, api.LayoutExportParams{PaneID: &first}, &ex)
 	root = ex.Layout.Root
 	if *root.First.PaneID != first {
 		t.Fatalf("move_left root.first = %v, want %s", root.First.PaneID, first)
@@ -176,7 +178,7 @@ func TestPaneArrangeOps(t *testing.T) {
 	apiOK(t, dir, api.MethodPaneArrange, api.PaneArrangeParams{
 		PaneID: first, Arrangement: "equalize",
 	}, &arr)
-	apiOK(t, dir, api.MethodLayoutExport, api.LayoutExportParams{}, &ex)
+	apiOK(t, dir, api.MethodLayoutExport, api.LayoutExportParams{PaneID: &first}, &ex)
 	if got := ex.Layout.Root.Ratio; got < 0.32 || got > 0.35 {
 		t.Fatalf("equalized root ratio = %v", got)
 	}
@@ -192,8 +194,10 @@ func TestLayoutApplyCommandLeaf(t *testing.T) {
 		Type: "pane", Command: []string{"/bin/sh", "-c", "echo ikesuapply1; sleep 30"},
 	}
 	_ = cmdLeaf
+	ws1 := "s1"
 	var ar api.LayoutApplyResult
 	apiOK(t, dir, api.MethodLayoutApply, api.LayoutApplyParams{
+		WorkspaceID: &ws1,
 		Root: &api.LayoutNode{
 			Type: "split", Direction: "right", Ratio: 0.4,
 			First:  &api.LayoutNode{Type: "pane"},
@@ -237,16 +241,17 @@ func TestLayoutSetSplitRatio(t *testing.T) {
 	defer stopServer(t, dir, done)
 
 	splitRight(t, dir)
+	tab1 := "s1:t1"
 	var rr api.LayoutSplitRatioSetResult
 	apiOK(t, dir, api.MethodLayoutSetSplitRatio, api.LayoutSetSplitRatioParams{
-		Path: []bool{}, Ratio: 0.7,
+		TabID: &tab1, Path: []bool{}, Ratio: 0.7,
 	}, &rr)
 	if rr.Layout.Root.Ratio != 0.7 {
 		t.Fatalf("ratio = %v, want 0.7", rr.Layout.Root.Ratio)
 	}
 	// Bad path → split_not_found.
 	resp := apiReq(t, dir, api.MethodLayoutSetSplitRatio, api.LayoutSetSplitRatioParams{
-		Path: []bool{true, true, true}, Ratio: 0.5,
+		TabID: &tab1, Path: []bool{true, true, true}, Ratio: 0.5,
 	})
 	if resp.Err == nil || resp.Err.Code != api.ErrSplitNotFound {
 		t.Fatalf("bad path: %+v", resp.Err)

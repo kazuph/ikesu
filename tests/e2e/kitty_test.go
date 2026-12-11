@@ -93,8 +93,9 @@ while True:
 	if len(outer.Placements) != 1 || outer.Placements[0].X != p.X || outer.Placements[0].Y != p.Y || !bytes.Equal(outer.Placements[0].Image.Data, p.Image.Data) {
 		t.Fatalf("image lost after handoff: %+v", outer.Placements)
 	}
+	ws1 := "s1"
 	var tab api.TabInfoResult
-	s.rpc(api.MethodTabCreate, api.TabCreateParams{Focus: true}, &tab)
+	s.rpc(api.MethodTabCreate, api.TabCreateParams{WorkspaceID: &ws1, Focus: true}, &tab)
 	s.waitFor("tab switch removes image", 5*time.Second, func(string) bool { return len(outer.Placements) == 0 })
 	s.rpc(api.MethodTabFocus, api.TabTarget{TabID: "s1:t1"}, nil)
 	s.waitFor("tab return restores image", 5*time.Second, func(string) bool { return len(outer.Placements) == 1 })
@@ -107,7 +108,7 @@ while True:
 	var split api.PaneInfoResult
 	s.rpc(api.MethodPaneSplit, api.PaneSplitParams{TargetPaneID: &paneID, Direction: "right", Focus: false}, &split)
 	s.waitFor("split retains image", 5*time.Second, func(tx string) bool { return countPanes(tx) >= 2 && len(outer.Placements) == 1 })
-	s.rpc(api.MethodPaneSwap, api.PaneSwapParams{PaneID: &paneID, TargetPaneID: &split.Pane.PaneID}, nil)
+	s.rpc(api.MethodPaneSwap, api.PaneSwapParams{SourcePaneID: &paneID, TargetPaneID: &split.Pane.PaneID}, nil)
 	s.waitFor("pane move shifts image", 5*time.Second, func(string) bool { return len(outer.Placements) == 1 && outer.Placements[0].X > p.X })
 	moved := outer.Placements[0]
 	if moved.Y != p.Y || moved.Cols != p.Cols || moved.Rows != p.Rows || !bytes.Equal(moved.Image.Data, p.Image.Data) {

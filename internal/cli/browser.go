@@ -26,6 +26,9 @@ const browserHelp = `ikesu browser commands:
   ikesu browser status [--workspace <id>]
   ikesu browser watch
 
+Targeting:
+  Without --workspace, commands act on the calling pane's space (never the active space). Outside a pane, pass --workspace explicitly.
+
 Examples (AI recipes):
   ikesu browser open http://localhost:5173/preview --side left
   ikesu browser open ./docs/report.html --side right
@@ -286,7 +289,7 @@ func (r *runner) watchBrowserConnection(ctx context.Context, lines chan<- browse
 		return resp.Err
 	}
 
-	rawStatus, err := r.request("cli:browser:watch:status", api.MethodBrowserStatus, api.BrowserCommandParams{})
+	rawStatus, err := r.request("cli:browser:watch:status", api.MethodBrowserStatus, api.BrowserCommandParams{Global: true})
 	if err != nil {
 		return err
 	}

@@ -213,7 +213,8 @@ func (s *Server) paneRead(id string, p api.PaneReadParams) api.Response {
 	})
 }
 
-func (s *Server) paneSplit(id string, p api.PaneSplitParams) api.Response {
+func (s *Server) paneSplit(req *api.Request, p api.PaneSplitParams) api.Response {
+	id := req.ID
 	st := s.app.State()
 	var dir layout.Direction
 	switch p.Direction {
@@ -227,11 +228,17 @@ func (s *Server) paneSplit(id string, p api.PaneSplitParams) api.Response {
 	}
 	// Implicit splits target the traversal-last leaf of the tab and append
 	// to logical order (SPEC G1); explicit target_pane_id splits that pane.
-	wsIdx := st.Active
-	targetTab := st.Workspaces[st.Active].ActiveTab
+	var wsIdx, targetTab, target int
 	implicit := true
-	target := st.Workspaces[st.Active].Tabs[targetTab].Layout.LastLeaf()
-	if p.WorkspaceID != nil && *p.WorkspaceID != "" {
+	switch {
+	case p.TargetPaneID != nil && *p.TargetPaneID != "":
+		pid, idx, ti, ok := s.findPane(*p.TargetPaneID)
+		if !ok {
+			return s.paneNotFound(id, *p.TargetPaneID)
+		}
+		target, wsIdx, targetTab = pid, idx, ti
+		implicit = false
+	case p.WorkspaceID != nil && *p.WorkspaceID != "":
 		wsIdx = s.findWorkspace(*p.WorkspaceID)
 		if wsIdx < 0 {
 			return s.wsNotFound(id, *p.WorkspaceID)
@@ -239,14 +246,18 @@ func (s *Server) paneSplit(id string, p api.PaneSplitParams) api.Response {
 		ws := st.Workspaces[wsIdx]
 		targetTab = ws.ActiveTab
 		target = ws.Tabs[targetTab].Layout.LastLeaf()
-	}
-	if p.TargetPaneID != nil && *p.TargetPaneID != "" {
-		pid, idx, ti, ok := s.findPane(*p.TargetPaneID)
-		if !ok {
-			return s.paneNotFound(id, *p.TargetPaneID)
+	default:
+		_, wi, ti, scopeErr := s.callerScope(req)
+		if scopeErr != nil {
+			return api.Failure(id, scopeErr.Code, scopeErr.Message)
 		}
-		target, wsIdx, targetTab = pid, idx, ti
-		implicit = false
+		wsIdx = wi
+		ws := st.Workspaces[wsIdx]
+		targetTab = ws.ActiveTab
+		if targetTab < 0 || targetTab >= len(ws.Tabs) {
+			targetTab = ti
+		}
+		target = ws.Tabs[targetTab].Layout.LastLeaf()
 	}
 	ratio := 0.5
 	if p.Ratio != nil {
@@ -495,19 +506,15 @@ func (s *Server) paneReportAgent(id string, p api.PaneReportAgentParams) api.Res
 
 // --- pane info methods ---
 
-// resolvePane defaults an empty pane ref to the focused pane.
-func (s *Server) resolvePane(ref string) (pid, wsIdx, tabIdx int, ok bool) {
+// resolvePane defaults an empty pane ref to the calling pane, never to the UI's
+// focused pane.
+func (s *Server) resolvePane(req *api.Request, ref string) (pid, wsIdx, tabIdx int, err *api.Error) {
 	if ref == "" {
-		st := s.app.State()
-		ws := st.ActiveWorkspace()
-		if ws == nil {
-			return 0, -1, -1, false
-		}
-		t := ws.TabRef()
-		if t == nil {
-			return 0, -1, -1, false
-		}
-		return t.Layout.Focused(), st.Active, ws.ActiveTab, true
+		return s.callerScope(req)
 	}
-	return s.findPane(ref)
+	pid, wsIdx, tabIdx, ok := s.findPane(ref)
+	if !ok {
+		return 0, -1, -1, &api.Error{Code: api.ErrPaneNotFound, Message: fmt.Sprintf("pane not found: %s", ref)}
+	}
+	return pid, wsIdx, tabIdx, nil
 }

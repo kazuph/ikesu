@@ -113,7 +113,7 @@ func TestSessionObservationRejectsDuplicatePaneID(t *testing.T) {
 	pid := s.app.State().Workspaces[0].Tabs[0].Layout.Focused()
 	p := s.sup.Get(pid)
 	p.SetAgent("codex")
-	if resp := s.paneSplit("test", api.PaneSplitParams{Direction: "right"}); resp.Err != nil {
+	if resp := s.paneSplit(&api.Request{ID: "test", CallerPaneID: fmtPaneID(pid)}, api.PaneSplitParams{Direction: "right"}); resp.Err != nil {
 		t.Fatal(resp.Err)
 	}
 	ids := s.app.State().Workspaces[0].Tabs[0].Layout.PaneIDs()
@@ -142,7 +142,7 @@ func TestReportedDuplicateCodexSessionIsNotRecorded(t *testing.T) {
 	}
 	defer s.sup.KillAll()
 	pid := s.app.State().Workspaces[0].Tabs[0].Layout.Focused()
-	if resp := s.paneSplit("test", api.PaneSplitParams{Direction: "right"}); resp.Err != nil {
+	if resp := s.paneSplit(&api.Request{ID: "test", CallerPaneID: fmtPaneID(pid)}, api.PaneSplitParams{Direction: "right"}); resp.Err != nil {
 		t.Fatal(resp.Err)
 	}
 	ids := s.app.State().Workspaces[0].Tabs[0].Layout.PaneIDs()
@@ -168,7 +168,8 @@ func TestDuplicateReportDoesNotMakeOtherConflictingSessionSafe(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.sup.KillAll()
-	if resp := s.paneSplit("test", api.PaneSplitParams{Direction: "right"}); resp.Err != nil {
+	firstPID := s.app.State().Workspaces[0].Tabs[0].Layout.Focused()
+	if resp := s.paneSplit(&api.Request{ID: "test", CallerPaneID: fmtPaneID(firstPID)}, api.PaneSplitParams{Direction: "right"}); resp.Err != nil {
 		t.Fatal(resp.Err)
 	}
 	ids := s.app.State().Workspaces[0].Tabs[0].Layout.PaneIDs()

@@ -172,17 +172,31 @@ func (s *Server) agentSend(id string, p api.AgentSendParams) api.Response {
 
 // agentStart opens a pane running argv directly (a real agent process,
 // not a shell wrapper), in the requested workspace/tab or a split.
-func (s *Server) agentStart(id string, p api.AgentStartParams) api.Response {
+func (s *Server) agentStart(req *api.Request, p api.AgentStartParams) api.Response {
+	id := req.ID
 	if len(p.Argv) == 0 {
 		return api.Failure(id, api.ErrInvalidRequest, "argv must not be empty")
 	}
 	st := s.app.State()
-	wsIdx := st.Active
-	if p.WorkspaceID != nil && *p.WorkspaceID != "" {
+	wsIdx := -1
+	explicitTab := -1
+	if p.Split != nil && *p.Split != "" && p.TabID != nil && *p.TabID != "" {
+		wi, ti := s.findTab(*p.TabID)
+		if wi < 0 {
+			return s.tabNotFound(id, *p.TabID)
+		}
+		wsIdx, explicitTab = wi, ti
+	} else if p.WorkspaceID != nil && *p.WorkspaceID != "" {
 		wsIdx = s.findWorkspace(*p.WorkspaceID)
 		if wsIdx < 0 {
 			return s.wsNotFound(id, *p.WorkspaceID)
 		}
+	} else {
+		_, wi, _, scopeErr := s.callerScope(req)
+		if scopeErr != nil {
+			return api.Failure(id, scopeErr.Code, scopeErr.Message)
+		}
+		wsIdx = wi
 	}
 	cwd := ""
 	if p.Cwd != nil {
@@ -209,13 +223,8 @@ func (s *Server) agentStart(id string, p api.AgentStartParams) api.Response {
 		}
 		ws := st.Workspaces[wsIdx]
 		tabIdx = ws.ActiveTab
-		if p.TabID != nil && *p.TabID != "" {
-			wi, ti := s.findTab(*p.TabID)
-			if wi < 0 {
-				return s.tabNotFound(id, *p.TabID)
-			}
-			wsIdx, tabIdx = wi, ti
-			ws = st.Workspaces[wsIdx]
+		if explicitTab >= 0 {
+			tabIdx = explicitTab
 		}
 		// Implicit pane add: split the traversal-last leaf, appended to
 		// logical order (SPEC G1).

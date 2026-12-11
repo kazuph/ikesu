@@ -144,7 +144,8 @@ while True:
 	s.waitFor("scrollback restores both image rows", 5*time.Second, func(string) bool { return reflect.DeepEqual(cells(), initial) })
 	s.send(fmt.Sprintf("\x1b[<65;%d;%dM", initial[0].X+1, initial[0].Y+1))
 	s.waitFor("scrollback returns to clipped lower row", 5*time.Second, func(string) bool { return reflect.DeepEqual(cells(), partial) })
-	s.rpc(api.MethodTabCreate, api.TabCreateParams{Focus: true}, nil)
+	ws1 := "s1"
+	s.rpc(api.MethodTabCreate, api.TabCreateParams{WorkspaceID: &ws1, Focus: true}, nil)
 	s.waitFor("tab hides virtual image", 5*time.Second, func(string) bool { return len(outer.Placements) == 0 && len(cells()) == 0 })
 	s.rpc(api.MethodTabFocus, api.TabTarget{TabID: "s1:t1"}, nil)
 	s.waitFor("tab restores virtual image", 5*time.Second, func(string) bool { return reflect.DeepEqual(cells(), partial) })
@@ -156,7 +157,7 @@ while True:
 	var split api.PaneInfoResult
 	s.rpc(api.MethodPaneSplit, api.PaneSplitParams{TargetPaneID: &paneID, Direction: "right", Focus: false}, &split)
 	s.waitFor("split keeps visible source row", 5*time.Second, func(string) bool { return len(cells()) == 4 })
-	s.rpc(api.MethodPaneSwap, api.PaneSwapParams{PaneID: &paneID, TargetPaneID: &split.Pane.PaneID}, nil)
+	s.rpc(api.MethodPaneSwap, api.PaneSwapParams{SourcePaneID: &paneID, TargetPaneID: &split.Pane.PaneID}, nil)
 	s.waitFor("move shifts source row", 5*time.Second, func(string) bool { return len(cells()) == 4 && cells()[0].X > partial[0].X })
 	moved := cells()
 	amount := 0.05

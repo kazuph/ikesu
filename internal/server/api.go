@@ -269,7 +269,7 @@ func (s *Server) dispatchContext(ctx context.Context, req *api.Request) (respons
 			}
 		}
 		var resp api.Response
-		s.app.DoContext(ctx, func() { resp = s.agentStart(req.ID, p) })
+		s.app.DoContext(ctx, func() { resp = s.agentStart(req, p) })
 		return resp
 	case api.MethodServerLiveHandoff:
 		return s.liveHandoff(ctx, req)

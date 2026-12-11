@@ -193,9 +193,10 @@ func (r *runner) requestBefore(id, method string, params any, deadline time.Time
 		}
 	}
 	if err := api.WriteRequest(conn, api.Request{
-		ID:     id,
-		Method: method,
-		Params: api.MarshalParams(params),
+		ID:           id,
+		Method:       method,
+		Params:       api.MarshalParams(params),
+		CallerPaneID: strings.TrimSpace(r.o.getenv("IKESU_PANE_ID")),
 	}); err != nil {
 		return nil, err
 	}

@@ -82,7 +82,8 @@ func TestReloadConfigWaitsForPaneGuardOutsideAppLoop(t *testing.T) {
 	request := func(method string, params any) api.Response {
 		return s.dispatch(&api.Request{Method: method, Params: api.MarshalParams(params)})
 	}
-	if resp := request(api.MethodPaneSplit, api.PaneSplitParams{Direction: "right"}); resp.Err != nil {
+	ws1 := "s1"
+	if resp := request(api.MethodPaneSplit, api.PaneSplitParams{WorkspaceID: &ws1, Direction: "right"}); resp.Err != nil {
 		t.Fatal(resp.Err)
 	}
 	if resp := request(api.MethodPaneReportAgent, api.PaneReportAgentParams{PaneID: "p1", Agent: "codex", State: "working", Source: "test"}); resp.Err != nil {

@@ -83,7 +83,8 @@ func TestServerRestartRespondsAndSaves(t *testing.T) {
 	teststate.Lock(t)
 	dir, done := startTestServer(t)
 	waitAPISocket(t, dir)
-	apiOK(t, dir, api.MethodPaneSplit, api.PaneSplitParams{Direction: "right"}, nil)
+	ws1 := "s1"
+	apiOK(t, dir, api.MethodPaneSplit, api.PaneSplitParams{WorkspaceID: &ws1, Direction: "right"}, nil)
 	waitForSessionFile(t, dir)
 
 	resp := apiReq(t, dir, api.MethodServerRestart, api.EmptyParams{})

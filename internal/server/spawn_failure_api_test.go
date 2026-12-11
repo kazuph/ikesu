@@ -22,7 +22,8 @@ func TestAPIReportsPaneThatDidNotStart(t *testing.T) {
 	apiOK(t, dir, api.MethodWorkspaceList, api.EmptyParams{}, &spaces)
 	missing := filepath.Join(t.TempDir(), "missing")
 
-	resp := apiReq(t, dir, api.MethodPaneSplit, api.PaneSplitParams{Direction: "right", Cwd: &missing})
+	ws1 := "s1"
+	resp := apiReq(t, dir, api.MethodPaneSplit, api.PaneSplitParams{WorkspaceID: &ws1, Direction: "right", Cwd: &missing})
 	if resp.Err == nil || resp.Err.Code != "spawn_failed" {
 		t.Fatalf("pane.split: %+v", resp.Err)
 	}
@@ -38,7 +39,9 @@ func TestAPIReportsPaneThatDidNotStart(t *testing.T) {
 		{Type: "pane", Cwd: &missing},
 		{Type: "pane", Cwd: &good, Command: []string{filepath.Join(good, "missing-command")}},
 	} {
+		ws1 := "s1"
 		resp = apiReq(t, dir, api.MethodLayoutApply, api.LayoutApplyParams{
+			WorkspaceID: &ws1,
 			Root: &api.LayoutNode{Type: "split", Direction: "right", Ratio: 0.5,
 				First:  &api.LayoutNode{Type: "pane", Cwd: &good},
 				Second: second,

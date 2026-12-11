@@ -24,6 +24,9 @@ const pluginHelp = `ikesu plugin commands:
   ikesu plugin action <list|invoke>
   ikesu plugin log list [--plugin ID] [--limit N]
   ikesu plugin pane <open|focus|close>
+
+Targeting:
+  Without --workspace/--target-pane, plugin commands target the calling pane and its space (never the active space).
 `
 
 func (r *runner) pluginCLI(args []string) int {
