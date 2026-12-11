@@ -81,6 +81,7 @@ public struct ClientPreferences: Codable, Equatable {
     public var browserOnLeft: Bool
     public var dividerRatio: Double?
     public var tabBrowsers: [String: TabBrowserState]
+    public var openMarkdownWithYunomi: Bool
 
     public init(
         terminalFontZoomSteps: Int = 0,
@@ -88,7 +89,8 @@ public struct ClientPreferences: Codable, Equatable {
         browserOpen: Bool = false,
         browserOnLeft: Bool = false,
         dividerRatio: Double? = nil,
-        tabBrowsers: [String: TabBrowserState] = [:]
+        tabBrowsers: [String: TabBrowserState] = [:],
+        openMarkdownWithYunomi: Bool = true
     ) {
         self.terminalFontZoomSteps = TerminalFontZoomPolicy.clamped(terminalFontZoomSteps)
         self.browserPageZoom = BrowserZoomPolicy.clamped(browserPageZoom)
@@ -96,6 +98,7 @@ public struct ClientPreferences: Codable, Equatable {
         self.browserOnLeft = browserOnLeft
         self.dividerRatio = Self.clampedDividerRatio(dividerRatio)
         self.tabBrowsers = tabBrowsers
+        self.openMarkdownWithYunomi = openMarkdownWithYunomi
     }
 
     public init(from decoder: Decoder) throws {
@@ -106,13 +109,15 @@ public struct ClientPreferences: Codable, Equatable {
         let onLeft = try container.decodeIfPresent(Bool.self, forKey: .browserOnLeft) ?? false
         let ratio = try container.decodeIfPresent(Double.self, forKey: .dividerRatio)
         let tabBrowsers = try container.decodeIfPresent([String: TabBrowserState].self, forKey: .tabBrowsers) ?? [:]
+        let openMarkdownWithYunomi = try container.decodeIfPresent(Bool.self, forKey: .openMarkdownWithYunomi) ?? true
         self.init(
             terminalFontZoomSteps: steps,
             browserPageZoom: zoom,
             browserOpen: open,
             browserOnLeft: onLeft,
             dividerRatio: ratio,
-            tabBrowsers: tabBrowsers
+            tabBrowsers: tabBrowsers,
+            openMarkdownWithYunomi: openMarkdownWithYunomi
         )
     }
 
@@ -168,6 +173,12 @@ public final class ClientPreferencesStore {
     public func setDividerRatio(_ ratio: Double) {
         update { prefs in
             prefs.dividerRatio = ClientPreferences.clampedDividerRatio(ratio)
+        }
+    }
+
+    public func setOpenMarkdownWithYunomi(_ enabled: Bool) {
+        update { prefs in
+            prefs.openMarkdownWithYunomi = enabled
         }
     }
 

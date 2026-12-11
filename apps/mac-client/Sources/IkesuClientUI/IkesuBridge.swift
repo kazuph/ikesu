@@ -24,6 +24,7 @@ final class IkesuBridge {
     private var lastFocusedKey: String?
     private var lastActiveContextSignature: String?
     private var lastActiveTabPanes: [TabPaneTarget] = []
+    private(set) var activeFocusedPaneID: String?
     private var isNudgeScheduled = false
     private var watchProcess: Process?
     private var browserWatchProcess: Process?
@@ -378,7 +379,9 @@ final class IkesuBridge {
         emitContextIfChanged(workspace: focused, tabID: activeTabID)
         if targets != lastActiveTabPanes {
             lastActiveTabPanes = targets
+            let focusedPane = targets.first(where: { $0.focused })?.paneID ?? targets.first?.paneID
             DispatchQueue.main.async { [weak self] in
+                self?.activeFocusedPaneID = focusedPane
                 self?.onActiveTabPanesChanged?(targets)
             }
         }

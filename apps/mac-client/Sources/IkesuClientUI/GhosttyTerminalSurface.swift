@@ -625,6 +625,43 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
         openURLHandledForCurrentClick = true
     }
 
+    func clickedPaneID() -> String? {
+        guard let surface, let cell = lastMouseCell else { return nil }
+        let size = ghostty_surface_size(surface)
+        guard size.columns > 0, size.rows > 0 else { return nil }
+        let endRow = min(Int(size.rows) - 1, cell.row)
+        let lastCol = UInt32(size.columns - 1)
+
+        var lines: [String] = []
+        lines.reserveCapacity(endRow + 1)
+        for r in 0...endRow {
+            let sel = ghostty_selection_s(
+                top_left: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: UInt32(r)),
+                bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: lastCol, y: UInt32(r)),
+                rectangle: false
+            )
+            var text = ghostty_text_s()
+            if ghostty_surface_read_text(surface, sel, &text) {
+                let lineStr: String
+                if let ptr = text.text, text.text_len > 0 {
+                    let data = Data(bytes: ptr, count: Int(text.text_len))
+                    lineStr = (String(data: data, encoding: .utf8) ?? "").replacingOccurrences(of: "\n", with: "")
+                } else {
+                    lineStr = ""
+                }
+                ghostty_surface_free_text(surface, &text)
+                lines.append(lineStr)
+            } else {
+                lines.append("")
+            }
+        }
+        return YunomiMarkdownPolicy.extractPaneIDFromViewport(
+            lines: lines,
+            clickRow: endRow,
+            clickCol: cell.col
+        )
+    }
+
     func resolveWrappedLink(rawURL: String?) -> String? {
         guard let surface, let cell = lastMouseCell else { return rawURL }
         let size = ghostty_surface_size(surface)
@@ -723,7 +760,7 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
                 guard let self, !self.openURLHandledForCurrentClick else { return }
                 if let resolved = self.resolveWrappedLink(rawURL: nil) {
                     self.openURLHandledForCurrentClick = true
-                    GhosttyRuntime.shared.onOpenURL?(resolved, openExternally)
+                    GhosttyRuntime.shared.onOpenURL?(resolved, openExternally, self.clickedPaneID())
                 }
             }
         }
