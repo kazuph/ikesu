@@ -133,7 +133,7 @@ func TestGuardSpaceGrantAcrossHandoff(t *testing.T) {
 	}
 	answer(d, api.GuardSpace12h)
 	waitStatus(delegate, "0")
-	for n, command := range []string{"trap : DEBUG", "rm -f " + shQuote(filepath.Join(root, "asks.jsonl"))} {
+	for n, command := range []string{"trap : DEBUG", "rm -f " + guard.AsksPath(root)} {
 		status := check(command, fmt.Sprintf("boundary-%d", n))
 		d := pending()
 		if d.GuardSpace != nil || len(d.Options) != 2 {

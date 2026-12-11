@@ -6,9 +6,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
 
@@ -261,101 +259,4 @@ func spaceDirectory(path string, follow bool, deadline time.Time, entries *int) 
 		}
 		return nil
 	}) == nil && *entries <= impactMaxEntries && time.Now().Before(deadline)
-}
-
-var timeoutDuration = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?[smhd]?$`)
-
-func delegateInner(cmd string, args []string) ([]string, bool) {
-	switch cmd {
-	case "timeout":
-		for len(args) > 0 && has([]string{"--foreground", "--preserve-status", "--verbose", "-v"}, args[0]) {
-			args = args[1:]
-		}
-		if arg(args, 0) == "--" {
-			args = args[1:]
-		}
-		if !timeoutDuration.MatchString(arg(args, 0)) {
-			return nil, false
-		}
-		return args[1:], false
-	case "stdbuf":
-		for len(args) > 0 && len(args[0]) >= 2 && strings.HasPrefix(args[0], "-") && strings.ContainsRune("ioe", rune(args[0][1])) {
-			if len(args[0]) == 2 {
-				if len(args) < 2 {
-					return nil, false
-				}
-				args = args[1:]
-			}
-			args = args[1:]
-		}
-	case "arch", "setsid", "ionice":
-		// Forms with command-selection or environment-changing options are opaque.
-	case "xargs":
-		for len(args) > 0 && has([]string{"-0", "-r", "-t", "--null", "--no-run-if-empty", "--verbose"}, args[0]) {
-			args = args[1:]
-		}
-		if arg(args, 0) == "--" {
-			args = args[1:]
-		}
-		return args, true
-	}
-	if arg(args, 0) == "--" {
-		args = args[1:]
-	}
-	return args, false
-}
-
-func safeDelegateCommand(c Config, i Input, args []string, dynamicArgs bool) bool {
-	if len(args) == 0 || strings.HasPrefix(args[0], "-") || unresolved(args[0]) || slices.ContainsFunc(args[1:], func(arg string) bool {
-		return !(dynamicArgs && arg == "{}") && unresolved(arg)
-	}) {
-		return false
-	}
-	child := i
-	child.Command, child.Args, child.RawLine = args[0], args[1:], ""
-	inner, err := unwrapCommand(child)
-	if err != nil || inner.Command != child.Command ||
-		has([]string{"env", "command", "exec", "builtin", "nice", "nohup", "time", "direnv", "ikesu", "herdr", "find", "timeout", "stdbuf", "arch", "setsid", "ionice", "xargs"}, filepath.Base(inner.Command)) {
-		return false
-	}
-	if dynamicArgs && !has([]string{"echo", "printf"}, filepath.Base(inner.Command)) {
-		// Unknown appended arguments must not become a subcommand or options.
-		return false
-	}
-	name := filepath.Base(inner.Command)
-	if has([]string{"sh", "bash", "dash", "zsh", "ksh", "fish", "python", "python2", "python3", "perl", "ruby", "node", "osascript", "rmdir", "trash", "rimraf"}, name) {
-		return false
-	}
-	if name == "rm" || name == "mv" {
-		if _, ok := destructiveSpaceArgs(inner, name); !ok {
-			return false
-		}
-	}
-	return classifyRules(c, inner).Decision == "allow"
-}
-
-func delegateGrant(c Config, i Input, cmd string) bool {
-	if i.Unresolved || i.UnresolvedArg {
-		return false
-	}
-	if cmd != "find" {
-		args, dynamic := delegateInner(cmd, i.Args)
-		return safeDelegateCommand(c, i, args, dynamic)
-	}
-	found := false
-	for n := 0; n < len(i.Args); n++ {
-		switch i.Args[n] {
-		case "-exec":
-			start := n + 1
-			for n++; n < len(i.Args) && !has([]string{";", "+"}, i.Args[n]); n++ {
-			}
-			if n == len(i.Args) || !safeDelegateCommand(c, i, i.Args[start:n], has(i.Args[start:n], "{}")) {
-				return false
-			}
-			found = true
-		case "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls":
-			return false
-		}
-	}
-	return found
 }
