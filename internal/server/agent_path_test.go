@@ -22,7 +22,8 @@ func TestReview1SlowLoginShellDoesNotBlockPaneList(t *testing.T) {
 	defer func() { apiOK(t, dir, api.MethodServerStop, api.EmptyParams{}, nil); waitServerExit(t, done) }()
 	started := make(chan api.Response, 1)
 	go func() {
-		started <- apiReq(t, dir, api.MethodAgentStart, api.AgentStartParams{Argv: []string{"/bin/sleep", "60"}})
+		ws1 := "s1"
+		started <- apiReq(t, dir, api.MethodAgentStart, api.AgentStartParams{WorkspaceID: &ws1, Argv: []string{"/bin/sleep", "60"}})
 	}()
 	waitPromptCondition(t, func() bool { b, _ := os.ReadFile(loginStarted); return string(b) == "waiting" })
 	apiOK(t, dir, api.MethodPaneList, api.PaneListParams{}, nil)

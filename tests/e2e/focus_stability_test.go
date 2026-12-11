@@ -23,7 +23,7 @@ func TestFocusStabilityTwoTerminalsAcrossLiveHandoff(t *testing.T) {
 	second := startEnv(t, map[string]string{"IKESU_STATE_DIR": first.stateDir, "IKESU_CONFIG": cfg})
 	second.waitFor("second shell", 5*time.Second, func(text string) bool { return strings.Contains(text, "❯") })
 	// Use the normal CLI with a harmless real program. No child AI is launched.
-	out, err := first.cli("agent", "start", "focus-stable-background", "--", "/bin/cat")
+	out, err := first.cli("agent", "start", "focus-stable-background", "--workspace", "s1", "--", "/bin/cat")
 	if err != nil {
 		t.Fatalf("default agent start: %s %v", out, err)
 	}
@@ -58,12 +58,12 @@ func TestFocusStabilityTwoTerminalsAcrossLiveHandoff(t *testing.T) {
 	proof(second, "p3", "SECOND_AFTER_HANDOFF")
 	t.Logf("first retained %s/%s/%s; second retained s1/s1:t3/p3", space.Workspace.WorkspaceID, space.Tab.TabID, space.RootPane.PaneID)
 	// --focus and existing --no-focus remain normal CLI operations.
-	if out, err := first.cli("agent", "start", "focus-stable-explicit", "--focus", "--", "/bin/sh"); err != nil {
+	if out, err := first.cli("agent", "start", "focus-stable-explicit", "--workspace", "s1", "--focus", "--", "/bin/sh"); err != nil {
 		t.Fatalf("focus: %s %v", out, err)
 	}
 	proof(first, "p5", "EXPLICIT_FOCUS_FIRST")
 	proof(second, "p5", "EXPLICIT_FOCUS_SECOND")
-	if out, err := first.cli("agent", "start", "focus-stable-old-flag", "--no-focus", "--", "/bin/cat"); err != nil {
+	if out, err := first.cli("agent", "start", "focus-stable-old-flag", "--workspace", "s1", "--no-focus", "--", "/bin/cat"); err != nil {
 		t.Fatalf("no-focus: %s %v", out, err)
 	}
 	proof(first, "p5", "NO_FOCUS_FIRST")

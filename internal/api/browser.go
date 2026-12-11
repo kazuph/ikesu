@@ -73,6 +73,7 @@ type BrowserCommandParams struct {
 	URL         string `json:"url,omitempty"`
 	Side        string `json:"side,omitempty"`
 	WorkspaceID string `json:"workspace_id,omitempty"`
+	Global      bool   `json:"global,omitempty"`
 }
 
 type BrowserStatusResult struct {

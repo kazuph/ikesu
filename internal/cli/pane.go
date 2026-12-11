@@ -7,7 +7,7 @@ import (
 	"github.com/kazuph/ikesu/internal/api"
 )
 
-const paneUsage = "usage: ikesu pane <list|current|get|layout|neighbor|edges|focus|resize|zoom|rename|read|snapshot|split|swap|move|close|send-text|send-keys|report-agent|report-metadata|run> ..."
+const paneUsage = "usage: ikesu pane <list|current|get|layout|neighbor|edges|focus|resize|zoom|rename|read|snapshot|split|swap|move|close|send-text|send-keys|report-agent|report-metadata|run> ...\n  Without --pane/--workspace, commands act on the calling pane and its space (never the active space)."
 
 func (r *runner) pane(args []string) int {
 	if len(args) == 0 {

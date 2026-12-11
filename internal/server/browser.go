@@ -80,7 +80,7 @@ func (h *browserHub) restoreHandoff(st *api.BrowserState) {
 	}
 }
 
-func (s *Server) resolveBrowserWorkspaceIDOnLoop(requested string) (string, *api.Error) {
+func (s *Server) resolveBrowserWorkspaceIDOnLoop(req *api.Request, requested string, allowGlobal bool) (string, *api.Error) {
 	reqWS := strings.TrimSpace(requested)
 	st := s.app.State()
 	if st == nil {
@@ -93,10 +93,17 @@ func (s *Server) resolveBrowserWorkspaceIDOnLoop(requested string) (string, *api
 		}
 		return fmtWorkspaceID(st.Workspaces[idx].ID), nil
 	}
-	if st.Active >= 0 && st.Active < len(st.Workspaces) {
-		return fmtWorkspaceID(st.Workspaces[st.Active].ID), nil
+	if allowGlobal {
+		return s.browser.state.WorkspaceID, nil
 	}
-	return "", nil
+	_, wsIdx, _, scopeErr := s.callerScope(req)
+	if scopeErr != nil {
+		return "", scopeErr
+	}
+	if wsIdx >= 0 && wsIdx < len(st.Workspaces) {
+		return fmtWorkspaceID(st.Workspaces[wsIdx].ID), nil
+	}
+	return "", &api.Error{Code: api.ErrTargetRequired, Message: targetRequiredMessage}
 }
 
 func applyBrowserSide(current, side string) (string, *api.Error) {
@@ -122,7 +129,8 @@ func (s *Server) browserRequestOnLoop(req *api.Request) api.Response {
 		}
 	}
 
-	wsID, wsErr := s.resolveBrowserWorkspaceIDOnLoop(p.WorkspaceID)
+	allowGlobal := req.Method == api.MethodBrowserStatus && p.Global
+	wsID, wsErr := s.resolveBrowserWorkspaceIDOnLoop(req, p.WorkspaceID, allowGlobal)
 	if wsErr != nil {
 		return api.Failure(req.ID, wsErr.Code, wsErr.Message)
 	}
