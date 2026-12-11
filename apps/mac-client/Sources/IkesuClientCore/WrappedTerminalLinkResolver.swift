@@ -215,14 +215,17 @@ public enum WrappedTerminalLinkResolver {
         let combinedSoFar = pieces.joined()
         if endsAtRowEnd && (startsNewLink(combinedSoFar) || (ghosttyURL != nil && !ghosttyURL!.isEmpty)) {
             let isPath = isFilePathLike(combinedSoFar)
-            var r = row + 1
+            // If the path already resolves to an existing file on disk, do not
+            // glue a following wrapped line (e.g. "(15,924 bytes)") onto it.
+            let alreadyCompletePath = isPath && isValidExistingPath(cleanLinkEnd(combinedSoFar), fileExists: fileExists)
+            var r = alreadyCompletePath ? rows.count : row + 1
             while r < rows.count {
                 let prev = rows[r - 1]
                 let next = rows[r]
                 guard !next.trimmed.isEmpty else { break }
                 if startsNewBlockOrPrompt(next.trimmed) { break }
                 guard let firstTok = firstWhitespaceDelimitedToken(in: next.trimmed) else { break }
-                if startsNewLink(firstTok) { break }
+                if startsNewLink(firstTok) || startsAnnotationToken(firstTok) { break }
 
                 let candidateJoined = pieces.joined() + firstTok
                 let prevLooksWrapped: Bool
@@ -259,8 +262,20 @@ public enum WrappedTerminalLinkResolver {
         _ = headRow
         _ = tailRow
 
-        let joined = cleanLinkEnd(pieces.joined())
+        var joined = cleanLinkEnd(pieces.joined())
         guard !joined.isEmpty else { return nil }
+
+        // If a file path token had a parenthetical annotation attached without a
+        // space (e.g. "foo.html(15,924"), trim from the opening paren if that
+        // yields an existing file.
+        if isFilePathLike(joined) && !isValidExistingPath(joined, fileExists: fileExists) {
+            if let parenIdx = joined.firstIndex(where: { $0 == "(" || $0 == "（" }) {
+                let prefix = String(joined[..<parenIdx])
+                if !prefix.isEmpty && isValidExistingPath(prefix, fileExists: fileExists) {
+                    joined = prefix
+                }
+            }
+        }
 
         if isHTTPURL(joined) {
             return joined
@@ -322,6 +337,11 @@ public enum WrappedTerminalLinkResolver {
     private static func startsNewBlockOrPrompt(_ trimmed: String) -> Bool {
         let prefixes = ["- ", "* ", "• ", "❯ ", "$ ", "% ", "# ", "⏺ ", "✻ ", "⎿ ", "> "]
         return prefixes.contains(where: { trimmed.hasPrefix($0) })
+    }
+
+    private static func startsAnnotationToken(_ token: String) -> Bool {
+        guard let first = token.unicodeScalars.first else { return false }
+        return ["(", "（", "[", "【", "「", "『", "<"].contains(first)
     }
 
     private static func isURLContinuationToken(_ token: String) -> Bool {
