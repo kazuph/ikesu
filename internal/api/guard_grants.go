@@ -19,13 +19,24 @@ func GuardSpaceDuration(option string) time.Duration {
 	return 0
 }
 
-// GuardGrantClass is the allowlist shared by the guard and its server.
+// GuardGrantClass validates a space-grant class/rule identifier shared by the
+// guard and its server. Self-protection rules ("guard-boundary") are never
+// eligible for space grants.
 func GuardGrantClass(class string) bool {
-	switch class {
-	case "rm", "mv", "delegate", "trap":
-		return true
+	if len(class) == 0 || len(class) > 64 || class == "guard-boundary" {
+		return false
 	}
-	return false
+	for i := 0; i < len(class); i++ {
+		c := class[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+		if i == 0 && !isAlphaNum {
+			return false
+		}
+		if !isAlphaNum && c != '-' && c != '_' && c != '.' {
+			return false
+		}
+	}
+	return true
 }
 
 type GuardSpaceGrant struct {

@@ -32,9 +32,9 @@ func TestReviewGuardRejectReasonWithDigits(t *testing.T) {
 	id := pending.Decisions[0].DecisionID
 	s.send("\x02a")
 	s.waitFor("approval", 5*time.Second, func(tx string) bool { return strings.Contains(tx, "1  承認") })
-	s.send("312")
+	s.send("512")
 	s.waitFor("reject reason", 5*time.Second, func(tx string) bool {
-		return strings.Contains(tx, "reject note 12") && strings.Contains(tx, "3  却下")
+		return strings.Contains(tx, "reject note 12") && strings.Contains(tx, "5  却下")
 	})
 	if dir := os.Getenv("PANE_REVIEW_EVIDENCE"); dir != "" {
 		if err := os.WriteFile(filepath.Join(dir, "reject-reason.txt"), []byte(s.text()), 0600); err != nil {
@@ -80,9 +80,9 @@ func TestReviewGuardRejectReasonWithDigitsL3(t *testing.T) {
 	id := pending.Decisions[0].DecisionID
 	s.send("\x02a")
 	s.waitFor("approval", 5*time.Second, func(tx string) bool { return strings.Contains(tx, "1  承認") && !strings.Contains(tx, "1日許可") })
-	s.send("212")
+	s.send("412")
 	s.waitFor("reject reason", 5*time.Second, func(tx string) bool {
-		return strings.Contains(tx, "reject note 12") && strings.Contains(tx, "2  却下")
+		return strings.Contains(tx, "reject note 12") && strings.Contains(tx, "4  却下")
 	})
 	if dir := os.Getenv("PANE_REVIEW_EVIDENCE"); dir != "" {
 		if err := os.WriteFile(filepath.Join(dir, "reject-reason-l3.txt"), []byte(s.text()), 0600); err != nil {

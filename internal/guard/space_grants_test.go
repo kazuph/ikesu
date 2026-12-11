@@ -56,22 +56,22 @@ func TestGuardSpaceGrantClass(t *testing.T) {
 		{"ionice", "ionice", []string{"/bin/echo", "ok"}, "delegate"},
 		{"xargs", "xargs", []string{"-0", "/bin/echo"}, "delegate"},
 		{"find", "find", []string{".", "-exec", "/bin/echo", "{}", ";"}, "delegate"},
-		{"timeout-push", "timeout", []string{"5", "/usr/bin/git", "push"}, ""},
-		{"timeout-deploy", "timeout", []string{"5", "wrangler", "deploy"}, ""},
-		{"timeout-protected-rm", "timeout", []string{"5", "rm", home + "/.ssh"}, ""},
-		{"xargs-push", "xargs", []string{"git", "push"}, ""},
-		{"xargs-deploy", "xargs", []string{"wrangler", "deploy"}, ""},
-		{"xargs-rm", "xargs", []string{"rm", "/"}, ""},
-		{"find-push", "find", []string{".", "-exec", "git", "push", ";"}, ""},
-		{"find-deploy", "find", []string{".", "-exec", "wrangler", "deploy", ";"}, ""},
-		{"find-rm", "find", []string{".", "-exec", "rm", "/", ";"}, ""},
-		{"find-mixed", "find", []string{".", "-exec", "echo", "{}", ";", "-exec", "git", "push", ";"}, ""},
-		{"sudo", "sudo", []string{"echo", "ok"}, ""},
-		{"doas", "doas", []string{"echo", "ok"}, ""},
-		{"chroot", "chroot", []string{"/", "echo", "ok"}, ""},
-		{"eval", "eval", []string{"$BODY"}, ""},
-		{"source", "source", []string{"opaque.sh"}, ""},
-		{"dot", ".", []string{"opaque.sh"}, ""},
+		{"timeout-push", "timeout", []string{"5", "/usr/bin/git", "push"}, "delegate"},
+		{"timeout-deploy", "timeout", []string{"5", "wrangler", "deploy"}, "delegate"},
+		{"timeout-protected-rm", "timeout", []string{"5", "rm", home + "/.ssh"}, "delegate"},
+		{"xargs-push", "xargs", []string{"git", "push"}, "delegate"},
+		{"xargs-deploy", "xargs", []string{"wrangler", "deploy"}, "delegate"},
+		{"xargs-rm", "xargs", []string{"rm", "/"}, "delegate"},
+		{"find-push", "find", []string{".", "-exec", "git", "push", ";"}, "delegate"},
+		{"find-deploy", "find", []string{".", "-exec", "wrangler", "deploy", ";"}, "delegate"},
+		{"find-rm", "find", []string{".", "-exec", "rm", "/", ";"}, "delegate"},
+		{"find-mixed", "find", []string{".", "-exec", "echo", "{}", ";", "-exec", "git", "push", ";"}, "delegate"},
+		{"sudo", "sudo", []string{"echo", "ok"}, "delegate"},
+		{"doas", "doas", []string{"echo", "ok"}, "delegate"},
+		{"chroot", "chroot", []string{"/", "echo", "ok"}, "delegate"},
+		{"eval", "eval", []string{"$BODY"}, "delegate"},
+		{"source", "source", []string{"opaque.sh"}, "delegate"},
+		{"dot", ".", []string{"opaque.sh"}, "delegate"},
 		{"debug-trap", "trap", []string{":", "DEBUG"}, ""},
 		{"err-trap", "trap", []string{":", "ERR"}, ""},
 		{"return-trap", "trap", []string{":", "RETURN"}, ""},
@@ -131,8 +131,8 @@ func TestGuardSpaceGrantAuthorization(t *testing.T) {
 			for _, option := range p.Options {
 				got = append(got, option.ID)
 			}
-			if slices.Contains(got, api.GuardSpace12h) &&
-				(!strings.Contains(p.Options[1].Label, "このスペース") || len(p.GuardGrantClasses) == 0) {
+			if idx := slices.Index(got, api.GuardSpace12h); idx >= 0 &&
+				(!strings.Contains(p.Options[idx].Label, "このスペース") || len(p.GuardGrantClasses) == 0) {
 				t.Errorf("opaque grant options: %+v", p)
 			}
 			return api.Decision{Status: "cancelled"}, nil
@@ -142,11 +142,14 @@ func TestGuardSpaceGrantAuthorization(t *testing.T) {
 		}
 	}
 	spaceOpts := []string{"approve", api.GuardSpace12h, api.GuardSpace24h, "reject"}
+	l2SpaceOpts := []string{"approve", "day_allow", api.GuardSpace12h, api.GuardSpace24h, "reject"}
 	plainOpts := []string{"approve", "reject"}
 	fire(i, rm, false, spaceOpts)
 	fire(i, rm+"; "+mv, false, spaceOpts)
-	fire(i, rm+"; aws s3 ls", false, plainOpts)
-	fire(i, "source ./opaque.sh", false, plainOpts)
+	fire(i, rm+"; aws s3 ls", false, spaceOpts)
+	fire(i, "source ./opaque.sh", false, spaceOpts)
+	fire(i, l2, false, l2SpaceOpts)
+	fire(i, "trap : DEBUG", false, plainOpts)
 	i.SpaceIdentity.Match = false
 	fire(i, rm, false, plainOpts)
 	i.SpaceIdentity.Match = true
