@@ -83,6 +83,9 @@ func (s *Supervisor) spawnWith(id int, cwd string, cols, rows int, extra, argv, 
 		"TERM=xterm-256color",
 		"COLORTERM=truecolor",
 		"IKESU=1",
+		// pi reports its own state (working, blocked, idle) with OSC 7501
+		// when it knows the terminal reads it; ikesu does.
+		"PI_PROGRAM_STATUS=1",
 		"IKESU_PANE_ID=p"+itoa(id),
 	)
 	cmd.Env = env
@@ -183,6 +186,35 @@ func (s *Supervisor) newPane(id int, cwd string, cols, rows int) *Pane {
 	p.writer.ready = make(chan struct{}, 1)
 	emu.SetResponseWriter(responseWriter{p})
 	s.setupGraphics(p)
+	emu.RegisterOscHandler(7501, func(data []byte) bool {
+		// OSC 7501: a program's own status. "?" asks whether the terminal
+		// reads it; answering lets pi report even in a pane started before
+		// PI_PROGRAM_STATUS was set. The emulator's parser handles UTF-8, so
+		// reports right after Japanese text are not lost.
+		body, ok := bytes.CutPrefix(data, []byte("7501;"))
+		if !ok {
+			return false
+		}
+		if bytes.Equal(body, []byte("?")) {
+			_, _ = responseWriter{p}.Write([]byte("\x1b]7501;?\x1b\\"))
+			return true
+		}
+		// A status report: "state=working:app=pi:msg=…". Keep the last one
+		// per app, so a child tool's report does not stand for pi's.
+		app := ""
+		for _, pair := range bytes.Split(body, []byte(":")) {
+			if v, found := bytes.CutPrefix(pair, []byte("app=")); found {
+				app = string(v)
+			}
+		}
+		if p.programStatus == nil {
+			p.programStatus = map[string]string{}
+		}
+		if len(p.programStatus) < 8 || p.programStatus[app] != "" {
+			p.programStatus[app] = string(body)
+		}
+		return true
+	})
 	emu.RegisterOscHandler(52, func(data []byte) bool {
 		// The emulator owns the complete OSC parser; the title observer
 		// intentionally truncates text and cannot carry clipboard payloads.

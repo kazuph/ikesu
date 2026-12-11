@@ -35,7 +35,7 @@ func TestPaintLinkScanStaysNearTheViewportOnAHugeLogicalLine(t *testing.T) {
 	}
 	elapsed := time.Since(start)
 	t.Logf("20 paints: %v", elapsed)
-	if elapsed > 25*time.Millisecond {
+	if elapsed > raceSlowdown*25*time.Millisecond {
 		t.Fatalf("20 paints with menu links took %v on a %d-row logical line", elapsed, rows)
 	}
 	// The URL at the start of the line is still found where it is visible.

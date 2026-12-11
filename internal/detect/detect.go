@@ -41,6 +41,8 @@ type Input struct {
 	Screen      string
 	OSCTitle    string
 	OSCProgress string
+	// ProgramStatus is the program's own OSC 7501 report ("state=working:app=pi").
+	ProgramStatus string
 }
 
 // Detection is the result of evaluating one agent's manifest.
