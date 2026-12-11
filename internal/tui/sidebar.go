@@ -172,9 +172,6 @@ func (a *App) DuplicateWorkspace(index int, focus bool) (int, error) {
 		for _, id := range t.Layout.PaneIDs() {
 			if p := a.sup.Get(id); p != nil {
 				cwds[id] = p.SpawnCwd()
-				if cwd := p.Snapshot().Cwd; cwd != "" {
-					cwds[id] = cwd
-				}
 			}
 		}
 	}

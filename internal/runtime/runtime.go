@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1002,15 +1003,21 @@ func itoa(i int) string {
 // is returned instead.
 func (p *Pane) SpawnCwd() string { return ExistingDir(p.Snapshot().Cwd) }
 
-// ExistingDir returns path when it is a directory, or else its nearest
-// ancestor that is. An empty path stays empty.
+// ExistingDir returns path unless it is known to be missing; then it returns
+// the nearest ancestor directory. A path that cannot be checked for another
+// reason (no permission, I/O error) is returned unchanged, so starting there
+// reports the real error. An empty path stays empty.
 func ExistingDir(path string) string {
 	if path == "" {
 		return ""
 	}
 	for dir := path; ; {
-		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+		info, err := os.Stat(dir)
+		if err == nil && (info.IsDir() || dir == path) {
 			return dir
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return path
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {

@@ -283,7 +283,13 @@ func (a *App) respawnShell(pid int) {
 	}
 	a.sup.Kill(pid)
 	r := a.rectForPane(pid)
-	_, _ = a.sup.Spawn(pid, cwd, max(r.W, 1), max(r.H, 1))
+	if _, err := a.sup.Spawn(pid, cwd, max(r.W, 1), max(r.H, 1)); err != nil {
+		// Keep the pane and its resumable session; show why it is empty.
+		if a.restoreWarnings == nil {
+			a.restoreWarnings = map[int]string{}
+		}
+		a.restoreWarnings[pid] = err.Error()
+	}
 	// The terminal side is now a bare shell: keep the agent label (the
 	// pane stays a restorable owner) but drop the stale reported state.
 	if r0, ok := a.reported[pid]; ok && r0.agent != "" {

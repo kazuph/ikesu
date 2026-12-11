@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/kazuph/ikesu/internal/api"
@@ -137,17 +138,17 @@ func (a *App) agentPane(agent string) {
 			return
 		}
 		a.lastSpawnError = nil
-		_ = a.exec(model.CmdSplitPane{
+		// The focus can be elsewhere when the login PATH arrives late, so a
+		// failed start closes the pane this split created, not the focused one.
+		failed, _ := a.execCollectingSpawns(model.CmdSplitPane{
 			Workspace: wi, Pane: target, Dir: layout.Vertical,
 			Ratio: 0.5, Focus: true, Cwd: cwd, Env: env, Argv: append([]string{}, argv...), AgentCommand: true,
 		})
-		pid := a.focusedPane()
-		if a.lastSpawnError != nil {
-			err := a.lastSpawnError
-			_ = a.exec(model.CmdClosePane{Pane: pid})
-			a.worktreeError(err)
+		if err := a.discardFailedPanes(failed); err != nil {
+			a.worktreeError(errors.Unwrap(err))
 			return
 		}
+		pid := a.focusedPane()
 		if p := a.sup.Get(pid); p != nil {
 			p.SetAgent(agent)
 		}

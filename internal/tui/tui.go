@@ -386,6 +386,7 @@ type App struct {
 	lastDraw                                 time.Time
 	lastSpawnError                           error
 	spawnFailed                              map[int]spawnFailure
+	spawnBatch                               map[int]error
 	dirty                                    bool
 	quit                                     bool
 

@@ -38,8 +38,8 @@ func (s *Server) wsCreate(id string, p api.WorkspaceCreateParams) api.Response {
 	if cwd == "" {
 		cwd = s.cwd
 	}
-	if err := s.app.ExecCmd(model.CmdNewWorkspace{Cwd: cwd, Env: p.Env, NoFocus: !p.Focus, Section: section}); err != nil {
-		return api.Failure(id, api.ErrInvalidRequest, err.Error())
+	if err := s.app.ExecCmdStarted(model.CmdNewWorkspace{Cwd: cwd, Env: p.Env, NoFocus: !p.Focus, Section: section}); err != nil {
+		return spawnFailure(id, err)
 	}
 	idx := len(st.Workspaces) - 1
 	ws := st.Workspaces[idx]

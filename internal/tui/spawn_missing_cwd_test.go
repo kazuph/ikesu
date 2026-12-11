@@ -7,6 +7,7 @@ import (
 
 	"github.com/kazuph/ikesu/internal/layout"
 	"github.com/kazuph/ikesu/internal/model"
+	"github.com/kazuph/ikesu/internal/session"
 	"github.com/kazuph/ikesu/internal/teststate"
 )
 
@@ -78,5 +79,55 @@ func TestFailedSpawnPaneIsClosedAndReported(t *testing.T) {
 	}
 	if a.toast == nil || a.toast.kind != "error" || a.toast.body != a.lastSpawnError.Error() {
 		t.Fatalf("failure not shown: %+v", a.toast)
+	}
+}
+
+// A space whose shell never started was never used, so closing it is not
+// kept in the closed-space history.
+func TestFailedSpaceIsNotKeptAsClosedSpace(t *testing.T) {
+	teststate.Lock(t)
+	a := specRuntimeApp(t)
+	if err := a.StartInitialPane(); err != nil {
+		t.Fatal(err)
+	}
+	recorded := 0
+	a.spaceClosedHook = func(session.Workspace, string, string) { recorded++ }
+	before := len(a.st.Workspaces)
+	teststate.Setenv(t, "SHELL", filepath.Join(t.TempDir(), "missing-shell"))
+	_ = a.exec(model.CmdNewWorkspace{Cwd: t.TempDir(), Name: "broken"})
+	if a.lastSpawnError == nil || len(a.st.Workspaces) != before+1 {
+		t.Fatal("expected a failed space")
+	}
+	a.onTick()
+	if len(a.st.Workspaces) != before || recorded != 0 {
+		t.Fatalf("spaces = %d (want %d), closed records = %d", len(a.st.Workspaces), before, recorded)
+	}
+}
+
+// When the failed pane is the last one and no home shell can replace it,
+// the pane stays with the reason shown in it, and it is not retried.
+func TestLastFailedPaneKeepsReasonWhenNothingCanReplaceIt(t *testing.T) {
+	teststate.Lock(t)
+	a := specRuntimeApp(t)
+	teststate.Setenv(t, "SHELL", filepath.Join(t.TempDir(), "missing-shell"))
+	teststate.Setenv(t, "HOME", filepath.Join(t.TempDir(), "missing-home"))
+	_ = a.exec(model.CmdNewWorkspace{Cwd: t.TempDir(), Name: "broken"})
+	failed := a.focusedPane()
+	if a.lastSpawnError == nil || a.sup.Get(failed) != nil {
+		t.Fatal("expected a failed space")
+	}
+	a.execWithoutClosedRecord(model.CmdCloseWorkspace{Index: 0})
+	if len(a.st.Workspaces) != 1 {
+		t.Fatalf("spaces = %d, want only the failed one", len(a.st.Workspaces))
+	}
+	a.onTick()
+	if wi, _ := a.st.FindPane(failed); wi < 0 {
+		t.Fatal("the last pane was removed without a replacement")
+	}
+	if a.restoreWarnings[failed] == "" {
+		t.Fatal("reason not shown in the pane")
+	}
+	if len(a.spawnFailed) != 0 {
+		t.Fatal("failed pane would be retried every tick")
 	}
 }

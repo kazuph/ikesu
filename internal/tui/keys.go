@@ -312,8 +312,9 @@ func (a *App) newWorkspaceInSection(section model.Section) {
 		}
 	}
 	// The cached cwd can be a directory the space's shell entered and that
-	// was deleted later; a shell cannot start there.
-	cwd = runtime.ExistingDir(a.newPaneCwd(cwd))
+	// was deleted later; a shell cannot start there. A configured
+	// terminal.new_cwd is used as written.
+	cwd = a.newPaneCwd(runtime.ExistingDir(cwd))
 	_ = a.exec(model.CmdNewWorkspace{Cwd: cwd, Name: filepath.Base(cwd), Section: section, InsertAfterActive: true})
 }
 

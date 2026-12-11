@@ -108,7 +108,9 @@ func (s *Server) nodeDescription(n *layout.Node) *api.LayoutNode {
 		pid := fmtPaneID(n.Leaf)
 		ln.PaneID = &pid
 		if p := s.app.Supervisor().Get(n.Leaf); p != nil {
-			if cwd := p.SpawnCwd(); cwd != "" {
+			// Export what the pane reports, even a deleted directory, so
+			// re-creating that directory later restores the same layout.
+			if cwd := p.Snapshot().Cwd; cwd != "" {
 				ln.Cwd = &cwd
 			}
 			if argv := p.SpawnArgv(); len(argv) > 0 {
@@ -573,11 +575,11 @@ func (s *Server) layoutApply(id string, p api.LayoutApplyParams) api.Response {
 	if p.TabLabel != nil {
 		tabLabel = *p.TabLabel
 	}
-	if err := s.app.ExecCmd(model.CmdApplyLayout{
+	if err := s.app.ExecCmdStarted(model.CmdApplyLayout{
 		Workspace: wi, Tab: ti, Root: root,
 		TabLabel: tabLabel, Focus: p.Focus, Out: out,
 	}); err != nil {
-		return api.Failure(id, api.ErrInvalidRequest, err.Error())
+		return spawnFailure(id, err)
 	}
 	if len(out.PaneIDs) == 0 {
 		return api.Failure(id, api.ErrInvalidRequest, "layout apply produced no panes")
