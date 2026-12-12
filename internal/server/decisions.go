@@ -300,6 +300,25 @@ func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientCon
 				}
 			}
 		}
+		if codexScreenQuestion(before) {
+			if before.Status == "answered" && before.Delivery != nil && before.Answer != nil {
+				// A retry after losing the CLI response must not enqueue another message.
+				if answer, e := dispatch.ValidateDecisionAnswer(before, p); e == nil {
+					text, e := lateCodexAnswerText(before, answer)
+					if e == nil && text == before.Delivery.Text {
+						return decisionResult(req.ID, before)
+					}
+				}
+			}
+			if pid, ok := parsePaneID(before.Origin.PaneID); ok && before.Status == "pending" && s.cfg.ScreenPrompts() && s.codexQuestionGone(pid, before.DecisionID) {
+				d, e := s.queueCodexAnswer(pid, before, &p)
+				if e != nil {
+					return decisionFailure(req.ID, e)
+				}
+				_ = s.expireDecisions(store)
+				return decisionResult(req.ID, d)
+			}
+		}
 		var watch *screenPromptWatch
 		var pid int
 		var lateText string

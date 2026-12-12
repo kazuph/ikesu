@@ -64,7 +64,14 @@ func (s *Server) decisionProjection() (*endpoint.DecisionProjection, error) {
 		return nil, err
 	}
 	for i := range pending {
-		pending[i].LateAnswer = s.screenPrompts.late[pending[i].DecisionID] != nil
+		d := &pending[i]
+		d.LateAnswer = s.screenPrompts.late[d.DecisionID] != nil
+		if codexScreenQuestion(*d) && s.cfg.ScreenPrompts() {
+			if pid, ok := parsePaneID(d.Origin.PaneID); ok {
+				w := s.screenPrompts.watches[pid]
+				d.LateAnswer = d.LateAnswer || w == nil || w.decisionID != d.DecisionID || !w.lastMatched
+			}
+		}
 	}
 	return &endpoint.DecisionProjection{BootID: s.decisions.boot, Revision: s.decisions.revision, Pending: pending}, nil
 }

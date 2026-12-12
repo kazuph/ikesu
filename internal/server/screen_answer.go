@@ -182,6 +182,9 @@ func (s *Server) startScreenAnswer(pid int, w *screenPromptWatch, answer api.Dec
 			w.editingText = false
 			w.deliveryFinished = true
 			w.deliveryErr = err
+			if err != nil && prompt.CodexQuestion && s.readScreenPrompt(pid) == nil && s.recoverCodexAnswer(pid, w) {
+				err = nil
+			}
 			s.finishScreenFlowAnswer(pid, w, prompt, err)
 		})
 		if err != nil && !recovering {

@@ -26,6 +26,11 @@ CREATE TABLE IF NOT EXISTS screen_question_identities (
  identity TEXT NOT NULL,
  UNIQUE(pane_id, identity)
 );
+CREATE TABLE IF NOT EXISTS codex_question_mail (
+ decision_id TEXT PRIMARY KEY,
+ session_id TEXT NOT NULL,
+ dispatch_id INTEGER UNIQUE
+);
 CREATE TABLE IF NOT EXISTS claude_screen_contexts (
  decision_id TEXT PRIMARY KEY,
  pane_id TEXT NOT NULL,
@@ -42,17 +47,23 @@ func ValidDecisionStatus(status string) bool {
 	return false
 }
 func (s *Store) CreateDecision(p api.DecisionCreateParams, now time.Time) (api.Decision, error) {
-	return s.createDecision(p, now, "", "")
+	return s.createDecision(p, now, "", "", "")
 }
 
 func (s *Store) CreateScreenDecision(p api.DecisionCreateParams, now time.Time, paneID, identity string) (api.Decision, error) {
 	if paneID == "" || identity == "" || p.Origin == nil || p.Origin.PaneID != paneID {
 		return api.Decision{}, decisionError(api.ErrInvalidRequest, "screen identity requires its pane")
 	}
-	return s.createDecision(p, now, paneID, identity)
+	return s.createDecision(p, now, paneID, identity, "")
 }
 
-func (s *Store) createDecision(p api.DecisionCreateParams, now time.Time, paneID, identity string) (api.Decision, error) {
+// A timed question can disappear without a request_user_input transcript entry.
+// Keep its session even if there is no call ID to bind.
+func (s *Store) CreateUnboundCodexQuestion(p api.DecisionCreateParams, now time.Time, sessionID string) (api.Decision, error) {
+	return s.createDecision(p, now, "", "", sessionID)
+}
+
+func (s *Store) createDecision(p api.DecisionCreateParams, now time.Time, paneID, identity, sessionID string) (api.Decision, error) {
 	var d api.Decision
 	switch p.Kind {
 	case "command_guard", "tool_permission", "agent_prompt", "ask":
@@ -107,7 +118,7 @@ func (s *Store) createDecision(p api.DecisionCreateParams, now time.Time, paneID
 		return d, err
 	}
 	insert := `INSERT INTO decisions(decision_id,status,created_unix_ms,expires_unix_ms,record) VALUES(?,?,?,?,?)`
-	if identity == "" {
+	if identity == "" && sessionID == "" {
 		err = s.exec(insert, d.DecisionID, d.Status, ms, d.ExpiresUnixMS, string(raw))
 		return d, err
 	}
@@ -125,11 +136,17 @@ func (s *Store) createDecision(p api.DecisionCreateParams, now time.Time, paneID
 	if err = s.execLocked(insert, d.DecisionID, d.Status, ms, d.ExpiresUnixMS, string(raw)); err != nil {
 		return d, err
 	}
-	if err = s.execLocked(`DELETE FROM screen_question_identities WHERE pane_id=? AND identity=? AND decision_id IN (SELECT decision_id FROM decisions WHERE status='cancelled')`, paneID, identity); err != nil {
-		return d, err
-	}
-	if err = s.execLocked(`INSERT INTO screen_question_identities(decision_id,pane_id,identity) VALUES(?,?,?)`, d.DecisionID, paneID, identity); err != nil {
-		return d, err
+	if sessionID != "" {
+		if err = s.execLocked(`INSERT INTO codex_question_mail(decision_id,session_id) VALUES(?,?)`, d.DecisionID, sessionID); err != nil {
+			return d, err
+		}
+	} else {
+		if err = s.execLocked(`DELETE FROM screen_question_identities WHERE pane_id=? AND identity=? AND decision_id IN (SELECT decision_id FROM decisions WHERE status='cancelled')`, paneID, identity); err != nil {
+			return d, err
+		}
+		if err = s.execLocked(`INSERT INTO screen_question_identities(decision_id,pane_id,identity) VALUES(?,?,?)`, d.DecisionID, paneID, identity); err != nil {
+			return d, err
+		}
 	}
 	if err = s.execLocked("COMMIT"); err != nil {
 		return d, err
@@ -259,7 +276,7 @@ func (s *Store) BindScreenQuestion(decisionID, paneID, identity string) error {
 
 func (s *Store) decisionLocked(id string) (api.Decision, error) {
 	var d api.Decision
-	st, err := s.queryLocked(`SELECT record FROM decisions WHERE decision_id=?`, id)
+	st, err := s.queryLocked(decisionSelect+` WHERE d.decision_id=?`, id)
 	if err != nil {
 		return d, err
 	}
@@ -270,8 +287,7 @@ func (s *Store) decisionLocked(id string) (api.Decision, error) {
 		}
 		return d, decisionError(api.ErrDecisionNotFound, "decision not found: "+id)
 	}
-	err = json.Unmarshal([]byte(st.ColumnText(0)), &d)
-	return d, err
+	return scanDecision(st)
 }
 func (s *Store) Decision(id string) (api.Decision, error) {
 	s.mu.Lock()
@@ -284,13 +300,13 @@ func (s *Store) Decisions(status string) ([]api.Decision, error) {
 	if status != "" && !ValidDecisionStatus(status) {
 		return nil, decisionError(api.ErrInvalidRequest, "invalid decision status")
 	}
-	q := `SELECT record FROM decisions`
+	q := decisionSelect
 	var args []any
 	if status != "" {
-		q += ` WHERE status=?`
+		q += ` WHERE d.status=?`
 		args = append(args, status)
 	}
-	q += ` ORDER BY created_unix_ms,decision_id`
+	q += ` ORDER BY d.created_unix_ms,d.decision_id`
 	st, err := s.queryLocked(q, args...)
 	if err != nil {
 		return nil, err
@@ -298,8 +314,8 @@ func (s *Store) Decisions(status string) ([]api.Decision, error) {
 	defer st.Close()
 	result := []api.Decision{}
 	for st.Step() {
-		var d api.Decision
-		if err := json.Unmarshal([]byte(st.ColumnText(0)), &d); err != nil {
+		d, err := scanDecision(st)
+		if err != nil {
 			return nil, err
 		}
 		result = append(result, d)
@@ -309,6 +325,10 @@ func (s *Store) Decisions(status string) ([]api.Decision, error) {
 func (s *Store) resolveDecision(id, status string, p *api.DecisionAnswerParams, now time.Time) (api.Decision, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.resolveDecisionLocked(id, status, p, now)
+}
+
+func (s *Store) resolveDecisionLocked(id, status string, p *api.DecisionAnswerParams, now time.Time) (api.Decision, error) {
 	d, err := s.decisionLocked(id)
 	if err != nil {
 		return d, err

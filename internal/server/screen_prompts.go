@@ -200,6 +200,7 @@ func (h *screenPromptHub) scan(s *Server) {
 			}
 			h.verifying[w.decisionID] = &lateCodexQuestion{pid: pid, w: w}
 			delete(h.watches, pid)
+			s.pushDecisionProjection()
 			w = nil
 		}
 		if w != nil && w.codex != nil && w.decisionID != "" && !w.resolved {
@@ -240,7 +241,11 @@ func (h *screenPromptHub) scan(s *Server) {
 					s.waitCodexBinding(pid, w)
 				}
 				if pane := s.sup.Get(pid); pane != nil && !pane.Snapshot().Dead {
+					wasMatched := w.lastMatched
 					w.lastMatched = false
+					if wasMatched && !w.resolved {
+						s.pushDecisionProjection()
+					}
 					w.mismatches = 0
 					continue
 				}
@@ -313,7 +318,11 @@ func (h *screenPromptHub) scan(s *Server) {
 				delete(h.watches, pid)
 				w = nil
 			} else {
+				wasMatched := w.lastMatched
 				w.lastMatched = true
+				if !wasMatched && p.CodexQuestion && !w.resolved {
+					s.pushDecisionProjection()
+				}
 				w.mismatches = 0
 				w.prompt = p
 				if agyOK {
@@ -592,6 +601,8 @@ func (s *Server) createScreenPrompt(pid int, w *screenPromptWatch) {
 	var d api.Decision
 	if w.codex != nil {
 		d, err = store.CreateScreenDecision(p, time.Now(), fmtPaneID(pid), w.codex.identity)
+	} else if w.prompt.CodexQuestion && w.codexAnchorSession != "" {
+		d, err = store.CreateUnboundCodexQuestion(p, time.Now(), w.codexAnchorSession)
 	} else if w.transcriptID != "" {
 		d, err = store.CreateScreenDecision(p, time.Now(), fmtPaneID(pid), w.transcriptID)
 	} else if w.agyIdentity != "" {
