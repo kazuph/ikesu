@@ -69,6 +69,7 @@ type session struct {
 	chunkBeats       map[uint32]int
 	activeMedia      map[string]context.CancelFunc
 	mu               sync.Mutex
+	sendMu           sync.Mutex
 	closed           bool
 	ready            bool
 	operating        bool
@@ -768,8 +769,13 @@ func (s *session) send(value any) bool {
 		return false
 	}
 	for _, part := range parts {
+		// Screen, heartbeat and snapshot producers share a Noise nonce sequence.
+		// Keep each seal and write together, allowing other messages between chunks.
+		s.sendMu.Lock()
 		ct, err := s.noise.Encrypt(part)
-		if err != nil || !s.hub.opts.Transport.SendData(s.key, ct) {
+		sent := err == nil && s.hub.opts.Transport.SendData(s.key, ct)
+		s.sendMu.Unlock()
+		if !sent {
 			s.hub.opts.Log("送信に失敗: 中継につながっていません")
 			s.close(false, true)
 			return false
