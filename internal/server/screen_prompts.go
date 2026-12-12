@@ -200,6 +200,7 @@ func (h *screenPromptHub) scan(s *Server) {
 			}
 			h.verifying[w.decisionID] = &lateCodexQuestion{pid: pid, w: w}
 			delete(h.watches, pid)
+			s.pushDecisionProjection()
 			w = nil
 		}
 		if w != nil && w.codex != nil && w.decisionID != "" && !w.resolved {
@@ -240,7 +241,11 @@ func (h *screenPromptHub) scan(s *Server) {
 					s.waitCodexBinding(pid, w)
 				}
 				if pane := s.sup.Get(pid); pane != nil && !pane.Snapshot().Dead {
+					wasMatched := w.lastMatched
 					w.lastMatched = false
+					if wasMatched && !w.resolved {
+						s.pushDecisionProjection()
+					}
 					w.mismatches = 0
 					continue
 				}
@@ -313,7 +318,11 @@ func (h *screenPromptHub) scan(s *Server) {
 				delete(h.watches, pid)
 				w = nil
 			} else {
+				wasMatched := w.lastMatched
 				w.lastMatched = true
+				if !wasMatched && p.CodexQuestion && !w.resolved {
+					s.pushDecisionProjection()
+				}
 				w.mismatches = 0
 				w.prompt = p
 				if agyOK {
@@ -468,6 +477,9 @@ func (s *Server) reuseScreenPrompt(pid int, w *screenPromptWatch) bool {
 	}
 	for _, d := range pending {
 		if d.Origin != nil && d.Origin.Reason == "screen_prompt" && d.Origin.PaneID == fmtPaneID(pid) && screenprompt.FromDecision(d) == w.signature {
+			if w.prompt.CodexQuestion && !s.canReuseCodexQuestion(d, w) {
+				continue
+			}
 			w.decisionID = d.DecisionID
 			if w.agyIdentity != "" {
 				if err := store.BindScreenQuestion(d.DecisionID, fmtPaneID(pid), w.agyIdentity); err != nil {
@@ -492,7 +504,10 @@ func (s *Server) reconcileCodexScreenPrompt(pid int, w *screenPromptWatch, found
 		return true
 	}
 	for _, d := range pending {
-		if d.DecisionID == w.decisionID || d.Kind != "agent_prompt" || d.Origin == nil || d.Origin.PaneID != fmtPaneID(pid) || d.Origin.Reason != "screen_prompt" || d.Origin.Agent != "codex" || (d.Origin.Machine != "" && d.Origin.Machine != "local") || d.CreatedUnixMS <= q.Timestamp.UnixMilli() || s.screenPrompts.late[d.DecisionID] != nil || s.screenPrompts.verifying[d.DecisionID] != nil || (d.Body != nil && strings.Contains(*d.Body, lateCodexQuestionBody)) || screenprompt.FromDecision(d) != w.signature {
+		if d.DecisionID == w.decisionID || d.Kind != "agent_prompt" || d.Origin == nil || d.Origin.PaneID != fmtPaneID(pid) || d.Origin.Reason != "screen_prompt" || d.Origin.Agent != "codex" || (d.Origin.Machine != "" && d.Origin.Machine != "local") || d.CreatedUnixMS <= q.Timestamp.UnixMilli() || (d.Body != nil && strings.Contains(*d.Body, lateCodexQuestionBody)) || screenprompt.FromDecision(d) != w.signature {
+			continue
+		}
+		if !s.canReuseCodexQuestion(d, w) {
 			continue
 		}
 		identity, err := s.store.ScreenQuestionIdentity(d.DecisionID)
@@ -592,6 +607,8 @@ func (s *Server) createScreenPrompt(pid int, w *screenPromptWatch) {
 	var d api.Decision
 	if w.codex != nil {
 		d, err = store.CreateScreenDecision(p, time.Now(), fmtPaneID(pid), w.codex.identity)
+	} else if w.prompt.CodexQuestion && w.codexAnchorSession != "" {
+		d, err = store.CreateUnboundCodexQuestion(p, time.Now(), w.codexAnchorSession)
 	} else if w.transcriptID != "" {
 		d, err = store.CreateScreenDecision(p, time.Now(), fmtPaneID(pid), w.transcriptID)
 	} else if w.agyIdentity != "" {

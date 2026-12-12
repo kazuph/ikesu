@@ -193,6 +193,7 @@ func Schema() string { return schemaSQL + "\n" }
 
 // Message is one dispatch row of kind 'message' as callers see it.
 type Message struct {
+	CodexSession   string  `json:"-"`
 	PaneGeneration string  `json:"-"`
 	ID             int64   `json:"id"`
 	Room           string  `json:"room"`
@@ -499,7 +500,7 @@ func (s *Store) exec(sql string, args ...any) error {
 }
 
 const msgCols = `d.id, d.room, d.project, fa.name, ta.name, d.body,
-	d.created_at, d.delivered_at, d.read_at, COALESCE(d.pane_generation,'')`
+	d.created_at, d.delivered_at, d.read_at, COALESCE(d.pane_generation,''), (SELECT session_id FROM codex_question_mail WHERE dispatch_id=d.id)`
 const msgJoin = `dispatches d
 	JOIN actors fa ON fa.id = d.from_actor
 	JOIN actors ta ON ta.id = d.to_actor`
@@ -514,6 +515,7 @@ func scanMessage(st *sqlite3.Stmt) Message {
 		Body:           st.ColumnText(5),
 		CreatedAt:      st.ColumnText(6),
 		PaneGeneration: st.ColumnText(9),
+		CodexSession:   st.ColumnText(10),
 	}
 	if st.ColumnType(7) != sqlite3.NULL {
 		if t := st.ColumnText(7); t != "" {
@@ -620,7 +622,8 @@ func (s *Store) MessagesForInboxRecipients(room string, recipients []string, inF
 	var msgs []Message
 	for st.Step() {
 		m := scanMessage(st)
-		if inFlight[m.ID] || (generation != nil && (*generation == "" || m.PaneGeneration != *generation)) {
+		// Session-bound replies can only be acknowledged by the checked PTY writer.
+		if m.CodexSession != "" || inFlight[m.ID] || (generation != nil && (*generation == "" || m.PaneGeneration != *generation)) {
 			continue
 		}
 		msgs = append(msgs, m)

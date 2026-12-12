@@ -14,6 +14,10 @@ func (s *Store) InsertPaneMessage(room, project, from, to, body string, replyTo 
 func (s *Store) insertMessage(room, project, from, to, body string, replyTo *int64, expectsReply bool, generation string) (Message, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.insertMessageLocked(room, project, from, to, body, replyTo, expectsReply, generation)
+}
+
+func (s *Store) insertMessageLocked(room, project, from, to, body string, replyTo *int64, expectsReply bool, generation string) (Message, error) {
 	fa, err := s.agentActorLocked(from)
 	if err != nil {
 		return Message{}, err
