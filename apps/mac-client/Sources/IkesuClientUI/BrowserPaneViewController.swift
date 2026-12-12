@@ -569,6 +569,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     @objc private func selectBrowserTabTapped(_ sender: NSButton) {
         selectBrowserTab(at: sender.tag)
+        focusBrowserContent()
     }
 
     @objc private func closeBrowserTabTapped(_ sender: NSButton) {
@@ -623,6 +624,29 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         showActiveTab()
         loadURLString(closed.urlString)
         return true
+    }
+
+    private func focusBrowserContent() {
+        if let viewer = visibleMarkup {
+            view.window?.makeFirstResponder(viewer.canvas)
+        } else {
+            view.window?.makeFirstResponder(webView)
+        }
+    }
+
+    func cycleBrowserTab(_ action: GhosttyControlTabAction) {
+        let count = browserTabCount
+        guard count > 1, let current = activeTabIndexByContext[contextBucketKey()] else { return }
+        let step = action == .nextTab ? 1 : -1
+        let next = (current + step + count) % count
+        selectBrowserTab(at: next)
+        // Hiding the old page can move firstResponder back to the terminal.
+        focusBrowserContent()
+        tabBarScrollView.layoutSubtreeIfNeeded()
+        let pills = tabBarStack.arrangedSubviews
+        if pills.indices.contains(next) {
+            pills[next].scrollToVisible(pills[next].bounds)
+        }
     }
 
     func selectBrowserTab(at index: Int) {
@@ -1226,8 +1250,14 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     private func refreshMarkup() {
         guard let tab = activeTab() else { return }
+        // Follow a focused page when an image/PDF finishes loading or the user
+        // toggles the original. Leave the terminal and URL editor alone.
+        let responder = view.window?.firstResponder as? NSView
+        let hiding: NSView? = visibleMarkup != nil ? tab.webView : tab.markup
+        let transferFocus = hiding.map { responder?.isDescendant(of: $0) == true } ?? false
         tab.webView.isHidden = visibleMarkup != nil
         tab.markup?.isHidden = tab.original
+        if transferFocus { focusBrowserContent() }
         tab.markup?.canvas.commenting = isCommentModeEnabled
         pencilButton.isEnabled = tab.markup != nil
         originalButton.isHidden = tab.markup == nil
@@ -1249,7 +1279,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         viewer.window?.makeFirstResponder(viewer.canvas)
     }
 
-    @objc private func toggleOriginal() {
+    @objc func toggleOriginal() {
         guard let tab = activeTab() else { return }
         commentPopover?.close()
         tab.original.toggle()

@@ -63,15 +63,45 @@ public enum IkesuClientApplication {
     }
 }
 
+extension NSEvent {
+    var controlTabAction: GhosttyControlTabAction? {
+        guard type == .keyDown else { return nil }
+        let mods = modifierFlags.intersection(.deviceIndependentFlagsMask)
+        return GhosttyControlTabPolicy.action(
+            keyCode: keyCode,
+            hasControl: mods.contains(.control),
+            hasShift: mods.contains(.shift),
+            hasCommand: mods.contains(.command),
+            hasOption: mods.contains(.option)
+        )
+    }
+}
+
 final class IkesuWindow: NSWindow {
-    override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown,
-           let terminalView = firstResponder as? GhosttyTerminalView,
-           terminalView.isControlTabEvent(event) {
-            terminalView.handleControlTab(event)
-            return
+    // AppKit can dispatch Ctrl+Tab either as a key equivalent or directly as
+    // keyDown. Route it before WebKit or the window's key-view loop consumes it.
+    private func routeControlTab(_ event: NSEvent) -> Bool {
+        guard let action = event.controlTabAction else { return false }
+        if let terminal = firstResponder as? GhosttyTerminalView {
+            terminal.handleControlTab(event)
+            return true
         }
-        super.sendEvent(event)
+        guard let split = contentViewController as? MainSplitViewController,
+              !split.isBrowserCollapsed, let responder = firstResponder as? NSView else { return false }
+        let browser = split.browserPane
+        guard responder.isDescendant(of: browser.view) || responder === browser.urlField.currentEditor() else {
+            return false
+        }
+        browser.cycleBrowserTab(action)
+        return true
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        routeControlTab(event) || super.performKeyEquivalent(with: event)
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if !routeControlTab(event) { super.sendEvent(event) }
     }
 }
 
