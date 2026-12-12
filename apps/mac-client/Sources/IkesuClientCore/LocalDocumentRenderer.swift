@@ -250,7 +250,7 @@ public enum LocalDocumentRenderer {
                 statusText.textContent = 'シーン変化サムネイルを取得できませんでした';
                 return;
               }
-              statusText.textContent = 'シーン変化 ' + items.length + ' 件（クリックまたは ←/→ で移動・Space で再生）';
+              statusText.textContent = 'シーン変化 ' + items.length + ' 件（クリックまたは ←/→ で移動・Space で再生・⌥クリックで動画にコメント）';
               items.forEach(function(item, idx) {
                 var btn = document.createElement('button');
                 btn.type = 'button';

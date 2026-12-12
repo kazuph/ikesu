@@ -196,6 +196,36 @@ public struct TabPaneTarget: Equatable, Hashable {
     }
 }
 
+/// Upright crop-box points (PDF) or oriented source pixels (image), origin at top left.
+public struct ReviewLocation: Codable, Equatable {
+    public let page: Int?
+    public let size: CGSize
+    public let point: CGPoint
+    public let detail: CGRect
+
+    public init(page: Int?, size: CGSize, point: CGPoint, detail: CGRect) {
+        self.page = page
+        self.size = size
+        self.point = point
+        self.detail = detail
+    }
+
+    public var label: String {
+        let name = page.map { "PDF \($0)ページ目" } ?? "画像"
+        return "\(name) · 左上から (\(Int(point.x.rounded())), \(Int(point.y.rounded()))) / \(Int(size.width.rounded()))×\(Int(size.height.rounded())) \(page == nil ? "px" : "pt")"
+    }
+}
+
+public struct ReviewAttachment: Equatable {
+    public let label: String
+    public let file: URL
+
+    public init(label: String, file: URL) {
+        self.label = label
+        self.file = file
+    }
+}
+
 public struct BrowserSelectionContext: Codable, Equatable {
     public let quote: String
     public let pageURL: String
@@ -206,6 +236,7 @@ public struct BrowserSelectionContext: Codable, Equatable {
     public let contextAfter: String?
     public let pageX: Double?
     public let pageY: Double?
+    public let location: ReviewLocation?
 
     public init(
         quote: String,
@@ -216,7 +247,8 @@ public struct BrowserSelectionContext: Codable, Equatable {
         contextBefore: String? = nil,
         contextAfter: String? = nil,
         pageX: Double? = nil,
-        pageY: Double? = nil
+        pageY: Double? = nil,
+        location: ReviewLocation? = nil
     ) {
         self.quote = quote
         self.pageURL = pageURL
@@ -227,6 +259,7 @@ public struct BrowserSelectionContext: Codable, Equatable {
         self.contextAfter = contextAfter
         self.pageX = pageX
         self.pageY = pageY
+        self.location = location
     }
 }
 
@@ -235,17 +268,20 @@ public struct BrowserReviewComment: Equatable, Identifiable {
     public let createdAt: Date
     public let selection: BrowserSelectionContext
     public let comment: String
+    public let attachments: [ReviewAttachment]
 
     public init(
         id: UUID = UUID(),
         createdAt: Date = Date(),
         selection: BrowserSelectionContext,
-        comment: String
+        comment: String,
+        attachments: [ReviewAttachment] = []
     ) {
         self.id = id
         self.createdAt = createdAt
         self.selection = selection
         self.comment = comment
+        self.attachments = attachments
     }
 }
 
@@ -268,21 +304,7 @@ public enum BrowserCommentPromptFormatter {
         if let location = formattedLocation(heading: item.selection.heading, selector: item.selection.selector) {
             lines.append("箇所: \(location)")
         }
-        let trimmedQuote = item.selection.quote.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedQuote.isEmpty {
-            lines.append("選択箇所:")
-            lines.append(contentsOf: quotedLines(trimmedQuote))
-        } else if let px = item.selection.pageX, let py = item.selection.pageY {
-            lines.append("座標: (\(Int(px.rounded())), \(Int(py.rounded())))")
-        } else {
-            lines.append("選択箇所:")
-            lines.append(contentsOf: quotedLines(item.selection.quote))
-        }
-        if let surrounding = formattedSurrounding(selection: item.selection) {
-            lines.append("前後文脈: \(surrounding)")
-        }
-        lines.append("コメント:")
-        lines.append(item.comment.trimmingCharacters(in: .whitespacesAndNewlines))
+        lines += commentBody(item)
         return lines.joined(separator: "\n")
     }
 
@@ -311,24 +333,47 @@ public enum BrowserCommentPromptFormatter {
                     lines.append("対象ページ: \(pageHeader)")
                 }
             }
-            let trimmedQuote = item.selection.quote.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmedQuote.isEmpty {
-                lines.append("選択箇所:")
-                lines.append(contentsOf: quotedLines(trimmedQuote))
-            } else if let px = item.selection.pageX, let py = item.selection.pageY {
-                lines.append("座標: (\(Int(px.rounded())), \(Int(py.rounded())))")
-            } else {
-                lines.append("選択箇所:")
-                lines.append(contentsOf: quotedLines(item.selection.quote))
-            }
-            if let surrounding = formattedSurrounding(selection: item.selection) {
-                lines.append("前後文脈: \(surrounding)")
-            }
-            lines.append("コメント:")
-            lines.append(item.comment.trimmingCharacters(in: .whitespacesAndNewlines))
+            lines += commentBody(item)
         }
 
         return lines.joined(separator: "\n")
+    }
+
+    private static func commentBody(_ item: BrowserReviewComment) -> [String] {
+        var lines: [String] = []
+        let trimmedQuote = item.selection.quote.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedQuote.isEmpty {
+            lines.append("選択箇所:")
+            lines.append(contentsOf: quotedLines(trimmedQuote))
+        } else if let px = item.selection.pageX, let py = item.selection.pageY {
+            lines.append("座標: (\(Int(px.rounded())), \(Int(py.rounded())))")
+        } else if item.selection.location == nil {
+            lines.append("選択箇所:")
+            lines.append(contentsOf: quotedLines(item.selection.quote))
+        }
+        if let surrounding = formattedSurrounding(selection: item.selection) {
+            lines.append("前後文脈: \(surrounding)")
+        }
+        lines.append(contentsOf: visualContext(item))
+        lines.append("コメント:")
+        lines.append(item.comment.trimmingCharacters(in: .whitespacesAndNewlines))
+        return lines
+    }
+
+    private static func visualContext(_ item: BrowserReviewComment) -> [String] {
+        var lines: [String] = []
+        if let location = item.selection.location {
+            lines.append("指摘位置: \(location.label)")
+            let rect = location.detail
+            lines.append("周辺範囲 (左, 上, 幅, 高さ): \([rect.minX, rect.minY, rect.width, rect.height].map { Int($0.rounded()) })")
+        }
+        if !item.attachments.isEmpty {
+            lines.append("添付画像を開いて確認してください。")
+            for attachment in item.attachments {
+                lines.append("\(attachment.label): \(attachment.file.path)")
+            }
+        }
+        return lines
     }
 
     private static func formattedPageHeader(title: String, url: String) -> String {

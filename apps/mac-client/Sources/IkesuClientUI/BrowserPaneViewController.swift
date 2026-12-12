@@ -161,6 +161,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         var favicon: NSImage?
         var faviconSourceURL: String = ""
         let webView: WKWebView
+        var markup: BrowserMarkupView?
+        var original = false
+        var mimeType = ""
+        var navigationID = UUID()
 
         init(urlString: String = "", title: String = "新しいタブ", webView: WKWebView) {
             self.urlString = urlString
@@ -187,14 +191,30 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     let forwardButton = NSButton(title: "▶", target: nil, action: nil)
     let reloadButton = NSButton(title: "↻", target: nil, action: nil)
     let commentModeButton = NSButton()
+    let pencilButton = NSButton()
+    private let originalButton = NSButton()
+    var markup: BrowserMarkupView? { activeTab()?.markup }
     let urlField = NSTextField()
     let zoomResetButton = NSButton(title: "100%", target: nil, action: nil)
     let openExternalButton = NSButton()
     let selectionCommentButton = NSButton(title: "💬 コメント", target: nil, action: nil)
 
     private(set) var isCommentModeEnabled = false
-    private(set) var pinnedComments: [BrowserPinnedComment] = []
-    private var nextPinNumber = 1
+    private final class ReviewState {
+        var pins: [BrowserPinnedComment] = []
+        var queue: [BrowserReviewComment] = []
+        var nextNumber = 1
+        var sending = false
+    }
+    private var reviews: [String: ReviewState] = [:]
+    private var review: ReviewState {
+        let key = contextBucketKey()
+        if let state = reviews[key] { return state }
+        let state = ReviewState()
+        reviews[key] = state
+        return state
+    }
+    var pinnedComments: [BrowserPinnedComment] { review.pins }
 
     private let tabBarContainer = NSView()
     private let tabBarScrollView = NSScrollView()
@@ -228,7 +248,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         return tabs.count == 1 && tabs[0].urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private(set) var queuedComments: [BrowserReviewComment] = []
+    var queuedComments: [BrowserReviewComment] { review.queue }
     private(set) var activeTabPanes: [TabPaneTarget] = []
     private var selectedTargetPaneID: String?
     private var currentSelection: BrowserSelectionContext?
@@ -355,11 +375,14 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         for tabs in tabsByContext.values {
             for tab in tabs {
                 tab.webView.isHidden = (tab.id != active?.id)
+                tab.markup?.isHidden = true
             }
         }
         if let active {
             attachWebView(active.webView)
+            if webView !== active.webView { commentPopover?.close() }
             webView = active.webView
+            refreshMarkup()
             urlField.stringValue = active.urlString
             backButton.isEnabled = active.webView.canGoBack
             forwardButton.isEnabled = active.webView.canGoForward
@@ -649,6 +672,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             try? FileManager.default.removeItem(at: tmpDoc)
         }
         removed.webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.selectionHandlerName)
+        removed.markup?.removeFromSuperview()
         removed.webView.removeFromSuperview()
         if tabs.isEmpty {
             let fresh = BrowserPageTab(webView: makeWebView())
@@ -772,6 +796,20 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         commentModeButton.toolTip = "コメントモード切替（ONのときだけ吹き出しを配置できます）"
         commentModeButton.target = self
         commentModeButton.action = #selector(toggleCommentMode)
+        for button in [pencilButton, originalButton] {
+            button.bezelStyle = .rounded
+            button.controlSize = .small
+            button.imagePosition = .imageOnly
+            button.target = self
+        }
+        pencilButton.action = #selector(togglePencil)
+        pencilButton.image = NSImage(systemSymbolName: "pencil", accessibilityDescription: "赤入れ")
+        pencilButton.toolTip = "PDF・画像に赤入れ（⌥ドラッグで移動）"
+        pencilButton.isEnabled = false
+        originalButton.action = #selector(toggleOriginal)
+        originalButton.image = NSImage(systemSymbolName: "eye", accessibilityDescription: "原本表示")
+        originalButton.toolTip = "WebKit の原本表示と赤入れ表示を切り替える"
+        originalButton.isHidden = true
         updateCommentModeButtonAppearance()
 
         urlField.placeholderString = "URL またはローカルパスを入力して Enter"
@@ -814,14 +852,14 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         trailingControls.detachesHiddenViews = true
 
         let toolbarItems: [NSView] = [
-            backButton, forwardButton, reloadButton, commentModeButton, urlField, trailingControls
+            backButton, forwardButton, reloadButton, commentModeButton, pencilButton, originalButton, urlField, trailingControls
         ]
         for item in toolbarItems {
             item.translatesAutoresizingMaskIntoConstraints = false
             toolbar.addSubview(item)
         }
 
-        for button in [backButton, forwardButton, reloadButton, commentModeButton, zoomResetButton, openExternalButton] {
+        for button in [backButton, forwardButton, reloadButton, commentModeButton, pencilButton, originalButton, zoomResetButton, openExternalButton] {
             button.contentTintColor = theme.text.nsColor
             button.setContentHuggingPriority(.required, for: .horizontal)
             button.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -910,7 +948,11 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             commentModeButton.leadingAnchor.constraint(equalTo: reloadButton.trailingAnchor, constant: 4),
             commentModeButton.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
 
-            urlField.leadingAnchor.constraint(equalTo: commentModeButton.trailingAnchor, constant: 8),
+            pencilButton.leadingAnchor.constraint(equalTo: commentModeButton.trailingAnchor, constant: 4),
+            pencilButton.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
+            originalButton.leadingAnchor.constraint(equalTo: pencilButton.trailingAnchor, constant: 4),
+            originalButton.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
+            urlField.leadingAnchor.constraint(equalTo: originalButton.trailingAnchor, constant: 6),
             urlField.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
             urlField.widthAnchor.constraint(greaterThanOrEqualToConstant: 40),
 
@@ -952,17 +994,20 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     func switchWorkspace(_ workspace: WorkspaceItem) {
         let previousID = currentWorkspaceID
-        currentWorkspaceID = workspace.workspaceID
-
         guard previousID != workspace.workspaceID else { return }
+        currentWorkspaceID = workspace.workspaceID
+        currentContextKey = nil
+        switchReviewContext()
         if let saved = urlStore.urlString(for: workspace.workspaceID) {
             loadURLString(saved, persistToWorkspace: false)
         }
     }
 
     func activateContext(_ context: BrowserTabContext, savedURL: String?, pageZoom: Double, isVisible: Bool) {
+        let changed = contextBucketKey() != context.key
         currentContextKey = context.key
         currentWorkspaceID = context.workspaceID
+        if changed { switchReviewContext() }
 
         guard isVisible else { return }
 
@@ -998,7 +1043,21 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
-    func updateActiveTabPanes(_ panes: [TabPaneTarget]) {
+    private func switchReviewContext() {
+        commentPopover?.close()
+        hideSelectionButton()
+        updateActiveTabPanes([])
+        commentTray.updateComments(queuedComments)
+        commentTray.setSending(review.sending)
+        refreshDocumentPins()
+    }
+
+    func updateActiveTabPanes(_ candidates: [TabPaneTarget]) {
+        let panes = candidates.filter { target in
+            guard let workspace = currentWorkspaceID else { return true }
+            let key = contextBucketKey()
+            return workspace == target.workspaceID && (key == workspace || key == "\(workspace)::\(target.tabID)")
+        }
         activeTabPanes = panes
         selectedTargetPaneID = TabPaneTarget.resolveTargetPaneID(preferred: selectedTargetPaneID, candidates: panes)
         commentTray.updateTabPanes(panes, selectedPaneID: selectedTargetPaneID)
@@ -1160,6 +1219,125 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
+    private var visibleMarkup: BrowserMarkupView? {
+        guard let tab = activeTab(), !tab.original else { return nil }
+        return tab.markup
+    }
+
+    private func refreshMarkup() {
+        guard let tab = activeTab() else { return }
+        tab.webView.isHidden = visibleMarkup != nil
+        tab.markup?.isHidden = tab.original
+        tab.markup?.canvas.commenting = isCommentModeEnabled
+        pencilButton.isEnabled = tab.markup != nil
+        originalButton.isHidden = tab.markup == nil
+        originalButton.state = tab.original ? .on : .off
+        pencilButton.state = visibleMarkup?.isDrawing == true ? .on : .off
+        pencilButton.image = NSImage(systemSymbolName: pencilButton.state == .on ? "pencil.circle.fill" : "pencil",
+                                     accessibilityDescription: "赤入れ")
+        pencilButton.contentTintColor = pencilButton.state == .on ? theme.accent.nsColor : theme.text.nsColor
+        updateZoomBadge()
+    }
+
+    @objc func togglePencil() {
+        guard let tab = activeTab(), let viewer = tab.markup else { return }
+        let enable = !viewer.isDrawing || tab.original
+        tab.original = false
+        if enable { setCommentModeEnabled(false) }
+        viewer.isDrawing = enable
+        refreshMarkup()
+        viewer.window?.makeFirstResponder(viewer.canvas)
+    }
+
+    @objc private func toggleOriginal() {
+        guard let tab = activeTab() else { return }
+        commentPopover?.close()
+        tab.original.toggle()
+        refreshMarkup()
+    }
+
+    private func tab(for view: WKWebView) -> BrowserPageTab? {
+        tabsByContext.values.lazy.flatMap { $0 }.first { $0.webView === view }
+    }
+
+    func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) {
+        guard let tab = tab(for: view) else { return }
+        tab.navigationID = UUID()
+        tab.markup?.removeFromSuperview()
+        tab.markup = nil
+        tab.original = false
+        if view === webView {
+            commentPopover?.close()
+            refreshMarkup()
+        }
+    }
+
+    private func loadMarkup(for tab: BrowserPageTab) {
+        guard let url = tab.webView.url,
+              tab.mimeType == "application/pdf" || tab.mimeType.hasPrefix("image/") else { return }
+        let navigationID = tab.navigationID
+        let load: (Data?) -> Void = { [weak tab, weak self] bytes in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let data = url.isFileURL ? try? Data(contentsOf: url, options: .mappedIfSafe) : bytes
+                let doc = data.flatMap { ReviewDocument(url: url, data: $0) }
+                DispatchQueue.main.async { [weak self, weak tab] in
+                    guard let self, let tab, tab.navigationID == navigationID, tab.webView.url == url else { return }
+                    guard let doc else {
+                        if tab === self.activeTab() {
+                            self.commentTray.showStatus(success: false, message: "この原本は赤入れ表示に対応していません")
+                        }
+                        return
+                    }
+                    self.installMarkup(doc, in: tab)
+                }
+            }
+        }
+        if url.isFileURL {
+            load(nil)
+        } else {
+            // Use WebKit's actual response, including authenticated and POST loads.
+            // Never replay a request or fetch a URL supplied by page JavaScript.
+            tab.webView.createWebArchiveData { result in
+                guard let archive = try? result.get(),
+                      let plist = try? PropertyListSerialization.propertyList(from: archive, format: nil) as? [String: Any],
+                      let resource = plist["WebMainResource"] as? [String: Any] else { load(nil); return }
+                load(resource["WebResourceData"] as? Data)
+            }
+        }
+    }
+
+    private func installMarkup(_ doc: ReviewDocument, in tab: BrowserPageTab) {
+        let viewer = BrowserMarkupView(document: doc)
+        tab.markup?.removeFromSuperview()
+        tab.markup = viewer
+        viewer.isHidden = true
+        viewer.translatesAutoresizingMaskIntoConstraints = false
+        webViewContainer.addSubview(viewer)
+        NSLayoutConstraint.activate([
+            viewer.topAnchor.constraint(equalTo: webViewContainer.topAnchor),
+            viewer.bottomAnchor.constraint(equalTo: webViewContainer.bottomAnchor),
+            viewer.leadingAnchor.constraint(equalTo: webViewContainer.leadingAnchor),
+            viewer.trailingAnchor.constraint(equalTo: webViewContainer.trailingAnchor)
+        ])
+        viewer.onZoom = { [weak self] in self?.updateZoomBadge() }
+        syncCommentModeToWebView(tab.webView)
+        if currentContextTabs().contains(where: { $0 === tab }) { viewer.canvas.setPins(pinnedComments) }
+        viewer.canvas.onComment = { [weak self, weak viewer] page, location, rect in
+            guard let self, let viewer, self.visibleMarkup === viewer else { return }
+            let selection = BrowserSelectionContext(quote: "", pageURL: doc.url.absoluteString,
+                                                   pageTitle: doc.url.lastPathComponent, location: location)
+            do {
+                let images = try page.capture(location)
+                self.onRequestRefreshPanes?()
+                self.presentCommentPopover(for: selection, images: images, anchorView: viewer.canvas, rect: rect)
+            } catch {
+                self.commentTray.showStatus(success: false, message: "指摘画像を作成できませんでした")
+            }
+        }
+        if tab.mimeType == "image/gif" && !isCommentModeEnabled { tab.original = true }
+        if tab === activeTab() { refreshMarkup() }
+    }
+
     // MARK: - Zoom Controls
 
     func handleZoomAction(_ action: BrowserZoomAction) {
@@ -1174,6 +1352,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     @objc func zoomInBrowser() {
+        if let viewer = visibleMarkup { viewer.setZoom(viewer.zoom * 1.25); return }
         webView.pageZoom = BrowserZoomPolicy.nextZoomIn(from: Double(webView.pageZoom))
         updateZoomBadge()
         repositionFloatingCommentButton()
@@ -1181,6 +1360,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     @objc func zoomOutBrowser() {
+        if let viewer = visibleMarkup { viewer.setZoom(viewer.zoom / 1.25); return }
         webView.pageZoom = BrowserZoomPolicy.nextZoomOut(from: Double(webView.pageZoom))
         updateZoomBadge()
         repositionFloatingCommentButton()
@@ -1188,6 +1368,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     @objc func resetBrowserZoom() {
+        if let viewer = visibleMarkup { viewer.setZoom(viewer.fit); return }
         webView.pageZoom = BrowserZoomPolicy.defaultZoom
         webView.magnification = 1.0
         updateZoomBadge()
@@ -1196,8 +1377,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     private func updateZoomBadge() {
-        let zoom = Double(webView.pageZoom)
-        if abs(zoom - BrowserZoomPolicy.defaultZoom) < 0.005 {
+        let zoom = Double(visibleMarkup?.zoom ?? webView.pageZoom)
+        if abs(zoom - (visibleMarkup.map { Double($0.fit) } ?? BrowserZoomPolicy.defaultZoom)) < 0.005 {
             zoomResetButton.isHidden = true
             zoomResetButton.title = "100%"
         } else {
@@ -1214,6 +1395,11 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     func setCommentModeEnabled(_ enabled: Bool) {
         isCommentModeEnabled = enabled
+        if enabled {
+            activeTab()?.original = false
+            markup?.isDrawing = false
+        }
+        refreshMarkup()
         updateCommentModeButtonAppearance()
         if !enabled {
             commentPopover?.close()
@@ -1246,13 +1432,17 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     private func syncCommentModeToWebView(_ targetWebView: WKWebView) {
-        let jsFlag = isCommentModeEnabled ? "true" : "false"
+        let jsFlag = isCommentModeEnabled && tab(for: targetWebView)?.markup == nil ? "true" : "false"
         targetWebView.evaluateJavaScript("window.__ikesuSetCommentMode && window.__ikesuSetCommentMode(\(jsFlag))", completionHandler: nil)
     }
 
     private func upsertPinInWebView(_ pin: BrowserPinnedComment, openBubble: Bool, targetWebView: WKWebView? = nil) {
         let wv = targetWebView ?? webView
         guard let wv else { return }
+        if pin.comment.selection.location != nil {
+            refreshDocumentPins(open: openBubble ? pin.comment.id : nil)
+            return
+        }
         let px = pin.comment.selection.pageX ?? 32
         let py = pin.comment.selection.pageY ?? 32
         let payload: [String: Any] = [
@@ -1275,7 +1465,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     private func syncPinnedCommentsToWebView(_ targetWebView: WKWebView) {
         guard let currentURL = targetWebView.url?.absoluteString, !currentURL.isEmpty else { return }
-        let matching = pinnedComments.filter { $0.comment.selection.pageURL == currentURL }
+        let matching = pinnedComments.filter { $0.comment.selection.location == nil && $0.comment.selection.pageURL == currentURL }
         for pin in matching {
             upsertPinInWebView(pin, openBubble: false, targetWebView: targetWebView)
         }
@@ -1291,6 +1481,11 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
                 success: false,
                 message: "ツールバーの吹き出しボタンを ON にしてからコメントしてください"
             )
+            return
+        }
+        if let canvas = visibleMarkup?.canvas {
+            let viewport = canvas.visibleRect
+            canvas.requestComment(at: CGPoint(x: viewport.midX, y: viewport.midY))
             return
         }
         onRequestRefreshPanes?()
@@ -1324,12 +1519,14 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
-    private func presentCommentPopover(for selection: BrowserSelectionContext) {
+    private func presentCommentPopover(for selection: BrowserSelectionContext, images: [ReviewImage] = [],
+                                       anchorView: NSView? = nil, rect: CGRect? = nil) {
         if let previous = commentPopover {
             previous.animates = false
             previous.close()
         }
 
+        let sourceReview = review
         let popover = NSPopover()
         popover.behavior = .transient
         popover.delegate = self
@@ -1355,13 +1552,27 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         popoverVC.onCancel = {
             closeThisPopover()
         }
-        popoverVC.onAddComment = { [weak self] selectionCtx, commentText in
-            self?.addQueuedComment(selection: selectionCtx, commentText: commentText)
-            closeThisPopover()
+        popoverVC.contextImages = images
+        let prepare: (BrowserSelectionContext, String) -> BrowserReviewComment? = { [weak self, weak popoverVC] context, text in
+            guard let popoverVC, self?.review === sourceReview else { return nil }
+            do {
+                return BrowserReviewComment(selection: context, comment: text,
+                                            attachments: try ReviewImage.save(popoverVC.images))
+            } catch {
+                popoverVC.showError("画像を保存できませんでした。もう一度お試しください")
+                return nil
+            }
         }
-        popoverVC.onSendNow = { [weak self] selectionCtx, commentText, targetPaneID in
+        popoverVC.onAddComment = { [weak self] context, text in
+            guard let item = prepare(context, text) else { return }
             closeThisPopover()
-            self?.sendSingleCommentNow(selection: selectionCtx, commentText: commentText, targetPaneID: targetPaneID)
+            self?.addQueuedComment(item)
+        }
+        popoverVC.onSendNow = { [weak self] context, text, target in
+            guard let item = prepare(context, text) else { return }
+            closeThisPopover()
+            self?.addQueuedComment(item)
+            self?.sendComments([item], to: target)
         }
 
         popover.contentViewController = popoverVC
@@ -1369,9 +1580,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         self.commentPopover = popover
         self.activePopoverVC = popoverVC
 
-        let anchor = anchorRectInWebView()
-        let preferredEdge: NSRectEdge = webView.isFlipped ? .maxY : .minY
-        popover.show(relativeTo: anchor, of: webView, preferredEdge: preferredEdge)
+        guard let source = anchorView ?? webView else { return }
+        let anchor = rect ?? anchorRectInWebView()
+        let preferredEdge: NSRectEdge = source.isFlipped ? .maxY : .minY
+        popover.show(relativeTo: anchor, of: source, preferredEdge: preferredEdge)
     }
 
     func popoverDidClose(_ notification: Notification) {
@@ -1406,15 +1618,23 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         return NSRect(x: xInWebView, y: yInWebView, width: scaledW, height: scaledH)
     }
 
-    private func addQueuedComment(selection: BrowserSelectionContext, commentText: String) {
-        let item = BrowserReviewComment(selection: selection, comment: commentText)
-        queuedComments.append(item)
-        let pin = BrowserPinnedComment(comment: item, isSent: false, number: nextPinNumber)
-        nextPinNumber += 1
-        pinnedComments.append(pin)
+    private func refreshDocumentPins(open: UUID? = nil) {
+        for tab in currentContextTabs() { tab.markup?.canvas.setPins(pinnedComments, open: open) }
+    }
+
+    func addQueuedComment(_ item: BrowserReviewComment) {
+        let selection = item.selection
+        review.queue.append(item)
+        let pin = BrowserPinnedComment(comment: item, isSent: false, number: review.nextNumber)
+        review.nextNumber += 1
+        review.pins.append(pin)
         commentTray.updateComments(queuedComments)
         commentTray.updateTabPanes(activeTabPanes, selectedPaneID: selectedTargetPaneID)
 
+        if selection.location != nil {
+            refreshDocumentPins(open: item.id)
+            return
+        }
         if !selection.quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            let quotedID = jsStringLiteral(item.id.uuidString) {
             webView.evaluateJavaScript("window.__ikesuHighlightPendingSelection && window.__ikesuHighlightPendingSelection(\(quotedID))", completionHandler: nil)
@@ -1426,8 +1646,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     private func removeQueuedComment(id: UUID) {
-        queuedComments.removeAll { $0.id == id }
-        pinnedComments.removeAll { $0.comment.id == id }
+        review.queue.removeAll { $0.id == id }
+        review.pins.removeAll { $0.comment.id == id }
+        refreshDocumentPins()
         commentTray.updateComments(queuedComments)
         if let quotedID = jsStringLiteral(id.uuidString) {
             webView.evaluateJavaScript("window.__ikesuRemoveCommentHighlight && window.__ikesuRemoveCommentHighlight(\(quotedID))", completionHandler: nil)
@@ -1437,8 +1658,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     private func clearAllQueuedComments() {
         let removedIDs = Set(queuedComments.map(\.id))
-        queuedComments.removeAll()
-        pinnedComments.removeAll { removedIDs.contains($0.comment.id) }
+        review.queue.removeAll()
+        review.pins.removeAll { removedIDs.contains($0.comment.id) }
+        refreshDocumentPins()
         commentTray.updateComments(queuedComments)
         webView.evaluateJavaScript("window.__ikesuClearCommentHighlights && window.__ikesuClearCommentHighlights()", completionHandler: nil)
         for id in removedIDs {
@@ -1449,62 +1671,75 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     private func scrollToQueuedComment(_ item: BrowserReviewComment) {
+        if item.selection.location != nil {
+            guard let index = currentContextTabs().firstIndex(where: { $0.markup?.document.url.absoluteString == item.selection.pageURL }) else {
+                commentTray.showStatus(success: false, message: "元のファイルを開いてください")
+                return
+            }
+            selectBrowserTab(at: index)
+            activeTab()?.original = false
+            refreshMarkup()
+            markup?.canvas.reveal(item.id)
+            return
+        }
         if let quotedID = jsStringLiteral(item.id.uuidString) {
             webView.evaluateJavaScript("window.__ikesuScrollToComment && window.__ikesuScrollToComment(\(quotedID))", completionHandler: nil)
         }
     }
 
-    private func sendSingleCommentNow(selection: BrowserSelectionContext, commentText: String, targetPaneID: String?) {
-        guard let paneID = TabPaneTarget.resolveTargetPaneID(preferred: targetPaneID ?? selectedTargetPaneID, candidates: activeTabPanes) else {
-            commentTray.showStatus(success: false, message: "送信先のペインが見つかりません")
-            return
-        }
-        let item = BrowserReviewComment(selection: selection, comment: commentText)
-        let pin = BrowserPinnedComment(comment: item, isSent: true, number: nextPinNumber)
-        nextPinNumber += 1
-        pinnedComments.append(pin)
-        let payload = BrowserCommentPromptFormatter.format(comments: [item])
-        hideSelectionButton()
-        webView.evaluateJavaScript("window.__ikesuClearSelection && window.__ikesuClearSelection()", completionHandler: nil)
-        upsertPinInWebView(pin, openBubble: true)
-
-        onSendReviewTextToPane?(paneID, payload) { [weak self] ok, msg in
-            guard let self else { return }
-            if ok {
-                self.commentTray.showStatus(success: true, message: "✅ \(paneID) へコメントを送信しました")
-            } else {
-                let errText = msg.isEmpty ? "\(paneID) への送信に失敗しました" : msg
-                self.commentTray.showStatus(success: false, message: errText)
-            }
-        }
+    private func sendAllQueuedComments(toPaneID targetPaneID: String?) {
+        sendComments(queuedComments, to: targetPaneID)
     }
 
-    private func sendAllQueuedComments(toPaneID targetPaneID: String?) {
-        guard !queuedComments.isEmpty else { return }
-        guard let paneID = TabPaneTarget.resolveTargetPaneID(preferred: targetPaneID ?? selectedTargetPaneID, candidates: activeTabPanes) else {
+    func sendComments(_ items: [BrowserReviewComment], to target: String?) {
+        let state = review
+        let pending = Set(state.queue.map(\.id))
+        guard !items.isEmpty, items.allSatisfy({ pending.contains($0.id) }) else { return }
+        guard !state.sending else {
+            commentTray.showStatus(success: false, message: "送信中のため一覧に追加しました")
+            return
+        }
+        let pane = target ?? selectedTargetPaneID ?? TabPaneTarget.resolveTargetPaneID(preferred: nil, candidates: activeTabPanes)
+        guard let pane, let destination = activeTabPanes.first(where: { $0.paneID == pane }),
+              let send = onSendReviewTextToPane else {
             commentTray.showStatus(success: false, message: "送信先のペインが見つかりません")
             return
         }
-        let sentIDs = Set(queuedComments.map(\.id))
-        let sentCount = queuedComments.count
-        let payload = BrowserCommentPromptFormatter.format(comments: queuedComments)
+        if items.contains(where: { !$0.attachments.isEmpty }),
+           (destination.agent ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            commentTray.showStatus(success: false, message: "画像を受け取る AI ペインを選んでください")
+            return
+        }
+        guard items.flatMap(\.attachments).allSatisfy({ FileManager.default.isReadableFile(atPath: $0.file.path) }) else {
+            commentTray.showStatus(success: false, message: "添付画像を読み込めないため送信を中止しました")
+            return
+        }
+        let ids = Set(items.map(\.id))
+        state.sending = true
         commentTray.setSending(true)
-
-        onSendReviewTextToPane?(paneID, payload) { [weak self] ok, msg in
+        send(pane, BrowserCommentPromptFormatter.format(comments: items)) { [weak self] ok, msg in
             guard let self else { return }
-            self.commentTray.setSending(false)
+            state.sending = false
             if ok {
-                self.queuedComments.removeAll()
-                self.commentTray.updateComments(self.queuedComments)
-                for i in self.pinnedComments.indices where sentIDs.contains(self.pinnedComments[i].comment.id) {
-                    self.pinnedComments[i].isSent = true
-                    self.upsertPinInWebView(self.pinnedComments[i], openBubble: false)
+                state.queue.removeAll { ids.contains($0.id) }
+                for i in state.pins.indices where ids.contains(state.pins[i].comment.id) {
+                    state.pins[i].isSent = true
                 }
-                self.commentTray.showStatus(success: true, message: "✅ \(paneID) へ \(sentCount)件のコメントを送信しました")
-            } else {
-                let errText = msg.isEmpty ? "\(paneID) への送信に失敗しました" : msg
-                self.commentTray.showStatus(success: false, message: errText)
             }
+            guard self.review === state else { return }
+            self.commentTray.setSending(false)
+            guard ok else {
+                self.commentTray.showStatus(success: false, message: msg.isEmpty ? "\(pane) への送信に失敗しました" : msg)
+                return
+            }
+            self.commentTray.updateComments(self.queuedComments)
+            for pin in state.pins where ids.contains(pin.comment.id) {
+                if pin.comment.selection.location == nil, pin.comment.selection.pageURL == self.webView.url?.absoluteString {
+                    self.upsertPinInWebView(pin, openBubble: false)
+                }
+            }
+            self.refreshDocumentPins()
+            self.commentTray.showStatus(success: true, message: "✅ \(pane) へ \(items.count)件のコメントを送信しました")
         }
     }
 
@@ -1521,7 +1756,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     // MARK: - WKScriptMessageHandler
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.name == Self.selectionHandlerName,
+        guard message.webView === webView, markup == nil, message.frameInfo.isMainFrame,
+              message.name == Self.selectionHandlerName,
               let body = message.body as? [String: Any],
               let type = body["type"] as? String else {
             return
@@ -1653,6 +1889,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         rebuildTabBar()
         if let finishedTab {
             fetchFavicon(for: finishedTab)
+            loadMarkup(for: finishedTab)
         }
         guard webView === self.webView else { return }
         backButton.isEnabled = webView.canGoBack
@@ -1676,26 +1913,12 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     private func populateBrowserVideoScenes(videoURL: URL, into targetWebView: WKWebView) {
         let expectedID = ObjectIdentifier(targetWebView)
+        let navigation = tab(for: targetWebView)?.navigationID
         DispatchQueue.global(qos: .utility).async { [weak self, weak targetWebView] in
-            let scenes = VideoSceneExtractor.extract(videoURL: videoURL) { _ in }
-            var payload: [[String: Any]] = []
-            payload.reserveCapacity(scenes.count)
-            for item in scenes {
-                guard let tiff = item.image.tiffRepresentation,
-                      let rep = NSBitmapImageRep(data: tiff),
-                      let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.72]) else {
-                    continue
-                }
-                payload.append([
-                    "time": item.time,
-                    "label": VideoSceneExtractor.formatTimestamp(item.time),
-                    "dataUrl": "data:image/jpeg;base64," + jpeg.base64EncodedString()
-                ])
-            }
-            guard let jsonData = try? JSONSerialization.data(withJSONObject: payload),
-                  let jsonStr = String(data: jsonData, encoding: .utf8) else { return }
+            let jsonStr = BrowserVideoScenes.payload(for: videoURL)
             DispatchQueue.main.async {
                 guard let self, let targetWebView,
+                      self.tab(for: targetWebView)?.navigationID == navigation,
                       self.videoViewerOriginalURLByWebView[expectedID] == videoURL else { return }
                 targetWebView.evaluateJavaScript("window.__ikesuSetVideoScenes && window.__ikesuSetVideoScenes(\(jsonStr))", completionHandler: nil)
             }
@@ -1771,6 +1994,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
            disposition.contains("attachment") {
             decisionHandler(.download)
             return
+        }
+        if navigationResponse.isForMainFrame {
+            tab(for: webView)?.mimeType = navigationResponse.response.mimeType?.lowercased() ?? ""
         }
         decisionHandler(.allow)
     }
@@ -2193,6 +2419,12 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         };
       }
 
+      function mediaControl(event) {
+        const path = event.composedPath();
+        if (path.some(node => node.matches && node.matches('#__ikesu-pin-layer, #timeline-strip'))) return true;
+        return !event.altKey && path.some(node => node.matches && node.matches('video, audio'));
+      }
+
       let debounceTimer = null;
       function postSelectionOnFinish() {
         if (!commentModeEnabled) return;
@@ -2210,14 +2442,14 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
       document.addEventListener('mousedown', (e) => {
         if (!commentModeEnabled) return;
-        if (e.target && e.target.closest && e.target.closest('#__ikesu-pin-layer')) return;
+        if (mediaControl(e)) { mouseDownPoint = null; return; }
         mouseDownPoint = { x: e.clientX, y: e.clientY };
       }, true);
 
       document.addEventListener('click', (e) => {
         if (!commentModeEnabled) return;
         if (e.button !== 0) return;
-        if (e.target && e.target.closest && e.target.closest('#__ikesu-pin-layer')) return;
+        if (mediaControl(e)) { mouseDownPoint = null; return; }
 
         const sel = window.getSelection();
         const hasSelection = sel && !sel.isCollapsed && (sel.toString() || '').trim().length > 0;
@@ -2255,7 +2487,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
       document.addEventListener('mouseup', (e) => {
         if (!commentModeEnabled) return;
         if (e.button !== 0) return;
-        if (e.target && e.target.closest && e.target.closest('#__ikesu-pin-layer')) return;
+        if (mediaControl(e)) { mouseDownPoint = null; return; }
         postSelectionOnFinish();
       }, true);
       document.addEventListener('keyup', (e) => {

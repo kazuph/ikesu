@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import IkesuClientCore
 
 extension NSPopUpButton {
@@ -24,6 +25,17 @@ extension NSPopUpButton {
 }
 
 private final class CommentInputTextView: NSTextView {
+    var onPasteImage: ((Data) -> Void)?
+
+    override func paste(_ sender: Any?) {
+        let board = NSPasteboard.general
+        if let data = board.data(forType: .png) ?? board.data(forType: .tiff) {
+            onPasteImage?(data)
+        } else {
+            super.paste(sender)
+        }
+    }
+
     var onSubmitAdd: (() -> Void)?
     var onSubmitSendNow: (() -> Void)?
     var onCancelShortcut: (() -> Void)?
@@ -90,6 +102,18 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
     let addButton = NSButton(title: "コメントを追加", target: nil, action: nil)
     let sendNowButton = NSButton(title: "今すぐ AI に送る", target: nil, action: nil)
 
+    var contextImages: [ReviewImage] = []
+    private var references: [ReviewImage] = []
+    private let includeImages = NSButton(checkboxWithTitle: "指摘画像も送る", target: nil, action: nil)
+    private let attachmentRow = NSStackView()
+    private let referencesMenu = NSPopUpButton()
+    private let removeButton = NSButton()
+    private let preview = NSImageView()
+    private let attachmentError = NSTextField(labelWithString: "")
+    var images: [ReviewImage] {
+        (includeImages.state == .on ? contextImages : []) + references
+    }
+
     private let commentTextView = CommentInputTextView()
 
     var isTargetPickerVisible: Bool {
@@ -139,7 +163,7 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
         if locParts.isEmpty, let px = selection.pageX, let py = selection.pageY {
             locParts.append("座標 (\(Int(px.rounded())), \(Int(py.rounded())))")
         }
-        let locText = locParts.joined(separator: " · ")
+        let locText = selection.location?.label ?? locParts.joined(separator: " · ")
         locationLabel.stringValue = locText
         locationLabel.isHidden = locText.isEmpty
 
@@ -242,7 +266,32 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
         buttonRow.alignment = .centerY
         buttonRow.spacing = 8
 
-        let stack = NSStackView(views: [headerStack, quoteContainer, textScroll, targetRow, buttonRow])
+        includeImages.target = self
+        includeImages.action = #selector(updateActionButtons)
+        includeImages.state = .on
+        includeImages.isHidden = contextImages.isEmpty
+        includeImages.title = "指摘画像 \(contextImages.count)枚"
+        includeImages.toolTip = "周辺とページ全体を赤入れ付きで送ります"
+        preview.image = contextImages.first.flatMap { NSImage(data: $0.png) }
+        preview.isHidden = contextImages.isEmpty
+        preview.imageScaling = .scaleProportionallyUpOrDown
+        preview.widthAnchor.constraint(equalToConstant: 54).isActive = true
+        preview.heightAnchor.constraint(equalToConstant: 38).isActive = true
+        commentTextView.onPasteImage = { [weak self] data in self?.addReference(data) }
+        let attach = NSButton(title: "画像を追加", target: self, action: #selector(chooseImage))
+        attach.toolTip = "参考画像を添付（入力欄に ⌘V で貼り付けも可）"
+        removeButton.image = NSImage(systemSymbolName: "xmark.circle", accessibilityDescription: "選択した画像を外す")
+        removeButton.target = self
+        removeButton.action = #selector(removeImage)
+        referencesMenu.isHidden = true
+        removeButton.isHidden = true
+        attachmentError.isHidden = true
+        attachmentError.textColor = .systemRed
+        for control in [preview, includeImages, attach, referencesMenu, removeButton] as [NSControl] {
+            control.controlSize = .small
+            attachmentRow.addArrangedSubview(control)
+        }
+        let stack = NSStackView(views: [headerStack, quoteContainer, textScroll, attachmentRow, attachmentError, targetRow, buttonRow])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -296,9 +345,55 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
         updateActionButtons()
     }
 
-    private func updateActionButtons() {
+    @objc private func chooseImage() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        guard let window = view.window else { return }
+        panel.beginSheetModal(for: window) { [weak self] response in
+            if response == .OK {
+                for url in panel.urls { self?.addReference((try? Data(contentsOf: url)) ?? Data()) }
+            }
+        }
+    }
+
+    func addReference(_ data: Data) {
+        guard let image = ReviewImage.orientedImage(data),
+              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+            showError("画像を読み込めませんでした")
+            return
+        }
+        attachmentError.isHidden = true
+        references.append(ReviewImage(label: "参考画像", png: png))
+        referencesMenu.addItem(withTitle: "\(references.count)枚")
+        let thumbnail = NSImage(cgImage: image, size: NSSize(width: 26, height: 26))
+        referencesMenu.lastItem?.image = thumbnail
+        referencesMenu.selectItem(at: references.count - 1)
+        referencesMenu.isHidden = false
+        removeButton.isHidden = false
+        updateActionButtons()
+    }
+
+    func showError(_ message: String) {
+        attachmentError.stringValue = message
+        attachmentError.isHidden = false
+    }
+
+    @objc private func removeImage() {
+        let index = referencesMenu.indexOfSelectedItem
+        guard references.indices.contains(index) else { return }
+        references.remove(at: index)
+        referencesMenu.removeItem(at: index)
+        for (i, item) in referencesMenu.itemArray.enumerated() { item.title = "\(i + 1)枚" }
+        referencesMenu.isHidden = references.isEmpty
+        removeButton.isHidden = references.isEmpty
+        updateActionButtons()
+    }
+
+    @objc private func updateActionButtons() {
         let trimmed = commentTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasComment = !trimmed.isEmpty
+        let hasComment = !trimmed.isEmpty || !images.isEmpty
         addButton.isEnabled = hasComment
         sendNowButton.isEnabled = hasComment && (resolvedSelectedPaneID != nil)
     }
@@ -321,15 +416,15 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
 
     @objc private func addTapped() {
         let trimmed = commentTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        onAddComment?(selection, trimmed)
+        guard !trimmed.isEmpty || !images.isEmpty else { return }
+        onAddComment?(selection, trimmed.isEmpty ? "添付画像の指摘を確認してください" : trimmed)
     }
 
     @objc private func sendNowTapped() {
         let trimmed = commentTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty || !images.isEmpty else { return }
         let targetID = resolvedSelectedPaneID
         guard targetID != nil else { return }
-        onSendNow?(selection, trimmed, targetID)
+        onSendNow?(selection, trimmed.isEmpty ? "添付画像の指摘を確認してください" : trimmed, targetID)
     }
 }
