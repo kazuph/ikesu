@@ -315,8 +315,18 @@ class DecisionService : Service() {
         DecisionState.sources[source.id] = source
         val session = try { NoiseSession(store.noisePrivateKey(), B64.decode(machine.bridge), B64.decode(machine.room)) } catch (_: Exception) { source.connecting = false; return }
         val link = RelayLink(RelayLink.appUrl(machine), machine.tag, session, object : RelayLink.Listener {
-            override fun onReady(link: RelayLink) { handler.post { if (thisGeneration == generation) { source.connected = true; source.connecting = false; retries.remove(source.id); changed() } } }
-            override fun onMessage(link: RelayLink, message: JSONObject) { handler.post { if (thisGeneration == generation) handle(source, message) } }
+            // Retries within the same generation replace just this PC.
+            private fun current() = thisGeneration == generation && DecisionState.sources[source.id] === source
+            override fun onReady(link: RelayLink) { handler.post {
+                if (!current()) return@post
+                source.connected = true
+                source.connecting = false
+                retries.remove(source.id)
+                changed()
+            } }
+            override fun onMessage(link: RelayLink, message: JSONObject) { handler.post {
+                if (current()) handle(source, message)
+            } }
             override fun onClosed(link: RelayLink, reason: String) {
                 android.util.Log.w("IkesuDecisions", "${machine.name}: $reason")
                 lost(thisGeneration, source, quick = link.bridgeAway)
@@ -383,7 +393,7 @@ class DecisionService : Service() {
     private fun handle(source: DecisionSource, message: JSONObject) {
         val type = message.optString("type")
         // The open screen of this PC also needs these (PROTOCOL 4).
-        if (type.startsWith("screen_") || type == "operate_expired" || type == "error") ScreenBus.listener?.invoke(source.id, message)
+        if (type.startsWith("screen_") || type == "operate_expired" || (type == "error" && !message.has("sequence"))) ScreenBus.listener?.invoke(source.id, message)
         // No screen is showing (the app went to the background while it opened): close it on the PC.
         if ((type == "screen_opened" || type == "screen_data") && ScreenBus.listener == null)
             source.send(JSONObject().put("type", "screen_close").put("screen", message.optInt("screen")))

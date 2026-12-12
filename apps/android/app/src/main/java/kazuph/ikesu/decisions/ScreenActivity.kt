@@ -945,7 +945,7 @@ class ScreenActivity : Activity() {
         Thread {
             val result = runCatching {
                 contentResolver.openInputStream(uri)!!.use { input ->
-                    val bytes = input.readNBytes(MAX_FILE_BYTES + 1)
+                    val bytes = input.readAtMost(MAX_FILE_BYTES + 1)
                     require(bytes.size <= MAX_FILE_BYTES) { "20 MB までのファイルを選んでください" }
                     // Encode here, off the screen's thread.
                     Base64.encodeToString(bytes, Base64.NO_WRAP)
