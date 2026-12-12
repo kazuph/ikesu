@@ -3375,7 +3375,7 @@ enum VideoSceneExtractor {
     return extractWithAVFoundation(videoURL: videoURL)
   }
 
-  private static func runFFmpeg(_ ffmpeg: String, args: [String], registerProcess: (Process) -> Void) -> (Int32, String) {
+  static func runFFmpeg(_ ffmpeg: String, args: [String], registerProcess: (Process) -> Void) -> (Int32, String) {
     let proc = Process()
     proc.executableURL = URL(fileURLWithPath: ffmpeg)
     proc.arguments = args

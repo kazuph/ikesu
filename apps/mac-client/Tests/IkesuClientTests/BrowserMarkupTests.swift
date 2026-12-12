@@ -1,0 +1,208 @@
+import AppKit
+import WebKit
+import XCTest
+@testable import IkesuClientCore
+@testable import IkesuClientUI
+
+final class BrowserMarkupTests: XCTestCase {
+    private func makePDF() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).pdf")
+        var box = CGRect(x: 0, y: 0, width: 700, height: 900)
+        let pdf = try XCTUnwrap(CGContext(url as CFURL, mediaBox: &box, nil))
+        for title in ["Cover", "Chapter 2"] {
+            pdf.beginPDFPage(nil)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: pdf, flipped: false)
+            (title as NSString).draw(at: CGPoint(x: 90, y: 600), withAttributes: [
+                .font: NSFont.systemFont(ofSize: 44, weight: .bold), .foregroundColor: NSColor.black
+            ])
+            NSGraphicsContext.restoreGraphicsState()
+            pdf.endPDFPage()
+        }
+        pdf.closePDF()
+        return url
+    }
+
+    @MainActor
+    func testDocumentInkSnapshotsAndImageAttachment() throws {
+        let url = try makePDF()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let original = try Data(contentsOf: url)
+        let doc = try XCTUnwrap(ReviewDocument(url: url, data: original))
+        let canvas = ReviewCanvas(document: doc)
+        let page = doc.pages[1]
+        let point = CGPoint(x: 210, y: page.frame.minY + 300)
+        canvas.tool = .pen
+        canvas.beginInk(at: point)
+        canvas.extendInk(to: CGPoint(x: 390, y: point.y))
+        canvas.endInk()
+        XCTAssertTrue(doc.pages[0].strokes.isEmpty)
+        XCTAssertEqual(page.strokes.count, 1)
+        let loc = page.location(at: CGPoint(x: 200, y: 300), zoom: 2)
+        XCTAssertEqual(loc.page, 2)
+        XCTAssertEqual(loc.detail.width, 280)
+        let captures = try page.capture(loc)
+        XCTAssertEqual(captures.count, 2)
+        canvas.tool = .eraser
+        canvas.beginInk(at: CGPoint(x: point.x + 100, y: point.y))
+        canvas.endInk()
+        XCTAssertTrue(page.strokes.isEmpty)
+        XCTAssertNotEqual(try page.capture(loc)[0].png, captures[0].png)
+        canvas.undoInk()
+        XCTAssertEqual(page.strokes.count, 1)
+        canvas.redoInk()
+        XCTAssertTrue(page.strokes.isEmpty)
+        let imageURL = url.deletingPathExtension().appendingPathExtension("png")
+        let image = try XCTUnwrap(ReviewDocument(url: imageURL, data: captures[0].png))
+        let imageLoc = image.pages[0].location(at: .zero, zoom: 1)
+        XCTAssertNil(imageLoc.page)
+        XCTAssertEqual(imageLoc.size.width, 840)
+        XCTAssertEqual(imageLoc.detail.origin, .zero)
+        XCTAssertEqual(try Data(contentsOf: url), original)
+        let vc = BrowserCommentPopoverViewController(selection: BrowserSelectionContext(
+            quote: "", pageURL: url.absoluteString, pageTitle: "PDF", location: loc
+        ), tabPanes: [], selectedPaneID: nil)
+        vc.contextImages = captures
+        _ = vc.view
+        XCTAssertTrue(vc.addButton.isEnabled)
+        XCTAssertEqual(vc.images.count, 2)
+        vc.addReference(captures[0].png)
+        XCTAssertEqual(vc.images.count, 3)
+    }
+
+    @MainActor
+    func testPDFNavigationPinsZoomAndDelivery() async throws {
+        let url = try makePDF()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let browser = BrowserPaneViewController(urlStore: WorkspaceURLStore(), initialURLString: url.absoluteString)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 870, height: 700),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentViewController = browser
+        window.setContentSize(CGSize(width: 870, height: 700))
+        window.layoutIfNeeded()
+        for _ in 0..<200 where browser.markup == nil { try await Task.sleep(nanoseconds: 20_000_000) }
+        let viewer = try XCTUnwrap(browser.markup)
+        XCTAssertTrue(browser.pencilButton.isEnabled)
+        browser.togglePencil()
+        window.layoutIfNeeded()
+        XCTAssertTrue(viewer.isDrawing)
+        let page = viewer.document.pages[1]
+        let y = page.frame.minY + 312
+        viewer.canvas.beginInk(at: CGPoint(x: 92, y: y))
+        viewer.canvas.extendInk(to: CGPoint(x: 295, y: y))
+        viewer.canvas.endInk()
+        let loc = page.location(at: CGPoint(x: 295, y: 312), zoom: 1)
+        let attachments = try ReviewImage.save(page.capture(loc))
+        defer { if let file = attachments.first?.file { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) } }
+        let item = BrowserReviewComment(selection: BrowserSelectionContext(
+            quote: "", pageURL: url.absoluteString, pageTitle: "Draft", location: loc
+        ), comment: "見出しを少し上に", attachments: attachments)
+        browser.addQueuedComment(item)
+        window.layoutIfNeeded()
+        for zoom: CGFloat in [1, 2, 1.25] {
+            viewer.setZoom(zoom)
+            viewer.scroll.contentView.scroll(to: CGPoint(x: 60, y: page.frame.minY + 45))
+            viewer.canvas.reveal(item.id)
+            let button = try XCTUnwrap(viewer.canvas.subviews.compactMap { $0 as? NSButton }.first)
+            XCTAssertEqual(button.frame.midX, 295, accuracy: 1)
+            XCTAssertEqual(button.frame.midY, y, accuracy: 1)
+            XCTAssertTrue(viewer.canvas.visibleRect.intersects(button.frame))
+        }
+        if let path = ProcessInfo.processInfo.environment["IKESU_MARKUP_SCREENSHOT"] {
+            browser.view.layoutSubtreeIfNeeded()
+            let rep = try XCTUnwrap(browser.view.bitmapImageRepForCachingDisplay(in: browser.view.bounds))
+            browser.view.cacheDisplay(in: browser.view.bounds, to: rep)
+            try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+        }
+        browser.updateActiveTabPanes([TabPaneTarget(paneID: "p1", workspaceID: "s1", tabID: "t1", focused: true, agent: "codex")])
+        var completion: ((Bool, String) -> Void)?
+        browser.onSendReviewTextToPane = { pane, text, finish in
+            XCTAssertEqual(pane, "p1")
+            XCTAssertTrue(text.contains("PDF 2ページ目"))
+            XCTAssertTrue(text.contains("(295, 312)"))
+            XCTAssertTrue(text.contains(item.comment))
+            for attachment in attachments {
+                XCTAssertTrue(text.contains(attachment.file.path))
+                XCTAssertNotNil(NSImage(contentsOf: attachment.file))
+            }
+            completion = finish
+        }
+        browser.sendComments([item], to: "p1")
+        XCTAssertNotNil(completion)
+        completion?(false, "busy")
+        XCTAssertFalse(browser.pinnedComments[0].isSent)
+        XCTAssertEqual(browser.queuedComments, [item])
+        browser.sendComments([item], to: "p1")
+        let later = BrowserReviewComment(selection: item.selection, comment: "別の指摘")
+        browser.addQueuedComment(later)
+        completion?(true, "")
+        XCTAssertEqual(browser.queuedComments, [later])
+        XCTAssertTrue(browser.pinnedComments[0].isSent)
+        let batch = BrowserCommentPromptFormatter.format(comments: [item, later])
+        XCTAssertTrue(batch.contains("別の指摘"))
+        XCTAssertEqual(batch.components(separatedBy: attachments[0].file.path).count, 2)
+    }
+
+    @MainActor
+    func testMediaControlsBypassCommentCapture() async throws {
+        let browser = BrowserPaneViewController(urlStore: WorkspaceURLStore(), initialURLString: nil)
+        _ = browser.view
+        let html = LocalDocumentRenderer.renderVideoViewerHTML(videoURL: URL(fileURLWithPath: "/dev/null"), title: "test")
+        browser.webView.loadHTMLString(html, baseURL: nil)
+        for _ in 0..<200 where browser.webView.isLoading { try await Task.sleep(nanoseconds: 20_000_000) }
+        browser.setCommentModeEnabled(true)
+        let result = try await browser.webView.evaluateJavaScript("""
+            (() => {
+              window.__ikesuSetVideoScenes([{time:0,label:'start',dataUrl:''},{time:5,label:'next',dataUrl:''}]);
+              const video = document.querySelector('video');
+              const button = document.querySelectorAll('.thumb-btn')[1];
+              let hits = 0;
+              const click = node => {
+                node.addEventListener('click', () => hits++);
+                return node.dispatchEvent(new MouseEvent('click', {bubbles:true, cancelable:true}));
+              };
+              return click(video) && click(button.querySelector('img')) && button.classList.contains('active') && hits === 2;
+            })()
+            """)
+        XCTAssertEqual(result as? Bool, true)
+        XCTAssertFalse(browser.isCommentPopoverOpen)
+    }
+
+    @MainActor
+    func testWorkspaceChangeIsolatesPendingDelivery() {
+        let browser = BrowserPaneViewController(urlStore: WorkspaceURLStore(), initialURLString: nil)
+        _ = browser.view
+        let a = BrowserTabContext(workspaceID: "s1", workspaceLabel: "A", tabID: "t1")
+        let b = BrowserTabContext(workspaceID: "s2", workspaceLabel: "B", tabID: "t2")
+        let pane = TabPaneTarget(paneID: "p1", workspaceID: "s1", tabID: "t1", focused: true, agent: "codex")
+        browser.activateContext(a, savedURL: nil, pageZoom: 1, isVisible: true)
+        browser.updateActiveTabPanes([pane])
+        let selection = BrowserSelectionContext(quote: "draft", pageURL: "about:blank", pageTitle: "")
+        let first = BrowserReviewComment(selection: selection, comment: "A")
+        var completion: ((Bool, String) -> Void)?
+        browser.onSendReviewTextToPane = { _, _, finish in completion = finish }
+        browser.addQueuedComment(first)
+        browser.sendComments([first], to: "p1")
+        XCTAssertNotNil(completion)
+        browser.activateContext(b, savedURL: nil, pageZoom: 1, isVisible: true)
+        browser.updateActiveTabPanes([pane])
+        XCTAssertTrue(browser.activeTabPanes.isEmpty)
+        XCTAssertTrue(browser.queuedComments.isEmpty)
+        XCTAssertTrue(browser.pinnedComments.isEmpty)
+        let second = BrowserReviewComment(selection: selection, comment: "B")
+        browser.addQueuedComment(second)
+        completion?(true, "")
+        XCTAssertEqual(browser.queuedComments, [second])
+        browser.activateContext(a, savedURL: nil, pageZoom: 1, isVisible: true)
+        XCTAssertTrue(browser.queuedComments.isEmpty)
+        XCTAssertEqual(browser.pinnedComments.map(\.isSent), [true])
+    }
+
+    func testVideoSceneThresholdAndTimeMapping() {
+        let low = "pts_time:0\nlavfi.scene_score=0.0\npts_time:2.1\nlavfi.scene_score=0.02\n"
+        XCTAssertEqual(BrowserVideoScenes.candidates(low).map(\.time), [0, 2.1])
+        let both = low + "pts_time:9\nlavfi.scene_score=0.1\n"
+        XCTAssertEqual(BrowserVideoScenes.candidates(both).map(\.value), [1, 3])
+        XCTAssertTrue(BrowserVideoScenes.candidates(both + "pts_time:12").isEmpty)
+    }
+}
