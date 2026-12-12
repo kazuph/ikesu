@@ -104,6 +104,12 @@ func (s *Server) readRestoredCodexQuestion(pid int, pane *runtime.Pane, d api.De
 		fail("foreground rollout unavailable or ambiguous")
 		return
 	}
+	// A session-only binding survives even if Codex never wrote the call.
+	saved, err := s.store.CodexQuestionSession(d.DecisionID)
+	if err != nil || saved != "" && saved != id {
+		fail("original session differs")
+		return
+	}
 	questions, err := session.ReadCodexQuestions(path, id)
 	if err != nil {
 		fail("rollout unreadable")

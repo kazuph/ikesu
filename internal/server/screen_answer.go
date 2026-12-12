@@ -24,19 +24,29 @@ func agyPromptMatches(orig *screenprompt.Prompt, signature string, current *scre
 	return editing && orig != nil && orig.MatchesClippedAgyEdit(current)
 }
 
+// A positive pane ID with no watch selects durable mail instead of screen input.
+// Decide from one snapshot so the original cannot be cancelled between reads.
 func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams) (*screenPromptWatch, int, error) {
 	if !screenOrigin(d) || d.Status != "pending" {
 		return nil, 0, nil
 	}
+	pid, _, _, ok := s.findPane(d.Origin.PaneID)
+	w := s.screenPrompts.watches[pid]
+	current := s.readScreenPrompt(pid)
+	if ok && s.cfg.ScreenPrompts() && codexScreenQuestion(d) {
+		if s.screenPrompts.late[d.DecisionID] != nil || s.screenPrompts.verifying[d.DecisionID] != nil || w == nil || w.decisionID != d.DecisionID || current == nil || !current.CodexQuestion || current.Signature() != w.signature {
+			return nil, pid, nil
+		}
+		if w.codexAnchorSession != "" && currentCodexSession(s.sup.Get(pid)) != w.codexAnchorSession {
+			return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "元の Codex セッションが変わりました"}
+		}
+	}
 	if s.screenPrompts.verifying[d.DecisionID] != nil {
 		return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "waiting for recorded Codex question result"}
 	}
-	pid, _, _, ok := s.findPane(d.Origin.PaneID)
 	if ok && s.screenUserActive(pid) {
 		return nil, 0, &api.Error{Code: "pane_user_active", Message: "pane received external input within the last three seconds"}
 	}
-	w := s.screenPrompts.watches[pid]
-	current := s.readScreenPrompt(pid)
 	if ok && w != nil && w.prompt != nil && w.prompt.AgyQuestion && current == nil {
 		return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "cannot verify the current agy question"}
 	}
@@ -182,8 +192,11 @@ func (s *Server) startScreenAnswer(pid int, w *screenPromptWatch, answer api.Dec
 			w.editingText = false
 			w.deliveryFinished = true
 			w.deliveryErr = err
-			if err != nil && prompt.CodexQuestion && s.readScreenPrompt(pid) == nil && s.recoverCodexAnswer(pid, w) {
-				err = nil
+			if err != nil && prompt.CodexQuestion && s.cfg.ScreenPrompts() {
+				current := s.readScreenPrompt(pid)
+				if (current == nil || !current.CodexQuestion || current.Signature() != signature) && s.recoverCodexAnswer(pid, w) {
+					err = nil
+				}
 			}
 			s.finishScreenFlowAnswer(pid, w, prompt, err)
 		})
@@ -232,6 +245,10 @@ func (s *Server) screenInputCheckedPaste(pid int, signature, data string, verify
 			var origPrompt *screenprompt.Prompt
 			if w := s.screenPrompts.watches[pid]; w != nil {
 				origPrompt = w.prompt
+			}
+			if w := s.screenPrompts.watches[pid]; w != nil && w.codexAnchorSession != "" && currentCodexSession(pane) != w.codexAnchorSession {
+				err = fmt.Errorf("Codex session changed during input delivery")
+				return
 			}
 			if !agyPromptMatches(origPrompt, signature, p, editingAgy) {
 				err = fmt.Errorf("question changed during input delivery")

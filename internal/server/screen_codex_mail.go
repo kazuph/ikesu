@@ -19,13 +19,34 @@ func codexScreenQuestion(d api.Decision) bool {
 		(o.Machine == "" || o.Machine == "local") && d.QuestionLabel != nil && codexQuestionPosition.MatchString(*d.QuestionLabel)
 }
 
-func (s *Server) codexQuestionGone(pid int, id string) bool {
-	w := s.screenPrompts.watches[pid]
-	if s.screenPrompts.late[id] != nil || s.screenPrompts.verifying[id] != nil || w == nil || w.decisionID != id {
-		return true
+func (s *Server) canReuseCodexQuestion(d api.Decision, w *screenPromptWatch) bool {
+	id := d.DecisionID
+	if s.screenPrompts.late[id] != nil || s.screenPrompts.verifying[id] != nil {
+		return false
 	}
-	current := s.readScreenPrompt(pid)
-	return current == nil || !current.CodexQuestion || current.Signature() != w.signature
+	saved, err := s.store.CodexQuestionSession(id)
+	if err != nil {
+		return false
+	}
+	if saved == "" {
+		return w.codexAnchorStart.IsZero() || w.codexAnchorStart.Before(time.UnixMilli(d.CreatedUnixMS))
+	}
+	if w.codex != nil {
+		return w.codex.question.SessionID == saved
+	}
+	return w.codexAnchorSession == saved
+}
+
+func sameCodexAnswer(d api.Decision, p api.DecisionAnswerParams) bool {
+	if d.Status != "answered" || d.Answer == nil || d.Delivery == nil || !codexScreenQuestion(d) {
+		return false
+	}
+	a, err := dispatch.ValidateDecisionAnswer(d, p)
+	if err != nil {
+		return false
+	}
+	text, err := lateCodexAnswerText(d, a)
+	return err == nil && strings.ReplaceAll(text, "\r\n", "\n") == d.Delivery.Text
 }
 
 func currentCodexSession(pane *runtime.Pane) string {

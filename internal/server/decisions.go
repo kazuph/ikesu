@@ -300,30 +300,15 @@ func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientCon
 				}
 			}
 		}
-		if codexScreenQuestion(before) {
-			if before.Status == "answered" && before.Delivery != nil && before.Answer != nil {
-				// A retry after losing the CLI response must not enqueue another message.
-				if answer, e := dispatch.ValidateDecisionAnswer(before, p); e == nil {
-					text, e := lateCodexAnswerText(before, answer)
-					if e == nil && text == before.Delivery.Text {
-						return decisionResult(req.ID, before)
-					}
-				}
-			}
-			if pid, ok := parsePaneID(before.Origin.PaneID); ok && before.Status == "pending" && s.cfg.ScreenPrompts() && s.codexQuestionGone(pid, before.DecisionID) {
-				d, e := s.queueCodexAnswer(pid, before, &p)
-				if e != nil {
-					return decisionFailure(req.ID, e)
-				}
-				_ = s.expireDecisions(store)
-				return decisionResult(req.ID, d)
-			}
+		// Retries after a lost CLI response return the original delivery.
+		if sameCodexAnswer(before, p) {
+			return decisionResult(req.ID, before)
 		}
 		var watch *screenPromptWatch
 		var pid int
 		var lateText string
 		late := s.screenPrompts.late[p.DecisionID]
-		if late != nil && before.Status == "pending" {
+		if late != nil && before.Status == "pending" && !codexScreenQuestion(before) {
 			answer, validateErr := dispatch.ValidateDecisionAnswer(before, p)
 			if validateErr != nil {
 				return decisionFailure(req.ID, validateErr)
@@ -334,6 +319,14 @@ func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientCon
 			lateText, err = lateCodexAnswerText(before, answer)
 		} else {
 			watch, pid, err = s.validateScreenAnswer(before, p)
+			if err == nil && watch == nil && pid != 0 {
+				d, e := s.queueCodexAnswer(pid, before, &p)
+				if e != nil {
+					return decisionFailure(req.ID, e)
+				}
+				_ = s.expireDecisions(store)
+				return decisionResult(req.ID, d)
+			}
 		}
 		if err != nil {
 			return decisionFailure(req.ID, err)

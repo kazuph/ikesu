@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
+	"github.com/kazuph/ikesu/internal/session"
 )
 
 func TestWithdrawnCodexBellSendsOnce(t *testing.T) {
@@ -14,14 +15,7 @@ func TestWithdrawnCodexBellSendsOnce(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			s, pane, _, keys := codexRolloutTerminal(t)
 			d := screenRecord(t, s)
-			s.app.Do(func() {
-				s.mailCh = make(chan mailWrite, 4)
-				s.mailInFlight = map[int64]bool{}
-				s.jobInFlight = map[string]bool{}
-			})
-			done := make(chan struct{})
-			go func() { s.mailWorker(); close(done) }()
-			defer func() { s.stopMailQueries(); s.mailQueryWG.Wait(); close(s.mailCh); <-done; s.mailAckWG.Wait() }()
+			startCodexMail(t, s)
 			paintScreen(pane, "Working (esc to interrupt)")
 			s.app.Do(func() {
 				w := s.screenPrompts.watches[1]
@@ -149,4 +143,72 @@ func TestCodexMailScope(t *testing.T) {
 	if codexScreenQuestion(d) {
 		t.Fatal("tool")
 	}
+}
+
+func startCodexMail(t *testing.T, s *Server) {
+	t.Helper()
+	s.app.Do(func() {
+		s.mailCh = make(chan mailWrite, 4)
+		s.mailInFlight = map[int64]bool{}
+		s.jobInFlight = map[string]bool{}
+	})
+	done := make(chan struct{})
+	go func() { s.mailWorker(); close(done) }()
+	t.Cleanup(func() {
+		s.stopMailQueries()
+		s.mailQueryWG.Wait()
+		close(s.mailCh)
+		<-done
+		s.mailAckWG.Wait()
+	})
+}
+
+func TestWithdrawnCodexDuringAnswer(t *testing.T) {
+	s, pane, _, keys := codexRolloutTerminal(t)
+	startCodexMail(t, s)
+	d := screenRecord(t, s)
+	next := screenDialog(t, "codex-question-last")
+	choice := d.Options[0].ID
+	params := api.DecisionAnswerParams{DecisionID: d.DecisionID, OptionID: &choice}
+	s.app.Do(func() {
+		r := s.decisionRequest(&api.Request{ID: "answer", Method: api.MethodDecisionAnswer, Params: api.MarshalParams(params)})
+		if r.Err != nil {
+			t.Error(r.Err)
+		}
+		// The answer has been accepted. Change the PTY before the first key write
+		// can run on this loop. The second question must receive no keystrokes.
+		paintScreen(pane, next)
+	})
+	waitPromptCondition(t, func() bool {
+		got, _ := s.store.Decision(d.DecisionID)
+		return got.Delivery != nil && got.Delivery.Status == "pending"
+	})
+	if b, err := os.ReadFile(keys); err != nil || len(b) != 0 {
+		t.Fatalf("sent into next prompt: %q %v", b, err)
+	}
+	paintScreen(pane, "Working")
+	s.app.Do(func() { s.app.SetReported(1, "codex", "working"); s.flushMailForPane(1) })
+	waitPromptCondition(t, func() bool {
+		b, _ := os.ReadFile(keys)
+		return string(b) == "さっきの質問『"+d.Title+"』への回答："+d.Options[0].Label+"\r"
+	})
+}
+
+func TestCodexSameTextDifferentSession(t *testing.T) {
+	s, _, _, _ := codexRolloutTerminal(t)
+	d := screenRecord(t, s)
+	s.app.Do(func() {
+		original := s.screenPrompts.watches[1]
+		other := &screenPromptWatch{prompt: original.prompt, signature: original.signature, codexAnchorSession: "another"}
+		if s.reuseScreenPrompt(1, other) {
+			t.Error("reused another session's pending question")
+		}
+		other.codex = &codexBinding{identity: `["another","call","q"]`, question: session.CodexQuestion{Timestamp: time.UnixMilli(d.CreatedUnixMS - 1), SessionID: "another", State: session.CodexPending}}
+		if s.reconcileCodexScreenPrompt(1, other, false) {
+			t.Error("bound another session's question")
+		}
+		if other.decisionID != "" {
+			t.Errorf("unexpected decision %s", other.decisionID)
+		}
+	})
 }

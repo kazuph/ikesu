@@ -1,10 +1,11 @@
 package dispatch
 
 import (
-	"github.com/kazuph/ikesu/internal/api"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kazuph/ikesu/internal/api"
 )
 
 func TestCodexAnswerMailSurvivesReopen(t *testing.T) {
