@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
+	"github.com/kazuph/ikesu/internal/runtime"
 	"github.com/kazuph/ikesu/internal/session"
 	"github.com/kazuph/ikesu/internal/teststate"
 )
@@ -35,6 +37,15 @@ func TestCodexRolloutPTYEmulator(t *testing.T) {
 		os.Exit(2)
 	}
 	fmt.Print("\x1b[2J\x1b[H" + strings.ReplaceAll(string(picture), "\n", "\r\n"))
+	if path := os.Getenv("EMULATOR_KEYS"); path != "" {
+		out, err := os.Create(path)
+		if err != nil {
+			os.Exit(2)
+		}
+		defer out.Close()
+		_, _ = io.Copy(out, os.Stdin)
+		return
+	}
 	var input [1]byte
 	for {
 		if _, err := os.Stdin.Read(input[:]); err != nil {
@@ -43,7 +54,8 @@ func TestCodexRolloutPTYEmulator(t *testing.T) {
 	}
 }
 
-func TestCodexLateIdentityReconcilesDuplicate(t *testing.T) {
+func codexRolloutTerminal(t *testing.T) (*Server, *runtime.Pane, string, string) {
+	t.Helper()
 	teststate.Lock(t)
 	s := newTestServer(t, "codex-late-duplicate")
 	root := t.TempDir()
@@ -62,7 +74,8 @@ func TestCodexLateIdentityReconcilesDuplicate(t *testing.T) {
 	if err := os.Symlink(executable, link); err != nil {
 		t.Fatal(err)
 	}
-	env := []string{"CODEX_PTY_EMULATOR=1", "EMULATOR_ROLLOUT=" + rollout, "EMULATOR_SCREEN=" + screen}
+	keys := filepath.Join(root, "keys")
+	env := []string{"CODEX_PTY_EMULATOR=1", "EMULATOR_KEYS=" + keys, "EMULATOR_ROLLOUT=" + rollout, "EMULATOR_SCREEN=" + screen}
 	pane, err := s.sup.SpawnWith(1, root, 160, 60, env, []string{link, "-test.run=^TestCodexRolloutPTYEmulator$"})
 	if err != nil {
 		t.Fatal(err)
@@ -93,6 +106,11 @@ func TestCodexLateIdentityReconcilesDuplicate(t *testing.T) {
 		})
 		return ready
 	})
+	return s, pane, rollout, keys
+}
+
+func TestCodexLateIdentityReconcilesDuplicate(t *testing.T) {
+	s, _, rollout, _ := codexRolloutTerminal(t)
 	old := screenRecord(t, s)
 	var bound api.Decision
 	var params api.DecisionCreateParams

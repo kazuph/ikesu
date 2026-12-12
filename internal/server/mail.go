@@ -13,6 +13,7 @@ import (
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/dispatch"
 	"github.com/kazuph/ikesu/internal/runtime"
+	"github.com/kazuph/ikesu/internal/screenprompt"
 )
 
 // Durable mail is persisted by global pane ID and acknowledged after PTY writes.
@@ -24,7 +25,8 @@ type mailWrite struct {
 	owner   *runtime.Pane
 	payload []byte
 	// regular mail: mark this dispatch delivered on write completion.
-	msgID int64
+	msgID        int64
+	codexSession string
 	// job mail batch: mark exactly the message ids whose bodies were
 	// written. Marking by room+recipient would race a completion that
 	// arrives between payload assembly and write completion — it would
@@ -134,6 +136,9 @@ func (s *Server) mailWorker() {
 					s.app.Do(func() {
 						if s.sup.Get(pane) == w.owner {
 							status := s.app.PaneStatusKey(pane)
+							if w.codexSession != "" {
+								status = s.app.PaneAgentStatusKey(pane)
+							}
 							if w.msgID != 0 && !regularMailCanSubmit(status) || w.msgID == 0 && status == "blocked" {
 								return
 							}
@@ -173,6 +178,28 @@ func (s *Server) deliverMailWrite(w mailWrite) (bool, error) {
 	p := s.sup.Get(w.pane)
 	if p == nil || p != w.owner {
 		return false, fmt.Errorf("mail destination missing")
+	}
+	if w.codexSession != "" {
+		// Generation alone cannot distinguish two Codex conversations in one pane.
+		// Recheck at the last write, including a delayed or restored mailbox flush.
+		current := currentCodexSession(p)
+		if current == "" && foregroundAgent(p) == "codex" {
+			return false, runtime.ErrMailInputActive
+		}
+		if current != w.codexSession {
+			store, err := s.db()
+			if err != nil {
+				return false, err
+			}
+			if err = store.FailMessage(w.msgID, "元の Codex セッションが変わりました"); err != nil {
+				return false, err
+			}
+			return false, fmt.Errorf("Codex session changed")
+		}
+		visible, _ := p.ReadLines("visible", true)
+		if screenprompt.Parse("codex", visible) != nil {
+			return false, runtime.ErrMailInputActive
+		}
 	}
 	done, err := p.WriteMail(w.payload)
 	if err != nil {
@@ -803,7 +830,7 @@ func (s *Server) readMailSweep() {
 			}
 		}
 		s.eachPane(func(pid, _, _ int) {
-			if regularMailCanSubmit(s.app.PaneStatusKey(pid)) {
+			if regularMailCanSubmit(s.app.PaneAgentStatusKey(pid)) {
 				s.requestPaneMail(pid)
 			}
 		})
@@ -824,8 +851,11 @@ func (s *Server) applyPaneMailSnapshot(pid int, target mailQueryTarget, snapshot
 		return false
 	}
 	status := s.app.PaneStatusKey(pid)
-	if regularMailCanSubmit(status) {
+	if regularMailCanSubmit(status) || len(snapshot.regular) > 0 && regularMailCanSubmit(s.app.PaneAgentStatusKey(pid)) {
 		for _, m := range snapshot.regular {
+			if !regularMailCanSubmit(status) && m.CodexSession == "" {
+				continue
+			}
 			if m.PaneGeneration == "" || m.PaneGeneration != target.generation {
 				continue
 			}
@@ -833,7 +863,11 @@ func (s *Server) applyPaneMailSnapshot(pid int, target mailQueryTarget, snapshot
 				s.deferMailForPane(pid, target.owner)
 				return false
 			}
-			ok, stale := s.enqueueMailAtEpoch(mailWrite{pane: pid, owner: target.owner, payload: s.encodeMailFor(pid, m.Body), msgID: m.ID}, &snapshot.epoch)
+			body := m.Body
+			if m.CodexSession != "" && target.owner != nil && !target.owner.BracketedPasteMode() {
+				body = strings.NewReplacer("\n", " / ", "\t", " ").Replace(body)
+			}
+			ok, stale := s.enqueueMailAtEpoch(mailWrite{pane: pid, owner: target.owner, payload: s.encodeMailFor(pid, body), msgID: m.ID, codexSession: m.CodexSession}, &snapshot.epoch)
 			if !ok {
 				return stale
 			}

@@ -300,11 +300,15 @@ func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientCon
 				}
 			}
 		}
+		// Retries after a lost CLI response return the original delivery.
+		if sameCodexAnswer(before, p) {
+			return decisionResult(req.ID, before)
+		}
 		var watch *screenPromptWatch
 		var pid int
 		var lateText string
 		late := s.screenPrompts.late[p.DecisionID]
-		if late != nil && before.Status == "pending" {
+		if late != nil && before.Status == "pending" && !codexScreenQuestion(before) {
 			answer, validateErr := dispatch.ValidateDecisionAnswer(before, p)
 			if validateErr != nil {
 				return decisionFailure(req.ID, validateErr)
@@ -315,6 +319,14 @@ func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientCon
 			lateText, err = lateCodexAnswerText(before, answer)
 		} else {
 			watch, pid, err = s.validateScreenAnswer(before, p)
+			if err == nil && watch == nil && pid != 0 {
+				d, e := s.queueCodexAnswer(pid, before, &p)
+				if e != nil {
+					return decisionFailure(req.ID, e)
+				}
+				_ = s.expireDecisions(store)
+				return decisionResult(req.ID, d)
+			}
 		}
 		if err != nil {
 			return decisionFailure(req.ID, err)
