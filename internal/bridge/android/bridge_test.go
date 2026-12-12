@@ -424,3 +424,73 @@ func TestNestedClientConfigAndHandAddAndRelay(t *testing.T) {
 	_ = net.ErrClosed
 	_ = bytes.Equal
 }
+
+// Slow down delivery of the first ciphertext as a busy relay socket would.
+type slowTransport struct {
+	*memTransport
+	first   chan struct{}
+	release chan struct{}
+}
+
+func (tr *slowTransport) SendData(key string, data []byte) bool {
+	select {
+	case <-tr.first:
+	default:
+		close(tr.first)
+		<-tr.release
+	}
+	return tr.memTransport.SendData(key, data)
+}
+
+func TestScreenAndBeatKeepNoiseOrder(t *testing.T) {
+	pc, err := GenerateStaticKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	phone, err := GenerateStaticKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	room := make([]byte, 32)
+	init := NewNoiseInitiator(phone, pc.PublicKey, room)
+	resp := NewNoiseResponder(pc, room, nil)
+	first, err := init.WriteFirst(pc.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resp.ReceiveFirst(first); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := resp.Reply()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := init.Finish(reply); err != nil {
+		t.Fatal(err)
+	}
+	tr := &slowTransport{newMemTransport(), make(chan struct{}), make(chan struct{})}
+	tr.init["phone"] = init
+	h := &MobileHub{opts: HubOptions{Transport: tr, Log: func(msg string) { t.Log(msg) }}}
+	s := &session{hub: h, key: "phone", noise: resp, ready: true}
+	screen, beat := make(chan bool, 1), make(chan bool, 1)
+	go func() { screen <- s.send(map[string]any{"type": "screen_data"}) }()
+	<-tr.first
+	go func() { beat <- s.send(map[string]any{"type": "beat"}) }()
+	select {
+	case <-beat:
+		close(tr.release)
+		<-screen
+		t.Fatal("beat overtook a pending screen frame")
+	case <-time.After(50 * time.Millisecond):
+		close(tr.release)
+	}
+	if !<-screen || !<-beat {
+		t.Fatal("failed to decrypt frames")
+	}
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	got := tr.inbox["phone"]
+	if len(got) != 2 || got[0]["type"] != "screen_data" || got[1]["type"] != "beat" {
+		t.Fatalf("unexpected order: %v", got)
+	}
+}

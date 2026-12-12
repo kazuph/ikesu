@@ -144,6 +144,9 @@ class MainActivity : Activity() {
                 insets
             }
         }
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { goBack() }
+        }
         registerReceiver(receiver, IntentFilter(DecisionService.CHANGED), RECEIVER_NOT_EXPORTED)
         receiveIntent(intent)
         render()
@@ -157,10 +160,6 @@ class MainActivity : Activity() {
         super.onStop()
     }
     override fun onDestroy() { mediaOpener.dismissAll(); viewer?.dismiss(); videoViewer?.dismiss(); runCatching { unregisterReceiver(receiver) }; super.onDestroy() }
-    @Deprecated("Back closes the panel once it is at the list.")
-    override fun onBackPressed() {
-        if (BackNav.target(settingsVisible, showList) != BackTarget.NOTHING) goBack() else super.onBackPressed()
-    }
     private fun receiveIntent(intent: Intent) {
         TextScale.fromIntent((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0, intent.hasExtra("text_scale"), intent.getFloatExtra("text_scale", 1f))?.let { textScale = it; appliedScale = textScale; getSharedPreferences("ui", MODE_PRIVATE).edit().putFloat("textScale", textScale).apply() }
         intent.getStringExtra("decision")?.let { selectedId = it; showList = false; settingsVisible = false }
@@ -827,7 +826,14 @@ class MainActivity : Activity() {
         return super.onKeyDown(keyCode, event)
     }
     override fun onKeyLongPress(keyCode: Int, event: KeyEvent): Boolean = !editorFocused() && nav.keyLongPress(keyCode) || super.onKeyLongPress(keyCode, event)
-    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean = !editorFocused() && nav.keyUp(keyCode) || super.onKeyUp(keyCode, event)
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        // Android 12 delivers Back as a tracked key. Android 13+ uses the dispatcher above.
+        if (Build.VERSION.SDK_INT < 33 && keyCode == KeyEvent.KEYCODE_BACK && event.isTracking && !event.isCanceled) {
+            goBack()
+            return true
+        }
+        return !editorFocused() && nav.keyUp(keyCode) || super.onKeyUp(keyCode, event)
+    }
     private fun openCamera(draft: Draft) {
         if (draft.images.size >= 4) return
         pendingCamera = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, android.content.ContentValues().apply { put(MediaStore.Images.Media.DISPLAY_NAME, "ikesu-${UUID.randomUUID()}.jpg"); put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg") })
@@ -842,7 +848,7 @@ class MainActivity : Activity() {
         val uri = if (requestCode == 3) pendingCamera else data?.data
         if (resultCode == RESULT_OK && uri != null) {
             try {
-                val bytes = contentResolver.openInputStream(uri)?.use { it.readNBytes(20 * 1024 * 1024 + 1) } ?: error("画像を開けません")
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readAtMost(20 * 1024 * 1024 + 1) } ?: error("画像を開けません")
                 require(bytes.size <= 20 * 1024 * 1024) { "画像は1枚20MBまでです" }
                 pendingAttachmentId?.let { drafts[it]?.images?.add(bytes) }
             } catch (error: Exception) { Toast.makeText(this, error.message, Toast.LENGTH_LONG).show() }
