@@ -1,8 +1,112 @@
+import AppKit
+import WebKit
 import XCTest
 @testable import IkesuClientCore
 @testable import IkesuClientUI
 
 final class BrowserMultiTabTests: XCTestCase {
+    @MainActor
+    func testControlTabFollowsFirstResponderAcrossBrowserAndTerminal() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let browser = BrowserPaneViewController(urlStore: WorkspaceURLStore(fileURL: folder.appendingPathComponent("urls.json")),
+                                                initialURLString: nil)
+        let terminal = GhosttyTerminalSurface()
+        let terminalView = try XCTUnwrap(terminal.view as? GhosttyTerminalView)
+        let split = MainSplitViewController(terminalSurface: terminal, browserPane: browser)
+        let window = IkesuWindow(contentRect: .zero, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentViewController = split
+        window.setContentSize(NSSize(width: 1400, height: 600))
+        window.layoutIfNeeded()
+        var actions = [GhosttyControlTabAction]()
+        terminalView.onControlTabAction = { actions.append($0) }
+
+        func key(_ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: flags.contains(.shift) ? "\u{19}" : "\t", charactersIgnoringModifiers: "\t",
+                isARepeat: false, keyCode: GhosttyControlTabPolicy.tabKeyCode))
+        }
+        let forward = try key(.control)
+        let reverse = try key([.control, .shift])
+        let pages = ["Overview", "Design", "Review"]
+        var views = [WKWebView]()
+        for name in pages {
+            let file = folder.appendingPathComponent(name + ".html")
+            try "<title>\(name)</title><h1>\(name)</h1>".write(to: file, atomically: true, encoding: .utf8)
+            browser.openURL(file.absoluteString, inNewTab: !views.isEmpty)
+            views.append(browser.webView)
+        }
+        for _ in 0..<200 where views.contains(where: { $0.isLoading }) {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(browser.browserTabCount, 3)
+        terminal.focus()
+        window.sendEvent(forward)
+        XCTAssertEqual(actions, [.nextTab])
+        XCTAssertTrue(browser.webView === views[2])
+
+        browser.focusURLBar()
+        XCTAssertTrue(window.firstResponder === browser.urlField.currentEditor())
+        window.sendEvent(forward)
+        XCTAssertTrue(browser.webView === views[0])
+        window.sendEvent(forward)
+        XCTAssertTrue(browser.webView === views[1])
+        let title = try await browser.webView.evaluateJavaScript("document.title")
+        XCTAssertEqual(title as? String, "Design")
+        if let path = ProcessInfo.processInfo.environment["IKESU_TAB_SCREENSHOT"] {
+            window.layoutIfNeeded()
+            let view = try XCTUnwrap(browser.view)
+            let chrome = view.bounds.divided(atDistance: 73, from: view.isFlipped ? .minYEdge : .maxYEdge).slice
+            let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: chrome))
+            view.cacheDisplay(in: chrome, to: rep)
+            try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+        }
+        XCTAssertTrue(window.performKeyEquivalent(with: reverse))
+        XCTAssertTrue(browser.webView === views[0])
+        window.sendEvent(reverse)
+        XCTAssertTrue(browser.webView === views[2])
+        XCTAssertEqual(actions, [.nextTab])
+        XCTAssertNil(try key([]).controlTabAction)
+        XCTAssertNil(try key([.control, .option]).controlTabAction)
+        XCTAssertNil(try key([.control, .command]).controlTabAction)
+
+        terminal.focus()
+        window.sendEvent(reverse)
+        XCTAssertTrue(browser.webView === views[2])
+        XCTAssertEqual(actions, [.nextTab, .previousTab])
+        browser.closeBrowserTab(at: 2)
+        browser.closeBrowserTab(at: 1)
+        browser.focusURLBar()
+        window.sendEvent(forward)
+        XCTAssertEqual(browser.browserTabCount, 1)
+        XCTAssertTrue(browser.webView === views[0])
+        XCTAssertEqual(actions, [.nextTab, .previousTab])
+
+        split.swapPanes()
+        let image = folder.appendingPathComponent("test.png")
+        try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC")).write(to: image)
+        browser.openURL(image.absoluteString)
+        terminal.focus()
+        for _ in 0..<200 where browser.markup == nil { try await Task.sleep(nanoseconds: 20_000_000) }
+        let viewer = try XCTUnwrap(browser.markup)
+        XCTAssertTrue(window.firstResponder === terminalView)
+        XCTAssertTrue(window.makeFirstResponder(viewer.canvas))
+        browser.toggleOriginal()
+        XCTAssertTrue((window.firstResponder as? NSView)?.isDescendant(of: browser.webView) == true)
+        browser.toggleOriginal()
+        XCTAssertTrue(window.firstResponder === viewer.canvas)
+        window.sendEvent(forward)
+        XCTAssertTrue(browser.webView === views[0])
+        window.sendEvent(reverse)
+        XCTAssertTrue(window.firstResponder === viewer.canvas)
+        XCTAssertEqual(actions, [.nextTab, .previousTab])
+        split.collapseBrowserPane()
+        window.sendEvent(forward)
+        XCTAssertEqual(actions, [.nextTab, .previousTab, .nextTab])
+    }
+
     @MainActor
     func testOpenURLInBrowserOpensDirectlyWithTargetURLAndSupportsMultipleTabs() {
         let store = WorkspaceURLStore()

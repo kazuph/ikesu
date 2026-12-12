@@ -924,25 +924,9 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
         return ghostty_surface_binding_action(surface, binding, UInt(binding.utf8.count))
     }
 
-    func controlTabAction(for event: NSEvent) -> GhosttyControlTabAction? {
-        guard event.type == .keyDown else { return nil }
-        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        return GhosttyControlTabPolicy.action(
-            keyCode: event.keyCode,
-            hasControl: mods.contains(.control),
-            hasShift: mods.contains(.shift),
-            hasCommand: mods.contains(.command),
-            hasOption: mods.contains(.option)
-        )
-    }
-
-    func isControlTabEvent(_ event: NSEvent) -> Bool {
-        controlTabAction(for: event) != nil
-    }
-
     @discardableResult
     func handleControlTab(_ event: NSEvent) -> Bool {
-        guard let tabAction = controlTabAction(for: event) else { return false }
+        guard let tabAction = event.controlTabAction else { return false }
         onControlTabAction?(tabAction)
         guard let surface else { return onControlTabAction != nil }
         var keyEv = event.makeGhosttyKeyEvent(
@@ -986,8 +970,8 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
             return false
         }
 
-        if isControlTabEvent(event) {
-            return handleControlTab(event)
+        if event.controlTabAction != nil {
+            return window?.firstResponder === self && handleControlTab(event)
         }
 
         // Ctrl+/ should map to Ctrl+_ without triggering an AppKit beep.
