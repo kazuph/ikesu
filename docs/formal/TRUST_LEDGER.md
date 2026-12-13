@@ -12,19 +12,26 @@ Go 1.27.5、スキーマ 2
 
 | ゲート | 強制場所 |
 | --- | --- |
+| Lean: kernel audit and Go differential test (linux/amd64, darwin/arm64) | CI |
 | assure-delta: base analyzer and regenerated head ledger | CI |
 | assure: analyzers, ledger, bounded checks, library race | CI |
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `593a035a9d595903dc402a47c21a3018ae037485e0af86e27e3cdaec191587f7`。仮定の SHA-256 は `ec596a3df3a260df9e15b88aa6191ab2d6afe67701752077ae404e5aba933f3f`。
+基盤全体の SHA-256 は `7dd198cf59f82480f42a2a67211b126f73e43ac55da1c25352a7789d838e4a2b`。仮定の SHA-256 は `a9ef74ef1250514ed83555a51e9b577c2b2df4ba44b2224333e43e40e41b9177`。
 
-- .github/workflows/ci.yml `533f70b82ae664ceb1c52b371b4170959f98af0ae9c6498e71fdf2eef575bbed`
+- .github/workflows/ci.yml `52b5ef222c32cfd5c19685adfb6fabcf127b365b69a0e414240eba9f53fd9b6a`
 - .golangci.yml `c2b23bb6d4255f91a770c8d88c087ceb4cc4bf75a9c56b07917c9059cd41b08c`
 - docs/formal/APPROVERS `bb63c8509d794f4ff8f88b3fc2832b8ecea415ad3bb51d1f4f61e74f96ff6fdb`
+- docs/formal/lean/Audit.lean `bbf70801d4d6b7bfa6c92a491e6532f095e3a8f519fa6f85b0aee2f066035d9f`
+- docs/formal/lean/IkesuLayout/Float.lean `5fa730e7dc96522a1e44401fe88bbf977c519628e8ca4008e1f71e74092f1b22`
+- docs/formal/lean/Oracle.lean `d4eb9e2addf56b0cb73966f01822321de2a475a79d3426d9a42fe8269e6c9fe7`
+- docs/formal/lean/lake-manifest.json `70c397c033252df0bcf3b5a5adda696b31621ac168f655a4343d1dd46e1d9ebf`
+- docs/formal/lean/lakefile.toml `b0705275ecab5fbc53f2527f28c1cf3ee3bb3f42bb5b76d7069957fa8a1b63d6`
+- docs/formal/lean/lean-toolchain `7dc000621e0046d1aada809e2b7177e64454645cf4c741e9daaf79c99ec2e7a2`
 - go.mod `d4b54270f338bfd779015d12a7e46bbef7458c52e8b9f649e78c639492173b02`
 - go.sum `d7df7ee2753ddf6b148b3d2bcabf1332fb58d7fbf51799fc2805006339c2edf7`
-- scripts/assure.sh `854b412b4a976c0ef2c6cb2130a71719f43157663e8140c89b27c3d2be5f7fe8`
+- scripts/assure.sh `10a5450066d969f5451c46b08757f2cd40f2d7ca8fc0cdefbdceadee9ab61b15`
 - scripts/test-go.py `62de7ac0ee77a71bb85dd6c6ae050ba801c88a1edc47c2d81ae27c7878989bdf`
 - tools/assure/go.mod `251ff8c717a725160e85716cb428102597d179049114d05d0d3e23ad3d38b825`
 - tools/assure/go.sum `08717fa3d648dbf05ce81bd0fe6e307b4555056689bf9e136221d5bd46146061`
@@ -40,6 +47,12 @@ Go 1.27.5、スキーマ 2
 - .github/workflows/relay-deploy.yml
 - .golangci.yml
 - docs/formal/APPROVERS
+- docs/formal/lean/Audit.lean
+- docs/formal/lean/IkesuLayout/Float.lean
+- docs/formal/lean/Oracle.lean
+- docs/formal/lean/lake-manifest.json
+- docs/formal/lean/lakefile.toml
+- docs/formal/lean/lean-toolchain
 - go.mod
 - go.sum
 - internal/assure/checked/checked.go
@@ -421,6 +434,8 @@ Go 1.27.5、スキーマ 2
 - tools/assure/internal/audit/comments.go
 - tools/assure/internal/ledger/delta.go
 - tools/assure/internal/ledger/hashes.go
+- tools/assure/internal/ledger/lean.go
+- tools/assure/internal/ledger/lean_test.go
 - tools/assure/internal/ledger/ledger.go
 - tools/assure/internal/ledger/ledger_test.go
 - tools/assure/internal/ledger/markdown.go
@@ -583,9 +598,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 59 パッケージ（テスト構成を含む）、1768 ファイル。
+- linux/amd64 の解析対象は 59 パッケージ（テスト構成を含む）、1771 ファイル。
 
-- darwin/arm64 の解析対象は 59 パッケージ（テスト構成を含む）、1775 ファイル。
+- darwin/arm64 の解析対象は 59 パッケージ（テスト構成を含む）、1778 ファイル。
 
 全タグの列は構文走査で見つかった単独代入 `_ = 呼び出し` の件数です。対象別の破棄は型検査で見つかった複数代入の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -613,7 +628,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/herdrimport | 0 | 6 | 0 | 0 | 6 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/input | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/latency | 4 | 2 | 3 | 3 | 2 | 3 | 3 |
-| github.com/kazuph/ikesu/internal/layout | 0 | 0 | 2 | 2 | 0 | 2 | 2 |
+| github.com/kazuph/ikesu/internal/layout | 1 | 0 | 11 | 19 | 0 | 11 | 19 |
 | github.com/kazuph/ikesu/internal/machine | 10 | 2 | 5 | 5 | 2 | 5 | 5 |
 | github.com/kazuph/ikesu/internal/model | 1 | 9 | 13 | 17 | 9 | 13 | 17 |
 | github.com/kazuph/ikesu/internal/notify | 0 | 2 | 1 | 1 | 2 | 1 | 1 |
@@ -638,12 +653,32 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 733 | 882 | 779 | 1094 | 892 | 778 | 1091 |
+| 合計 | 734 | 882 | 788 | 1111 | 892 | 787 | 1108 |
 
 ## 有界全数検査 (0 件)
 
 - github.com/kazuph/ikesu/internal/cli（テスト 36 ファイル） `eac6f9f8b3ca85172dcda8cde93f1692c0ec49f23ba220d5523fd84d479fde15`
 
+- github.com/kazuph/ikesu/internal/layout（テスト 8 ファイル） `0c30aed7f988fcb834ceefc2aff029a9ac9ec2b73c3828e3759ac439976b20f1`
+
 - github.com/kazuph/ikesu/internal/render（テスト 143 ファイル） `e3dc714be18820c8c586f8f163c5023b6c55c5cd1601119133ec6c41432c81f3`
 
 - github.com/kazuph/ikesu/internal/tui（テスト 187 ファイル） `7f933cdaac1ae2c7eb83fd5c844b91fe149196e05616f69489db56bb9fc416bd`
+
+## Lean 4 の定理 (11 件)
+
+仕様とモデルの SHA-256 は `938cfa4dd708f8fa4af77abfc5c02bc2e3f3074033597f5564e203d0d44bf46d`。
+
+| 定理 | 使用公理 | ツールチェーン | 証明ファイル SHA-256 | 命題 SHA-256 |
+| --- | --- | --- | --- | --- |
+| IkesuLayout.admissible_step_exists | Classical.choice, Quot.sound, propext | leanprover/lean4:v4.29.1 | 476d436dba855ff1b6b84d58f9581a61a235395e605fe61d4bccb3064496008d | 610c92cfa43998712b138d9713375f87d25c25ea85aca11d24256c1207772cc2 |
+| IkesuLayout.focused_unique | Quot.sound, propext | leanprover/lean4:v4.29.1 | 50430f6303541b7dc64157e7a63de2d688e33cc623b35a9b5479f847ed0ebbaf | 52f359c49808bc4c054cf48b4dd4a440703fc376ad4404610ca33ce5582de5a5 |
+| IkesuLayout.new_wf | Quot.sound, propext | leanprover/lean4:v4.29.1 | 0761af9791da420e1cd73771b38c0e288e29312f2ea463188dcdcc8652816376 | 1af457b195261d4bac58facd79687124d59c613fb351da2988f574f934fbc133 |
+| IkesuLayout.panes_ids | propext | leanprover/lean4:v4.29.1 | 50430f6303541b7dc64157e7a63de2d688e33cc623b35a9b5479f847ed0ebbaf | a9b9348fdd581443be3701b16ee6524d6e0616b030cd84fe7733bf5336b5bac1 |
+| IkesuLayout.panes_inside | Classical.choice, Quot.sound, propext | leanprover/lean4:v4.29.1 | 50430f6303541b7dc64157e7a63de2d688e33cc623b35a9b5479f847ed0ebbaf | 4d8f7771f4e4776736d6aceb1ee3231f9284052fdafc9a18ab7da58ceea26be9 |
+| IkesuLayout.panes_tile | Classical.choice, Quot.sound, propext | leanprover/lean4:v4.29.1 | 50430f6303541b7dc64157e7a63de2d688e33cc623b35a9b5479f847ed0ebbaf | 1fd7db8a35a250fcba2bcd95ed08cac36c813e034c98a705004f9c922f9c0be4 |
+| IkesuLayout.restore_wf | Quot.sound, propext | leanprover/lean4:v4.29.1 | 0761af9791da420e1cd73771b38c0e288e29312f2ea463188dcdcc8652816376 | 51f0e316a18f10a14aacd1635d80c5fa3602d98efab26976ccbd154bda33c857 |
+| IkesuLayout.run_wf | Classical.choice, Quot.sound, propext | leanprover/lean4:v4.29.1 | 476d436dba855ff1b6b84d58f9581a61a235395e605fe61d4bccb3064496008d | 920b39932ee7684445c0958daf6deea2c96e076664748906bce5030e56efeee1 |
+| IkesuLayout.step_wf | Classical.choice, Quot.sound, propext | leanprover/lean4:v4.29.1 | 476d436dba855ff1b6b84d58f9581a61a235395e605fe61d4bccb3064496008d | 2ce06340daa5735fb9ae32a7eaeb1887229b179f091b0dcb8a4f97baf9852dae |
+| IkesuLayout.tileBool_iff | Classical.choice, Quot.sound, propext | leanprover/lean4:v4.29.1 | f55d078191f5cc61da0a106b292aaca4c994c0350633ed6073ac344d80eb48c9 | e285b41b108f16d135f6aab15b3f911430577a23ccceefbbf1ff194b5bd266b9 |
+| IkesuLayout.wfBool_iff | Quot.sound, propext | leanprover/lean4:v4.29.1 | 0761af9791da420e1cd73771b38c0e288e29312f2ea463188dcdcc8652816376 | eda5daf4fc4ad32b38f3a5e7b080ca875b6094dda43cdad4f1073df0c7fddb1b |

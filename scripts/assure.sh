@@ -30,6 +30,30 @@ vet_targets() {
     done
 }
 
+lean_gate() {
+    "$ledger" lean-source --root "$root"
+    echo 'Lean source restrictions passed'
+    (
+        cd -- "$root/docs/formal/lean"
+        toolchain=$(<lean-toolchain)
+        version=$(lake env lean --version)
+        if [[ $version != "Lean (version ${toolchain##*:v},"* ]]; then
+            printf 'Unexpected Lean version: %s (wanted %s)\n' "$version" "$toolchain" >&2
+            exit 1
+        fi
+        printf '%s\n' "$version"
+        lake build
+        lake build ikesu-layout-oracle
+        lake env lean -DwarningAsError=true Audit.lean | tee "$temp/lean-audit.tsv"
+    )
+    cd -- "$root"
+    IKESU_LEAN_REQUIRED=1 IKESU_LEAN_ORACLE="$root/docs/formal/lean/.lake/build/bin/ikesu-layout-oracle" \
+        go test -json -tags ikesu_contracts -count=1 -run '^TestLeanLayout' ./internal/layout |
+        tee "$temp/lean-diff.jsonl"
+    grep -Eq '"Action":"pass",.*"Test":"TestLeanLayoutDifferential"' "$temp/lean-diff.jsonl"
+    grep -Fq 'Lean layout matched:' "$temp/lean-diff.jsonl"
+}
+
 premerge() (
     local pr=$1 repo identity base head merge links run old_attempt attempt initial completed log
     cd -- "$root"
@@ -111,8 +135,8 @@ if [[ ${1:-} == vet ]]; then
 fi
 
 mode=${1:-check}
-if [[ $# -gt 1 || ( $mode != check && $mode != generate ) ]]; then
-    echo 'usage: assure.sh [check|generate]' >&2
+if [[ $# -gt 1 || ( $mode != check && $mode != generate && $mode != lean ) ]]; then
+    echo 'usage: assure.sh [check|generate|lean]' >&2
     exit 2
 fi
 temp=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/ikesu-assure.XXXXXX")
@@ -120,9 +144,14 @@ trap 'rm -rf -- "$temp"' EXIT
 ledger="$temp/ikesu-ledger"
 
 cd -- "$root/tools/assure"
+go build -o "$ledger" ./cmd/ikesu-ledger
+lean_gate
+if [[ $mode == lean ]]; then
+    exit
+fi
+cd -- "$root/tools/assure"
 go test -json ./... | tee "$temp/tools-tests.json"
 go build -o "$temp/ikesu-vet" ./cmd/ikesu-vet
-go build -o "$ledger" ./cmd/ikesu-ledger
 vet_targets "$temp/ikesu-vet" "$root" "$temp"
 
 vet_args=(--vet-json "linux/amd64=$temp/linux.json" --vet-json "darwin/arm64=$temp/darwin.json")
@@ -135,8 +164,8 @@ while IFS= read -r directory; do
         go test -json -tags ikesu_contracts -count=1 "$directory" | tee -a "$temp/spec-tests.json"
 done <"$temp/spec-packages"
 if [[ $mode == generate ]]; then
-    "$ledger" generate "${vet_args[@]}"
+    "$ledger" generate "${vet_args[@]}" --lean-audit "$temp/lean-audit.tsv"
 fi
-"$ledger" check "${vet_args[@]}" --proof-receipt "$temp/proof.jsonl" --test-json "$temp/spec-tests.json"
+"$ledger" check "${vet_args[@]}" --lean-audit "$temp/lean-audit.tsv" --proof-receipt "$temp/proof.jsonl" --test-json "$temp/spec-tests.json"
 go test -json -race -count=1 ./internal/assure/...
 go test -json -tags ikesu_contracts -count=1 ./internal/assure/...
