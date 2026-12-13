@@ -547,6 +547,8 @@ func (a *App) copyMouse(ev input.Event) {
 			a.exitCopy()
 			return
 		}
+	case input.KindKey, input.KindPaste, input.KindFocus, input.KindBlur, input.KindUnknown,
+		input.KindTerminalReport, input.KindKeyRelease:
 	}
 	a.dirty = true
 }

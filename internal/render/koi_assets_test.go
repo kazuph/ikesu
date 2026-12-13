@@ -214,7 +214,7 @@ func TestKoiGIFKeepsEnlargedDotGrid(t *testing.T) {
 				var samples [4]color.RGBA
 				fish := false
 				for i := range samples {
-					samples[i] = color.RGBAModel.Convert(frame.At(x+i%2, y+i/2)).(color.RGBA)
+					samples[i] = teststate.RequireType[color.RGBA](t, color.RGBAModel.Convert(frame.At(x+i%2, y+i/2)))
 					fish = fish || colors[samples[i]]
 				}
 				if fish {

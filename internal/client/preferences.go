@@ -1,7 +1,9 @@
 package client
 
 import (
+	"errors"
 	"fmt"
+	"os"
 
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/config"
@@ -55,7 +57,7 @@ func loadLocalSettings(session string) (*localSettings, error) {
 		return s, nil
 	}
 	preferences, err := endpoint.LoadViewPreferences(s.path)
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	s.preferences = preferences

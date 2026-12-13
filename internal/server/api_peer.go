@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"sync"
@@ -86,7 +87,7 @@ func (p *peerPoller) finish(w *peerWatch) {
 func (p *peerPoller) run() {
 	for {
 		ready, err := waitPeerEvents(p.queue)
-		if err == unix.EINTR {
+		if errors.Is(err, unix.EINTR) {
 			continue
 		}
 		if err != nil {

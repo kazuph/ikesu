@@ -62,6 +62,37 @@ func withoutKoi(f *Frame) (*Frame, []Graphic) {
 // Images remain reusable across frames and overlays while retained. Under
 // pressure retire least recently used images that are absent from this frame.
 func (e *Encoder) encodeKoi(graphics []Graphic, force bool) []byte {
+	var evictions bytes.Buffer
+	frame, ok := e.encodeKoiFrame(graphics, force, &evictions)
+	if ok {
+		return append(frame, evictions.Bytes()...)
+	}
+	// Discard the unfinished frame. Keep deletions for images already
+	// retired from the maps, then delete the rest before uploading again.
+	e.resetKoiImages(&evictions)
+	var replacementEvictions bytes.Buffer
+	frame, ok = e.encodeKoiFrame(graphics, force, &replacementEvictions)
+	if !ok {
+		e.resetKoiImages(&evictions)
+		return evictions.Bytes()
+	}
+	evictions.Write(frame)
+	evictions.Write(replacementEvictions.Bytes())
+	return evictions.Bytes()
+}
+
+func (e *Encoder) resetKoiImages(b *bytes.Buffer) {
+	for _, id := range e.koi.images {
+		deleteKoiImage(b, id)
+	}
+	e.koi = koiEncoder{}
+}
+
+func deleteKoiImage(b *bytes.Buffer, id uint32) {
+	fmt.Fprintf(b, "\x1b_Ga=d,d=I,i=%d,q=2;\x1b\\", id)
+}
+
+func (e *Encoder) encodeKoiFrame(graphics []Graphic, force bool, evictions *bytes.Buffer) ([]byte, bool) {
 	var next map[koiPlacementKey]Graphic
 	var order []koiPlacementKey
 	if len(graphics) > 0 {
@@ -113,7 +144,13 @@ func (e *Encoder) encodeKoi(graphics []Graphic, force bool) []byte {
 			}
 		}
 		el := e.koi.used[key]
-		use := el.Value.(*koiImageUse)
+		if el == nil {
+			return nil, false
+		}
+		use, ok := el.Value.(*koiImageUse)
+		if !ok || use == nil {
+			return nil, false
+		}
 		if use.frame != e.koi.frame {
 			use.frame = e.koi.frame
 			use.placements = 0
@@ -168,12 +205,18 @@ func (e *Encoder) encodeKoi(graphics []Graphic, force bool) []byte {
 		}
 		for pool.order.Len() > entries || pool.bytes > budget {
 			el := pool.order.Back()
-			use := el.Value.(*koiImageUse)
+			if el == nil {
+				return nil, false
+			}
+			use, ok := el.Value.(*koiImageUse)
+			if !ok || use == nil {
+				return nil, false
+			}
 			if use.frame == e.koi.frame {
 				break
 			}
 			oldest := use.key
-			fmt.Fprintf(&b, "\x1b_Ga=d,d=I,i=%d,q=2;\x1b\\", e.koi.images[oldest])
+			deleteKoiImage(evictions, e.koi.images[oldest])
 			e.koi.bytes -= use.size
 			pool.bytes -= use.size
 			pool.order.Remove(el)
@@ -182,7 +225,7 @@ func (e *Encoder) encodeKoi(graphics []Graphic, force bool) []byte {
 		}
 	}
 	e.koi.placements = next
-	return b.Bytes()
+	return b.Bytes(), true
 }
 
 // A Jobs frame takes ownership of the right sidebar even while the

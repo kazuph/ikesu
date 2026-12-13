@@ -139,6 +139,10 @@ func TestWorkspaceNumberWidthAndNameBudget(t *testing.T) {
 						if !strings.HasPrefix(line, "▌  ● 1  ") {
 							t.Fatalf("git indentation changed: %q", line)
 						}
+					case RowAgent, RowSep, RowTitle, RowSection, RowRule, RowBlank,
+						RowCardBlank, RowJob, RowMobileSpaces, RowMobileNewWorkspace,
+						RowMobileTabs, RowMobileNewTab, RowMobileTab, RowMobileMenu,
+						RowMobileMenuItem, RowMobileOyagoi, RowMobileForeignOyagoi:
 					}
 				}
 				if found != 2 {

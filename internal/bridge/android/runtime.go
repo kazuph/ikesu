@@ -101,6 +101,9 @@ type MobileRuntime struct {
 	stopSocket func()
 }
 
+// ErrRelayNotConfigured indicates that relay.json is absent.
+var ErrRelayNotConfigured = errors.New("relay.json not found")
+
 // StartMobile initializes MobileHub + RelayClient (if relay.json exists), watches devices.json, and listens on pair.sock.
 func StartMobile(opts HubOptions, stateDir string, control bool, pollInterval time.Duration) (*MobileRuntime, error) {
 	relay, err := LoadRelay(opts.ConfigDir)
@@ -108,7 +111,7 @@ func StartMobile(opts HubOptions, stateDir string, control bool, pollInterval ti
 		return nil, err
 	}
 	if relay == nil {
-		return nil, nil
+		return nil, ErrRelayNotConfigured
 	}
 	kp, err := LoadNoiseKey(opts.ConfigDir)
 	if err != nil {
@@ -134,7 +137,7 @@ func StartMobile(opts HubOptions, stateDir string, control bool, pollInterval ti
 	var closeSock func()
 	if control && stateDir != "" {
 		closeSock, err = ListenPairControl(filepath.Join(stateDir, "pair.sock"), hub)
-		if err != nil {
+		if err != nil && !errors.Is(err, errPairControlActive) {
 			client.Stop()
 			hub.Stop()
 			return nil, err
@@ -207,17 +210,17 @@ func Run(ctx context.Context, cfg Config, logFn func(string)) error {
 	}
 	if relay == nil {
 		logFn("relay.json がありません。ikesu bridge android relay-setup --url <wss://…> で中継を設定してください")
-		return errors.New("relay.json not found")
+		return ErrRelayNotConfigured
 	}
 	if err := os.MkdirAll(cfg.StateDir, 0700); err != nil {
 		return err
 	}
 	unlock, err := core.AcquireDaemonLock(cfg.StateDir)
+	if errors.Is(err, core.ErrLockHeld) {
+		return nil
+	}
 	if err != nil {
 		return err
-	}
-	if unlock == nil {
-		return nil
 	}
 	defer unlock()
 

@@ -35,12 +35,12 @@ func Run(ctx context.Context, cfg Config, getenv func(string) string, logFn func
 		return err
 	}
 	unlock, err := core.AcquireDaemonLock(cfg.StateDir)
-	if err != nil {
-		return err
-	}
-	if unlock == nil {
+	if errors.Is(err, core.ErrLockHeld) {
 		logFn("同じstateのデーモンは起動済みです")
 		return nil
+	}
+	if err != nil {
+		return err
 	}
 	defer unlock()
 

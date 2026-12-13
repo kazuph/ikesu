@@ -73,6 +73,9 @@ func (v *Viewer) deliverInput(ui *App, pending viewerInput) {
 		if !resizing && !v.mobileAutoFit() {
 			return
 		}
+	case input.KindMouseClick, input.KindBlur, input.KindUnknown, input.KindTerminalReport,
+		input.KindKeyRelease:
+		fallthrough
 	default:
 		return
 	}

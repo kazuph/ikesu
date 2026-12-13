@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -97,5 +99,22 @@ func TestGuardWorkerCoalescesAndFlushesAssets(t *testing.T) {
 	}
 	if !slices.Equal(g.modes, []string{"record", "enforce"}) || !slices.Equal(g.agents, []string{"codex", "codex"}) {
 		t.Fatalf("updates were not coalesced: modes=%v agents=%v", g.modes, g.agents)
+	}
+}
+
+type failedGuardRestore struct {
+	PaneGuard
+	err error
+}
+
+func (g failedGuardRestore) RestoreCheckpoint(*guard.RuntimeCheckpoint) error { return g.err }
+
+func TestGuardRollbackRetainsOriginalAndRestoreCauses(t *testing.T) {
+	original := errors.New("original failure")
+	restore := errors.New("restore failure")
+	checkpoint := GuardCheckpoint{assets: failedGuardRestore{err: fmt.Errorf("restore checkpoint: %w", restore)}}
+	got := rollbackGuardCheckpoints([]GuardCheckpoint{checkpoint}, fmt.Errorf("rebind: %w", original))
+	if !errors.Is(got, original) || !errors.Is(got, restore) {
+		t.Fatalf("rollback lost a cause: %v", got)
 	}
 }

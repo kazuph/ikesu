@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"errors"
+	"github.com/kazuph/ikesu/internal/teststate"
 	"net"
 	"os"
 	"os/exec"
@@ -74,7 +75,7 @@ func TestAPIPeerMonitorRecoversAfterRealEMFILE(t *testing.T) {
 	}
 	unix.Close(held[len(held)-1])
 	held = held[:len(held)-1]
-	raw, err := server.(syscall.Conn).SyscallConn()
+	raw, err := teststate.RequireType[syscall.Conn](t, server).SyscallConn()
 	if err != nil {
 		t.Fatal(err)
 	}

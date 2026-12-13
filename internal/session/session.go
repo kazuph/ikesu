@@ -94,7 +94,7 @@ func Load(path string) (*File, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return nil, nil //nolint:nilnil // The session load contract treats a missing file as a fresh session.
 		}
 		return nil, err
 	}

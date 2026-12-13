@@ -282,3 +282,32 @@ func BenchmarkKoiRetainedEncoding(b *testing.B) {
 		e.encodeKoi(graphics, false)
 	}
 }
+
+func TestKoiCacheRebuildsWhenEntryTypeIsInvalid(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		next int
+	}{
+		{name: "lookup", next: 1},
+		{name: "eviction", next: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := koiCache[int, string]{maxEntries: 2, maxBytes: 20}
+			create := func() (string, int) { return "raster", 5 }
+			c.getOrCreate(1, create)
+			c.getOrCreate(2, create)
+			c.items[1].Value = "bad entry"
+			visited := 0
+			c.Range(func(any, any) bool {
+				visited++
+				return true
+			})
+			if visited != 1 {
+				t.Fatalf("visited %d entries, want just the valid one", visited)
+			}
+			if got := c.getOrCreate(tc.next, create); got != "raster" || c.bytes != 5 || len(c.items) != 1 || c.items[tc.next] == nil {
+				t.Fatalf("rebuilt cache has value=%q bytes=%d items=%v", got, c.bytes, c.items)
+			}
+		})
+	}
+}

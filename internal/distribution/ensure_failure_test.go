@@ -245,13 +245,17 @@ func TestEnsureRunFailureRollsBackActivation(t *testing.T) {
 				// Start only when ensure needs the relay, after plugin.link completes.
 				go relay()
 				output, runErr := cmd.CombinedOutput()
+				ensureStatus := "<nil>"
+				if runErr != nil {
+					ensureStatus = runErr.Error()
+				}
 				select {
 				case err := <-proxyDone:
 					if err != nil {
-						return true, fmt.Errorf("run.start not observed: %w; ensure: %v: %s", err, runErr, output)
+						return true, fmt.Errorf("run.start not observed: %w; ensure: %s: %s", err, ensureStatus, output)
 					}
 				case <-time.After(fixtureWait):
-					return true, fmt.Errorf("proxy completion deadline; ensure: %v: %s", runErr, output)
+					return true, fmt.Errorf("proxy completion deadline; ensure: %s: %s", ensureStatus, output)
 				}
 				switch concurrent {
 				case "link":
@@ -266,7 +270,7 @@ func TestEnsureRunFailureRollsBackActivation(t *testing.T) {
 				}
 				concurrentApplied = true
 				if runErr != nil {
-					return true, fmt.Errorf("ensure: %w: %s", runErr, output)
+					return true, fmt.Errorf("ensure: %s: %s", ensureStatus, output)
 				}
 				return true, nil
 			}

@@ -3,6 +3,8 @@ package endpoint
 import (
 	"bytes"
 	"encoding/json"
+	"image"
+	"image/png"
 	"testing"
 
 	"github.com/kazuph/ikesu/internal/kitty"
@@ -22,8 +24,8 @@ func TestGraphicsPatchExactPixelsAndFullImageBoundary(t *testing.T) {
 				next.Data[(y*next.Width+x)*(format/8)+1] ^= 255
 			}
 		}
-		patch, err := makeGraphicsPatch(1, base, next)
-		if err != nil || patch == nil || len(patch.Rects) != 1 {
+		patch, ok, err := makeGraphicsPatch(1, base, next)
+		if err != nil || !ok || len(patch.Rects) != 1 {
 			t.Fatalf("small update: patch=%v err=%v", patch, err)
 		}
 		r := patch.Rects[0]
@@ -63,7 +65,7 @@ func TestGraphicsPatchExactPixelsAndFullImageBoundary(t *testing.T) {
 			t.Fatal("out of bounds rectangle accepted")
 		}
 		next.Data = bytes.Repeat([]byte{17}, len(base.Data))
-		if patch, err := makeGraphicsPatch(1, base, next); err != nil || patch != nil {
+		if patch, ok, err := makeGraphicsPatch(1, base, next); err != nil || ok {
 			t.Fatalf("wide change must send ordinary full image: %v %v", patch, err)
 		}
 	}
@@ -71,8 +73,8 @@ func TestGraphicsPatchExactPixelsAndFullImageBoundary(t *testing.T) {
 
 func TestGraphicsPatchSixtyPercentAndUnchangedImage(t *testing.T) {
 	base := kitty.Image{ID: 42, Format: 32, Width: 1024, Height: 256, Data: make([]byte, 1024*256*4)}
-	patch, err := makeGraphicsPatch(1, base, base)
-	if err != nil || patch == nil || len(patch.Rects) != 0 || !sameGraphicsKey(patch.Key, patch.Base) {
+	patch, ok, err := makeGraphicsPatch(1, base, base)
+	if err != nil || !ok || len(patch.Rects) != 0 || !sameGraphicsKey(patch.Key, patch.Base) {
 		t.Fatal("unchanged image did not retain its base", err)
 	}
 	// Exactly 60% at integer pixel precision remains a patch; the next pixel
@@ -84,9 +86,33 @@ func TestGraphicsPatchSixtyPercentAndUnchangedImage(t *testing.T) {
 		next.Data = bytes.Clone(base.Data)
 		next.Data[0] = 1
 		next.Data[((base.Height-1)*base.Width+width-1)*4] = 1
-		patch, err := makeGraphicsPatch(1, base, next)
-		if err != nil || (patch != nil) != (width == 600) {
+		patch, ok, err := makeGraphicsPatch(1, base, next)
+		if err != nil || ok != (width == 600) {
 			t.Fatalf("width=%d patch=%v err=%v", width, patch, err)
+		}
+	}
+}
+
+func TestCanonicalGraphicsPreservesPNGTransparentRGB(t *testing.T) {
+	rgba := image.NewNRGBA(image.Rect(0, 0, 2, 1))
+	copy(rgba.Pix, []byte{200, 80, 40, 0, 240, 90, 10, 3})
+	var data bytes.Buffer
+	if err := png.Encode(&data, rgba); err != nil {
+		t.Fatal(err)
+	}
+	got, err := canonicalGraphics(kitty.Image{Format: 100, Width: 2, Height: 1, Data: data.Bytes()})
+	if err != nil || !bytes.Equal(got.Data, rgba.Pix) {
+		t.Fatalf("canonical bytes = %v, want %v: %v", got.Data, rgba.Pix, err)
+	}
+}
+
+func TestGraphicsPatchFallsBackWithoutCompatibleBase(t *testing.T) {
+	base := kitty.Image{ID: 42, Format: 32, Width: 512, Height: 128, Data: make([]byte, 512*128*4)}
+	changedID := base
+	changedID.ID++
+	for _, candidate := range []kitty.Image{{Format: 100}, changedID} {
+		if _, patch, err := makeGraphicsPatch(1, base, candidate); err != nil || patch {
+			t.Fatalf("expected full image for format %d and ID %d, got patch=%t err=%v", candidate.Format, candidate.ID, patch, err)
 		}
 	}
 }

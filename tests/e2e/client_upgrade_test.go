@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/kazuph/ikesu/internal/teststate"
 	"net"
 	"os"
 	"os/exec"
@@ -107,7 +108,7 @@ func buildClientUpgradeVersionsWithTimeouts(t *testing.T, shortTimeout, shortAtt
 	t.Helper()
 	key := [3]bool{shortTimeout, shortAttach, stopBeforePing}
 	value, _ := upgradeVersionBuilds.LoadOrStore(key, &upgradeVersionBuild{})
-	build := value.(*upgradeVersionBuild)
+	build := teststate.RequireType[*upgradeVersionBuild](t, value)
 	build.once.Do(func() {
 		build.err = fmt.Errorf("test version build did not finish")
 		_, oldPath, newPath, oldVersion, newVersion := buildClientUpgradeVersionsUncached(t, shortTimeout, shortAttach, stopBeforePing)

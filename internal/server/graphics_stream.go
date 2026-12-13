@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -47,7 +48,7 @@ func (s *Server) serveGraphicsStream(ctx context.Context, conn net.Conn, reader 
 	for {
 		frame, err := frames.header()
 		if err != nil {
-			if err != io.EOF {
+			if !errors.Is(err, io.EOF) {
 				fail(err.Error())
 			}
 			return

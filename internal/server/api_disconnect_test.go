@@ -227,7 +227,7 @@ func TestAPIHalfClosedWriteStillReceivesResponse(t *testing.T) {
 	if err := api.WriteRequest(conn, api.Request{ID: "test", Method: api.MethodPaneList}); err != nil {
 		t.Fatal(err)
 	}
-	if err := conn.(*net.UnixConn).CloseWrite(); err != nil {
+	if err := teststate.RequireType[*net.UnixConn](t, conn).CloseWrite(); err != nil {
 		t.Fatal(err)
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))

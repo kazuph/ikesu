@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/kazuph/ikesu/internal/teststate"
 	"net"
 	"os"
 	"path/filepath"
@@ -256,7 +257,7 @@ func TestPairingOperateScreenBeatAndMediaFetch(t *testing.T) {
 		n, _ := m["n"].(float64)
 		return n >= 3
 	})
-	beat := int(beatMsg["n"].(float64))
+	beat := int(teststate.RequireType[float64](t, beatMsg["n"]))
 
 	// 3. Open screen, test stale beat denial, screen_reply non-lease-extending behavior, valid input, and wrong screen -> screen_closed.
 	sendApp(map[string]any{"type": "screen_open", "cols": 60, "rows": 24})
@@ -264,7 +265,7 @@ func TestPairingOperateScreenBeatAndMediaFetch(t *testing.T) {
 	if opened["terminal_reply"] != true {
 		t.Fatalf("expected screen_opened terminal_reply=true, got %v", opened["terminal_reply"])
 	}
-	scrID := int(opened["screen"].(float64))
+	scrID := int(teststate.RequireType[float64](t, opened["screen"]))
 
 	hub.mu.Lock()
 	sess := hub.sessions["app1"]

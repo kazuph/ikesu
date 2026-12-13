@@ -460,6 +460,8 @@ func splitRect(area Rect, dir Direction, ratio float64) (Rect, Rect) {
 		w1 := round(area.W, ratio)
 		return Rect{area.X, area.Y, w1, area.H},
 			Rect{area.X + w1, area.Y, area.W - w1, area.H}
+	case Horizontal:
+		fallthrough
 	default:
 		h1 := round(area.H, ratio)
 		return Rect{area.X, area.Y, area.W, h1},

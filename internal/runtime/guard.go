@@ -135,7 +135,7 @@ func rollbackGuardCheckpoints(checkpoints []GuardCheckpoint, failure error) erro
 			if failure == nil {
 				failure = fmt.Errorf("guard restore failed: %w", err)
 			} else {
-				failure = fmt.Errorf("%w; guard restore failed: %v", failure, err)
+				failure = fmt.Errorf("%w; guard restore failed: %w", failure, err)
 			}
 		}
 	}

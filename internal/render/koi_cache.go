@@ -31,8 +31,14 @@ func (c *koiCache[K, V]) getOrCreate(key K, create func() (V, int)) V {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if el := c.items[key]; el != nil {
-		c.order.MoveToFront(el)
-		return el.Value.(koiCacheItem[K, V]).value
+		if item, ok := el.Value.(koiCacheItem[K, V]); ok {
+			c.order.MoveToFront(el)
+			return item.value
+		}
+		// A malformed entry cannot be included in the cache's byte accounting.
+		clear(c.items)
+		c.order.Init()
+		c.bytes = 0
 	}
 	value, size := create()
 	if size > c.maxBytes {
@@ -43,7 +49,13 @@ func (c *koiCache[K, V]) getOrCreate(key K, create func() (V, int)) V {
 	}
 	for len(c.items) >= c.maxEntries || c.bytes+size > c.maxBytes {
 		el := c.order.Back()
-		item := el.Value.(koiCacheItem[K, V])
+		item, ok := el.Value.(koiCacheItem[K, V])
+		if !ok {
+			clear(c.items)
+			c.order.Init()
+			c.bytes = 0
+			break
+		}
 		delete(c.items, item.key)
 		c.bytes -= item.size
 		c.order.Remove(el)
@@ -58,7 +70,8 @@ func (c *koiCache[K, V]) Range(fn func(any, any) bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for key, el := range c.items {
-		if !fn(key, el.Value.(koiCacheItem[K, V]).value) {
+		item, ok := el.Value.(koiCacheItem[K, V])
+		if ok && !fn(key, item.value) {
 			return
 		}
 	}
