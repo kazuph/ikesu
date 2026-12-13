@@ -228,7 +228,7 @@ def rotateIds (forward : Bool) (ids : List Nat) : List Nat :=
   match ids with
   | [] => []
   | a :: rest =>
-    if forward then ids.getLastD a :: ids.dropLast else rest ++ [a]
+    if forward then rest.getLastD a :: ids.dropLast else rest ++ [a]
 
 def Tree.equalize (ops : RatioOps ρ) : Tree ρ → Tree ρ
   | .leaf id => .leaf id

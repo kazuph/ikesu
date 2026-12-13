@@ -15,6 +15,14 @@ def NewWF : Prop := ∀ (ρ : Type) (id : Nat), WF (new (ρ := ρ) id)
 def RestoreWF : Prop := ∀ (ρ : Type) (root : Tree ρ) focus order,
   root.leaves.Nodup → WF (restore root focus order)
 
+-- The transition invariant describes live layouts. The final RemoveLeaf
+-- may empty the Go tree as its owning tab dissolves, outside this domain.
+def StepWF : Prop := ∀ (ρ : Type) (ops : RatioOps ρ) area (l : Layout ρ) (op : Op ρ),
+  WF l → op.Admissible l → WF (step ops area op l)
+
+def RunWF : Prop := ∀ (ρ : Type) (ops : RatioOps ρ) area (l : Layout ρ) (actions : List (Op ρ)),
+  WF l → admissibleRun ops area l actions → WF (run ops area l actions)
+
 def WfBoolIff : Prop := ∀ (ρ : Type) (l : Layout ρ), wfBool l = true ↔ WF l
 
 -- Width or height zero is allowed. An ID remains in the result even if its
