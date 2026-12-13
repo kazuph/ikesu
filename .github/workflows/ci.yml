@@ -124,7 +124,22 @@ jobs:
         run: scripts/tlc.sh
 
   assure:
-    runs-on: ubuntu-24.04
+    name: ${{ matrix.check }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - check: assure
+            runner: ubuntu-24.04
+            platform: linux/amd64
+            elan: x86_64-unknown-linux-gnu
+            mode: check
+          - check: lean-darwin
+            runner: macos-15
+            platform: darwin/arm64
+            elan: aarch64-apple-darwin
+            mode: lean
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -137,5 +152,27 @@ jobs:
           cache-dependency-path: |
             go.sum
             tools/assure/go.sum
-      - name: Check trust ledger and run bounded checks
-        run: scripts/assure.sh
+      - uses: actions/cache@v4
+        with:
+          path: ~/.elan
+          key: elan-4.2.1-${{ matrix.elan }}-${{ hashFiles('docs/formal/lean/lean-toolchain') }}
+      - name: Install pinned Lean toolchain
+        shell: bash
+        env:
+          TARGET: ${{ matrix.platform }}
+          ELAN_TARGET: ${{ matrix.elan }}
+        run: |
+          test "$(go env GOOS)/$(go env GOARCH)" = "$TARGET"
+          if [[ ! -x "$HOME/.elan/bin/elan" ]]; then
+            curl --fail --silent --show-error --location --retry 2 \
+              "https://github.com/leanprover/elan/releases/download/v4.2.1/elan-$ELAN_TARGET.tar.gz" |
+              tar -xz -C "$RUNNER_TEMP" elan-init
+            "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain none
+          fi
+          "$HOME/.elan/bin/elan" toolchain install "$(<docs/formal/lean/lean-toolchain)"
+          printf '%s\n' "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Check Lean proofs and layout correspondence
+        shell: bash
+        env:
+          ASSURE_MODE: ${{ matrix.mode }}
+        run: scripts/assure.sh "$ASSURE_MODE"

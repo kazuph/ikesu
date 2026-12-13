@@ -127,6 +127,19 @@ func Compare(base, head Ledger, changedTCB []string) Changes {
 			}
 		}
 	}
+	leanHead := make(map[string]LeanProof, len(head.Lean))
+	for _, p := range head.Lean {
+		leanHead[p.Theorem] = p
+	}
+	for _, old := range base.Lean {
+		next, ok := leanHead[old.Theorem]
+		switch {
+		case !ok:
+			c.Expansion = append(c.Expansion, "Lean 定理の削除: "+old.Theorem)
+		case next.StatementSHA256 != old.StatementSHA256 || !slices.Equal(next.Axioms, old.Axioms):
+			c.Expansion = append(c.Expansion, "Lean 定理の命題または使用公理の変更: "+old.Theorem)
+		}
+	}
 	if base.TCB.ToolInputs.SHA256 != head.TCB.ToolInputs.SHA256 || base.TCB.Go != head.TCB.Go || !maps.Equal(base.TCB.FileHashes, head.TCB.FileHashes) || !maps.Equal(base.TCB.Gates, head.TCB.Gates) {
 		c.Expansion = append(c.Expansion, "TCB ハッシュまたは設定変更")
 	}

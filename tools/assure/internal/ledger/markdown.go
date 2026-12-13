@@ -44,8 +44,20 @@ func (s *Scan) Markdown() []byte {
 			b.Name, b.Path, b.Claim, b.Depth, b.WantCases, b.WantAssumed, b.Domain, b.WantPerAction)
 	}
 	for _, pkg := range slices.Sorted(maps.Keys(l.Specs)) {
+		if pkg == leanSpec {
+			continue
+		}
 		hash := l.Specs[pkg]
 		fmt.Fprintf(&out, "\n- %s（テスト %d ファイル） `%s`\n", pkg, len(hash.Files), hash.SHA256)
+	}
+	if len(l.Lean) > 0 {
+		fmt.Fprintf(&out, "\n## Lean 4 の定理 (%d 件)\n\n", len(l.Lean))
+		spec := l.Specs[leanSpec]
+		fmt.Fprintf(&out, "仕様とモデルの SHA-256 は `%s`。\n\n", spec.SHA256)
+		fmt.Fprintln(&out, "| 定理 | 使用公理 | ツールチェーン | 証明ファイル SHA-256 | 命題 SHA-256 |\n| --- | --- | --- | --- | --- |")
+		for _, p := range l.Lean {
+			row(&out, p.Theorem, strings.Join(p.Axioms, ", "), p.Toolchain, p.FileSHA256, p.StatementSHA256)
+		}
 	}
 	return []byte(out.String())
 }

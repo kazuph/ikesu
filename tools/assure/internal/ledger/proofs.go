@@ -246,6 +246,9 @@ func (s *Scan) VerifyProofs(receipts, tests io.Reader) error {
 		}
 	}
 	for pkg := range s.Ledger.Specs {
+		if pkg == leanSpec {
+			continue
+		}
 		if !passed[[2]string{pkg, ""}] {
 			return fmt.Errorf("missing package pass event for %s", pkg)
 		}
