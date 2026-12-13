@@ -76,7 +76,7 @@ func delta(opts options, root *os.Root) error {
 		return err
 	}
 	if len(tools) == 0 {
-		history, err := git(opts.root, "log", "--format=%H", "-1", base, "--", "tools/assure")
+		history, err := git(opts.root, "log", "--full-history", "--format=%H", "-1", base, "--", "tools/assure")
 		if err != nil {
 			return err
 		}
@@ -106,8 +106,8 @@ func delta(opts options, root *os.Root) error {
 			return err
 		}
 		next = scan.Ledger
-		// Read only the declared schema from the head's generated file. All
-		// evidence comes from regenerating against the head source and vet data.
+		// Read only the declared schema from the audited tree's generated file.
+		// Regenerate all evidence against that tree's source and vet data.
 		var schema struct{ Schema int }
 		if err := json.Unmarshal(current, &schema); err != nil {
 			return fmt.Errorf("head trust ledger schema: %w", err)
@@ -145,7 +145,11 @@ func approve(opts options, base string, changes ledger.Changes) error {
 	if err != nil || pr <= 0 || !repositoryName.MatchString(opts.repo) {
 		return errors.New("approval requires a repository and a positive PR number")
 	}
-	head, err := commit(opts.root, opts.head)
+	headRef := opts.approvalHead
+	if headRef == "" {
+		headRef = opts.head
+	}
+	head, err := commit(opts.root, headRef)
 	if err != nil {
 		return err
 	}

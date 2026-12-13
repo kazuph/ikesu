@@ -8,7 +8,7 @@ TCB と仮定が正しく、CI の assure ジョブが緑なら、対象の検�
 
 ## 信頼する基盤
 
-Go 1.27.5、スキーマ 1
+Go 1.27.5、スキーマ 2
 
 | ゲート | 強制場所 |
 | --- | --- |
@@ -17,14 +17,14 @@ Go 1.27.5、スキーマ 1
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `0fb2156f7c20af6338fefa71c1ed010092121e1059fb6cf27273cfe956ae4fcb`。仮定の SHA-256 は `ca6e5404d71ee0912b559867bc5dc8c945817a26cc07167e72d7794dcb67440f`。
+基盤全体の SHA-256 は `128803a225cddcc3c7a11fed5c6fbfeeb74749e8ccb0bc3919039b69f628b63a`。仮定の SHA-256 は `ec596a3df3a260df9e15b88aa6191ab2d6afe67701752077ae404e5aba933f3f`。
 
 - .github/workflows/ci.yml `533f70b82ae664ceb1c52b371b4170959f98af0ae9c6498e71fdf2eef575bbed`
 - .golangci.yml `c2b23bb6d4255f91a770c8d88c087ceb4cc4bf75a9c56b07917c9059cd41b08c`
 - docs/formal/APPROVERS `bb63c8509d794f4ff8f88b3fc2832b8ecea415ad3bb51d1f4f61e74f96ff6fdb`
 - go.mod `d4b54270f338bfd779015d12a7e46bbef7458c52e8b9f649e78c639492173b02`
 - go.sum `d7df7ee2753ddf6b148b3d2bcabf1332fb58d7fbf51799fc2805006339c2edf7`
-- scripts/assure.sh `a3ee95964484406fe342cdb6514d3a4a9ff9560b6e25d27814c6f28a12622757`
+- scripts/assure.sh `854b412b4a976c0ef2c6cb2130a71719f43157663e8140c89b27c3d2be5f7fe8`
 - scripts/test-go.py `62de7ac0ee77a71bb85dd6c6ae050ba801c88a1edc47c2d81ae27c7878989bdf`
 - tools/assure/go.mod `251ff8c717a725160e85716cb428102597d179049114d05d0d3e23ad3d38b825`
 - tools/assure/go.sum `08717fa3d648dbf05ce81bd0fe6e307b4555056689bf9e136221d5bd46146061`
@@ -403,6 +403,7 @@ Go 1.27.5、スキーマ 1
 - third_party/vt/utf8_test.go
 - third_party/vt/vt.go
 - third_party/vt/wide_wrap_test.go
+- tools/assure/analyzers/coverageaudit/coverageaudit.go
 - tools/assure/analyzers/discardaudit/discardaudit.go
 - tools/assure/analyzers/panicaudit/panicaudit.go
 - tools/assure/analyzers/panicaudit/panicaudit_test.go
@@ -430,10 +431,11 @@ Go 1.27.5、スキーマ 1
 
 </details>
 
-## 例外と監査対象 (139 件)
+## 例外と監査対象 (140 件)
 
 | 種類 | ファイル | 宣言 | 通番 | 内容 |
 | --- | --- | --- | ---: | --- |
+| golangci-exclusion | .golangci.yml | linters.exclusions.generated | 1 | lax |
 | golangci-exclusion | .golangci.yml | linters.exclusions.rules | 1 | linters:<br>    - errcheck<br>path: ^(tests&#124;tools)/ |
 | golangci-exclusion | .golangci.yml | linters.exclusions.rules | 2 | linters:<br>    - errcheck<br>path: _test\.go |
 | golangci-exclusion | .golangci.yml | linters.exclusions.rules | 3 | linters:<br>    - staticcheck<br>path: _darwin\.go<br>text: 'SA1019: golang.org/x/sys/unix.SYS_' |
@@ -543,36 +545,36 @@ Go 1.27.5、スキーマ 1
 | unsafe-import | internal/sandbox/sandbox_linux.go | import | 1 | "unsafe" |
 | unsafe-import | internal/sandbox/sandbox_linux_test.go | import | 1 | "unsafe" |
 | unsafe-import | internal/sandbox/seccomp_linux.go | import | 1 | "unsafe" |
-| unsafe-use | internal/guard/ancestor_acl_darwin.go | ancestorHasNoACL | 1 | unsafe.Pointer SAFETY: GETATTRLIST に NUL 終端のパス、属性指定、書き込み可能な結果領域とその実サイズを渡す。パスは呼出後まで保持する。 |
-| unsafe-use | internal/guard/ancestor_acl_darwin.go | ancestorHasNoACL | 2 | unsafe.Pointer SAFETY: GETATTRLIST に NUL 終端のパス、属性指定、書き込み可能な結果領域とその実サイズを渡す。パスは呼出後まで保持する。 |
-| unsafe-use | internal/guard/ancestor_acl_darwin.go | ancestorHasNoACL | 3 | unsafe.Pointer SAFETY: GETATTRLIST に NUL 終端のパス、属性指定、書き込み可能な結果領域とその実サイズを渡す。パスは呼出後まで保持する。 |
-| unsafe-use | internal/guard/ancestor_acl_darwin.go | ancestorHasNoACL | 4 | unsafe.Sizeof SAFETY: GETATTRLIST に NUL 終端のパス、属性指定、書き込み可能な結果領域とその実サイズを渡す。パスは呼出後まで保持する。 |
-| unsafe-use | internal/guard/ancestor_acl_darwin.go | ancestorHasNoACL | 5 | unsafe.Sizeof SAFETY: 結果と ACL 参照の長さを実際の Go 構造体のサイズと比較する。Sizeof はメモリを読み出さない。 |
-| unsafe-use | internal/guard/ancestor_acl_darwin.go | ancestorHasNoACL | 6 | unsafe.Sizeof SAFETY: 結果と ACL 参照の長さを実際の Go 構造体のサイズと比較する。Sizeof はメモリを読み出さない。 |
-| unsafe-use | internal/kitty/shm_darwin.go | shmOpen | 1 | unsafe.Pointer SAFETY: BytePtrFromString で作った NUL 終端名を同期の shm_open に直接渡す。カーネルは呼出後にポインタを保持しない。 |
-| unsafe-use | internal/kitty/shm_darwin.go | shmUnlink | 1 | unsafe.Pointer SAFETY: BytePtrFromString で作った NUL 終端名を同期の shm_unlink に直接渡す。カーネルは呼出後にポインタを保持しない。 |
-| unsafe-use | internal/latency/peer_darwin.go | PeerIdentityOf | 1 | unsafe.Sizeof SAFETY: 固定長の監査トークン配列のバイト数を求める。 |
-| unsafe-use | internal/latency/peer_darwin.go | PeerIdentityOf | 2 | unsafe.Pointer SAFETY: 同期の getsockopt に 32 バイトの出力配列と書き換え可能な長さを渡す。 |
-| unsafe-use | internal/latency/peer_darwin.go | PeerIdentityOf | 3 | unsafe.Pointer SAFETY: 同期の getsockopt に 32 バイトの出力配列と書き換え可能な長さを渡す。 |
-| unsafe-use | internal/latency/peer_darwin.go | PeerIdentityOf | 4 | unsafe.Sizeof SAFETY: 返却されたバイト数を固定長配列の実サイズと比較してから PID と世代を読む。 |
-| unsafe-use | internal/monitor/process_darwin.go | executablePath | 1 | unsafe.Pointer SAFETY: proc_pidpath の同期呼び出しに固定長の出力領域を渡し、カーネルにそのバイト数を渡す。 |
-| unsafe-use | internal/platform/platform_darwin.go | groupPids | 1 | unsafe.Pointer SAFETY: proc_info の同期呼び出しに空でない int32 配列と、要素数を 4 倍したバイト長を渡す。 |
-| unsafe-use | internal/platform/platform_darwin.go | procCwd | 1 | unsafe.Pointer SAFETY: proc_info の同期呼び出しに空でない出力配列の先頭とバイト数を渡す。 |
-| unsafe-use | internal/runtime/legacy_guard_identity_darwin.go | legacyShellStart | 1 | unsafe.Pointer SAFETY: TIOCPTYGNAME の同期 ioctl に固定長の書き込み可能な端末名バッファを渡し、戻った後に NUL 終端を検査する。 |
-| unsafe-use | internal/runtime/read_buffer_drop_batch_test.go | TestShortLineDropBatchMatchesByteWrites | 1 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。 |
-| unsafe-use | internal/runtime/read_buffer_drop_batch_test.go | TestShortLineDropBatchMatchesByteWrites | 2 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。 |
-| unsafe-use | internal/runtime/reflow_indexed_test.go | TestIndexedHistoryOutputAndHandoffMetadataStayAligned | 1 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。 |
-| unsafe-use | internal/runtime/reflow_indexed_test.go | TestIndexedHistoryOutputAndHandoffMetadataStayAligned | 2 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。 |
-| unsafe-use | internal/runtime/scrollback_bytes_test.go | TestByteBoundedScrollbackKeepsLogicalRowsStylesAndResize | 1 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。 |
-| unsafe-use | internal/runtime/scrollback_bytes_test.go | TestByteBoundedScrollbackKeepsLogicalRowsStylesAndResize | 2 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。 |
-| unsafe-use | internal/sandbox/sandbox_linux.go | Restrict | 1 | unsafe.Sizeof SAFETY: Landlock ABI 3 の属性長は先頭のファイルアクセス項目のバイト数に等しい。 |
-| unsafe-use | internal/sandbox/sandbox_linux.go | Restrict | 2 | unsafe.Offsetof SAFETY: Landlock ABI 4 または 5 では scoped より手前の属性だけを渡すため、そのオフセットを長さにする。 |
-| unsafe-use | internal/sandbox/sandbox_linux.go | Restrict | 3 | unsafe.Sizeof SAFETY: Landlock ABI 6 以降には scoped を含む属性構造体の全バイトを渡す。 |
-| unsafe-use | internal/sandbox/sandbox_linux.go | Restrict | 4 | unsafe.Pointer SAFETY: 同期の Landlock 呼び出しに属性のアドレスと ABI に合う有効なバイト数を渡す。 |
-| unsafe-use | internal/sandbox/sandbox_linux.go | addPath | 1 | unsafe.Pointer SAFETY: 有効な親 FD を含む x/sys の属性のアドレスを同期呼び出しに渡し、呼出後に FD を閉じる。 |
-| unsafe-use | internal/sandbox/sandbox_linux.go | addPort | 1 | unsafe.Pointer SAFETY: ネットワーク属性を規則種別に対応する構造体に詰め、同期のカーネル呼び出しに直接渡す。 |
-| unsafe-use | internal/sandbox/sandbox_linux_test.go | boxAction | 1 | unsafe.Pointer SAFETY: 同期 ioctl に、テスト用の 1 バイト入力変数への有効なアドレスを渡す。 |
-| unsafe-use | internal/sandbox/seccomp_linux.go | installSeccomp | 1 | unsafe.Pointer SAFETY: SockFprog を同期呼び出しに直接渡す。Filter は構築済みの SockFilter 配列を参照し、Len にその要素数を渡す。 |
+| unsafe-use | internal/guard/ancestor_acl_darwin.go | ancestorHasNoACL | 1 | unsafe.Pointer SAFETY: GETATTRLIST に NUL 終端のパス、属性指定、書き込み可能な結果領域とその実サイズを渡す。パスは呼出後まで保持する。<br>_, _, errno := syscall.Syscall6(unix.SYS_GETATTRLIST, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&amp;attrs)), uintptr(unsafe.Pointer(&amp;result)), unsafe.Sizeof(result), unix.FSOPT_REPORT_FULLSIZE, 0) |
+| unsafe-use | internal/guard/ancestor_acl_darwin.go | ancestorHasNoACL | 2 | unsafe.Pointer SAFETY: GETATTRLIST に NUL 終端のパス、属性指定、書き込み可能な結果領域とその実サイズを渡す。パスは呼出後まで保持する。<br>_, _, errno := syscall.Syscall6(unix.SYS_GETATTRLIST, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&amp;attrs)), uintptr(unsafe.Pointer(&amp;result)), unsafe.Sizeof(result), unix.FSOPT_REPORT_FULLSIZE, 0) |
+| unsafe-use | internal/guard/ancestor_acl_darwin.go | ancestorHasNoACL | 3 | unsafe.Pointer SAFETY: GETATTRLIST に NUL 終端のパス、属性指定、書き込み可能な結果領域とその実サイズを渡す。パスは呼出後まで保持する。<br>_, _, errno := syscall.Syscall6(unix.SYS_GETATTRLIST, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&amp;attrs)), uintptr(unsafe.Pointer(&amp;result)), unsafe.Sizeof(result), unix.FSOPT_REPORT_FULLSIZE, 0) |
+| unsafe-use | internal/guard/ancestor_acl_darwin.go | ancestorHasNoACL | 4 | unsafe.Sizeof SAFETY: GETATTRLIST に NUL 終端のパス、属性指定、書き込み可能な結果領域とその実サイズを渡す。パスは呼出後まで保持する。<br>_, _, errno := syscall.Syscall6(unix.SYS_GETATTRLIST, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&amp;attrs)), uintptr(unsafe.Pointer(&amp;result)), unsafe.Sizeof(result), unix.FSOPT_REPORT_FULLSIZE, 0) |
+| unsafe-use | internal/guard/ancestor_acl_darwin.go | ancestorHasNoACL | 5 | unsafe.Sizeof SAFETY: 結果と ACL 参照の長さを実際の Go 構造体のサイズと比較する。Sizeof はメモリを読み出さない。<br>return errno == 0 &amp;&amp; result.Size == uint32(unsafe.Sizeof(result)) &amp;&amp; result.ACL.Offset == int32(unsafe.Sizeof(result.ACL)) &amp;&amp; result.ACL.Length == 0 |
+| unsafe-use | internal/guard/ancestor_acl_darwin.go | ancestorHasNoACL | 6 | unsafe.Sizeof SAFETY: 結果と ACL 参照の長さを実際の Go 構造体のサイズと比較する。Sizeof はメモリを読み出さない。<br>return errno == 0 &amp;&amp; result.Size == uint32(unsafe.Sizeof(result)) &amp;&amp; result.ACL.Offset == int32(unsafe.Sizeof(result.ACL)) &amp;&amp; result.ACL.Length == 0 |
+| unsafe-use | internal/kitty/shm_darwin.go | shmOpen | 1 | unsafe.Pointer SAFETY: BytePtrFromString で作った NUL 終端名を同期の shm_open に直接渡す。カーネルは呼出後にポインタを保持しない。<br>fd, _, errno := unix.Syscall(unix.SYS_SHM_OPEN, uintptr(unsafe.Pointer(pointer)), uintptr(flags), uintptr(mode)) |
+| unsafe-use | internal/kitty/shm_darwin.go | shmUnlink | 1 | unsafe.Pointer SAFETY: BytePtrFromString で作った NUL 終端名を同期の shm_unlink に直接渡す。カーネルは呼出後にポインタを保持しない。<br>_, _, errno := unix.Syscall(unix.SYS_SHM_UNLINK, uintptr(unsafe.Pointer(pointer)), 0, 0) |
+| unsafe-use | internal/latency/peer_darwin.go | PeerIdentityOf | 1 | unsafe.Sizeof SAFETY: 固定長の監査トークン配列のバイト数を求める。<br>size := uint32(unsafe.Sizeof(token)) |
+| unsafe-use | internal/latency/peer_darwin.go | PeerIdentityOf | 2 | unsafe.Pointer SAFETY: 同期の getsockopt に 32 バイトの出力配列と書き換え可能な長さを渡す。<br>_, _, errno := unix.Syscall6(unix.SYS_GETSOCKOPT, fd, unix.SOL_LOCAL, unix.LOCAL_PEERTOKEN, uintptr(unsafe.Pointer(&amp;token[0])), uintptr(unsafe.Pointer(&amp;size)), 0) |
+| unsafe-use | internal/latency/peer_darwin.go | PeerIdentityOf | 3 | unsafe.Pointer SAFETY: 同期の getsockopt に 32 バイトの出力配列と書き換え可能な長さを渡す。<br>_, _, errno := unix.Syscall6(unix.SYS_GETSOCKOPT, fd, unix.SOL_LOCAL, unix.LOCAL_PEERTOKEN, uintptr(unsafe.Pointer(&amp;token[0])), uintptr(unsafe.Pointer(&amp;size)), 0) |
+| unsafe-use | internal/latency/peer_darwin.go | PeerIdentityOf | 4 | unsafe.Sizeof SAFETY: 返却されたバイト数を固定長配列の実サイズと比較してから PID と世代を読む。<br>errno != 0 &#124;&#124; size != uint32(unsafe.Sizeof(token)) &#124;&#124; int(token[5]) != pid &#124;&#124; token[7] == 0 |
+| unsafe-use | internal/monitor/process_darwin.go | executablePath | 1 | unsafe.Pointer SAFETY: proc_pidpath の同期呼び出しに固定長の出力領域を渡し、カーネルにそのバイト数を渡す。<br>_, _, err := unix.Syscall6(unix.SYS_PROC_INFO, procInfoCallPIDInfo, uintptr(pid), procPIDPathInfo, 0, uintptr(unsafe.Pointer(&amp;path[0])), uintptr(len(path))) |
+| unsafe-use | internal/platform/platform_darwin.go | groupPids | 1 | unsafe.Pointer SAFETY: proc_info の同期呼び出しに空でない int32 配列と、要素数を 4 倍したバイト長を渡す。<br>n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, callListPids, typePgrpOnly, uintptr(pgid), 0, uintptr(unsafe.Pointer(&amp;buf[0])), uintptr(len(buf)*4)) |
+| unsafe-use | internal/platform/platform_darwin.go | procCwd | 1 | unsafe.Pointer SAFETY: proc_info の同期呼び出しに空でない出力配列の先頭とバイト数を渡す。<br>n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, callPIDInfo, uintptr(pid), flavorVnodePathInfo, 0, uintptr(unsafe.Pointer(&amp;buf[0])), uintptr(len(buf))) |
+| unsafe-use | internal/runtime/legacy_guard_identity_darwin.go | legacyShellStart | 1 | unsafe.Pointer SAFETY: TIOCPTYGNAME の同期 ioctl に固定長の書き込み可能な端末名バッファを渡し、戻った後に NUL 終端を検査する。<br>_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), uintptr(unix.TIOCPTYGNAME), uintptr(unsafe.Pointer(&amp;name[0]))) |
+| unsafe-use | internal/runtime/read_buffer_drop_batch_test.go | TestShortLineDropBatchMatchesByteWrites | 1 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。<br>rowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{})) |
+| unsafe-use | internal/runtime/read_buffer_drop_batch_test.go | TestShortLineDropBatchMatchesByteWrites | 2 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。<br>rowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{})) |
+| unsafe-use | internal/runtime/reflow_indexed_test.go | TestIndexedHistoryOutputAndHandoffMetadataStayAligned | 1 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。<br>rowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{})) |
+| unsafe-use | internal/runtime/reflow_indexed_test.go | TestIndexedHistoryOutputAndHandoffMetadataStayAligned | 2 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。<br>rowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{})) |
+| unsafe-use | internal/runtime/scrollback_bytes_test.go | TestByteBoundedScrollbackKeepsLogicalRowsStylesAndResize | 1 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。<br>rowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{})) |
+| unsafe-use | internal/runtime/scrollback_bytes_test.go | TestByteBoundedScrollbackKeepsLogicalRowsStylesAndResize | 2 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。<br>rowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{})) |
+| unsafe-use | internal/sandbox/sandbox_linux.go | Restrict | 1 | unsafe.Sizeof SAFETY: Landlock ABI 3 の属性長は先頭のファイルアクセス項目のバイト数に等しい。<br>size := unsafe.Sizeof(attr.fs) |
+| unsafe-use | internal/sandbox/sandbox_linux.go | Restrict | 2 | unsafe.Offsetof SAFETY: Landlock ABI 4 または 5 では scoped より手前の属性だけを渡すため、そのオフセットを長さにする。<br>size = unsafe.Offsetof(attr.scoped) |
+| unsafe-use | internal/sandbox/sandbox_linux.go | Restrict | 3 | unsafe.Sizeof SAFETY: Landlock ABI 6 以降には scoped を含む属性構造体の全バイトを渡す。<br>size = unsafe.Sizeof(attr) |
+| unsafe-use | internal/sandbox/sandbox_linux.go | Restrict | 4 | unsafe.Pointer SAFETY: 同期の Landlock 呼び出しに属性のアドレスと ABI に合う有効なバイト数を渡す。<br>fd, _, e := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&amp;attr)), size, 0) |
+| unsafe-use | internal/sandbox/sandbox_linux.go | addPath | 1 | unsafe.Pointer SAFETY: 有効な親 FD を含む x/sys の属性のアドレスを同期呼び出しに渡し、呼出後に FD を閉じる。<br>_, _, e := unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, uintptr(ruleset), unix.LANDLOCK_RULE_PATH_BENEATH, uintptr(unsafe.Pointer(&amp;rule)), 0, 0, 0) |
+| unsafe-use | internal/sandbox/sandbox_linux.go | addPort | 1 | unsafe.Pointer SAFETY: ネットワーク属性を規則種別に対応する構造体に詰め、同期のカーネル呼び出しに直接渡す。<br>_, _, e := unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, ruleset, landlockRuleNetPort, uintptr(unsafe.Pointer(&amp;rule)), 0, 0, 0) |
+| unsafe-use | internal/sandbox/sandbox_linux_test.go | boxAction | 1 | unsafe.Pointer SAFETY: 同期 ioctl に、テスト用の 1 バイト入力変数への有効なアドレスを渡す。<br>_, _, e := unix.Syscall(unix.SYS_IOCTL, f.Fd(), unix.TIOCSTI, uintptr(unsafe.Pointer(&amp;c))) |
+| unsafe-use | internal/sandbox/seccomp_linux.go | installSeccomp | 1 | unsafe.Pointer SAFETY: SockFprog を同期呼び出しに直接渡す。Filter は構築済みの SockFilter 配列を参照し、Len にその要素数を渡す。<br>_, _, e := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, 0, uintptr(unsafe.Pointer(&amp;prog))) |
 
 ## checklocks 注釈 (0 件)
 
@@ -580,6 +582,10 @@ Go 1.27.5、スキーマ 1
 | --- | --- | --- | --- | --- | --- |
 
 ## パッケージ別の捨てた戻り値と解析診断
+
+- linux/amd64 の解析対象は 59 パッケージ（テスト構成を含む）、1768 ファイル。
+
+- darwin/arm64 の解析対象は 59 パッケージ（テスト構成を含む）、1775 ファイル。
 
 全タグの列は構文走査で見つかった単独代入 `_ = 呼び出し` の件数です。対象別の破棄は型検査で見つかった複数代入の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -614,7 +620,7 @@ Go 1.27.5、スキーマ 1
 | github.com/kazuph/ikesu/internal/platform | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/plugin | 5 | 5 | 2 | 3 | 5 | 2 | 3 |
 | github.com/kazuph/ikesu/internal/render | 4 | 28 | 79 | 110 | 28 | 79 | 110 |
-| github.com/kazuph/ikesu/internal/runtime | 33 | 37 | 41 | 71 | 38 | 41 | 71 |
+| github.com/kazuph/ikesu/internal/runtime | 35 | 37 | 41 | 71 | 38 | 41 | 71 |
 | github.com/kazuph/ikesu/internal/sandbox | 3 | 6 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 13 | 23 | 3 | 13 | 23 |
 | github.com/kazuph/ikesu/internal/server | 167 | 208 | 76 | 133 | 209 | 76 | 133 |
@@ -632,7 +638,7 @@ Go 1.27.5、スキーマ 1
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 731 | 882 | 779 | 1094 | 892 | 778 | 1091 |
+| 合計 | 733 | 882 | 779 | 1094 | 892 | 778 | 1091 |
 
 ## 有界全数検査 (0 件)
 

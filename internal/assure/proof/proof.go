@@ -12,6 +12,7 @@ import (
 
 // Bound declares the checked domain and expected coverage. Declare it with
 // constant literals in a *_spec_test.go file so the trust ledger can read it.
+// Domain must describe the checked input.
 // WantCases counts all attempted transitions, including WantAssumed exclusions.
 // WantPerAction counts valid transitions by action name.
 type Bound struct {
@@ -53,7 +54,7 @@ func Exhaust[S, A any](t testing.TB, b Bound, sys System[S, A]) {
 	var result Result
 	passed := false
 	defer func() {
-		if err := writeReceipt(t.Name(), b.Name, result, passed); err != nil {
+		if err := writeReceipt(t.Name(), b, result, passed); err != nil {
 			t.Fatal(err)
 		}
 	}()
@@ -73,15 +74,22 @@ func Run[S, A any](b Bound, sys System[S, A]) (Result, error) {
 	if sys.Init == nil || sys.Actions == nil || sys.Name == nil || sys.Step == nil || sys.Inv == nil || b.Depth < 0 {
 		return result, fmt.Errorf("%s: incomplete system or invalid depth %d", b.Name, b.Depth)
 	}
+	if len(b.Domain) == 0 {
+		return result, fmt.Errorf("%s: Domain must describe the checked input", b.Name)
+	}
 	type path struct {
 		initial int
 		actions []int
 	}
 	seen := make(map[string]struct{})
 	var nextDepth []path
-	visit := func(p path, state S) error {
+	visit := func(p path, childIndex int, state S, store bool) error {
 		if err := sys.Inv(state); err != nil {
-			return fmt.Errorf("%s: initial state %d, actions %v: %w", b.Name, p.initial, p.actions, err)
+			trace := p.actions
+			if childIndex >= 0 {
+				trace = append(slices.Clone(trace), childIndex)
+			}
+			return fmt.Errorf("%s: initial state %d, actions %v: %w", b.Name, p.initial, trace, err)
 		}
 		if sys.Key != nil {
 			key := sys.Key(state)
@@ -91,7 +99,12 @@ func Run[S, A any](b Bound, sys System[S, A]) (Result, error) {
 			seen[key] = struct{}{}
 		}
 		result.States++
-		nextDepth = append(nextDepth, p)
+		if store {
+			if childIndex >= 0 {
+				p.actions = append(slices.Clone(p.actions), childIndex)
+			}
+			nextDepth = append(nextDepth, p)
+		}
 		return nil
 	}
 	initial := sys.Init()
@@ -113,7 +126,7 @@ func Run[S, A any](b Bound, sys System[S, A]) (Result, error) {
 		return state, nil
 	}
 	for i, state := range initial {
-		if err := visit(path{initial: i}, state); err != nil {
+		if err := visit(path{initial: i}, -1, state, b.Depth > 0); err != nil {
 			return result, err
 		}
 	}
@@ -148,8 +161,7 @@ func Run[S, A any](b Bound, sys System[S, A]) (Result, error) {
 					continue
 				}
 				result.PerAction[name]++
-				child := path{p.initial, append(slices.Clone(p.actions), index)}
-				if err := visit(child, sys.Step(branch, action)); err != nil {
+				if err := visit(p, index, sys.Step(branch, action), depth+1 < b.Depth); err != nil {
 					return result, err
 				}
 			}

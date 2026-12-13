@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/format"
 	"go/parser"
+	"go/printer"
 	"go/token"
 	"io/fs"
 	"path"
@@ -170,7 +171,8 @@ func (s *Scan) scanGo(name string) error {
 	escape := func(kind string, pos token.Pos, text string) {
 		s.Ledger.EscapeHatches = append(s.Ledger.EscapeHatches, record(kind, pos, text))
 	}
-	unsafeAlias := ""
+	unsafeAliases := make(map[string]bool)
+	dotUnsafe := false
 	for _, imp := range file.Imports {
 		pkg, err := strconv.Unquote(imp.Path.Value)
 		if err != nil {
@@ -178,9 +180,17 @@ func (s *Scan) scanGo(name string) error {
 		}
 		switch pkg {
 		case "unsafe":
-			unsafeAlias = "unsafe"
+			alias := "unsafe"
 			if imp.Name != nil {
-				unsafeAlias = imp.Name.Name
+				alias = imp.Name.Name
+			}
+			switch alias {
+			case ".":
+				dotUnsafe = true
+			case "_":
+				// The import is inventoried without introducing an alias.
+			default:
+				unsafeAliases[alias] = true
 			}
 			escape("unsafe-import", imp.Pos(), render(imp))
 		case "C":
@@ -196,54 +206,107 @@ func (s *Scan) scanGo(name string) error {
 		}
 	}
 	s.scanLocks(src)
+	if ast.IsGenerated(file) {
+		escape("golangci-exclusion", file.Package, "generated file marker")
+	} else if generatedMarker(file) {
+		escape("golangci-exclusion", file.Package, "lax generated file marker")
+	}
 	comments := audit.IndexComments(fset, file, raw)
 	var missing error
-	reason := func(kind, prefix string, id *ast.Ident, operation string) {
+	reason := func(kind, prefix string, id *ast.Ident, operation, use string) {
 		note := comments.Reason(id.Pos(), id.End(), prefix)
 		if note == "" && missing == nil {
-			missing = fmt.Errorf("%s:%d: %s requires a %s comment", name, src.file.Line(id.Pos()), operation, prefix)
+			missing = fmt.Errorf("%s:%d: %s requires a %s comment", name, src.file.PositionFor(id.Pos(), false).Line, operation, prefix)
 		}
-		escape(kind, id.Pos(), operation+" "+note)
+		text := operation + " " + note
+		if use != "" {
+			text += "\n" + use
+		}
+		escape(kind, id.Pos(), text)
+	}
+	discard := func(lhs []*ast.Ident, rhs []ast.Expr) {
+		for i, id := range lhs {
+			if id == nil || id.Name != "_" {
+				continue
+			}
+			switch {
+			case len(lhs) == 1 && len(rhs) == 1:
+				if _, ok := ast.Unparen(rhs[0]).(*ast.CallExpr); ok {
+					entry := record("discarded-error", id.Pos(), render(rhs[0]))
+					s.Ledger.DiscardedErrors["all"] = append(s.Ledger.DiscardedErrors["all"], entry)
+				}
+			case len(rhs) == 1:
+				src.discards[id.Pos()] = record("discarded-result", id.Pos(), fmt.Sprintf("result %d of %s", i+1, render(rhs[0])))
+			case i < len(rhs):
+				src.discards[id.Pos()] = record("discarded-result", id.Pos(), render(rhs[i]))
+			}
+		}
 	}
 	ast.PreorderStack(file, nil, func(n ast.Node, ancestors []ast.Node) bool {
 		switch node := n.(type) {
 		case *ast.SelectorExpr:
-			if pkg, ok := node.X.(*ast.Ident); ok && pkg.Obj == nil && pkg.Name == unsafeAlias && audit.UnsafeMember(node.Sel.Name) {
-				reason("unsafe-use", "SAFETY:", node.Sel, "unsafe."+node.Sel.Name)
+			if pkg, ok := node.X.(*ast.Ident); ok && pkg.Obj == nil && unsafeAliases[pkg.Name] && audit.UnsafeMember(node.Sel.Name) {
+				reason("unsafe-use", "SAFETY:", node.Sel, "unsafe."+node.Sel.Name, unsafeContext(node, ancestors))
 			}
 		case *ast.Ident:
-			if unsafeAlias == "." && node.Obj == nil && audit.UnsafeMember(node.Name) && len(ancestors) > 0 {
+			if dotUnsafe && node.Obj == nil && audit.UnsafeMember(node.Name) && len(ancestors) > 0 {
 				if selector, ok := ancestors[len(ancestors)-1].(*ast.SelectorExpr); !ok || selector.Sel != node {
-					reason("unsafe-use", "SAFETY:", node, "unsafe."+node.Name)
+					reason("unsafe-use", "SAFETY:", node, "unsafe."+node.Name, unsafeContext(node, ancestors))
 				}
 			}
 		case *ast.CallExpr:
 			if id, ok := ast.Unparen(node.Fun).(*ast.Ident); ok && id.Obj == nil && id.Name == "panic" && !strings.HasSuffix(name, "_test.go") {
-				reason("panic", "PANIC:", id, render(node))
+				reason("panic", "PANIC:", id, render(node), "")
 			}
 		case *ast.AssignStmt:
-			for i, lhs := range node.Lhs {
-				id, ok := lhs.(*ast.Ident)
-				if !ok || id.Name != "_" {
-					continue
-				}
-				if len(node.Lhs) == 1 {
-					if len(node.Rhs) == 1 {
-						if _, ok := ast.Unparen(node.Rhs[0]).(*ast.CallExpr); ok {
-							entry := record("discarded-error", id.Pos(), render(node.Rhs[0]))
-							s.Ledger.DiscardedErrors["all"] = append(s.Ledger.DiscardedErrors["all"], entry)
-						}
-					}
-				} else if len(node.Rhs) == 1 {
-					src.discards[id.Pos()] = record("discarded-result", id.Pos(), fmt.Sprintf("result %d of %s", i+1, render(node.Rhs[0])))
-				} else if i < len(node.Rhs) {
-					src.discards[id.Pos()] = record("discarded-result", id.Pos(), render(node.Rhs[i]))
-				}
-			}
+			discard(audit.Identifiers(node.Lhs), node.Rhs)
+		case *ast.ValueSpec:
+			discard(node.Names, node.Values)
 		}
 		return true
 	})
 	return missing
+}
+
+// unsafeContext fingerprints the nearest statement or declaration without
+// absorbing its sibling statements. The printer drops incidental whitespace.
+func unsafeContext(use ast.Node, ancestors []ast.Node) string {
+	for i := len(ancestors) - 1; i >= 0; i-- {
+		switch node := ancestors[i].(type) {
+		case *ast.IfStmt:
+			if use.Pos() >= node.Cond.Pos() && use.End() <= node.Cond.End() {
+				return printed(node.Cond)
+			}
+		case ast.Stmt, ast.Spec:
+			return printed(node)
+		}
+	}
+	return printed(use)
+}
+
+func printed(node ast.Node) string {
+	var b bytes.Buffer
+	if err := printer.Fprint(&b, token.NewFileSet(), node); err != nil {
+		return render(node)
+	}
+	return b.String()
+}
+
+// Golangci-lint's lax generated-file mode recognizes these notice phrases
+// before the package declaration.
+func generatedMarker(file *ast.File) bool {
+	for _, group := range file.Comments {
+		if group.Pos() > file.Package {
+			break
+		}
+		text := strings.ToLower(group.Text())
+		for _, notice := range []string{"code generated", "do not edit", "autogenerated file", "* generated by: swagger codegen "} {
+			if strings.Contains(text, notice) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func escapeComment(c *ast.Comment) (string, string) {
@@ -253,7 +316,7 @@ func escapeComment(c *ast.Comment) (string, string) {
 		return "nolint", text
 	case strings.Contains(text, "#nosec"), strings.HasPrefix(text, "nosec"):
 		return "nosec", text
-	case strings.HasPrefix(c.Text, "//lint:ignore"):
+	case strings.HasPrefix(c.Text, "//lint:ignore"), strings.HasPrefix(c.Text, "//lint:file-ignore"):
 		return "lint-ignore", text
 	case strings.HasPrefix(c.Text, "//go:linkname ") || strings.HasPrefix(c.Text, "//go:linkname\t"):
 		return "linkname", text
@@ -321,8 +384,11 @@ func (s *Scan) scanConfig() error {
 	}
 	var config struct {
 		Linters struct {
-			Exclusions struct{ Rules []map[string]any }
-			Settings   struct {
+			Exclusions struct {
+				Generated string
+				Rules     []map[string]any
+			}
+			Settings struct {
 				Errcheck struct {
 					Exclude []string `yaml:"exclude-functions"`
 				}
@@ -331,6 +397,9 @@ func (s *Scan) scanConfig() error {
 	}
 	if err := yaml.Unmarshal(raw, &config); err != nil {
 		return fmt.Errorf("%s: %w", filename, err)
+	}
+	if mode := config.Linters.Exclusions.Generated; mode != "" && mode != "disable" {
+		s.Ledger.EscapeHatches = append(s.Ledger.EscapeHatches, Entry{"golangci-exclusion", filename, "linters.exclusions.generated", 1, mode})
 	}
 	var rules []string
 	for _, rule := range config.Linters.Exclusions.Rules {

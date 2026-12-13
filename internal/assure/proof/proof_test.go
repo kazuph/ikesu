@@ -33,12 +33,12 @@ func TestBrokenStepReportsTrace(t *testing.T) {
 		}
 		return nil
 	}
-	_, err := Run(Bound{Name: "broken", Depth: 2}, sys)
+	_, err := Run(Bound{Domain: map[string]string{"counter": "fixture"}, Name: "broken", Depth: 2}, sys)
 	checkError(t, err, "actions [0 1]: negative state")
 }
 
 func TestWantCasesMismatch(t *testing.T) {
-	_, err := Run(Bound{Name: "count", Depth: 1, WantCases: 3}, counterSystem())
+	_, err := Run(Bound{Domain: map[string]string{"counter": "fixture"}, Name: "count", Depth: 1, WantCases: 3}, counterSystem())
 	checkError(t, err, "transitions=2 (want 3)")
 }
 
@@ -46,17 +46,17 @@ func TestVacuity(t *testing.T) {
 	t.Run("all excluded", func(t *testing.T) {
 		sys := counterSystem()
 		sys.Pre = func(int, int) bool { return false }
-		_, err := Run(Bound{Name: "all excluded", Depth: 1, WantCases: 2, WantAssumed: 2}, sys)
+		_, err := Run(Bound{Domain: map[string]string{"counter": "fixture"}, Name: "all excluded", Depth: 1, WantCases: 2, WantAssumed: 2}, sys)
 		checkError(t, err, "all 2 transitions excluded")
 	})
 	t.Run("no transitions", func(t *testing.T) {
-		_, err := Run(Bound{Name: "no transitions"}, counterSystem())
+		_, err := Run(Bound{Domain: map[string]string{"counter": "fixture"}, Name: "no transitions"}, counterSystem())
 		checkError(t, err, "no transitions")
 	})
 	t.Run("one action excluded", func(t *testing.T) {
 		sys := counterSystem()
 		sys.Pre = func(_, a int) bool { return a == 1 }
-		_, err := Run(Bound{Name: "excluded action", Depth: 1, WantCases: 2, WantAssumed: 1, WantPerAction: map[string]uint64{"1": 1}}, sys)
+		_, err := Run(Bound{Domain: map[string]string{"counter": "fixture"}, Name: "excluded action", Depth: 1, WantCases: 2, WantAssumed: 1, WantPerAction: map[string]uint64{"1": 1}}, sys)
 		checkError(t, err, "action \"2\" has no valid transitions")
 	})
 }
@@ -75,7 +75,7 @@ func TestReplayIsolatesMutableBranches(t *testing.T) {
 		snapshots = append(snapshots, s[0])
 		return nil
 	}
-	got, err := Run(Bound{Name: "search", Depth: 2, WantCases: 12, WantAssumed: 1, WantPerAction: map[string]uint64{"1": 6, "2": 5}}, sys)
+	got, err := Run(Bound{Domain: map[string]string{"counter": "fixture"}, Name: "search", Depth: 2, WantCases: 12, WantAssumed: 1, WantPerAction: map[string]uint64{"1": 6, "2": 5}}, sys)
 	if err != nil || got.States != 10 || got.Transitions != 12 || got.Assumed != 1 {
 		t.Fatalf("Run = %+v, %v; invariant visited %v", got, err, snapshots)
 	}
@@ -95,7 +95,7 @@ func TestReceiptRecordsSuccessAndFailure(t *testing.T) {
 	t.Setenv("ASSURE_PROOF_RECEIPT", path)
 	t.Setenv("ASSURE_PROOF_PACKAGE", "example/proof")
 	sys := counterSystem()
-	b := Bound{Name: "receipt", Depth: 1, WantCases: 2, WantPerAction: map[string]uint64{"1": 1, "2": 1}}
+	b := Bound{Domain: map[string]string{"counter": "fixture"}, Name: "receipt", Depth: 1, WantCases: 2, WantPerAction: map[string]uint64{"1": 1, "2": 1}}
 	Exhaust(t, b, sys)
 	expectFatal(t, func(tb testing.TB) {
 		b.WantCases++
@@ -105,8 +105,10 @@ func TestReceiptRecordsSuccessAndFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"package":"example/proof","test":"TestReceiptRecordsSuccessAndFailure","name":"receipt","states":3,"transitions":2,"assumed":0,"per_action":{"1":1,"2":1},"ok":true}` + "\n" +
-		`{"package":"example/proof","test":"TestReceiptRecordsSuccessAndFailure","name":"receipt","states":3,"transitions":2,"assumed":0,"per_action":{"1":1,"2":1},"ok":false}` + "\n"
+	const prefix = `{"package":"example/proof","test":"TestReceiptRecordsSuccessAndFailure","name":"receipt","bound_sha256":"`
+	const counts = `","states":3,"transitions":2,"assumed":0,"per_action":{"1":1,"2":1},"ok":`
+	want := prefix + "04ab1088c810b65573f808d2a366a77210d320e1b2f537e2f01e5ce05c04ae64" + counts + "true}\n" +
+		prefix + "53d943b15368bc74869a219b12c7e2c8b3e0b81d26ba74de59689420c4773be6" + counts + "false}\n"
 	if string(raw) != want {
 		t.Fatalf("receipt = %s, want %s", raw, want)
 	}

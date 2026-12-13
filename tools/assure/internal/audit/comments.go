@@ -19,7 +19,7 @@ func IndexComments(fset *token.FileSet, file *ast.File, source []byte) Comments 
 	for _, group := range file.Comments {
 		for _, comment := range group.List {
 			if strings.HasPrefix(comment.Text, "//") {
-				line := index.file.Line(comment.Pos())
+				line := index.file.PositionFor(comment.Pos(), false).Line
 				index.byLine[line] = append(index.byLine[line], comment)
 			}
 		}
@@ -30,9 +30,9 @@ func IndexComments(fset *token.FileSet, file *ast.File, source []byte) Comments 
 // Reason accepts a trailing comment or a comment within the contiguous block
 // of line comments preceding the use.
 func (c Comments) Reason(pos, end token.Pos, prefix string) string {
-	line := c.file.Line(pos)
+	line := c.file.PositionFor(pos, false).Line
 	for _, comment := range c.byLine[line] {
-		if comment.Pos() >= end && strings.HasPrefix(Text(comment), prefix) {
+		if comment.Pos() >= end && hasReason(comment, prefix) {
 			return Text(comment)
 		}
 	}
@@ -42,11 +42,16 @@ func (c Comments) Reason(pos, end token.Pos, prefix string) string {
 		if strings.TrimSpace(string(before)) != "" {
 			break
 		}
-		if strings.HasPrefix(Text(comment), prefix) {
+		if hasReason(comment, prefix) {
 			return Text(comment)
 		}
 	}
 	return ""
+}
+
+func hasReason(comment *ast.Comment, prefix string) bool {
+	body, ok := strings.CutPrefix(Text(comment), prefix)
+	return ok && strings.TrimSpace(body) != ""
 }
 
 func Text(c *ast.Comment) string {
@@ -59,4 +64,13 @@ func UnsafeMember(name string) bool {
 		return true
 	}
 	return false
+}
+
+// Identifiers preserves assignment indexes and leaves non-identifier slots nil.
+func Identifiers(exprs []ast.Expr) []*ast.Ident {
+	names := make([]*ast.Ident, len(exprs))
+	for i, expr := range exprs {
+		names[i], _ = expr.(*ast.Ident)
+	}
+	return names
 }

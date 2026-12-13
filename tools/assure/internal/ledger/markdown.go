@@ -56,6 +56,16 @@ type targetCounts struct {
 
 func (s *Scan) writePackageSummary(out *strings.Builder) {
 	fmt.Fprintln(out, "\n## パッケージ別の捨てた戻り値と解析診断")
+	for _, target := range Targets {
+		files := make(map[string]bool)
+		for _, analyzed := range s.Ledger.VetCoverage[target] {
+			for _, file := range analyzed {
+				files[file] = true
+			}
+		}
+		fmt.Fprintf(out, "\n- %s の解析対象は %d パッケージ（テスト構成を含む）、%d ファイル。\n",
+			target, len(s.Ledger.VetCoverage[target]), len(files))
+	}
 	fmt.Fprintln(out, "\n全タグの列は構文走査で見つかった単独代入 `_ = 呼び出し` の件数です。対象別の破棄は型検査で見つかった複数代入の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。")
 	fmt.Fprintln(out, "\n| パッケージ | 全タグ 単独破棄 | linux/amd64 破棄 | 同 指紋 | 同 診断 | darwin/arm64 破棄 | 同 指紋 | 同 診断 |")
 	fmt.Fprintln(out, "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")

@@ -5,6 +5,7 @@ package main
 import (
 	"log"
 
+	"github.com/kazuph/ikesu/tools/assure/analyzers/coverageaudit"
 	"github.com/kazuph/ikesu/tools/assure/analyzers/discardaudit"
 	"github.com/kazuph/ikesu/tools/assure/analyzers/panicaudit"
 	"github.com/kazuph/ikesu/tools/assure/analyzers/unsafeaudit"
@@ -21,5 +22,5 @@ func main() {
 	if err := config.Analyzer.Flags.Set(config.ExcludePkgsFlag, "github.com/kazuph/ikesu/third_party"); err != nil {
 		log.Fatal(err)
 	}
-	unitchecker.Main(checklocks.Analyzer, nilaway.Analyzer, unsafeaudit.Analyzer, panicaudit.Analyzer, discardaudit.Analyzer)
+	unitchecker.Main(checklocks.Analyzer, nilaway.Analyzer, unsafeaudit.Analyzer, panicaudit.Analyzer, discardaudit.Analyzer, coverageaudit.Analyzer)
 }
