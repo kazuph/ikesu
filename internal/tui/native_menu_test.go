@@ -72,10 +72,6 @@ func TestNativeMenuSignalOffWritesNothing(t *testing.T) {
 	if got := nativeFrame(t, a, buf); len(got) != 0 || bytes.Contains(buf.Bytes(), []byte("7767")) {
 		t.Fatal("menu signal written while off", got)
 	}
-	selected := teststate.RequireType[float64](t, got[0]["sel"])
-	if selected == first || int(selected) != a.menu.m.Sel {
-		t.Fatal("down selection", first, got, a.menu.m.Sel)
-	}
 	nativeKey(a, uv.KeyEscape, "")
 	a.renameWorkspaceDialog(0)
 	if got := nativeFrame(t, a, buf); len(got) != 0 {
@@ -121,6 +117,10 @@ func TestNativeMenuSignalMenuOpenMoveClose(t *testing.T) {
 	got = nativeFrame(t, a, buf)
 	if len(got) != 1 || got[0]["kind"] != "menu" {
 		t.Fatal("down", first, got, a.menu.m.Sel)
+	}
+	selected := teststate.RequireType[float64](t, got[0]["sel"])
+	if selected == first || int(selected) != a.menu.m.Sel {
+		t.Fatal("down selection", first, got, a.menu.m.Sel)
 	}
 	nativeKey(a, uv.KeyEscape, "")
 	if a.menu != nil {

@@ -446,12 +446,15 @@ type PairSession struct {
 	Close       func()
 }
 
-// RemotePairSession connects to a live bridge's <stateDir>/pair.sock, returning (nil, nil) if unavailable.
+// ErrPairControlUnavailable means pairing must use a temporary local runtime.
+var ErrPairControlUnavailable = errors.New("pairing control unavailable")
+
+// RemotePairSession connects to a live bridge's <stateDir>/pair.sock.
 func RemotePairSession(stateDir string) (*PairSession, error) {
 	sockPath := filepath.Join(stateDir, "pair.sock")
 	conn, err := net.DialTimeout("unix", sockPath, 500*time.Millisecond)
 	if err != nil {
-		return nil, nil
+		return nil, fmt.Errorf("%w: %w", ErrPairControlUnavailable, err)
 	}
 	type reply struct {
 		OK     bool   `json:"ok"`
