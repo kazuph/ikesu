@@ -101,12 +101,11 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 			w.transcriptID, w.displayParams = id, &params
 		}
 	}
-	damaged := false
-	if pane := s.sup.Get(pid); pane != nil {
-		visible, _ := pane.ReadLines("visible", true)
-		damaged = screenprompt.HasOptionRows(visible)
+	damaged := current == nil && s.hasScreenOptions(pid)
+	if ok && w != nil && w.decisionID == d.DecisionID && w.waitAskRedraw(current, damaged, time.Now()) {
+		return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "質問を再確認しています。少し待ってからもう一度送ってください"}
 	}
-	if !ok || w == nil || w.decisionID != d.DecisionID || !s.cfg.ScreenPrompts() || current != nil && current.Signature() != w.signature || current == nil && (!w.lastMatched || !damaged) || s.sup.Get(pid) == nil || s.sup.Get(pid).Snapshot().Dead {
+	if !ok || w == nil || w.decisionID != d.DecisionID || !s.cfg.ScreenPrompts() || current != nil && current.Signature() != w.signature || current == nil && (!w.lastMatched || !damaged || w.freeTextAsk()) || s.sup.Get(pid) == nil || s.sup.Get(pid).Snapshot().Dead {
 		if w == nil {
 			w = &screenPromptWatch{decisionID: d.DecisionID}
 		}

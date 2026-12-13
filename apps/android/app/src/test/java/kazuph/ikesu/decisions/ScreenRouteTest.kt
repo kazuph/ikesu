@@ -30,6 +30,25 @@ class ScreenRouteTest {
         assertEquals(ScreenRoute.IGNORE, screenRoute("air", "operate_expired", shown = "pc", openingFrom = null))
     }
 
+    @Test fun panelKeyboardCannotResizeTerminalUntilResume() {
+        val sizes = ScreenSizeGate()
+        assertFalse(sizes.defer(60, 40, resumed = true, opening = false))
+        assertTrue(sizes.defer(60, 18, resumed = false, opening = false))
+        assertTrue(sizes.defer(65, 37, resumed = false, opening = false))
+        assertEquals(null, sizes.take(resumed = false, opening = false))
+        assertEquals(65 to 37, sizes.take(resumed = true, opening = false))
+        assertEquals(null, sizes.take(resumed = true, opening = false))
+    }
+
+    @Test fun screenOpenedBehindPanelDoesNotFlushSizeOrLeakItToNextPc() {
+        val sizes = ScreenSizeGate()
+        assertTrue(sizes.defer(60, 18, resumed = true, opening = true))
+        assertEquals(null, sizes.take(resumed = false, opening = false))
+        assertEquals(null, sizes.take(resumed = true, opening = true))
+        sizes.clear()
+        assertEquals(null, sizes.take(resumed = true, opening = false))
+    }
+
     @Test fun sizeChangedDoesNotOpenWhileStoppedEvenIfListenerSet() {
         assertFalse(shouldOpenOnSize(started = false, hasListener = true, screenId = -1, opening = false))
     }
