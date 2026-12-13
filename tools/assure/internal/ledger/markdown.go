@@ -7,10 +7,11 @@ import (
 	"strings"
 )
 
-func Markdown(l Ledger) []byte {
+func (s *Scan) Markdown() []byte {
+	l := s.Ledger
 	var out strings.Builder
 	fmt.Fprintln(&out, "# 信頼台帳")
-	fmt.Fprintln(&out, "\nこのファイルは TRUST_LEDGER.json から生成されます。")
+	fmt.Fprintln(&out, "\nこの要約は [正本の JSON](TRUST_LEDGER.json) から生成されます。")
 	fmt.Fprintln(&out, "\n"+l.Promise+"\n\n"+l.Scope)
 	fmt.Fprintf(&out, "\n## 信頼する基盤\n\nGo %s、スキーマ %d\n\n", l.TCB.Go, l.Schema)
 	fmt.Fprintln(&out, "| ゲート | 強制場所 |\n| --- | --- |")
@@ -36,24 +37,7 @@ func Markdown(l Ledger) []byte {
 	for _, lock := range l.Checklocks {
 		row(&out, lock.Package, lock.Type, lock.Field, lock.Kind, lock.Lock, lock.Path)
 	}
-	for _, target := range slices.Sorted(maps.Keys(l.DiscardedErrors)) {
-		entries := l.DiscardedErrors[target]
-		fmt.Fprintf(&out, "\n<details><summary>捨てた戻り値 %s (%d 件)</summary>\n\n", target, len(entries))
-		fmt.Fprintln(&out, "| ファイル | 宣言 | 通番 | 右辺 |\n| --- | --- | ---: | --- |")
-		for _, e := range entries {
-			row(&out, e.Path, e.Decl, fmt.Sprint(e.Ordinal), e.Text)
-		}
-		fmt.Fprintln(&out, "\n</details>")
-	}
-	for _, target := range slices.Sorted(maps.Keys(l.Ratchet)) {
-		findings := l.Ratchet[target]
-		fmt.Fprintf(&out, "\n<details><summary>解析診断 %s (%d 指紋)</summary>\n\n", target, len(findings))
-		fmt.Fprintln(&out, "| 解析器 | パッケージ | 宣言 | 指紋 | 件数 | 診断 |\n| --- | --- | --- | --- | ---: | --- |")
-		for _, f := range findings {
-			row(&out, f.Analyzer, f.Package, f.Function, f.Fingerprint, fmt.Sprint(f.Count), f.Message)
-		}
-		fmt.Fprintln(&out, "\n</details>")
-	}
+	s.writePackageSummary(&out)
 	fmt.Fprintf(&out, "\n## 有界全数検査 (%d 件)\n", len(l.Checks))
 	for _, b := range l.Checks {
 		fmt.Fprintf(&out, "\n- %s (%s) %s。深さ %d、遷移 %d、除外 %d、定義域 %v、有効遷移 %v。\n",
@@ -61,12 +45,60 @@ func Markdown(l Ledger) []byte {
 	}
 	for _, pkg := range slices.Sorted(maps.Keys(l.Specs)) {
 		hash := l.Specs[pkg]
-		fmt.Fprintf(&out, "\n- %s `%s`\n", pkg, hash.SHA256)
-		for _, name := range hash.Files {
-			fmt.Fprintf(&out, "  - %s\n", name)
-		}
+		fmt.Fprintf(&out, "\n- %s（テスト %d ファイル） `%s`\n", pkg, len(hash.Files), hash.SHA256)
 	}
 	return []byte(out.String())
+}
+
+type targetCounts struct {
+	discarded, fingerprints, diagnostics int
+}
+
+func (s *Scan) writePackageSummary(out *strings.Builder) {
+	fmt.Fprintln(out, "\n## パッケージ別の捨てた戻り値と解析診断")
+	fmt.Fprintln(out, "\n全タグの列は構文走査で見つかった単独代入 `_ = 呼び出し` の件数です。対象別の破棄は型検査で見つかった複数代入の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。")
+	fmt.Fprintln(out, "\n| パッケージ | 全タグ 単独破棄 | linux/amd64 破棄 | 同 指紋 | 同 診断 | darwin/arm64 破棄 | 同 指紋 | 同 診断 |")
+	fmt.Fprintln(out, "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+
+	packages := make(map[string]bool)
+	standalone := make(map[string]int)
+	for _, entry := range s.Ledger.DiscardedErrors["all"] {
+		pkg := packagePath(s.module, entry.Path)
+		packages[pkg] = true
+		standalone[pkg]++
+	}
+	byTarget := make(map[string]map[string]targetCounts)
+	totals := make(map[string]targetCounts)
+	for _, target := range Targets {
+		byTarget[target] = make(map[string]targetCounts)
+		total := targetCounts{}
+		for _, entry := range s.Ledger.DiscardedErrors[target] {
+			pkg := packagePath(s.module, entry.Path)
+			packages[pkg] = true
+			counts := byTarget[target][pkg]
+			counts.discarded++
+			total.discarded++
+			byTarget[target][pkg] = counts
+		}
+		for _, finding := range s.Ledger.Ratchet[target] {
+			packages[finding.Package] = true
+			counts := byTarget[target][finding.Package]
+			counts.fingerprints++
+			counts.diagnostics += finding.Count
+			total.fingerprints++
+			total.diagnostics += finding.Count
+			byTarget[target][finding.Package] = counts
+		}
+		totals[target] = total
+	}
+	writeRow := func(pkg string, single int, linux, darwin targetCounts) {
+		row(out, pkg, fmt.Sprint(single), fmt.Sprint(linux.discarded), fmt.Sprint(linux.fingerprints), fmt.Sprint(linux.diagnostics),
+			fmt.Sprint(darwin.discarded), fmt.Sprint(darwin.fingerprints), fmt.Sprint(darwin.diagnostics))
+	}
+	for _, pkg := range slices.Sorted(maps.Keys(packages)) {
+		writeRow(pkg, standalone[pkg], byTarget["linux/amd64"][pkg], byTarget["darwin/arm64"][pkg])
+	}
+	writeRow("合計", len(s.Ledger.DiscardedErrors["all"]), totals["linux/amd64"], totals["darwin/arm64"])
 }
 
 func row(out *strings.Builder, fields ...string) {

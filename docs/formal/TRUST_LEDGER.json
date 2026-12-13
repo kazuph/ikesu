@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "1807d53f97d9870778a03d4655fab6b58ad905e2ec3d3ba24c151ce3947c7943",
+      "sha256": "0fb2156f7c20af6338fefa71c1ed010092121e1059fb6cf27273cfe956ae4fcb",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -399,6 +399,7 @@
         "tools/assure/internal/ledger/ledger.go",
         "tools/assure/internal/ledger/ledger_test.go",
         "tools/assure/internal/ledger/markdown.go",
+        "tools/assure/internal/ledger/markdown_test.go",
         "tools/assure/internal/ledger/proofs.go",
         "tools/assure/internal/ledger/scan.go",
         "tools/assure/internal/ledger/vet.go"
