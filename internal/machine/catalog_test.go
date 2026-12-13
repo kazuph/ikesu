@@ -139,3 +139,64 @@ func TestForwardDefaultBinaryUsesRemoteHome(t *testing.T) {
 		t.Fatalf("output %q: %v", out, err)
 	}
 }
+
+func TestRecoverOnlyStartsStoppedServer(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	t.Setenv("RECOVERY_DIR", dir)
+	const ssh = `#!/bin/sh
+for arg; do last="$arg"; done
+case "$last" in
+  *nohup*) echo start >>"$RECOVERY_DIR/started"; exit 0;;
+esac
+case "$RECOVERY_MODE" in
+  offline) echo "permission denied" >&2; exit 255;;
+  invalid) echo "invalid"; exit 0;;
+esac
+if ! test -f "$RECOVERY_DIR/started"; then
+  echo '{"id":"cli:ping","error":{"code":"server_not_running"}}' >&2
+  exit 1
+fi
+echo '{"id":"cli:ping","result":{"type":"pong"}}'
+`
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(ssh), 0700); err != nil {
+		t.Fatal(err)
+	}
+	c := Catalog{Path: filepath.Join(dir, "machines.json")}
+	p, err := c.AddVerified("host", "test", "example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err = c.Change(p.ID, "disable", "", &p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"offline", "invalid"} {
+		t.Setenv("RECOVERY_MODE", mode)
+		if err := c.Recover(context.Background(), p, "ikesu"); err == nil || c.Load()[0] != p {
+			t.Fatal("changed profile on failed probe", mode)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "started")); !os.IsNotExist(err) {
+			t.Fatal("started without confirmed stop")
+		}
+	}
+	t.Setenv("RECOVERY_MODE", "")
+	for i := uint64(1); i <= 2; i++ {
+		if err := c.Recover(context.Background(), p, "ikesu"); err != nil {
+			t.Fatal(err)
+		}
+		p = c.Load()[0]
+		if !p.Enabled || p.ConnectRevision != i {
+			t.Fatal(p)
+		}
+		if b, err := os.ReadFile(filepath.Join(dir, "started")); err != nil || string(b) != "start\n" {
+			t.Fatal("unexpected number of starts", string(b), err)
+		}
+	}
+	if _, err = c.Change(p.ID, "rename", "new name", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Recover(context.Background(), p, "ikesu"); err == nil {
+		t.Fatal("stale menu action allowed")
+	}
+}

@@ -41,6 +41,8 @@ type Prompt struct {
 	SpaceToggle bool
 }
 
+var claudeEditorFooter = regexp.MustCompile(`(?i)↑/↓\s+to\s+navigate\s*·\s*enter\s+to\s+submit\s*·\s*(?:ctrl\+g\s+to\s+edit\s+in\s+vim\s*·\s*)?esc\s+to\s+cancel\s*$`)
+
 var numberedQuestionLabel = regexp.MustCompile(`^Question [0-9]+/[0-9]+$`)
 var numbered = regexp.MustCompile(`^\s*([❯›>]?)\s*(\d+)[.)]\s+(.*)$`)
 var checkbox = regexp.MustCompile(`^\[([ ✔✓xX])\]\s*(.*)$`)
@@ -235,6 +237,21 @@ func ParseWithTextID(agent string, screen []string, textID string) *Prompt {
 			body = *p.Params.Body + "\n" + body
 		}
 		p.Params.Body = &body
+	}
+	// In the single Ask editor the last selected row contains private text
+	// instead of "Type something". Never turn it into another option.
+	if AskHeader(p.Params) != "" && claudeEditorFooter.MatchString(strings.Join(lines[first:], "\n")) {
+		for i := len(lines) - 1; i > first; i-- {
+			m := numbered.FindStringSubmatch(lines[i])
+			if m == nil {
+				continue
+			}
+			if m[1] != "" && !strings.HasPrefix(strings.ToLower(m[3]), "type something") {
+				textID = m[2]
+				p.TextOpen = true
+			}
+			break
+		}
 	}
 	lastOption := -1
 	previousDescription := ""

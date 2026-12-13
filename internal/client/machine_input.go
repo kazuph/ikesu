@@ -390,7 +390,12 @@ func (m *machineClient) input(event input.Event) error {
 					return nil
 				}
 				if (hit.Header || hit.IsHeaderButton()) && hit.Machine != "local" && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseRight {
-					m.forms.OpenMachine(m.endpoints[hit.Machine].profile, active.snapshot.State, event.Mouse.X, event.Mouse.Y)
+					e := m.endpoints[hit.Machine]
+					open := m.forms.OpenMachine
+					if e.connection == nil {
+						open = m.forms.OpenOfflineMachine
+					}
+					open(e.profile, active.snapshot.State, event.Mouse.X, event.Mouse.Y)
 					return m.paint()
 				}
 				if (hit.Connect || hit.Disconnect) && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseLeft {

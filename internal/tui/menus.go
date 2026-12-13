@@ -373,6 +373,8 @@ func (a *App) activateMenu(i int) {
 			a.addMachineDialog()
 		case "remove machine...":
 			a.removeMachineDialog(profile)
+		case recoverMachineLabel:
+			a.recoverMachine(profile)
 		case "connect", "disconnect":
 			action := "enable"
 			if label == "disconnect" {

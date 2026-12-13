@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/kazuph/ikesu/internal/platform"
@@ -37,6 +38,7 @@ type CodexQuestion struct {
 	Options   []CodexQuestionOption
 	State     CodexAnswerState
 	Answers   []string
+	Verified  bool // timestamp is answer time, not request time
 }
 
 // OpenCodexRollout requires one JSONL file held open by the foreground job.
@@ -182,6 +184,7 @@ func ReadCodexQuestions(path, sessionID string) ([]CodexQuestion, error) {
 			CallID    string          `json:"call_id"`
 			Arguments json.RawMessage `json:"arguments"`
 			Output    json.RawMessage `json:"output"`
+			Questions json.RawMessage `json:"questions"`
 		} `json:"payload"`
 	}
 	var questions []CodexQuestion
@@ -210,6 +213,21 @@ func ReadCodexQuestions(path, sessionID string) ([]CodexQuestion, error) {
 				return nil, errors.New("rollout session mismatch")
 			}
 			matched = true
+		}
+		// A question issued inside exec may have no direct function_call.
+		// Only the structured confirmation is authoritative, never tool text.
+		if record.Type == "retained_context" && record.Payload.Type == "verified_answer" {
+			p := record.Payload
+			var entries []struct{ Question, Answer string }
+			if p.CallID != "" && !record.Timestamp.IsZero() && json.Unmarshal(p.Questions, &entries) == nil {
+				for i, entry := range entries {
+					if strings.TrimSpace(entry.Question) == "" || strings.TrimSpace(entry.Answer) == "" {
+						continue
+					}
+					questions = append(questions, CodexQuestion{SessionID: sessionID, CallID: p.CallID, ID: fmt.Sprintf("verified:%d", i), Index: i, Total: len(entries), Timestamp: record.Timestamp, State: CodexAnswered, Verified: true, Question: entry.Question, Answers: []string{entry.Answer}})
+				}
+			}
+			continue
 		}
 		if record.Type != "response_item" {
 			continue

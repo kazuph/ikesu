@@ -98,7 +98,7 @@ func TestMachineConnectionButtonsStartAndStopAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	menu := m.koiInput.Menu
-	if menu == nil || len(menu.Items) != 4 || menu.Sel != 0 || menu.Items[0].Label != "connect" {
+	if menu == nil || len(menu.Items) != 5 || menu.Sel != 0 || menu.Items[0].Label != "connect" || menu.Items[1].Label != "start & reconnect" {
 		t.Fatalf("right-click over the koi did not open the machine menu: %+v", menu)
 	}
 	if err := m.input(searchKey(27, 0, "")); err != nil {
@@ -281,5 +281,37 @@ func TestMachineReconnectHidesNewUntilFreshSnapshot(t *testing.T) {
 	h.paintNow()
 	if !button().New {
 		t.Fatal("remote still lacks [new] after the new snapshot")
+	}
+}
+
+func TestExplicitReconnectSkipsBackoffButKeepsHealthyViewer(t *testing.T) {
+	t.Setenv("IKESU_STATE_DIR", t.TempDir())
+	conf := filepath.Join(t.TempDir(), "invalid.toml")
+	if err := os.WriteFile(conf, []byte("["), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(config.EnvVar, conf)
+	ctx, cancel := context.WithCancel(context.Background())
+	m := &machineClient{session: "test", active: "local", ctx: ctx, events: make(chan endpointEvent, 2), settings: &localSettings{}, endpoints: map[string]*managedEndpoint{"local": {}}}
+	defer func() { cancel(); m.workers.Wait() }()
+	cat := machine.Catalog{Path: m.catalogPath()}
+	p, err := cat.AddVerified("host", "example", "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &managedEndpoint{profile: p, status: "reconnecting", retry: retryPolicy{next: time.Now().Add(time.Minute)}}
+	m.endpoints[p.ID] = e
+	for i := 0; i < 2; i++ {
+		if _, err := cat.Change(p.ID, "enable", "", nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.syncMachineCatalog(); err != nil {
+			t.Fatal(err)
+		}
+		if e.attempt != 1 || !e.retry.next.IsZero() {
+			t.Fatalf("attempt %d deadline %v", e.attempt, e.retry.next)
+		}
+		e.connection = &endpointConnection{}
+		e.status = "online"
 	}
 }

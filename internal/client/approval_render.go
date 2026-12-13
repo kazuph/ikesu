@@ -141,7 +141,10 @@ func (s *approvalState) overlay(in *render.Input) {
 		}
 		add(" "+d.Title, "", 0, false)
 		if d.Body != nil {
-			add(" "+*d.Body, "dim", 0, false)
+			body := strings.TrimPrefix(*d.Body, d.Title+"\n\n")
+			if body != "" && body != d.Title {
+				add(" "+body, "dim", 0, false)
+			}
 		}
 	} else if d.Kind == "tool_permission" && d.Origin.Tool != "" {
 		add(" $ "+d.Origin.Command, "surface", 0, false)
