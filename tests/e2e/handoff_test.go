@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"errors"
 	"fmt"
 	"github.com/kazuph/ikesu/internal/api"
 	"os"
@@ -45,7 +46,8 @@ func TestLiveHandoffKeepsPIDInputAndExit(t *testing.T) {
 		if err == nil || !strings.Contains(out, "handoff_failed") {
 			t.Fatalf("failed handoff %v: %s %v", args, out, err)
 		}
-		if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
 			t.Fatalf("failed handoff exit must be 1: %v", err)
 		}
 		message := "handoff stream closed while reading line"

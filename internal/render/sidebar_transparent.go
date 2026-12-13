@@ -8,6 +8,10 @@ import (
 func clearSidebarCardBackground(f *Frame, s *model.AppState, row SidebarRow, x, y, width int) {
 	switch row.Kind {
 	case RowWorkspace, RowGit, RowCardBlank, RowAgent:
+	case RowSep, RowTitle, RowSection, RowRule, RowBlank, RowJob, RowMobileSpaces,
+		RowMobileNewWorkspace, RowMobileTabs, RowMobileNewTab, RowMobileTab, RowMobileMenu,
+		RowMobileMenuItem, RowMobileOyagoi, RowMobileForeignOyagoi:
+		fallthrough
 	default:
 		return
 	}

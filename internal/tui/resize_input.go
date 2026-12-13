@@ -22,6 +22,8 @@ func isMouseKind(kind input.Kind) bool {
 	switch kind {
 	case input.KindMouseClick, input.KindMouseRelease, input.KindMouseWheel, input.KindMouseMotion:
 		return true
+	case input.KindKey, input.KindPaste, input.KindFocus, input.KindBlur, input.KindUnknown,
+		input.KindTerminalReport, input.KindKeyRelease:
 	}
 	return false
 }

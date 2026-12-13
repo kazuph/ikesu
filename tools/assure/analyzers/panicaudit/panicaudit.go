@@ -36,5 +36,5 @@ func run(pass *analysis.Pass) (any, error) {
 			return true
 		})
 	}
-	return nil, nil
+	return nil, nil //nolint:nilnil // The analysis driver requires a nil result when ResultType is unset.
 }

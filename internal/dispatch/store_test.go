@@ -126,6 +126,10 @@ func TestHistoryFiltersRoomAndProject(t *testing.T) {
 
 func TestPendingNudgesGroupByRoom(t *testing.T) {
 	s := testStore(t)
+	empty, err := s.PendingNudgeFor("room-b", "bob")
+	if err != nil || empty.Count != 0 {
+		t.Fatalf("empty queue: %+v, %v", empty, err)
+	}
 	s.InsertMessage("room-b", "", "alice", "bob", "b1", nil, false)
 	s.InsertMessage("room-a", "", "alice", "bob", "a1", nil, false)
 	s.InsertMessage("room-b", "", "carol", "bob", "b2", nil, false)

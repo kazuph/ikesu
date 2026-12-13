@@ -14,9 +14,6 @@ func ViewPreferencesPath(session string) string {
 
 func LoadViewPreferences(path string) (*ViewPreferences, error) {
 	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
 	if err != nil {
 		return nil, err
 	}

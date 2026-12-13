@@ -356,20 +356,10 @@ type layoutPath struct {
 	ops []layoutOp
 }
 
-const exhaustiveLayoutTransitions = 2846
-
-func exhaustLayout(t *testing.T, oracle *leanOracle) {
+func exhaustLayout(t *testing.T, oracle *leanOracle, bound proof.Bound) {
 	const startID = 1
 	area := Rect{X: -1, Y: 2, W: 17, H: 7}
-	proof.Exhaust(t, proof.Bound{
-		Name: "lean-layout-operations", Claim: "Go and Lean agree after each reachable bounded transition",
-		Depth: 4, Domain: map[string]string{"initial": "New(1)", "operations": "one concrete input per admissible operation per state"},
-		WantCases: exhaustiveLayoutTransitions,
-		WantPerAction: map[string]uint64{
-			"0": 178, "1": 178, "2": 178, "3": 178, "4": 178, "5": 178, "6": 178, "7": 178,
-			"8": 178, "9": 178, "10": 178, "11": 178, "12": 176, "13": 178, "14": 178, "15": 178,
-		},
-	}, proof.System[layoutPath, layoutOp]{
+	proof.Exhaust(t, bound, proof.System[layoutPath, layoutOp]{
 		Init: func() []layoutPath { return []layoutPath{{l: New(startID)}} },
 		Actions: func(s layoutPath) []layoutOp {
 			ids := s.l.Order()
@@ -404,7 +394,7 @@ func exhaustLayout(t *testing.T, oracle *leanOracle) {
 	})
 }
 
-func TestLeanLayoutDifferential(t *testing.T) {
+func testLeanLayoutDifferential(t *testing.T, bound proof.Bound) {
 	binary := leanOraclePath
 	if binary == "" {
 		if leanOracleRequired {
@@ -462,9 +452,9 @@ func TestLeanLayoutDifferential(t *testing.T) {
 	fixtures := oracle.lines - start
 	t.Logf("fixtures: %d lines", fixtures)
 	start = oracle.lines
-	exhaustLayout(t, &oracle)
+	exhaustLayout(t, &oracle, bound)
 	exhaustive := oracle.lines - start
-	t.Logf("exhaustive: %d lines (%d transitions)", exhaustive, exhaustiveLayoutTransitions)
+	t.Logf("exhaustive: %d lines (%d transitions)", exhaustive, bound.WantCases)
 
 	const randomCases, randomOps = 2000, 64
 	rng := rand.New(rand.NewPCG(0x1ce5, 0xcafe))

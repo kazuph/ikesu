@@ -104,7 +104,8 @@ func TestProofReceipts(t *testing.T) {
 	const filename = "internal/example/example_spec_test.go"
 	s := fixtureScan(filename, `package example
 import p "github.com/kazuph/ikesu/internal/assure/proof"
-func TestExample() { _ = p.Bound{Name:"one", Claim:"fixed", Depth:1, Domain:map[string]string{"state":"two"}, WantCases:1, WantPerAction:map[string]uint64{"move":1}} }
+import "testing"
+func TestExample(t *testing.T) { _ = p.Bound{Name:"one", Claim:"fixed", Depth:1, Domain:map[string]string{"state":"two"}, WantCases:1, WantPerAction:map[string]uint64{"move":1}} }
 `)
 	if err := s.scanGo(filename); err != nil {
 		t.Fatal(err)
@@ -122,7 +123,8 @@ func TestExample() { _ = p.Bound{Name:"one", Claim:"fixed", Depth:1, Domain:map[
 		{"match", ok, events, true}, {"missing", "", events, false},
 		{"duplicate", ok + "\n" + ok, events, false}, {"unexecuted", ok, "", false},
 		{"different bound", strings.Replace(ok, "9df8802d4dadb1f799e8ba79fe9d31c9172f8611360969dbd478c736bcfe7600", strings.Repeat("0", 64), 1), events, false},
-		{"wrong test", strings.Replace(ok, `"TestExample"`, `"TestOther"`, 1), events, false},
+		{"wrong test with both passing", strings.Replace(ok, `"TestExample"`, `"TestOther"`, 1),
+			events + "\n" + `{"Action":"pass","Package":"example/internal/example","Test":"TestOther"}`, false},
 		{"wrong count", strings.Replace(ok, `"transitions":1`, `"transitions":2`, 1), events, false},
 		{"failed", strings.Replace(ok, `"ok":true`, `"ok":false`, 1), events, false},
 		{"unknown", strings.Replace(ok, `"one"`, `"two"`, 1), events, false},
@@ -138,14 +140,22 @@ func TestExample() { _ = p.Bound{Name:"one", Claim:"fixed", Depth:1, Domain:map[
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := parseBound(expr.(*ast.CompositeLit)); err == nil {
+	literal, isComposite := expr.(*ast.CompositeLit)
+	if !isComposite {
+		t.Fatalf("expected a Bound literal, got %T", expr)
+	}
+	if _, err := parseBound(literal); err == nil {
 		t.Fatal("accepted a non-literal bound")
 	}
 	noDomain, err := parser.ParseExpr(`p.Bound{Name:"one", Claim:"fixed", Depth:1, WantCases:1, WantPerAction:map[string]uint64{"move":1}}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := parseBound(noDomain.(*ast.CompositeLit)); err == nil || !strings.Contains(err.Error(), "Domain") {
+	literal, isComposite = noDomain.(*ast.CompositeLit)
+	if !isComposite {
+		t.Fatalf("expected a Bound literal, got %T", noDomain)
+	}
+	if _, err := parseBound(literal); err == nil || !strings.Contains(err.Error(), "Domain") {
 		t.Fatalf("missing Domain: %v", err)
 	}
 }
@@ -269,5 +279,51 @@ func TestVetCoverageRejectsTruncationAndShrinkage(t *testing.T) {
 	if len(got.Expansion) != 2 || !strings.Contains(strings.Join(got.Expansion, "\n"), "internal/example/tagged.go") ||
 		!strings.Contains(strings.Join(got.Expansion, "\n"), "example/tools/now-nested") {
 		t.Fatalf("coverage shrinkage = %+v", got)
+	}
+}
+
+func TestProofBoundRequiresAnOwningTest(t *testing.T) {
+	const header = `package example
+import "testing"
+import p "github.com/kazuph/ikesu/internal/assure/proof"
+`
+	const bound = `p.Bound{Name:"one", Claim:"fixed", Depth:1,
+		Domain:map[string]string{"state":"two"}, WantCases:1, WantPerAction:map[string]uint64{"move":1}}`
+	for _, tc := range []struct {
+		name, filename, source, want string
+	}{
+		{"package variable", "example_spec_test.go", header + "var bound = " + bound, "within a Test function"},
+		{"helper", "example_spec_test.go", header + "func helper(t *testing.T) { _ = " + bound + " }", "within a Test function"},
+		{"test-like helper", "example_spec_test.go", header + "func TestHelper() { _ = " + bound + " }", "within a Test function"},
+		{"outside spec file", "example_test.go", header + "func TestExample(t *testing.T) { _ = " + bound + " }", "*_spec_test.go"},
+		{"duplicate alias", "example_spec_test.go", header + "import _ \"" + proofImport + "\"\nfunc TestExample(t *testing.T) { _ = " + bound + " }", "multiple imports"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := fixtureScan(tc.filename, tc.source)
+			if err := s.scanGo(tc.filename); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.scanProofs(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("scanProofs returned %v, want %s", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestUnsafeAuditWithTrailingBlankImport(t *testing.T) {
+	const file = "internal/example/tagged.go"
+	s := fixtureScan(file, `//go:build custom
+
+package example
+
+import (
+	u "unsafe"
+	_ "unsafe"
+)
+var n = u.Sizeof(1)
+`)
+	err := s.scanGo(file)
+	if err == nil || !strings.Contains(err.Error(), "unsafe.Sizeof requires a SAFETY:") {
+		t.Fatalf("trailing blank import masked the use of u: %v", err)
 	}
 }

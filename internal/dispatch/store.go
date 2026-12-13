@@ -723,30 +723,32 @@ func (s *Store) PendingNudgesForAgent(to string) ([]PendingNudge, error) {
 		if err != nil {
 			return nil, err
 		}
-		n.Count = r.count
-		out = append(out, *n)
+		if n.Count > 0 {
+			n.Count = r.count
+			out = append(out, n)
+		}
 	}
 	return out, nil
 }
 
-// PendingNudgeFor summarizes one room's queued mail to the recipient; nil
-// when there is none.
-func (s *Store) PendingNudgeFor(room, to string) (*PendingNudge, error) {
+// PendingNudgeFor summarizes one room's queued mail to the recipient.
+// Count is zero when there is no queued mail.
+func (s *Store) PendingNudgeFor(room, to string) (PendingNudge, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.pendingNudgeLocked(room, to)
 }
 
-func (s *Store) pendingNudgeLocked(room, to string) (*PendingNudge, error) {
+func (s *Store) pendingNudgeLocked(room, to string) (PendingNudge, error) {
 	st, err := s.queryLocked(
 		`SELECT COUNT(*), fa.name FROM `+msgJoin+
 			` WHERE d.kind='message' AND d.status='queued' AND d.room=? AND ta.name=?
 		 GROUP BY d.id ORDER BY d.id DESC`, room, to)
 	if err != nil {
-		return nil, err
+		return PendingNudge{}, err
 	}
 	defer st.Close()
-	n := &PendingNudge{Room: room, ToAgent: to}
+	n := PendingNudge{Room: room, ToAgent: to}
 	for st.Step() {
 		n.Count++
 		if n.Count == 1 {
@@ -754,10 +756,7 @@ func (s *Store) pendingNudgeLocked(room, to string) (*PendingNudge, error) {
 		}
 	}
 	if err := st.Err(); err != nil {
-		return nil, err
-	}
-	if n.Count == 0 {
-		return nil, nil
+		return PendingNudge{}, err
 	}
 	return n, nil
 }

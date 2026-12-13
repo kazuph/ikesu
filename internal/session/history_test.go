@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -22,5 +23,16 @@ func TestPaneHistoryAtomicPrivateFileAndWriteFailure(t *testing.T) {
 	}
 	if err := SaveHistory(filepath.Join(dir, "missing"), h); err == nil {
 		t.Fatal("write failure concealed")
+	}
+}
+
+func TestLoadHistoryUnsupportedVersion(t *testing.T) {
+	dir := t.TempDir()
+	if err := SaveHistory(dir, History{Version: CurrentVersion + 1}); err != nil {
+		t.Fatal(err)
+	}
+	history, err := LoadHistory(dir)
+	if history != nil || !errors.Is(err, ErrHistoryUnavailable) {
+		t.Fatalf("history = %v, error = %v", history, err)
 	}
 }

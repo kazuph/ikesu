@@ -26,17 +26,17 @@ func (e *SnapshotEncoder) patchGraphics(pane int, original []kitty.Placement, wi
 		key := graphicCacheKey{pane, source.ID}
 		previous, exists := e.bases[key]
 		if exists {
-			patch, err := makeGraphicsPatch(pane, previous, source)
+			patch, ok, err := makeGraphicsPatch(pane, previous, source)
 			if err != nil {
 				return err
 			}
-			if patch != nil {
+			if ok {
 				if !copied {
 					wire.Graphics = append([]kitty.Placement(nil), wire.Graphics...)
 					copied = true
 				}
 				wire.Graphics[index].Image.Data = nil
-				in.GraphicsPatches = append(in.GraphicsPatches, render.PaneGraphicsPatch{Pane: pane, Placement: index, Patch: *patch})
+				in.GraphicsPatches = append(in.GraphicsPatches, render.PaneGraphicsPatch{Pane: pane, Placement: index, Patch: patch})
 			}
 		}
 		canonical, err := canonicalGraphics(source)

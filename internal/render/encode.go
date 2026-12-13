@@ -47,10 +47,7 @@ const (
 // RestoreCursor returns the host cursor to its default after an IME override.
 func (e *Encoder) RestoreCursor() []byte {
 	var b bytes.Buffer
-	for _, id := range e.koi.images {
-		fmt.Fprintf(&b, "\x1b_Ga=d,d=I,i=%d,q=2;\x1b\\", id)
-	}
-	e.koi = koiEncoder{}
+	e.resetKoiImages(&b)
 	e.clearGraphics(&b)
 	e.graphics = nil
 	if e.cursorShape == 0 {

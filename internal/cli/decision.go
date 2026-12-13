@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
@@ -175,7 +176,8 @@ func (r *runner) decisionSpec(args []string) int {
 		cmd := childenv.Command("ssh", machine.ForwardArgs(p, r.remoteMachineBinary(), []string{"decision", "get", id})...)
 		raw, err = cmd.Output()
 		if err != nil {
-			if e, ok := err.(*exec.ExitError); ok {
+			var e *exec.ExitError
+			if errors.As(err, &e) {
 				if len(e.Stderr) > 0 {
 					_, _ = r.errOut().Write(e.Stderr)
 				}

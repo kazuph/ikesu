@@ -61,4 +61,4 @@ TCB と仮定が正しく、CI の assure ジョブが緑なら、対象の検�
 
 店長が監査の拡大一覧を確認し、base SHA・head SHA・ダイジェストを含む指定の1行を PR にコメントする。承認はその head SHA の検査に限り有効で、緑の後にコメントを削除しても表示中の緑は残る。同じ head の監査を再実行すると、現在のコメントを読み直すため削除済みの承認は無効になる。
 
-マージ直前に `scripts/assure.sh premerge <PR番号>` を実行する。スクリプトは同じ head の assure-delta を再実行し、現在の base・head・合成マージコミットに対する新しい成功を表示する。承認者は base の `APPROVERS` で確認する。
+マージ直前に信頼済みの `scripts/assure.sh premerge <PR番号>` を実行する。GitHub API と当該 run の試行ごとの JSON で PR 番号・base・head・合成マージコミットを照合し、再実行の成功を確認する。base が進んで合成マージコミットが変わったら、新しい PR の run が必要。再実行は元の合成マージコミットを使う。承認者は base の `APPROVERS` で確認する。

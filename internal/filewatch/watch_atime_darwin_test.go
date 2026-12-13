@@ -3,6 +3,7 @@
 package filewatch
 
 import (
+	"github.com/kazuph/ikesu/internal/teststate"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,7 +20,7 @@ func atimeOf(t *testing.T, path string) time.Time {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := info.Sys().(*syscall.Stat_t)
+	st := teststate.RequireType[*syscall.Stat_t](t, info.Sys())
 	return time.Unix(st.Atimespec.Sec, st.Atimespec.Nsec)
 }
 

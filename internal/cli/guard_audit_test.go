@@ -41,7 +41,7 @@ func TestGuardAuditWithoutServer(t *testing.T) {
 	htmlPath := filepath.Join(d, "audit.html")
 	code, out, errs := run("--json", "--html", htmlPath, "--top", "1", "--replay")
 	var rep map[string]any
-	if code != 0 || json.Unmarshal([]byte(out), &rep) != nil || rep["total"] != float64(3) || len(rep["top"].([]any)) != 1 || !strings.Contains(errs, htmlPath) {
+	if code != 0 || json.Unmarshal([]byte(out), &rep) != nil || rep["total"] != float64(3) || len(teststate.RequireType[[]any](t, rep["top"])) != 1 || !strings.Contains(errs, htmlPath) {
 		t.Fatal(code, out, errs)
 	}
 	if b, err := os.ReadFile(htmlPath); err != nil || !strings.Contains(string(b), "見逃し側の見本") {

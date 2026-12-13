@@ -389,6 +389,7 @@ func (a *App) localPruneInput(ev input.Event) {
 				a.dirty = true
 			})
 		}()
+	case PruneNoAction:
 	}
 	a.dirty = true
 }

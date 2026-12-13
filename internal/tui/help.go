@@ -285,6 +285,9 @@ func (a *App) helpMouse(ev input.Event) {
 		if !inside {
 			a.help = nil
 		}
+	case input.KindKey, input.KindMouseRelease, input.KindMouseMotion, input.KindPaste,
+		input.KindFocus, input.KindBlur, input.KindUnknown, input.KindTerminalReport,
+		input.KindKeyRelease:
 	}
 	a.dirty = true
 }

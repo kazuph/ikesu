@@ -3,6 +3,7 @@ package slack
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1307,9 +1308,9 @@ func (d *Daemon) establishAnswerBaseline(e *slackEntry) bool {
 	ctx := d.ctxOrBg()
 	msg, err1 := d.slack.Message(ctx, postTS)
 	replies, err2 := d.slack.Replies(ctx, postTS)
-	if err1 != nil || err2 != nil {
+	if err1 != nil && !errors.Is(err1, ErrMessageNotFound) || err2 != nil {
 		err := err1
-		if err == nil {
+		if err == nil || errors.Is(err, ErrMessageNotFound) {
 			err = err2
 		}
 		d.log(fmt.Sprintf("使い回す投稿の既読化に失敗: %v", err))
@@ -1796,7 +1797,8 @@ func (d *Daemon) deletePostByTS(post postRef, stillOwned func() bool, onDeleteSt
 		return d.slack.DeleteMessage(d.ctxOrBg(), post.TS)
 	}, stillOwned)
 	if err != nil {
-		if apiErr, ok := err.(*APIError); ok && apiErr.Code == "message_not_found" {
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.Code == "message_not_found" {
 			return true
 		}
 		d.log(fmt.Sprintf("Slack 投稿の削除に失敗 (%s): %v", post.TS, err))

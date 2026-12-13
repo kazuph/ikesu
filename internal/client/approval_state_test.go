@@ -190,6 +190,11 @@ func TestLateApprovalPresentationIncludesCheckedOptions(t *testing.T) {
 		t.Fatalf("unexpected question header: %+v", in.Approval)
 	}
 	text := strings.Join(in.Approval.Lines, "\n")
+	state.pending[0].Body = &d.Title
+	state.overlay(&in)
+	if strings.Count(strings.Join(in.Approval.Lines, "\n"), d.Title) != 1 {
+		t.Fatal("duplicate question heading")
+	}
 	for _, want := range []string{heading, "色を選ぶ", notice, "✓ 1  赤", "✓ 2  青", desc, preview, "画面で確認", "check space"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q in %q", want, text)

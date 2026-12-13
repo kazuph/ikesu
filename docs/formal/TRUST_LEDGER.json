@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "b890547eccb865fb122999b548e397e64a1c31ed80d7eb336bd5158fdd24bf1c",
+      "sha256": "6c033d897004f30631c701989bc6e60d5a52a51635b183fa107335280a9b04b0",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -54,6 +54,7 @@
         "internal/teststate/main_test.go",
         "internal/teststate/parallel.go",
         "internal/teststate/parallel_test.go",
+        "internal/teststate/require_type.go",
         "internal/teststate/state.go",
         "internal/teststate/state_test.go",
         "scripts/assure.sh",
@@ -398,6 +399,8 @@
         "third_party/vt/wide_wrap_test.go",
         "tools/assure/analyzers/coverageaudit/coverageaudit.go",
         "tools/assure/analyzers/discardaudit/discardaudit.go",
+        "tools/assure/analyzers/discardaudit/discardaudit_test.go",
+        "tools/assure/analyzers/discardaudit/testdata/src/example/example.go",
         "tools/assure/analyzers/panicaudit/panicaudit.go",
         "tools/assure/analyzers/panicaudit/panicaudit_test.go",
         "tools/assure/analyzers/panicaudit/testdata/src/example/example.go",
@@ -427,7 +430,7 @@
     },
     "file_hashes": {
       ".github/workflows/ci.yml": "52b5ef222c32cfd5c19685adfb6fabcf127b365b69a0e414240eba9f53fd9b6a",
-      ".golangci.yml": "c2b23bb6d4255f91a770c8d88c087ceb4cc4bf75a9c56b07917c9059cd41b08c",
+      ".golangci.yml": "8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0",
       "docs/formal/APPROVERS": "bb63c8509d794f4ff8f88b3fc2832b8ecea415ad3bb51d1f4f61e74f96ff6fdb",
       "docs/formal/lean/Audit.lean": "bbf70801d4d6b7bfa6c92a491e6532f095e3a8f519fa6f85b0aee2f066035d9f",
       "docs/formal/lean/IkesuLayout.lean": "c50e1002241cd4f9c101b8c41873442acf54e89e1be6b9cb42ae1dbb670eca63",
@@ -448,14 +451,14 @@
       "docs/formal/lean/lean-toolchain": "7dc000621e0046d1aada809e2b7177e64454645cf4c741e9daaf79c99ec2e7a2",
       "go.mod": "d4b54270f338bfd779015d12a7e46bbef7458c52e8b9f649e78c639492173b02",
       "go.sum": "d7df7ee2753ddf6b148b3d2bcabf1332fb58d7fbf51799fc2805006339c2edf7",
-      "scripts/assure.sh": "bc444b23c37f04b045f954f590bc67ac6ace583d20b8460a86da939470a6ef46",
+      "scripts/assure.sh": "6848517f97b8c9f29f7d958f3ebf17eb7e44159932e115e0e3155ff28ca3c511",
       "scripts/test-go.py": "62de7ac0ee77a71bb85dd6c6ae050ba801c88a1edc47c2d81ae27c7878989bdf",
       "tools/assure/go.mod": "251ff8c717a725160e85716cb428102597d179049114d05d0d3e23ad3d38b825",
       "tools/assure/go.sum": "08717fa3d648dbf05ce81bd0fe6e307b4555056689bf9e136221d5bd46146061"
     },
     "gates": {
       "Lean: kernel audit and Go differential test (linux/amd64, darwin/arm64)": "CI",
-      "assure-delta: base analyzer and regenerated head ledger": "CI",
+      "assure-delta: base analyzer and regenerated PR merge ledger": "CI",
       "assure: analyzers, ledger, bounded checks, library race": "CI",
       "existing lint, pure-package race, fuzz, TLC, vulnerability scan": "CI",
       "full tests and full race": "mini only"
@@ -681,6 +684,20 @@
     },
     {
       "kind": "nolint",
+      "path": "internal/client/oyagoi_store.go",
+      "decl": "oyagoiStore.load",
+      "ordinal": 1,
+      "text": "nolint:nilnil // A missing file and a saved JSON null both clear the HQ selection."
+    },
+    {
+      "kind": "nolint",
+      "path": "internal/config/theme_custom.go",
+      "decl": "ParseThemeColor",
+      "ordinal": 1,
+      "text": "nolint:nilnil // A nil color is the valid terminal-default fill."
+    },
+    {
+      "kind": "nolint",
       "path": "internal/guard/assets.go",
       "decl": "Assets",
       "ordinal": 1,
@@ -692,6 +709,13 @@
       "decl": "authorize",
       "ordinal": 1,
       "text": "nolint:staticcheck // SA4009: see above"
+    },
+    {
+      "kind": "nolint",
+      "path": "internal/guard/impact.go",
+      "decl": "impactCounter.walk",
+      "ordinal": 1,
+      "text": "nolint:nilerr // WalkDir must visit entries returned alongside a ReadDir error."
     },
     {
       "kind": "nolint",
@@ -730,6 +754,20 @@
     },
     {
       "kind": "nolint",
+      "path": "internal/session/observe_agent.go",
+      "decl": "observeClaudeRoot",
+      "ordinal": 1,
+      "text": "nolint:nilerr // WalkDir must visit entries returned alongside a ReadDir error."
+    },
+    {
+      "kind": "nolint",
+      "path": "internal/session/session.go",
+      "decl": "Load",
+      "ordinal": 1,
+      "text": "nolint:nilnil // The session load contract treats a missing file as a fresh session."
+    },
+    {
+      "kind": "nolint",
       "path": "tests/e2e/client_upgrade_test.go",
       "decl": "buildStoppedClientUpgradeVersions",
       "ordinal": 1,
@@ -748,6 +786,34 @@
       "decl": "migrationServer",
       "ordinal": 1,
       "text": "nolint:unused // used by rename_ssh_test.go (build tag stage3_ssh)"
+    },
+    {
+      "kind": "nolint",
+      "path": "tools/assure/analyzers/coverageaudit/coverageaudit.go",
+      "decl": "Analyzer",
+      "ordinal": 1,
+      "text": "nolint:nilnil // The analysis driver requires a nil result when ResultType is unset."
+    },
+    {
+      "kind": "nolint",
+      "path": "tools/assure/analyzers/discardaudit/discardaudit.go",
+      "decl": "run",
+      "ordinal": 1,
+      "text": "nolint:nilnil // The analysis driver requires a nil result when ResultType is unset."
+    },
+    {
+      "kind": "nolint",
+      "path": "tools/assure/analyzers/panicaudit/panicaudit.go",
+      "decl": "run",
+      "ordinal": 1,
+      "text": "nolint:nilnil // The analysis driver requires a nil result when ResultType is unset."
+    },
+    {
+      "kind": "nolint",
+      "path": "tools/assure/analyzers/unsafeaudit/unsafeaudit.go",
+      "decl": "run",
+      "ordinal": 1,
+      "text": "nolint:nilnil // The analysis driver requires a nil result when ResultType is unset."
     },
     {
       "kind": "panic",
@@ -1655,6 +1721,13 @@
         "decl": "Run",
         "ordinal": 2,
         "text": "os.Remove(core.DaemonJSONPath(cfg.StateDir))"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/bridge/android/runtime_absence_test.go",
+        "decl": "TestRemotePairSessionPreservesUnavailableCause",
+        "ordinal": 1,
+        "text": "os.RemoveAll(dir)"
       },
       {
         "kind": "discarded-error",
@@ -3082,7 +3155,7 @@
         "path": "internal/guard/impact.go",
         "decl": "impactCounter.walk",
         "ordinal": 1,
-        "text": "filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {\n\tif c.entries \u003e= impactMaxEntries || time.Now().After(c.deadline) {\n\t\tc.cut = true\n\t\treturn filepath.SkipAll\n\t}\n\tif err != nil {\n\t\tc.partial = true\n\t\treturn nil\n\t}\n\tinfo, err := d.Info()\n\tif err != nil {\n\t\tc.partial = true\n\t\treturn nil\n\t}\n\tif d.IsDir() {\n\t\tif g, err := os.Lstat(filepath.Join(path, \".git\")); err == nil {\n\t\t\tswitch {\n\t\t\tcase g.IsDir() \u0026\u0026 c.removing:\n\t\t\t\tc.notes = append(c.notes, \"注意: \"+showPath(path)+\" の git の記録（.git）も一緒に消えるため、その中は git では戻せません\")\n\t\t\tcase path != root || c.removing:\n\t\t\t\tc.notes = append(c.notes, \"注意: \"+showPath(path)+\" は別の git リポジトリ（サブモジュールなど）です。その中のコミットしていない変更は戻せません\")\n\t\t\t}\n\t\t}\n\t}\n\tc.count(path, info, repo, inRepo)\n\treturn nil\n})"
+        "text": "filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {\n\tif c.entries \u003e= impactMaxEntries || time.Now().After(c.deadline) {\n\t\tc.cut = true\n\t\treturn filepath.SkipAll\n\t}\n\tif err != nil {\n\t\tc.partial = true\n\t\treturn nil\n\t}\n\tinfo, err := d.Info()\n\tif err == nil {\n\t\tif d.IsDir() {\n\t\t\tif g, err := os.Lstat(filepath.Join(path, \".git\")); err == nil {\n\t\t\t\tswitch {\n\t\t\t\tcase g.IsDir() \u0026\u0026 c.removing:\n\t\t\t\t\tc.notes = append(c.notes, \"注意: \"+showPath(path)+\" の git の記録（.git）も一緒に消えるため、その中は git では戻せません\")\n\t\t\t\tcase path != root || c.removing:\n\t\t\t\t\tc.notes = append(c.notes, \"注意: \"+showPath(path)+\" は別の git リポジトリ（サブモジュールなど）です。その中のコミットしていない変更は戻せません\")\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t\tc.count(path, info, repo, inRepo)\n\t} else {\n\t\tc.partial = true\n\t}\n\treturn nil\n})"
       },
       {
         "kind": "discarded-error",
@@ -3241,7 +3314,7 @@
       {
         "kind": "discarded-error",
         "path": "internal/layout/lean_diff_test.go",
-        "decl": "TestLeanLayoutDifferential",
+        "decl": "testLeanLayoutDifferential",
         "ordinal": 1,
         "text": "cmd.Wait()"
       },
@@ -4825,7 +4898,7 @@
         "path": "internal/session/observe_agent.go",
         "decl": "observeClaudeRoot",
         "ordinal": 1,
-        "text": "filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {\n\tif err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), \".jsonl\") {\n\t\treturn nil\n\t}\n\tif info, err := d.Info(); err != nil || info.ModTime().Before(cutoff) {\n\t\treturn nil\n\t}\n\tvar id, fcwd string\n\tvar ts time.Time\n\theadLines(path, 64, func(line string) bool {\n\t\tif id == \"\" {\n\t\t\tid = jsonStringField(line, \"sessionId\")\n\t\t}\n\t\tif fcwd == \"\" {\n\t\t\tfcwd = jsonStringField(line, \"cwd\")\n\t\t}\n\t\tif ts.IsZero() {\n\t\t\tif v := jsonStringField(line, \"timestamp\"); v != \"\" {\n\t\t\t\tif t, ok := parseSessionTS(v); ok {\n\t\t\t\t\tts = t\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t\treturn id == \"\" || fcwd == \"\" || ts.IsZero()\n\t})\n\tif id == \"\" || fcwd != cwd || ts.IsZero() || absDur(ts.Sub(start)) \u003e sessionFileWindow {\n\t\treturn nil\n\t}\n\tcount++\n\tfound = id\n\treturn nil\n})"
+        "text": "filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {\n\tif err != nil {\n\t\treturn nil\n\t}\n\tif d.IsDir() || !strings.HasSuffix(d.Name(), \".jsonl\") {\n\t\treturn nil\n\t}\n\tif info, err := d.Info(); err == nil \u0026\u0026 !info.ModTime().Before(cutoff) {\n\t\tvar id, fcwd string\n\t\tvar ts time.Time\n\t\theadLines(path, 64, func(line string) bool {\n\t\t\tif id == \"\" {\n\t\t\t\tid = jsonStringField(line, \"sessionId\")\n\t\t\t}\n\t\t\tif fcwd == \"\" {\n\t\t\t\tfcwd = jsonStringField(line, \"cwd\")\n\t\t\t}\n\t\t\tif ts.IsZero() {\n\t\t\t\tif v := jsonStringField(line, \"timestamp\"); v != \"\" {\n\t\t\t\t\tif t, ok := parseSessionTS(v); ok {\n\t\t\t\t\t\tts = t\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t\treturn id == \"\" || fcwd == \"\" || ts.IsZero()\n\t\t})\n\t\tif id == \"\" || fcwd != cwd || ts.IsZero() || absDur(ts.Sub(start)) \u003e sessionFileWindow {\n\t\t\treturn nil\n\t\t}\n\t\tcount++\n\t\tfound = id\n\t}\n\treturn nil\n})"
       },
       {
         "kind": "discarded-error",
@@ -10984,13 +11057,6 @@
       },
       {
         "kind": "discarded-result",
-        "path": "internal/server/screen_answer.go",
-        "decl": "Server.validateScreenAnswer",
-        "ordinal": 6,
-        "text": "result 2 of pane.ReadLines(\"visible\", true)"
-      },
-      {
-        "kind": "discarded-result",
         "path": "internal/server/screen_answer_investigation_test.go",
         "decl": "TestScreenAnswerInvestigation",
         "ordinal": 1,
@@ -11369,6 +11435,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/server/screen_codex_restore.go",
+        "decl": "restoredCodexMatch",
+        "ordinal": 2,
+        "text": "result 2 of json.Marshal([]string{q.SessionID, q.CallID, q.ID})"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/server/screen_codex_transcript.go",
         "decl": "readCodexBinding",
         "ordinal": 2,
@@ -11426,6 +11499,13 @@
       {
         "kind": "discarded-result",
         "path": "internal/server/screen_prompts.go",
+        "decl": "Server.hasScreenOptions",
+        "ordinal": 1,
+        "text": "result 2 of pane.ReadLines(\"visible\", true)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_prompts.go",
         "decl": "Server.readScreenPrompt",
         "ordinal": 1,
         "text": "result 2 of p.ReadLines(\"visible\", true)"
@@ -11478,6 +11558,20 @@
         "decl": "paintScreen",
         "ordinal": 2,
         "text": "result 2 of e.Write([]byte(\"\\x1b[2J\\x1b[H\" + strings.ReplaceAll(picture, \"\\n\", \"\\r\\n\")))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_stability_test.go",
+        "decl": "TestClaudeFreeInputSurvivesKeyboardReflow",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadFile(input)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_stability_test.go",
+        "decl": "TestClaudeFreeInputSurvivesKeyboardReflow",
+        "ordinal": 2,
+        "text": "result 2 of os.ReadFile(input)"
       },
       {
         "kind": "discarded-result",
@@ -17237,13 +17331,6 @@
       },
       {
         "kind": "discarded-result",
-        "path": "internal/server/screen_answer.go",
-        "decl": "Server.validateScreenAnswer",
-        "ordinal": 6,
-        "text": "result 2 of pane.ReadLines(\"visible\", true)"
-      },
-      {
-        "kind": "discarded-result",
         "path": "internal/server/screen_answer_investigation_test.go",
         "decl": "TestScreenAnswerInvestigation",
         "ordinal": 1,
@@ -17622,6 +17709,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/server/screen_codex_restore.go",
+        "decl": "restoredCodexMatch",
+        "ordinal": 2,
+        "text": "result 2 of json.Marshal([]string{q.SessionID, q.CallID, q.ID})"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/server/screen_codex_transcript.go",
         "decl": "readCodexBinding",
         "ordinal": 2,
@@ -17679,6 +17773,13 @@
       {
         "kind": "discarded-result",
         "path": "internal/server/screen_prompts.go",
+        "decl": "Server.hasScreenOptions",
+        "ordinal": 1,
+        "text": "result 2 of pane.ReadLines(\"visible\", true)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_prompts.go",
         "decl": "Server.readScreenPrompt",
         "ordinal": 1,
         "text": "result 2 of p.ReadLines(\"visible\", true)"
@@ -17731,6 +17832,20 @@
         "decl": "paintScreen",
         "ordinal": 2,
         "text": "result 2 of e.Write([]byte(\"\\x1b[2J\\x1b[H\" + strings.ReplaceAll(picture, \"\\n\", \"\\r\\n\")))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_stability_test.go",
+        "decl": "TestClaudeFreeInputSurvivesKeyboardReflow",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadFile(input)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_stability_test.go",
+        "decl": "TestClaudeFreeInputSurvivesKeyboardReflow",
+        "ordinal": 2,
+        "text": "result 2 of os.ReadFile(input)"
       },
       {
         "kind": "discarded-result",
@@ -19845,14 +19960,6 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/bridge/android",
-        "function": "Run",
-        "fingerprint": "6f2cd658fe4fc6ed",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `StartMobile()` in position 0 - \u003c位置\u003e: result 0 of `StartMobile()` accessed field `Hub` via the assignment(s): - `StartMobile(...)` to `runtime` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/bridge/android",
         "function": "TestNestedClientConfigAndHandAddAndRelay",
         "fingerprint": "d774ba1303681faa",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `GenerateKey()` lacking guarding; accessed field `PublicKey` via the assignment(s): - `ecdsa.GenerateKey(...)` to `opPriv` at \u003c位置\u003e",
@@ -20550,16 +20657,16 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestMachineStallSidebarClicksMatchVisibleWorkspaces",
-        "fingerprint": "03053ba299b8aa21",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `newRightMachineHarness(...)` to `h` at \u003c位置\u003e, - `m.endpoints[...]` to `remote` at \u003c位置\u003e",
+        "fingerprint": "2b13e3c8ad210941",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `newRightMachineHarness(...)` to `h` at \u003c位置\u003e, - `m.endpoints[...]` to `remote` at \u003c位置\u003e",
         "count": 1
       },
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestMachineStallSidebarClicksMatchVisibleWorkspaces",
-        "fingerprint": "2b13e3c8ad210941",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `newRightMachineHarness(...)` to `h` at \u003c位置\u003e, - `m.endpoints[...]` to `remote` at \u003c位置\u003e",
+        "fingerprint": "b2a4ab0e4d8309fe",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `newRightMachineHarness(...)` to `h` at \u003c位置\u003e, - `m.endpoints[...]` to `remote` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -21702,8 +21809,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.input",
-        "fingerprint": "07a7b15b64c365c2",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `profile` (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "fingerprint": "0d8111ea338687a3",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `profile`",
         "count": 1
       },
       {
@@ -21744,7 +21851,7 @@
         "function": "machineClient.input",
         "fingerprint": "831a6546460ea288",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e",
-        "count": 3
+        "count": 4
       },
       {
         "analyzer": "nilaway",
@@ -21792,7 +21899,7 @@
         "function": "machineClient.input",
         "fingerprint": "e8705b2ca352f4cd",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `profile` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e",
-        "count": 2
+        "count": 3
       },
       {
         "analyzer": "nilaway",
@@ -22685,14 +22792,6 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/dispatch",
-        "function": "Store.PendingNudgesForAgent",
-        "fingerprint": "601af9f0300fea96",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `pendingNudgeLocked()` in position 0 - \u003c位置\u003e: result 0 of `pendingNudgeLocked()` dereferenced via the assignment(s): - `s.pendingNudgeLocked(...)` to `n` at \u003c位置\u003e",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/dispatch",
         "function": "TestImmutableJobCallerAndFailedMigration",
         "fingerprint": "6117ed8cc8ff1df4",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `CommandRow()` lacking guarding; accessed field `CallerPane` via the assignment(s): - `s.CommandRow(...)` to `job` at \u003c位置\u003e",
@@ -22760,14 +22859,6 @@
         "function": "TestFlatDiffReseedsConnectionAndKeepsEarlierSnapshotsImmutable",
         "fingerprint": "d72e4a1bc2959833",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `Panes` lacking guarding; accessed field `Grid`",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/endpoint",
-        "function": "TestRightSidebarPreferenceFileBackwardReadAndNewModes",
-        "fingerprint": "11c6c957fbc7c030",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `LoadViewPreferences()` in position 0 - \u003c位置\u003e: result 0 of `LoadViewPreferences()` dereferenced via the assignment(s): - `LoadViewPreferences(...)` to `p` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 8 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -23405,17 +23496,9 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/render",
-        "function": "Encoder.encodeKoi",
-        "fingerprint": "299a65c1a0a69a13",
+        "function": "Encoder.encodeKoiFrame",
+        "fingerprint": "6b6edcd9ead9c580",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `next` written to at an index",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/render",
-        "function": "Encoder.encodeKoi",
-        "fingerprint": "cc7ee1418143ead2",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `used` lacking guarding; accessed field `Value` via the assignment(s): - `e.koi.used[key]` to `el` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -24230,8 +24313,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/screenprompt",
         "function": "ParseWithTextID",
-        "fingerprint": "d833e4a4c7ef3ebd",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `out` returned from `unglue()` in position 0 - \u003c位置\u003e: result 0 of `unglue()` sliced into via the assignment(s): - `unglue(...)` to `lines` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 7 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "08d045c9c85d6b89",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `out` returned from `unglue()` in position 0 - \u003c位置\u003e: result 0 of `unglue()` sliced into via the assignment(s): - `unglue(...)` to `lines` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 9 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -24717,14 +24800,6 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/session",
-        "function": "TestPaneHistoryAtomicPrivateFileAndWriteFailure",
-        "fingerprint": "86868527c9e21f30",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `LoadHistory()` in position 0 - \u003c位置\u003e: result 0 of `LoadHistory()` accessed field `Panes` via the assignment(s): - `LoadHistory(dir)` to `got` at \u003c位置\u003e",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/session",
         "function": "TestSaveLoadRoundTrip",
         "fingerprint": "ac306e2cd5f121f2",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Load()` in position 0 - \u003c位置\u003e: result 0 of `Load()` accessed field `NextPaneID` via the assignment(s): - `Load(...)` to `got` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 3 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -24982,8 +25057,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/tui",
         "function": "TestG9NewWorkspaceUsesCachedPaneCwdAfterSessionRender",
-        "fingerprint": "5163637e1f822e34",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `ActiveWorkspace()` in position 0 - \u003c位置\u003e: result 0 of `ActiveWorkspace()` accessed field `Cwd` via the assignment(s): - `specRuntimeApp(t)` to `a` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 108 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "f7d8dda83ec7e6e5",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `ActiveWorkspace()` in position 0 - \u003c位置\u003e: result 0 of `ActiveWorkspace()` accessed field `Cwd` via the assignment(s): - `specRuntimeApp(t)` to `a` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 106 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -25000,14 +25075,6 @@
         "function": "TestParityPaneBorderDragKeepsPressedBorderCellActualPTY",
         "fingerprint": "6116d7a2d33d5a1b",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `out` returned from `Splits()` in position 0 - \u003c位置\u003e: result 0 of `Splits()` sliced into (Same nil source could also cause potential nil panic(s) at 5 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/tui",
-        "function": "TestRightSidebarStandaloneRestoresSameLocalPreferences",
-        "fingerprint": "75be170ead8679e5",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `LoadViewPreferences()` in position 0 - \u003c位置\u003e: result 0 of `LoadViewPreferences()` accessed field `RightSidebarMode` via the assignment(s): - `endpoint.LoadViewPreferences(...)` to `saved` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -26143,14 +26210,6 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/bridge/android",
-        "function": "Run",
-        "fingerprint": "6f2cd658fe4fc6ed",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `StartMobile()` in position 0 - \u003c位置\u003e: result 0 of `StartMobile()` accessed field `Hub` via the assignment(s): - `StartMobile(...)` to `runtime` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/bridge/android",
         "function": "TestNestedClientConfigAndHandAddAndRelay",
         "fingerprint": "d774ba1303681faa",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `GenerateKey()` lacking guarding; accessed field `PublicKey` via the assignment(s): - `ecdsa.GenerateKey(...)` to `opPriv` at \u003c位置\u003e",
@@ -26848,16 +26907,16 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestMachineStallSidebarClicksMatchVisibleWorkspaces",
-        "fingerprint": "03053ba299b8aa21",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `newRightMachineHarness(...)` to `h` at \u003c位置\u003e, - `m.endpoints[...]` to `remote` at \u003c位置\u003e",
+        "fingerprint": "2b13e3c8ad210941",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `newRightMachineHarness(...)` to `h` at \u003c位置\u003e, - `m.endpoints[...]` to `remote` at \u003c位置\u003e",
         "count": 1
       },
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestMachineStallSidebarClicksMatchVisibleWorkspaces",
-        "fingerprint": "2b13e3c8ad210941",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `newRightMachineHarness(...)` to `h` at \u003c位置\u003e, - `m.endpoints[...]` to `remote` at \u003c位置\u003e",
+        "fingerprint": "b2a4ab0e4d8309fe",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `newRightMachineHarness(...)` to `h` at \u003c位置\u003e, - `m.endpoints[...]` to `remote` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -28000,8 +28059,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.input",
-        "fingerprint": "07a7b15b64c365c2",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `profile` (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "fingerprint": "0d8111ea338687a3",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `profile`",
         "count": 1
       },
       {
@@ -28042,7 +28101,7 @@
         "function": "machineClient.input",
         "fingerprint": "831a6546460ea288",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e",
-        "count": 3
+        "count": 4
       },
       {
         "analyzer": "nilaway",
@@ -28090,7 +28149,7 @@
         "function": "machineClient.input",
         "fingerprint": "e8705b2ca352f4cd",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `profile` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e",
-        "count": 2
+        "count": 3
       },
       {
         "analyzer": "nilaway",
@@ -28983,14 +29042,6 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/dispatch",
-        "function": "Store.PendingNudgesForAgent",
-        "fingerprint": "601af9f0300fea96",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `pendingNudgeLocked()` in position 0 - \u003c位置\u003e: result 0 of `pendingNudgeLocked()` dereferenced via the assignment(s): - `s.pendingNudgeLocked(...)` to `n` at \u003c位置\u003e",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/dispatch",
         "function": "TestImmutableJobCallerAndFailedMigration",
         "fingerprint": "6117ed8cc8ff1df4",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `CommandRow()` lacking guarding; accessed field `CallerPane` via the assignment(s): - `s.CommandRow(...)` to `job` at \u003c位置\u003e",
@@ -29058,14 +29109,6 @@
         "function": "TestFlatDiffReseedsConnectionAndKeepsEarlierSnapshotsImmutable",
         "fingerprint": "d72e4a1bc2959833",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `Panes` lacking guarding; accessed field `Grid`",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/endpoint",
-        "function": "TestRightSidebarPreferenceFileBackwardReadAndNewModes",
-        "fingerprint": "11c6c957fbc7c030",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `LoadViewPreferences()` in position 0 - \u003c位置\u003e: result 0 of `LoadViewPreferences()` dereferenced via the assignment(s): - `LoadViewPreferences(...)` to `p` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 8 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -29711,17 +29754,9 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/render",
-        "function": "Encoder.encodeKoi",
-        "fingerprint": "299a65c1a0a69a13",
+        "function": "Encoder.encodeKoiFrame",
+        "fingerprint": "6b6edcd9ead9c580",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `next` written to at an index",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/render",
-        "function": "Encoder.encodeKoi",
-        "fingerprint": "cc7ee1418143ead2",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `used` lacking guarding; accessed field `Value` via the assignment(s): - `e.koi.used[key]` to `el` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -30536,8 +30571,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/screenprompt",
         "function": "ParseWithTextID",
-        "fingerprint": "d833e4a4c7ef3ebd",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `out` returned from `unglue()` in position 0 - \u003c位置\u003e: result 0 of `unglue()` sliced into via the assignment(s): - `unglue(...)` to `lines` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 7 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "08d045c9c85d6b89",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `out` returned from `unglue()` in position 0 - \u003c位置\u003e: result 0 of `unglue()` sliced into via the assignment(s): - `unglue(...)` to `lines` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 9 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -31023,14 +31058,6 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/session",
-        "function": "TestPaneHistoryAtomicPrivateFileAndWriteFailure",
-        "fingerprint": "86868527c9e21f30",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `LoadHistory()` in position 0 - \u003c位置\u003e: result 0 of `LoadHistory()` accessed field `Panes` via the assignment(s): - `LoadHistory(dir)` to `got` at \u003c位置\u003e",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/session",
         "function": "TestSaveLoadRoundTrip",
         "fingerprint": "ac306e2cd5f121f2",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Load()` in position 0 - \u003c位置\u003e: result 0 of `Load()` accessed field `NextPaneID` via the assignment(s): - `Load(...)` to `got` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 3 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -31288,8 +31315,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/tui",
         "function": "TestG9NewWorkspaceUsesCachedPaneCwdAfterSessionRender",
-        "fingerprint": "5163637e1f822e34",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `ActiveWorkspace()` in position 0 - \u003c位置\u003e: result 0 of `ActiveWorkspace()` accessed field `Cwd` via the assignment(s): - `specRuntimeApp(t)` to `a` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 108 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "f7d8dda83ec7e6e5",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `ActiveWorkspace()` in position 0 - \u003c位置\u003e: result 0 of `ActiveWorkspace()` accessed field `Cwd` via the assignment(s): - `specRuntimeApp(t)` to `a` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 106 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -31306,14 +31333,6 @@
         "function": "TestParityPaneBorderDragKeepsPressedBorderCellActualPTY",
         "fingerprint": "6116d7a2d33d5a1b",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `out` returned from `Splits()` in position 0 - \u003c位置\u003e: result 0 of `Splits()` sliced into (Same nil source could also cause potential nil panic(s) at 5 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/tui",
-        "function": "TestRightSidebarStandaloneRestoresSameLocalPreferences",
-        "fingerprint": "75be170ead8679e5",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `LoadViewPreferences()` in position 0 - \u003c位置\u003e: result 0 of `LoadViewPreferences()` accessed field `RightSidebarMode` via the assignment(s): - `endpoint.LoadViewPreferences(...)` to `saved` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -31699,6 +31718,7 @@
         "internal/bridge/android/relay.go",
         "internal/bridge/android/relay_e2e_test.go",
         "internal/bridge/android/runtime.go",
+        "internal/bridge/android/runtime_absence_test.go",
         "internal/bridge/android/screen.go",
         "internal/bridge/android/screen_test.go"
       ],
@@ -31822,6 +31842,7 @@
         "internal/cli/upgrade.go",
         "internal/cli/upgrade_bridge.go",
         "internal/cli/upgrade_bridge_test.go",
+        "internal/cli/upgrade_error_test.go",
         "internal/cli/upgrade_remote.go",
         "internal/cli/upgrade_result.go",
         "internal/cli/upgrade_watch.go",
@@ -32115,6 +32136,7 @@
         "internal/endpoint/graphics_patch_test.go",
         "internal/endpoint/idle_panes.go",
         "internal/endpoint/notification.go",
+        "internal/endpoint/palette_png_test.go",
         "internal/endpoint/phone_tabs_test.go",
         "internal/endpoint/preference_file.go",
         "internal/endpoint/preference_file_test.go",
@@ -32353,6 +32375,7 @@
       "github.com/kazuph/ikesu/internal/layout": [
         "internal/layout/layout.go",
         "internal/layout/layout_test.go",
+        "internal/layout/lean_diff_spec_test.go",
         "internal/layout/lean_diff_test.go",
         "internal/layout/main_test.go",
         "internal/layout/ops.go",
@@ -32373,6 +32396,7 @@
         "internal/machine/managed_ssh.go",
         "internal/machine/managed_ssh_test.go",
         "internal/machine/recipe.go",
+        "internal/machine/recover.go",
         "internal/machine/run.go",
         "internal/machine/run_approval.go",
         "internal/machine/run_approval_test.go",
@@ -32541,6 +32565,7 @@
         "internal/render/koi_preview_test.go",
         "internal/render/koi_raster.go",
         "internal/render/koi_raster_test.go",
+        "internal/render/koi_recovery_test.go",
         "internal/render/koi_residents.go",
         "internal/render/koi_return_test.go",
         "internal/render/koi_review_test.go",
@@ -32885,6 +32910,7 @@
         "internal/server/endpoint_test.go",
         "internal/server/endpoint_view_config_test.go",
         "internal/server/events.go",
+        "internal/server/events_type_test.go",
         "internal/server/focus_stability_test.go",
         "internal/server/graphics.go",
         "internal/server/graphics_api_test.go",
@@ -32935,6 +32961,7 @@
         "internal/server/handlers_worktree_test.go",
         "internal/server/handoff.go",
         "internal/server/handoff_disconnect_test.go",
+        "internal/server/handoff_listener_test.go",
         "internal/server/idle_activity_test.go",
         "internal/server/ids.go",
         "internal/server/import_herdr.go",
@@ -33134,6 +33161,7 @@
         "internal/teststate/main_test.go",
         "internal/teststate/parallel.go",
         "internal/teststate/parallel_test.go",
+        "internal/teststate/require_type.go",
         "internal/teststate/state.go",
         "internal/teststate/state_test.go"
       ],
@@ -33597,6 +33625,7 @@
         "internal/bridge/android/relay.go",
         "internal/bridge/android/relay_e2e_test.go",
         "internal/bridge/android/runtime.go",
+        "internal/bridge/android/runtime_absence_test.go",
         "internal/bridge/android/screen.go",
         "internal/bridge/android/screen_test.go"
       ],
@@ -33720,6 +33749,7 @@
         "internal/cli/upgrade.go",
         "internal/cli/upgrade_bridge.go",
         "internal/cli/upgrade_bridge_test.go",
+        "internal/cli/upgrade_error_test.go",
         "internal/cli/upgrade_remote.go",
         "internal/cli/upgrade_result.go",
         "internal/cli/upgrade_watch.go",
@@ -34012,6 +34042,7 @@
         "internal/endpoint/graphics_patch_test.go",
         "internal/endpoint/idle_panes.go",
         "internal/endpoint/notification.go",
+        "internal/endpoint/palette_png_test.go",
         "internal/endpoint/phone_tabs_test.go",
         "internal/endpoint/preference_file.go",
         "internal/endpoint/preference_file_test.go",
@@ -34245,6 +34276,7 @@
       "github.com/kazuph/ikesu/internal/layout": [
         "internal/layout/layout.go",
         "internal/layout/layout_test.go",
+        "internal/layout/lean_diff_spec_test.go",
         "internal/layout/lean_diff_test.go",
         "internal/layout/main_test.go",
         "internal/layout/ops.go",
@@ -34265,6 +34297,7 @@
         "internal/machine/managed_ssh.go",
         "internal/machine/managed_ssh_test.go",
         "internal/machine/recipe.go",
+        "internal/machine/recover.go",
         "internal/machine/run.go",
         "internal/machine/run_approval.go",
         "internal/machine/run_approval_test.go",
@@ -34432,6 +34465,7 @@
         "internal/render/koi_preview_test.go",
         "internal/render/koi_raster.go",
         "internal/render/koi_raster_test.go",
+        "internal/render/koi_recovery_test.go",
         "internal/render/koi_residents.go",
         "internal/render/koi_return_test.go",
         "internal/render/koi_review_test.go",
@@ -34776,6 +34810,7 @@
         "internal/server/endpoint_test.go",
         "internal/server/endpoint_view_config_test.go",
         "internal/server/events.go",
+        "internal/server/events_type_test.go",
         "internal/server/focus_stability_test.go",
         "internal/server/graphics.go",
         "internal/server/graphics_api_test.go",
@@ -34826,6 +34861,7 @@
         "internal/server/handlers_worktree_test.go",
         "internal/server/handoff.go",
         "internal/server/handoff_disconnect_test.go",
+        "internal/server/handoff_listener_test.go",
         "internal/server/idle_activity_test.go",
         "internal/server/ids.go",
         "internal/server/import_herdr.go",
@@ -35025,6 +35061,7 @@
         "internal/teststate/main_test.go",
         "internal/teststate/parallel.go",
         "internal/teststate/parallel_test.go",
+        "internal/teststate/require_type.go",
         "internal/teststate/state.go",
         "internal/teststate/state_test.go"
       ],
@@ -35405,7 +35442,40 @@
       ]
     }
   },
-  "checks": [],
+  "checks": [
+    {
+      "package": "github.com/kazuph/ikesu/internal/layout",
+      "path": "internal/layout/lean_diff_spec_test.go",
+      "test": "TestLeanLayoutDifferential",
+      "name": "lean-layout-operations",
+      "claim": "Go and Lean agree after each reachable bounded transition",
+      "depth": 4,
+      "domain": {
+        "initial": "New(1)",
+        "operations": "one concrete input per admissible operation per state"
+      },
+      "want_cases": 2846,
+      "want_assumed": 0,
+      "want_per_action": {
+        "0": 178,
+        "1": 178,
+        "10": 178,
+        "11": 178,
+        "12": 176,
+        "13": 178,
+        "14": 178,
+        "15": 178,
+        "2": 178,
+        "3": 178,
+        "4": 178,
+        "5": 178,
+        "6": 178,
+        "7": 178,
+        "8": 178,
+        "9": 178
+      }
+    }
+  ],
   "lean_differential_transitions": 2846,
   "lean": [
     {
@@ -35526,7 +35596,7 @@
   ],
   "specs": {
     "github.com/kazuph/ikesu/internal/cli": {
-      "sha256": "eac6f9f8b3ca85172dcda8cde93f1692c0ec49f23ba220d5523fd84d479fde15",
+      "sha256": "1581800897c41d46fa77915c443f1e96fbc161e201497e6486ea95715f5adaac",
       "files": [
         "internal/cli/agent_explain_test.go",
         "internal/cli/agent_prompt_test.go",
@@ -35563,13 +35633,15 @@
         "internal/cli/session_test.go",
         "internal/cli/update_disabled_test.go",
         "internal/cli/upgrade_bridge_test.go",
+        "internal/cli/upgrade_error_test.go",
         "internal/cli/upgrade_watch_test.go"
       ]
     },
     "github.com/kazuph/ikesu/internal/layout": {
-      "sha256": "a69dd0e93e17e570866502bb0c59a2ef3755a53ce5d4e22cb8335b9787d20871",
+      "sha256": "f3bb3f236e8a0625cae79ec417f9fb02ecb7d761409c7c2d658e55cf160a7a1f",
       "files": [
         "internal/layout/layout_test.go",
+        "internal/layout/lean_diff_spec_test.go",
         "internal/layout/lean_diff_test.go",
         "internal/layout/main_test.go",
         "internal/layout/ops_test.go",
@@ -35580,7 +35652,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/render": {
-      "sha256": "e3dc714be18820c8c586f8f163c5023b6c55c5cd1601119133ec6c41432c81f3",
+      "sha256": "f153b31125dbdfc556dd7afb123cefe1f6ccd944ed9acb8cd3a360cf3d9f428e",
       "files": [
         "internal/render/agent_priority_test.go",
         "internal/render/agent_ui_contract_test.go",
@@ -35628,6 +35700,7 @@
         "internal/render/koi_pets_test.go",
         "internal/render/koi_preview_test.go",
         "internal/render/koi_raster_test.go",
+        "internal/render/koi_recovery_test.go",
         "internal/render/koi_return_test.go",
         "internal/render/koi_review_test.go",
         "internal/render/koi_revision2_test.go",
@@ -35728,7 +35801,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/tui": {
-      "sha256": "7f933cdaac1ae2c7eb83fd5c844b91fe149196e05616f69489db56bb9fc416bd",
+      "sha256": "8fe4f6dfce3b8bfb616c2d544d5e919ef18ffdec7b66822febab92b4332a3f62",
       "files": [
         "internal/tui/agent_ui_dialog_test.go",
         "internal/tui/agent_ui_load_test.go",
@@ -35942,5 +36015,5 @@
       ]
     }
   },
-  "assumptions": "59f90e5fa91761ea8169c58ae361fe55c4c964a0fe4bbcdf9aae8aaad0d9bde5"
+  "assumptions": "d391e11e8b3859e407d09b4b05674bb5414cd9455942b46ccfd441a31eaada08"
 }
