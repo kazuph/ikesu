@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "593a035a9d595903dc402a47c21a3018ae037485e0af86e27e3cdaec191587f7",
+      "sha256": "72f0496634a3da1c58b7f5ef863326dac5c157b320e229a5997ed971881e9bfc",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -381,6 +381,8 @@
         "third_party/vt/wide_wrap_test.go",
         "tools/assure/analyzers/coverageaudit/coverageaudit.go",
         "tools/assure/analyzers/discardaudit/discardaudit.go",
+        "tools/assure/analyzers/discardaudit/discardaudit_test.go",
+        "tools/assure/analyzers/discardaudit/testdata/src/example/example.go",
         "tools/assure/analyzers/panicaudit/panicaudit.go",
         "tools/assure/analyzers/panicaudit/panicaudit_test.go",
         "tools/assure/analyzers/panicaudit/testdata/src/example/example.go",
@@ -412,13 +414,13 @@
       "docs/formal/APPROVERS": "bb63c8509d794f4ff8f88b3fc2832b8ecea415ad3bb51d1f4f61e74f96ff6fdb",
       "go.mod": "d4b54270f338bfd779015d12a7e46bbef7458c52e8b9f649e78c639492173b02",
       "go.sum": "d7df7ee2753ddf6b148b3d2bcabf1332fb58d7fbf51799fc2805006339c2edf7",
-      "scripts/assure.sh": "854b412b4a976c0ef2c6cb2130a71719f43157663e8140c89b27c3d2be5f7fe8",
+      "scripts/assure.sh": "22e40432e621e85c57ff8b780d89e6c0960170ee9973adecc8e8b7c63cb69a7a",
       "scripts/test-go.py": "62de7ac0ee77a71bb85dd6c6ae050ba801c88a1edc47c2d81ae27c7878989bdf",
       "tools/assure/go.mod": "251ff8c717a725160e85716cb428102597d179049114d05d0d3e23ad3d38b825",
       "tools/assure/go.sum": "08717fa3d648dbf05ce81bd0fe6e307b4555056689bf9e136221d5bd46146061"
     },
     "gates": {
-      "assure-delta: base analyzer and regenerated head ledger": "CI",
+      "assure-delta: base analyzer and regenerated PR merge ledger": "CI",
       "assure: analyzers, ledger, bounded checks, library race": "CI",
       "existing lint, pure-package race, fuzz, TLC, vulnerability scan": "CI",
       "full tests and full race": "mini only"
@@ -35596,5 +35598,5 @@
       ]
     }
   },
-  "assumptions": "ec596a3df3a260df9e15b88aa6191ab2d6afe67701752077ae404e5aba933f3f"
+  "assumptions": "8bd1ada2c401d002dc976c3e4f26f2f205a38ec773b3b3c3f28b21f6be26e62d"
 }

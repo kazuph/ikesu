@@ -29,13 +29,26 @@ jobs:
           path: base
           fetch-depth: 0
           persist-credentials: false
+      - name: Record the audited PR tree
+        shell: bash
+        run: |
+          jq -n --arg repo "$GITHUB_REPOSITORY" --argjson pr "$ASSURE_PR" \
+            --arg base "$ASSURE_BASE" --arg head "$ASSURE_HEAD" --arg merge "$ASSURE_MERGE" \
+            --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+            '{repo: $repo, pr: $pr, base: $base, head: $head, merge: $merge, run: $run, attempt: $attempt}' \
+            > "$RUNNER_TEMP/assure-run-identity.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assure-run-identity-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/assure-run-identity.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Check bootstrap eligibility
         id: bootstrap
         working-directory: base
         shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$ASSURE_BASE"
-          printf 'assure trees base=%s head=%s merge=%s\n' "$ASSURE_BASE" "$ASSURE_HEAD" "$ASSURE_MERGE"
           tools=$(git ls-tree "$ASSURE_BASE" -- tools/assure)
           if [[ -z $tools ]]; then
             history=$(git log --full-history --format=%H -1 "$ASSURE_BASE" -- tools/assure)
