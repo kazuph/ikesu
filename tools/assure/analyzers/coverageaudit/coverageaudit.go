@@ -11,6 +11,6 @@ var Analyzer = &analysis.Analyzer{
 			pos := pass.Fset.PositionFor(file.Package, false)
 			pass.Report(analysis.Diagnostic{Pos: file.Package, Message: pos.Filename})
 		}
-		return nil, nil
+		return nil, nil //nolint:nilnil // The analysis driver requires a nil result when ResultType is unset.
 	},
 }

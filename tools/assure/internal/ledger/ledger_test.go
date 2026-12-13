@@ -140,14 +140,22 @@ func TestExample(t *testing.T) { _ = p.Bound{Name:"one", Claim:"fixed", Depth:1,
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := parseBound(expr.(*ast.CompositeLit)); err == nil {
+	literal, ok := expr.(*ast.CompositeLit)
+	if !ok {
+		t.Fatalf("expected a Bound literal, got %T", expr)
+	}
+	if _, err := parseBound(literal); err == nil {
 		t.Fatal("accepted a non-literal bound")
 	}
 	noDomain, err := parser.ParseExpr(`p.Bound{Name:"one", Claim:"fixed", Depth:1, WantCases:1, WantPerAction:map[string]uint64{"move":1}}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := parseBound(noDomain.(*ast.CompositeLit)); err == nil || !strings.Contains(err.Error(), "Domain") {
+	literal, ok = noDomain.(*ast.CompositeLit)
+	if !ok {
+		t.Fatalf("expected a Bound literal, got %T", noDomain)
+	}
+	if _, err := parseBound(literal); err == nil || !strings.Contains(err.Error(), "Domain") {
 		t.Fatalf("missing Domain: %v", err)
 	}
 }
