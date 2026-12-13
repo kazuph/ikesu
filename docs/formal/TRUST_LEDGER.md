@@ -4715,7 +4715,7 @@ Go 1.27.5、スキーマ 1
   - internal/cli/upgrade_bridge_test.go
   - internal/cli/upgrade_watch_test.go
 
-- github.com/kazuph/ikesu/internal/render `905e140ac8652f331f830ef68cb0a1903691af415ca9e6075dc28fb4d4f70287`
+- github.com/kazuph/ikesu/internal/render `e3dc714be18820c8c586f8f163c5023b6c55c5cd1601119133ec6c41432c81f3`
   - internal/render/agent_priority_test.go
   - internal/render/agent_ui_contract_test.go
   - internal/render/agent_ui_titles_test.go
