@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"github.com/kazuph/ikesu/internal/teststate"
 	"net"
 	"os"
 	"os/exec"
@@ -95,7 +96,7 @@ func emfileChild() {
 	}
 	fmt.Println("full")
 	sawEMFILE := make(chan struct{}, 1)
-	probe := &observingListener{UnixListener: ln.(*net.UnixListener), emfile: sawEMFILE}
+	probe := &observingListener{UnixListener: teststate.RequireType[*net.UnixListener](t, ln), emfile: sawEMFILE}
 	accepted := make(chan error, 1)
 	go func() {
 		c, err := acceptWithRetry(probe, func() bool { return false })

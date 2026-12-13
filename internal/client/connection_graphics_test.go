@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/kazuph/ikesu/internal/teststate"
 	"image/color"
 	"image/png"
 	"os"
@@ -94,7 +95,7 @@ func TestEndpointReaderAcknowledgesReconstructedGraphicsRevision(t *testing.T) {
 			}
 			for y := 0; y < image.Height; y++ {
 				for x := 0; x < image.Width; x++ {
-					got := color.NRGBAModel.Convert(decoded.At(x, y)).(color.NRGBA)
+					got := teststate.RequireType[color.NRGBA](t, color.NRGBAModel.Convert(decoded.At(x, y)))
 					index := (y*image.Width + x) * 4
 					if !bytes.Equal([]byte{got.R, got.G, got.B, got.A}, pixels[index:index+4]) {
 						t.Fatal("outer terminal received changed pixels")

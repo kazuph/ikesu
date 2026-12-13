@@ -11,7 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"image"
-	"image/color"
+	"image/draw"
 	"image/png"
 	"io"
 	"os"
@@ -38,14 +38,9 @@ func rgba(data []byte, format, width, height int) ([]byte, error) {
 		if img.Bounds().Dx() != width || img.Bounds().Dy() != height {
 			return nil, fmt.Errorf("PNG dimensions changed")
 		}
-		out := make([]byte, width*height*4)
-		for y := 0; y < height; y++ {
-			for x := 0; x < width; x++ {
-				c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
-				copy(out[(y*width+x)*4:], []byte{c.R, c.G, c.B, c.A})
-			}
-		}
-		return out, nil
+		out := image.NewNRGBA(image.Rect(0, 0, width, height))
+		draw.Draw(out, out.Bounds(), img, img.Bounds().Min, draw.Src)
+		return out.Pix, nil
 	}
 	if format == 32 && len(data) == width*height*4 {
 		return data, nil

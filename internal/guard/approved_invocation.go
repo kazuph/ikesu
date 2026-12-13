@@ -19,11 +19,15 @@ func invocationHash(i Input) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	identity, err := executableFileIdentity(info)
+	if err != nil {
+		return "", err
+	}
 	data, err := json.Marshal(struct {
 		Cwd, Executable string
 		Argv            []string
 		Identity        executableIdentity
-	}{physical(i.Cwd), physical(executable), append([]string{i.Command}, i.Args...), executableFileIdentity(info)})
+	}{physical(i.Cwd), physical(executable), append([]string{i.Command}, i.Args...), identity})
 	if err != nil {
 		return "", err
 	}
@@ -114,7 +118,10 @@ func lineClaimHash(i Input) (string, bool) {
 			if err != nil || !info.Mode().IsRegular() {
 				return "", false
 			}
-			identity := executableFileIdentity(info)
+			identity, err := executableFileIdentity(info)
+			if err != nil {
+				return "", false
+			}
 			script = &identity
 		}
 	}
@@ -131,10 +138,14 @@ func lineClaimHash(i Input) (string, bool) {
 		if err != nil {
 			return "", false
 		}
+		identity, err := executableFileIdentity(info)
+		if err != nil {
+			return "", false
+		}
 		program = &struct {
 			Path     string
 			Identity executableIdentity
-		}{physical(abs), executableFileIdentity(info)}
+		}{physical(abs), identity}
 	}
 	data, err := json.Marshal(struct {
 		Kind    string

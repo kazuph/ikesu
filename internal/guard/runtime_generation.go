@@ -87,7 +87,11 @@ func loadGeneration(shell *privateDirectory) (string, *privateDirectory, runtime
 }
 func (a *Assets) generationMatches(dir *privateDirectory, g runtimeGeneration, files bool) bool {
 	target, info, err := a.trustedSource()
-	if err != nil || target != g.Executable || executableFileIdentity(info) != g.Native || !reflect.DeepEqual(a.Config, g.Policy) {
+	if err != nil || target != g.Executable || !reflect.DeepEqual(a.Config, g.Policy) {
+		return false
+	}
+	identity, err := executableFileIdentity(info)
+	if err != nil || identity != g.Native {
 		return false
 	}
 	link, err := dir.readlink("ikesu")
@@ -120,6 +124,10 @@ func (a *Assets) buildGeneration(shell *privateDirectory) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	identity, err := executableFileIdentity(info)
+	if err != nil {
+		return "", err
+	}
 	name := "generation-" + rand.Text()
 	dir, err := shell.child(name, true)
 	if err != nil {
@@ -132,7 +140,7 @@ func (a *Assets) buildGeneration(shell *privateDirectory) (string, error) {
 			discardGeneration(shell, name)
 		}
 	}()
-	generation := runtimeGeneration{Executable: target, Native: executableFileIdentity(info), Policy: a.Config, Files: map[string]string{}}
+	generation := runtimeGeneration{Executable: target, Native: identity, Policy: a.Config, Files: map[string]string{}}
 	generator := NewAssets(a.Root, a.Pane, target, a.Config)
 	generator.meta = a.meta
 	for name, data := range generator.startupPayloads(filepath.Dir(a.RuntimePath())) {
@@ -319,7 +327,11 @@ func (a *Assets) trustedSource() (string, os.FileInfo, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	if a.native != (executableIdentity{}) && a.native != executableFileIdentity(info) {
+	identity, err := executableFileIdentity(info)
+	if err != nil {
+		return "", nil, err
+	}
+	if a.native != (executableIdentity{}) && a.native != identity {
 		return "", nil, fmt.Errorf("trusted guard executable was replaced")
 	}
 	return target, info, nil

@@ -8,7 +8,8 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"image/color"
+	"image"
+	"image/draw"
 	"image/png"
 	"io"
 	"os"
@@ -87,20 +88,16 @@ func run() error {
 		}
 		header, _, _ := strings.Cut(string(data), ";")
 		hashes := map[uint32]string{}
-		for id, image := range images.Images {
-			pixels := image.Data
-			if image.Format == 100 {
+		for id, img := range images.Images {
+			pixels := img.Data
+			if img.Format == 100 {
 				decoded, err := png.Decode(bytes.NewReader(pixels))
 				if err != nil {
 					continue
 				}
-				pixels = make([]byte, 0, image.Width*image.Height*4)
-				for y := 0; y < image.Height; y++ {
-					for x := 0; x < image.Width; x++ {
-						c := color.NRGBAModel.Convert(decoded.At(x, y)).(color.NRGBA)
-						pixels = append(pixels, c.R, c.G, c.B, c.A)
-					}
-				}
+				rgba := image.NewNRGBA(image.Rect(0, 0, img.Width, img.Height))
+				draw.Draw(rgba, rgba.Bounds(), decoded, decoded.Bounds().Min, draw.Src)
+				pixels = rgba.Pix
 			}
 			hashes[id] = fmt.Sprintf("%x", sha256.Sum256(pixels))
 		}

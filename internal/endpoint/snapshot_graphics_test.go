@@ -2,6 +2,7 @@ package endpoint
 
 import (
 	"bytes"
+	"github.com/kazuph/ikesu/internal/teststate"
 	"image/color"
 	"image/png"
 	"math/rand"
@@ -52,7 +53,7 @@ func TestSnapshotCompressesLargeRawGraphicsWithoutChangingPixels(t *testing.T) {
 					if channels == 4 {
 						want.A = pixels[i+3]
 					}
-					if got := color.NRGBAModel.Convert(actual.At(x, y)).(color.NRGBA); got != want {
+					if got := teststate.RequireType[color.NRGBA](t, color.NRGBAModel.Convert(actual.At(x, y))); got != want {
 						t.Fatalf("pixel %d,%d = %+v want %+v", x, y, got, want)
 					}
 				}

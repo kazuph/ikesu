@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"github.com/kazuph/ikesu/internal/teststate"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -195,8 +196,8 @@ func TestClientMachineHeaderSeparator(t *testing.T) {
 	if len(native) != 1 || native[0]["sel"] != float64(0) {
 		t.Fatalf("native menu selection = %+v", native)
 	}
-	items := native[0]["items"].([]any)
-	if len(items) != 4 || items[1].(map[string]any)["separator"] != true {
+	items := teststate.RequireType[[]any](t, native[0]["items"])
+	if len(items) != 4 || teststate.RequireType[map[string]any](t, items[1])["separator"] != true {
 		t.Fatalf("native menu items = %+v", items)
 	}
 	out := render.Compose(in)
