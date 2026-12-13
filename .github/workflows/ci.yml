@@ -169,7 +169,11 @@ jobs:
               tar -xz -C "$RUNNER_TEMP" elan-init
             "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain none
           fi
-          "$HOME/.elan/bin/elan" toolchain install "$(<docs/formal/lean/lean-toolchain)"
+          toolchain="$(<docs/formal/lean/lean-toolchain)"
+          # A cache hit restores the toolchain, and elan refuses to install it twice.
+          if ! "$HOME/.elan/bin/elan" toolchain list | grep -qF "$toolchain"; then
+            "$HOME/.elan/bin/elan" toolchain install "$toolchain"
+          fi
           printf '%s\n' "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: Check Lean proofs and layout correspondence
         shell: bash
