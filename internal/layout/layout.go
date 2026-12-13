@@ -6,7 +6,12 @@
 // Horizontal stacks panes top and bottom.
 package layout
 
-import "math"
+import (
+	"math"
+
+	"github.com/kazuph/ikesu/internal/assure/checked"
+	"github.com/kazuph/ikesu/internal/assure/contract"
+)
 
 // Direction is the axis a split divides.
 type Direction int
@@ -58,6 +63,9 @@ func SplitNode(dir Direction, ratio float64, first, second *Node) *Node {
 }
 
 func clampRatio(r float64) float64 {
+	if math.IsNaN(r) {
+		return 0.5
+	}
 	if r < 0.1 {
 		return 0.1
 	}
@@ -135,6 +143,9 @@ func (l *Layout) PaneIDs() []int {
 // SplitFocused splits the focused pane in direction dir at ratio 0.5, puts
 // newPane as the second child and moves focus to it.
 func (l *Layout) SplitFocused(dir Direction, newPane int) {
+	if contract.On {
+		contract.Requires(newPane >= 0 && !l.HasPane(newPane), "split requires a fresh nonnegative pane ID")
+	}
 	l.SplitAt(l.focus, dir, newPane, 0.5, true)
 }
 
@@ -142,6 +153,9 @@ func (l *Layout) SplitFocused(dir Direction, newPane int) {
 // as the second child, and optionally moves focus to it. Returns false if
 // pane does not exist.
 func (l *Layout) SplitAt(pane int, dir Direction, newPane int, ratio float64, focus bool) bool {
+	if contract.On {
+		contract.Requires(newPane >= 0 && !l.HasPane(newPane), "split requires a fresh nonnegative pane ID")
+	}
 	if !containsID(collectIDs(l.root), pane) {
 		return false
 	}
@@ -453,7 +467,11 @@ func splitRect(area Rect, dir Direction, ratio float64) (Rect, Rect) {
 	// SPEC G1: cells = axis_len × ratio computed in f32; an exact .5 rounds
 	// up to the first side and the second side owns the remainder.
 	round := func(n int, r float64) int {
-		return int(math.Round(float64(float32(n) * float32(r))))
+		cut, ok := checked.FloatToInt(math.Round(float64(float32(n) * float32(r))))
+		if !ok {
+			cut = 0
+		}
+		return max(0, min(cut, n))
 	}
 	switch dir {
 	case Vertical:
