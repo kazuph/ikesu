@@ -25,6 +25,7 @@ func writeMouseInput(out io.Writer, button, x, y int, release bool) {
 		suffix = "m"
 	}
 	if _, err := fmt.Fprintf(out, "\x1b[<%d;%d;%d%s", button, x, y, suffix); err != nil {
+		// PANIC: マウスイベントを書き込めなければ、要求したドラッグ操作を再現できない。
 		panic(err)
 	}
 }
@@ -38,13 +39,16 @@ func recordMouseInput(observer *timeline, out io.Writer, event map[string]any, b
 func runDragTrial(path string, observer *timeline, out io.Writer, mu *sync.Mutex) {
 	data, err := os.ReadFile(path)
 	if err != nil {
+		// PANIC: ドラッグ試験の設定ファイルが読めなければ、指定された試験を実行できない。
 		panic(err)
 	}
 	var trial dragTrial
 	if err = json.Unmarshal(data, &trial); err != nil {
+		// PANIC: ドラッグ試験の設定が壊れていれば、有効な試行条件を決められない。
 		panic(err)
 	}
 	if trial.Count <= 0 || trial.Rate <= 0 || trial.Warmup < 0 {
+		// PANIC: 回数・頻度・ウォームアップの指定が不正なら、ドラッグの測定条件を満たさない。
 		panic("invalid trial counts/rate")
 	}
 	mu.Lock()
@@ -74,9 +78,11 @@ func runDragTrial(path string, observer *timeline, out io.Writer, mu *sync.Mutex
 		x, wx, wy = observer.cols-25, observer.cols-26, 2
 		dx = -1
 	default:
+		// PANIC: 未対応のドラッグ種別では、操作対象と方向を決められない。
 		panic("unsupported drag kind")
 	}
 	if x <= 0 || y <= 0 || wx <= 0 || wy <= 0 {
+		// PANIC: 初期の境界線が見つからなければ、ドラッグの変化量を測れない。
 		panic("initial divider not found")
 	}
 	observer.record(map[string]any{"type": "trial", "clock_ns": monotonicNS(), "config": trial, "x": x, "y": y, "watch_x": wx, "watch_y": wy, "dx": dx, "dy": dy, "cols": observer.cols, "rows": observer.rows})

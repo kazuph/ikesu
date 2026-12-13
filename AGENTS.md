@@ -59,3 +59,9 @@ ikesu は開発者体験を良くするための道具なので、ikesu 自身�
 - 公開済みReleaseの再アップロード・差替えは禁止。公開前の失敗でdraftが残った場合も自動で上書きしない。親が失敗箇所とdraftの状態を確認する。tapだけ失敗した場合はActionsのworkflow_dispatchで公開済みのタグを入力し、ReleaseのSHA256SUMSからtap更新だけを再開する。tapは最新を取得してFormulaだけ変更し、版の後退・同版の別内容を拒否する。並行したtap更新は通常のfast-forward pushで競合を拒否するため、失敗側を最新tapから再開する。force pushしない。
 - `HOMEBREW_TAP_DEPLOY_KEY`は親が登録する専用の書込deploy key。tap更新job以外へ渡さない。権限はtap全体に及ぶため、Formulaの他の項目を変更しない。SSHホスト鍵はGitHubのHTTPS meta APIから取得して厳密照合し、一時秘密鍵・known_hostsをjob終了時に削除する。署名用P12はMac署名stepだけで使い、元のkeychain検索順を復元して一時keychainを削除する。秘密をログ・artifact・cacheへ含めず、鍵jobではRelease内のスクリプトを実行しない。漏洩時は親がhomebrew-tapの該当deploy keyとikesu側secretを削除して失効させる。
 - Mac判断待ちパネル（`ikesu-mac-dialog-v*`）・tb・`ikesu mac-dialog install`の配信は変更しない。CLIのIntel/Linux対応はパネル/tbの対応拡張を意味しない。パネル/tbは従来どおりApple Silicon Macのみ。
+
+## assure の信頼台帳
+
+- `docs/formal/TRUST_LEDGER.json` に例外と検査の範囲を記録する。関連する変更は `scripts/assure.sh generate` で台帳を再生成し、JSON と Markdown をまとめてコミットする。
+- `unsafe` の使用には `// SAFETY:`、テスト外の明示的な `panic` には `// PANIC:` を添え、成立条件または停止理由を書く。
+- 信頼面の拡大は自動マージ条件の範囲外。店長が台帳を確認し、監査が出力した SHA とダイジェスト付きの1行を PR にコメントする。承認は指定の head SHA に限る。緑の後でコメントを削除した場合、緑は再実行まで残る。マージ直前に信頼済みの `scripts/assure.sh premerge <PR番号>` を実行し、同じ PR 番号・base・head・合成マージコミットで新しい緑を確認する。base が進んで合成マージコミットが変わった場合は、古い run の再実行ではなく新しい PR の run を待つ。エージェントは承認コメントや旧方式の `trust-expansion` ラベルを付けない。

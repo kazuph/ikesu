@@ -10,6 +10,7 @@ import (
 )
 
 func TestIndexedHistoryOutputAndHandoffMetadataStayAligned(t *testing.T) {
+	// SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。
 	rowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{}))
 	for _, budget := range []int{-1, 0, 3 * rowBytes, 30 * rowBytes} {
 		p, restored := recordedTestPane(t), recordedTestPane(t)

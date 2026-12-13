@@ -33,6 +33,7 @@ func main() {
 	cmd := exec.Command(flag.Arg(0), flag.Args()[1:]...)
 	f, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 45, Cols: 160})
 	if err != nil {
+		// PANIC: PTY を起動できなければ、読み取り速度を測定できないため試験を停止する。
 		panic(err)
 	}
 	var emu *vt.Emulator
