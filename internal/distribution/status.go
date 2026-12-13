@@ -146,7 +146,7 @@ func (i *Installer) inspectMacDaemon(s *Status, registeredRoot, directory string
 		Owner, Root, Version string
 		AllMachines          bool `json:"all_machines"`
 	}
-	data, err := os.ReadFile(filepath.Join(directory, "daemon-state.json"))
+	data, err = os.ReadFile(filepath.Join(directory, "daemon-state.json"))
 	if err != nil {
 		return
 	}

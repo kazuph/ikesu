@@ -788,3 +788,35 @@ func writeUnmaskedServerText(w io.Writer, text string) error {
 	_, err := w.Write(append(hdr[:4], payload...))
 	return err
 }
+
+type slackDeleteFailure struct {
+	*mockSlack
+	err error
+}
+
+func (s slackDeleteFailure) DeleteMessage(context.Context, string) error {
+	return s.err
+}
+
+func TestDeletePostRecognizesWrappedSlackError(t *testing.T) {
+	for _, tc := range []struct {
+		code    string
+		deleted bool
+	}{
+		{code: "message_not_found", deleted: true},
+		{code: "cant_delete_message"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			d := &Daemon{
+				slack: slackDeleteFailure{
+					mockSlack: newMockSlack("C1"),
+					err:       fmt.Errorf("delete request: %w", &APIError{Code: tc.code}),
+				},
+				log: func(string) {},
+			}
+			if got := d.deletePostByTS(postRef{Channel: "C1", TS: "1.2"}, func() bool { return true }, nil); got != tc.deleted {
+				t.Fatalf("delete result = %t, want %t", got, tc.deleted)
+			}
+		})
+	}
+}
