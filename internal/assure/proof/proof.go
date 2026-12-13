@@ -4,95 +4,162 @@
 package proof
 
 import (
+	"fmt"
+	"maps"
 	"slices"
 	"testing"
 )
 
 // Bound declares the checked domain and expected coverage. Declare it with
 // constant literals in a *_spec_test.go file so the trust ledger can read it.
+// WantCases counts all attempted transitions, including WantAssumed exclusions.
+// WantPerAction counts valid transitions by action name.
 type Bound struct {
-	Name, Claim string
-	Depth       int
-	Domain      map[string]string
-	WantCases   uint64
-	WantAssumed uint64
+	Name, Claim   string
+	Depth         int
+	Domain        map[string]string
+	WantCases     uint64
+	WantAssumed   uint64
+	WantPerAction map[string]uint64
 }
 
-// System describes the initial states and transitions to check. Step must call
-// production code. Callbacks must preserve the inputs for other branches;
-// copy mutable state before changing it.
+// System describes an exploration. Init must return fresh values in the same
+// order on each call. Actions must return stable descriptors independent of
+// mutable state. Step must call production code and be deterministic on replay.
+// Actions, Name, Pre and Inv must not mutate state. If Key is set, it must
+// encode the complete state without collisions.
 type System[S, A any] struct {
 	Init    func() []S
 	Actions func(S) []A
-	Step    func(S, A) (next S, ok bool) // false excludes this transition by assumption.
-	Key     func(S) string               // Optional. Equal keys must have equivalent future transitions.
+	Name    func(A) string
+	Pre     func(S, A) bool // Optional. False excludes a transition by assumption.
+	Step    func(S, A) S
+	Key     func(S) string // Optional. By default no states are deduplicated.
 	Inv     func(S) error
 }
 
 // Result counts enqueued states (unique when Key is set), attempted
-// transitions, and transitions excluded by assumption.
-type Result struct{ States, Transitions, Assumed uint64 }
+// transitions, exclusions, and valid transitions by action.
+type Result struct {
+	States      uint64
+	Transitions uint64
+	Assumed     uint64
+	PerAction   map[string]uint64
+}
 
-// Exhaust checks all paths up to Depth in breadth-first order. The invariant
-// is checked on every initial state and every successful transition, even when
-// the resulting state has already been enqueued.
-func Exhaust[S, A any](t testing.TB, b Bound, sys System[S, A]) Result {
+// Exhaust fails the test if Run fails.
+func Exhaust[S, A any](t testing.TB, b Bound, sys System[S, A]) {
 	t.Helper()
-	type node struct {
-		state  S
-		parent *node
-		action A
-	}
 	var result Result
-	var nextDepth []*node
+	passed := false
+	defer func() {
+		if err := writeReceipt(b.Name, result, passed); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	var err error
+	result, err = Run(b, sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	passed = true
+}
+
+// Run explores paths breadth first and recreates mutable states from their
+// initial state for each branch. Every initial state and successful transition
+// is checked, including successors that have already been visited.
+func Run[S, A any](b Bound, sys System[S, A]) (Result, error) {
+	result := Result{PerAction: make(map[string]uint64)}
+	if sys.Init == nil || sys.Actions == nil || sys.Name == nil || sys.Step == nil || sys.Inv == nil || b.Depth < 0 {
+		return result, fmt.Errorf("%s: incomplete system or invalid depth %d", b.Name, b.Depth)
+	}
+	type path struct {
+		initial int
+		actions []A
+	}
 	seen := make(map[string]struct{})
-	enqueue := func(n *node) {
-		t.Helper()
-		if err := sys.Inv(n.state); err != nil {
-			var trace []A
-			initial := n
-			for initial.parent != nil {
-				trace = append(trace, initial.action)
-				initial = initial.parent
-			}
-			slices.Reverse(trace)
-			t.Fatalf("%s: initial state %+v, actions %v: %v", b.Name, initial.state, trace, err)
+	var nextDepth []path
+	visit := func(p path, state S) error {
+		if err := sys.Inv(state); err != nil {
+			return fmt.Errorf("%s: initial state %d, actions %v: %w", b.Name, p.initial, p.actions, err)
 		}
 		if sys.Key != nil {
-			key := sys.Key(n.state)
+			key := sys.Key(state)
 			if _, exists := seen[key]; exists {
-				return
+				return nil
 			}
 			seen[key] = struct{}{}
 		}
 		result.States++
-		nextDepth = append(nextDepth, n)
+		nextDepth = append(nextDepth, p)
+		return nil
 	}
-	for _, state := range sys.Init() {
-		enqueue(&node{state: state})
+	initial := sys.Init()
+	replay := func(p path) (S, error) {
+		states := sys.Init()
+		if len(states) != len(initial) {
+			var zero S
+			return zero, fmt.Errorf("%s: Init returned %d states on replay, want %d", b.Name, len(states), len(initial))
+		}
+		state := states[p.initial]
+		for _, a := range p.actions {
+			state = sys.Step(state, a)
+		}
+		return state, nil
+	}
+	for i, state := range initial {
+		if err := visit(path{initial: i}, state); err != nil {
+			return result, err
+		}
 	}
 	for depth := 0; depth < b.Depth; depth++ {
 		currentDepth := nextDepth
 		nextDepth = nil
-		for _, n := range currentDepth {
-			for _, action := range sys.Actions(n.state) {
+		for _, p := range currentDepth {
+			state, err := replay(p)
+			if err != nil {
+				return result, err
+			}
+			for _, action := range sys.Actions(state) {
 				result.Transitions++
-				state, ok := sys.Step(n.state, action)
-				if !ok {
+				name := sys.Name(action)
+				if name == "" {
+					return result, fmt.Errorf("%s: empty action name for %v", b.Name, action)
+				}
+				if _, ok := result.PerAction[name]; !ok {
+					result.PerAction[name] = 0
+				}
+				branch, err := replay(p)
+				if err != nil {
+					return result, err
+				}
+				if sys.Pre != nil && !sys.Pre(branch, action) {
 					result.Assumed++
 					continue
 				}
-				enqueue(&node{state: state, parent: n, action: action})
+				result.PerAction[name]++
+				child := path{p.initial, append(slices.Clone(p.actions), action)}
+				if err := visit(child, sys.Step(branch, action)); err != nil {
+					return result, err
+				}
 			}
 		}
 	}
 	switch {
 	case result.Transitions == 0:
-		t.Fatalf("%s: vacuous check: no transitions", b.Name)
+		return result, fmt.Errorf("%s: vacuous check: no transitions", b.Name)
 	case result.Transitions == result.Assumed:
-		t.Fatalf("%s: vacuous check: all %d transitions excluded", b.Name, result.Transitions)
+		return result, fmt.Errorf("%s: vacuous check: all %d transitions excluded", b.Name, result.Transitions)
 	case result.Transitions != b.WantCases || result.Assumed != b.WantAssumed:
-		t.Fatalf("%s: transitions=%d (want %d), assumed=%d (want %d)", b.Name, result.Transitions, b.WantCases, result.Assumed, b.WantAssumed)
+		return result, fmt.Errorf("%s: transitions=%d (want %d), assumed=%d (want %d)", b.Name, result.Transitions, b.WantCases, result.Assumed, b.WantAssumed)
 	}
-	return result
+	for _, name := range slices.Sorted(maps.Keys(result.PerAction)) {
+		if result.PerAction[name] == 0 {
+			return result, fmt.Errorf("%s: vacuous check: action %q has no valid transitions", b.Name, name)
+		}
+	}
+	if !maps.Equal(result.PerAction, b.WantPerAction) {
+		return result, fmt.Errorf("%s: valid transitions per action=%v (want %v)", b.Name, result.PerAction, b.WantPerAction)
+	}
+	return result, nil
 }
