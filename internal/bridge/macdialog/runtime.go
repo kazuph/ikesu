@@ -45,22 +45,22 @@ func Run(ctx context.Context, cfg Config, logFn func(string)) error {
 		return err
 	}
 	unlockDaemon, err := core.AcquireDaemonLock(cfg.StateDir)
-	if err != nil {
-		return err
-	}
-	if unlockDaemon == nil {
+	if errors.Is(err, core.ErrLockHeld) {
 		logFn("同じstateのデーモンは起動済みです")
 		return nil
+	}
+	if err != nil {
+		return err
 	}
 	defer unlockDaemon()
 
 	unlockRun, err := core.AcquireNamedLock(cfg.StateDir, "run.lock")
-	if err != nil {
-		return err
-	}
-	if unlockRun == nil {
+	if errors.Is(err, core.ErrLockHeld) {
 		logFn("同じstateのデーモンは起動済みです")
 		return nil
+	}
+	if err != nil {
+		return err
 	}
 	defer unlockRun()
 

@@ -219,7 +219,7 @@ func (m *mockSlack) Message(_ context.Context, ts string) (*SlackMessage, error)
 	defer m.mu.Unlock()
 	p := m.posts[ts]
 	if p == nil {
-		return nil, nil
+		return nil, ErrMessageNotFound
 	}
 	return &SlackMessage{
 		TS:        p.TS,

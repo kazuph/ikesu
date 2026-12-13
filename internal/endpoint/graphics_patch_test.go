@@ -22,8 +22,8 @@ func TestGraphicsPatchExactPixelsAndFullImageBoundary(t *testing.T) {
 				next.Data[(y*next.Width+x)*(format/8)+1] ^= 255
 			}
 		}
-		patch, err := makeGraphicsPatch(1, base, next)
-		if err != nil || patch == nil || len(patch.Rects) != 1 {
+		patch, ok, err := makeGraphicsPatch(1, base, next)
+		if err != nil || !ok || len(patch.Rects) != 1 {
 			t.Fatalf("small update: patch=%v err=%v", patch, err)
 		}
 		r := patch.Rects[0]
@@ -63,7 +63,7 @@ func TestGraphicsPatchExactPixelsAndFullImageBoundary(t *testing.T) {
 			t.Fatal("out of bounds rectangle accepted")
 		}
 		next.Data = bytes.Repeat([]byte{17}, len(base.Data))
-		if patch, err := makeGraphicsPatch(1, base, next); err != nil || patch != nil {
+		if patch, ok, err := makeGraphicsPatch(1, base, next); err != nil || ok {
 			t.Fatalf("wide change must send ordinary full image: %v %v", patch, err)
 		}
 	}
@@ -71,8 +71,8 @@ func TestGraphicsPatchExactPixelsAndFullImageBoundary(t *testing.T) {
 
 func TestGraphicsPatchSixtyPercentAndUnchangedImage(t *testing.T) {
 	base := kitty.Image{ID: 42, Format: 32, Width: 1024, Height: 256, Data: make([]byte, 1024*256*4)}
-	patch, err := makeGraphicsPatch(1, base, base)
-	if err != nil || patch == nil || len(patch.Rects) != 0 || !sameGraphicsKey(patch.Key, patch.Base) {
+	patch, ok, err := makeGraphicsPatch(1, base, base)
+	if err != nil || !ok || len(patch.Rects) != 0 || !sameGraphicsKey(patch.Key, patch.Base) {
 		t.Fatal("unchanged image did not retain its base", err)
 	}
 	// Exactly 60% at integer pixel precision remains a patch; the next pixel
@@ -84,8 +84,8 @@ func TestGraphicsPatchSixtyPercentAndUnchangedImage(t *testing.T) {
 		next.Data = bytes.Clone(base.Data)
 		next.Data[0] = 1
 		next.Data[((base.Height-1)*base.Width+width-1)*4] = 1
-		patch, err := makeGraphicsPatch(1, base, next)
-		if err != nil || (patch != nil) != (width == 600) {
+		patch, ok, err := makeGraphicsPatch(1, base, next)
+		if err != nil || ok != (width == 600) {
 			t.Fatalf("width=%d patch=%v err=%v", width, patch, err)
 		}
 	}

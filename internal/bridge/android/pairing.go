@@ -312,6 +312,8 @@ func (p *Pairing) Close() {
 	p.candidates = nil
 }
 
+var errPairControlActive = errors.New("pairing control already active")
+
 // ListenPairControl serves pair_start/pair_confirm/pair_cancel over <stateDir>/pair.sock.
 func ListenPairControl(sockPath string, hub *MobileHub) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(sockPath), 0700); err != nil {
@@ -319,7 +321,7 @@ func ListenPairControl(sockPath string, hub *MobileHub) (func(), error) {
 	}
 	if conn, err := net.DialTimeout("unix", sockPath, 300*time.Millisecond); err == nil {
 		_ = conn.Close()
-		return nil, nil
+		return nil, errPairControlActive
 	}
 	_ = os.Remove(sockPath)
 	ln, err := net.Listen("unix", sockPath)

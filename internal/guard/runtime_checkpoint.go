@@ -82,11 +82,11 @@ func restoreRuntimeFile(dir *privateDirectory, name string, f runtimeFile) error
 // old directory before a later handoff step fails and rolls back.
 func captureRuntimeGeneration(shell *privateDirectory, name string) (map[string]runtimeFile, error) {
 	if !generationName(name) {
-		return nil, nil
+		return map[string]runtimeFile{}, nil
 	}
 	dir, err := shell.child(name, false)
 	if os.IsNotExist(err) {
-		return nil, nil
+		return map[string]runtimeFile{}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -104,7 +104,7 @@ func captureRuntimeGeneration(shell *privateDirectory, name string) (map[string]
 }
 
 func restoreRuntimeGeneration(shell *privateDirectory, name string, files map[string]runtimeFile) error {
-	if files == nil {
+	if len(files) == 0 {
 		return nil
 	}
 	dir, err := shell.child(name, true)
