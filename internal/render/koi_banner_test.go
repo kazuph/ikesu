@@ -234,7 +234,7 @@ func bannerPixelsMatch(frame *image.Paletted, expected *image.RGBA) (int, int, b
 	}
 	converted := make([]color.RGBA, len(frame.Palette))
 	for i, c := range frame.Palette {
-		converted[i] = color.RGBAModel.Convert(c).(color.RGBA)
+		converted[i] = rgba8(c)
 	}
 	for y := 0; y < h; y++ {
 		row := frame.Pix[y*frame.Stride : y*frame.Stride+w]
@@ -264,7 +264,7 @@ func TestBannerPixelsMatchAgreesWithPerPixelCompare(t *testing.T) {
 	}
 	for y := 0; y < 3; y++ {
 		for x := 0; x < 5; x++ {
-			expected.SetRGBA(x, y, color.RGBAModel.Convert(frame.At(x, y)).(color.RGBA))
+			expected.SetRGBA(x, y, teststate.RequireType[color.RGBA](t, color.RGBAModel.Convert(frame.At(x, y))))
 		}
 	}
 	if _, _, ok := bannerPixelsMatch(frame, expected); !ok {

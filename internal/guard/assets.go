@@ -59,7 +59,7 @@ func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") +
 func NewAssets(root, pane, exe string, c Config) *Assets {
 	a := &Assets{Root: root, Pane: pane, Bin: filepath.Join(root, "guard", "bin", pane), MarkerPath: filepath.Join(root, "guard", "agent-panes", pane+".json"), Executable: exe, Config: c}
 	if info, err := os.Stat(exe); err == nil {
-		a.native = executableFileIdentity(info)
+		a.native, _ = executableFileIdentity(info)
 	}
 	return a
 }

@@ -2,6 +2,7 @@ package render
 
 import (
 	"bytes"
+	"github.com/kazuph/ikesu/internal/teststate"
 	"image"
 	"image/color"
 	"image/png"
@@ -31,7 +32,7 @@ func TestKoiRingPNGPreservesExactPixels(t *testing.T) {
 		}
 		for y := 0; y < k.H; y++ {
 			for x := 0; x < k.W; x++ {
-				got := color.RGBAModel.Convert(decoded.At(x, y)).(color.RGBA)
+				got := teststate.RequireType[color.RGBA](t, color.RGBAModel.Convert(decoded.At(x, y)))
 				if want := original.RGBAAt(x, y); got != want {
 					t.Fatalf("key=%+v pixel=(%d,%d) got=%v want=%v", k, x, y, got, want)
 				}

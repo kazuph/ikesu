@@ -71,7 +71,10 @@ func (a *Assets) rebindSocket(checkpoint *RuntimeCheckpoint, socket string) (err
 	if err != nil {
 		return err
 	}
-	a.native = executableFileIdentity(info)
+	a.native, err = executableFileIdentity(info)
+	if err != nil {
+		return err
+	}
 	if err = a.publishRuntime(); err != nil {
 		return err
 	}

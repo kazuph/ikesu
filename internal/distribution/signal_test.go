@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
+	"github.com/kazuph/ikesu/internal/teststate"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -110,7 +111,7 @@ func TestRealSignalsCompleteRegistrationRollback(t *testing.T) {
 		t.Run(sig.String(), func(t *testing.T) {
 			fixture, release := fixtureInstaller(t)
 			// Use the existing package service, adding basename routes via its TLS client.
-			source := fixture.Fetch.(fixtureReleaseService).server
+			source := teststate.RequireType[fixtureReleaseService](t, fixture.Fetch).server
 			service := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				request, err := http.NewRequestWithContext(r.Context(), "GET", source.URL+"/kazuph/herdr/releases/download/"+release.Tag+r.URL.Path, nil)
 				if err != nil {

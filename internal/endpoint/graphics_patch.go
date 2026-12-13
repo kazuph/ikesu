@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
-	"image/color"
+	"image/draw"
 	"image/png"
 
 	"github.com/kazuph/ikesu/internal/kitty"
@@ -38,12 +38,7 @@ func canonicalGraphics(source kitty.Image) (kitty.Image, error) {
 			return kitty.Image{}, fmt.Errorf("PNG dimensions differ from image")
 		}
 		rgba := image.NewNRGBA(image.Rect(0, 0, source.Width, source.Height))
-		for y := 0; y < source.Height; y++ {
-			for x := 0; x < source.Width; x++ {
-				c := color.NRGBAModel.Convert(decoded.At(x, y)).(color.NRGBA)
-				copy(rgba.Pix[rgba.PixOffset(x, y):], []byte{c.R, c.G, c.B, c.A})
-			}
-		}
+		draw.Draw(rgba, rgba.Bounds(), decoded, decoded.Bounds().Min, draw.Src)
 		source.Format, source.Data = 32, rgba.Pix
 		return source, nil
 	}
