@@ -58,6 +58,7 @@ func main() {
 	if *processPath != "" {
 		data, _ := json.Marshal(map[string]any{"pid": cmd.Process.Pid, "clock_ns": monotonicNS(), "args": args})
 		if err := os.WriteFile(*processPath, data, 0600); err != nil {
+			// PANIC: 子プロセスの識別情報を記録できなければ、測定結果とプロセスを結び付けられない。
 			panic(err)
 		}
 	}
@@ -149,6 +150,7 @@ func main() {
 			}
 			if observer != nil {
 				if len(observer.receiver.pending) != 0 {
+					// PANIC: 画像の受信が途中のまま端末の状態照会に応答すると、試験結果が不完全になる。
 					panic("status query before image payload completed")
 				}
 				observer.record(map[string]any{"type": "terminal.status_pending", "clock_ns": monotonicNS(), "policy": *statusDelay})
@@ -325,6 +327,7 @@ func main() {
 			if op == "sendtimed" {
 				at := monotonicNS()
 				if _, err := ptmx.Write([]byte(s)); err != nil {
+					// PANIC: 計測用の入力を書き込めなければ、予定したワークロードを実行できない。
 					panic(err)
 				}
 				observer.record(map[string]any{"type": "capacity.input", "clock_ns": at, "data": s})
@@ -368,16 +371,19 @@ func main() {
 			}
 		case "notifyfile":
 			if err := os.WriteFile(rest, []byte("ready\n"), 0600); err != nil {
+				// PANIC: 準備完了を合図するファイルを書けなければ、計測側と実行側を同期できない。
 				panic(err)
 			}
 		case "waitmarkers":
 			var n int
 			var duration string
 			if _, err := fmt.Sscanf(rest, "%d %s", &n, &duration); err != nil {
+				// PANIC: 待機条件を構文解析できなければ、指定した件数と期限で試験を行えない。
 				panic(err)
 			}
 			timeout, err := time.ParseDuration(duration)
 			if err != nil {
+				// PANIC: 指定の待機時間を解釈できなければ、測定に必要な期限を設定できない。
 				panic(err)
 			}
 			deadline := time.Now().Add(timeout)
@@ -390,21 +396,25 @@ func main() {
 				}
 				if time.Now().After(deadline) {
 					fmt.Fprintln(os.Stderr, screen())
+					// PANIC: 完了マーカーが揃わない場合は対象が処理を終えたとみなせない。
 					panic("workload markers did not appear")
 				}
 				time.Sleep(5 * time.Millisecond)
 			}
 		case "panecommands":
 			if observer == nil {
+				// PANIC: ペイン別コマンドの確認には、画面の記録を取るタイムラインが必要。
 				panic("panecommands needs -timeline")
 			}
 			settle()
 			data, err := os.ReadFile(rest)
 			if err != nil {
+				// PANIC: ペイン別コマンドの入力ファイルが読めなければ、試験の入力を確定できない。
 				panic(err)
 			}
 			var commands []string
 			if err = json.Unmarshal(data, &commands); err != nil {
+				// PANIC: ペイン別コマンドの JSON が壊れていれば、指定された試験を動かせない。
 				panic(err)
 			}
 			mu.Lock()
@@ -416,6 +426,7 @@ func main() {
 					continue
 				}
 				if index >= len(commands) {
+					// PANIC: ワークロードが割り当てられていないペインがあれば、当初の試験条件を満たさない。
 					panic("more panes than workload commands")
 				}
 				x, y := corner.X+1, corner.Y+1
@@ -437,16 +448,19 @@ func main() {
 						break
 					}
 					if time.Now().After(readyBy) {
+						// PANIC: 確認マーカーが出なければ、ペインにコマンドが届いたとみなせない。
 						panic("pane command did not reach target")
 					}
 					time.Sleep(time.Millisecond)
 				}
 			}
 			if index != len(commands) {
+				// PANIC: 実行先のペインが不足していれば、予定したワークロードを全件動かせない。
 				panic("missing pane workload")
 			}
 		case "dragtrial":
 			if observer == nil {
+				// PANIC: ドラッグ試験の応答を測るには、タイムラインを有効にする必要がある。
 				panic("dragtrial needs -timeline")
 			}
 			settle()
@@ -454,6 +468,7 @@ func main() {
 		case "dragmeasure": // COUNT X Y DX DY WATCHX WATCHY: alternate one-cell movements
 			var count, x, y, dx, dy, wx, wy int
 			if n, _ := fmt.Sscanf(rest, "%d %d %d %d %d %d %d", &count, &x, &y, &dx, &dy, &wx, &wy); n != 7 {
+				// PANIC: ドラッグ計測の寸法と座標が揃わなければ、操作を再現できない。
 				panic("invalid dragmeasure")
 			}
 			settle()
@@ -538,6 +553,7 @@ func main() {
 			}
 			if op == "mousetimed" {
 				if observer == nil {
+					// PANIC: マウスイベントの時刻を照合するには、タイムラインが必要。
 					panic("mousetimed requires timeline")
 				}
 				button := 0
@@ -572,11 +588,13 @@ func main() {
 			mu.Unlock()
 		case "waittoken":
 			if observer == nil || (!observer.screenTokens && observer.screenText == "") {
+				// PANIC: 画面のトークンを待つには、画面を観測するタイムラインが必要。
 				panic("waittoken requires screen observation and timeline")
 			}
 			ts, token, _ := strings.Cut(rest, " ")
 			d, err := time.ParseDuration(ts)
 			if err != nil || d <= 0 || token == "" {
+				// PANIC: 期限またはトークンが無効なら、期待した画面への到達を検査できない。
 				panic("invalid waittoken")
 			}
 			deadline := time.Now().Add(d)

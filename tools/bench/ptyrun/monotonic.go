@@ -7,6 +7,7 @@ import "golang.org/x/sys/unix"
 func monotonicNS() int64 {
 	var ts unix.Timespec
 	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts); err != nil {
+		// PANIC: 単調時計を読めないとタイムラインの時刻を比較できない。
 		panic(err)
 	}
 	return ts.Nano()
