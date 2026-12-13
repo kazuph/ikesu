@@ -123,7 +123,7 @@ func ReadSources(root string, fsys fs.FS) (*Scan, error) {
 	if err := s.scanLean(); err != nil {
 		return nil, err
 	}
-	s.Ledger.TCB, err = hashTCB(fsys, mod, len(s.Ledger.Lean) > 0)
+	s.Ledger.TCB, err = hashTCB(fsys, mod, s.Ledger.Specs[leanSpec].Files)
 	if err != nil {
 		return nil, err
 	}

@@ -31,10 +31,27 @@ vet_targets() {
 }
 
 lean_gate() {
-    "$ledger" lean-source --root "$root"
-    echo 'Lean source restrictions passed'
+    local snapshot="$temp/lean-snapshot" project input original copied after
+    project="$snapshot/docs/formal/lean"
+    original=$("$ledger" lean-source --root "$root")
+    "$ledger" lean-inputs --root "$root" > "$temp/lean-inputs"
+    while IFS= read -r input; do
+        mkdir -p -- "$snapshot/${input%/*}"
+        cp -- "$root/$input" "$snapshot/$input"
+    done < "$temp/lean-inputs"
+    mkdir -- "$project/.lake"
+    chmod -R a-w "$snapshot"
+    chmod u+w "$project/.lake"
+    copied=$("$ledger" lean-source --root "$snapshot")
+    if [[ $original != "$copied" || -w $project || -w $project/Audit.lean ]]; then
+        echo 'Lean audit requires an unchanged, read-only source snapshot' >&2
+        return 1
+    fi
+    echo 'Lean source restrictions passed (read-only snapshot)'
+    printf 'source-sha256\t%s\n' "$copied" > "$temp/lean-audit.tsv"
     (
-        cd -- "$root/docs/formal/lean"
+        cd -- "$project"
+        unset LEAN_PATH LEAN_SRC_PATH
         toolchain=$(<lean-toolchain)
         version=$(lake env lean --version)
         if [[ $version != "Lean (version ${toolchain##*:v},"* ]]; then
@@ -44,10 +61,15 @@ lean_gate() {
         printf '%s\n' "$version"
         lake build
         lake build ikesu-layout-oracle
-        lake env lean -DwarningAsError=true Audit.lean | tee "$temp/lean-audit.tsv"
+        lake env lean -DwarningAsError=true Audit.lean | tee -a "$temp/lean-audit.tsv"
     )
+    after=$("$ledger" lean-source --root "$snapshot")
+    if [[ $after != "$copied" || $original != "$("$ledger" lean-source --root "$root")" ]]; then
+        echo 'Lean inputs changed during the audit' >&2
+        return 1
+    fi
     cd -- "$root"
-    IKESU_LEAN_REQUIRED=1 IKESU_LEAN_ORACLE="$root/docs/formal/lean/.lake/build/bin/ikesu-layout-oracle" \
+    IKESU_LEAN_REQUIRED=1 IKESU_LEAN_ORACLE="$project/.lake/build/bin/ikesu-layout-oracle" \
         go test -json -tags ikesu_contracts -count=1 -run '^TestLeanLayout' ./internal/layout |
         tee "$temp/lean-diff.jsonl"
     grep -Eq '"Action":"pass",.*"Test":"TestLeanLayoutDifferential"' "$temp/lean-diff.jsonl"
@@ -140,7 +162,13 @@ if [[ $# -gt 1 || ( $mode != check && $mode != generate && $mode != lean ) ]]; t
     exit 2
 fi
 temp=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/ikesu-assure.XXXXXX")
-trap 'rm -rf -- "$temp"' EXIT
+cleanup() {
+    if [[ -d "$temp/lean-snapshot" ]]; then
+        chmod -R u+w "$temp/lean-snapshot"
+    fi
+    rm -rf -- "$temp"
+}
+trap cleanup EXIT
 ledger="$temp/ikesu-ledger"
 
 cd -- "$root/tools/assure"

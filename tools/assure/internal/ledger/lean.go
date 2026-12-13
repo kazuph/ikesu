@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/token"
 	"io"
 	"io/fs"
 	"regexp"
@@ -15,11 +17,9 @@ const leanRoot = "docs/formal/lean/"
 const leanSpec = "lean:layout"
 const leanNamespace = "IkesuLayout."
 const leanSpecFile = leanRoot + "IkesuLayout/Spec.lean"
-const leanModelFile = leanRoot + "IkesuLayout/Model.lean"
 
-var leanTCB = []string{
+var leanConfig = []string{
 	leanRoot + "lean-toolchain", leanRoot + "lake-manifest.json", leanRoot + "lakefile.toml",
-	leanRoot + "Audit.lean", leanRoot + "Oracle.lean", leanRoot + "IkesuLayout/Float.lean",
 }
 
 type leanClaim struct {
@@ -40,39 +40,106 @@ var leanClaims = []leanClaim{
 	{"wfBool_iff", "WfBoolIff", "Tree"},
 }
 
-// This is deliberately a source-text check, including comments. The kernel
-// audit independently verifies the declared theorem types and their axioms.
-var forbiddenLean = regexp.MustCompile(`(?s)\b(sorry|admit|axiom|native_decide|bv_decide|implemented_by|extern|unsafe|partial|opaque|csimp|macro|syntax|notation|elab|set_option)\b|\bimport(?:[[:space:]]+|/-.*?-/|--[^\n]*\n)+Lean\b`)
+// Match raw text, including comments and strings. Imports outside the
+// auditor must use a single, canonical import line from the allowlist.
+var forbiddenLean = regexp.MustCompile(`\b(sorry|admit|axiom|native_decide|bv_decide|implemented_by|extern|unsafe|partial|opaque|csimp|macro|macro_rules|syntax|declare_syntax_cat|notation|elab|elab_rules|set_option|register_option|run_cmd|run_elab|run_meta|initialize|builtin_initialize|init|builtin_init)\b|#[\s]*[\pL_]`)
+var leanImport = regexp.MustCompile(`\bimport\b`)
+var allowedLeanImport = regexp.MustCompile(`^[ \t]*import[ \t]+(Init|IkesuLayout(\.[A-Za-z_][A-Za-z0-9_]*)+)[ \t]*\r?$`)
 
-func CheckLeanSources(fsys fs.FS) error {
-	check := func(name string) error {
-		data, err := fs.ReadFile(fsys, name)
+func leanInputs(fsys fs.FS) ([]string, error) {
+	dir := strings.TrimSuffix(leanRoot, "/")
+	info, err := fs.Lstat(fsys, dir)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("Lean project is not a regular directory: %s", dir)
+	}
+	files := slices.Clone(leanConfig)
+	for _, name := range append(slices.Clone(files), leanRoot+"IkesuLayout.lean", leanRoot+"Audit.lean", leanRoot+"Oracle.lean") {
+		info, err := fs.Lstat(fsys, name)
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("non-regular Lean input: %s", name)
+		}
+	}
+	err = fs.WalkDir(fsys, dir, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if bad := forbiddenLean.FindIndex(data); bad != nil {
-			line := strings.Count(string(data[:bad[0]]), "\n") + 1
-			return fmt.Errorf("%s:%d: forbidden Lean source text %q", name, line, data[bad[0]:bad[1]])
-		}
-		return nil
-	}
-	for _, name := range []string{leanRoot + "Oracle.lean", leanRoot + "IkesuLayout.lean"} {
-		if err := check(name); err != nil {
-			return err
-		}
-	}
-	return fs.WalkDir(fsys, leanRoot+"IkesuLayout", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+		if entry.IsDir() && name == leanRoot+".lake" {
+			return fs.SkipDir
 		}
 		if entry.IsDir() || !strings.HasSuffix(name, ".lean") {
 			return nil
 		}
-		if !entry.Type().IsRegular() {
-			return fmt.Errorf("non-regular Lean source: %s", name)
+		if !entry.Type().IsRegular() || strings.ContainsAny(name, "\r\n") {
+			return fmt.Errorf("invalid Lean source: %q", name)
 		}
-		return check(name)
+		files = append(files, name)
+		return nil
 	})
+	return files, err
+}
+
+// LeanSourceInventory checks all Lean sources and hashes the inputs used by
+// Lake and the registry. Audit.lean is trusted to run compiler commands.
+func LeanSourceInventory(fsys fs.FS) (Digest, error) {
+	files, err := leanInputs(fsys)
+	if err != nil {
+		return Digest{}, err
+	}
+	for _, name := range files {
+		if !strings.HasSuffix(name, ".lean") || name == leanRoot+"Audit.lean" {
+			continue
+		}
+		data, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return Digest{}, err
+		}
+		if bad := forbiddenLean.FindIndex(data); bad != nil {
+			line := strings.Count(string(data[:bad[0]]), "\n") + 1
+			return Digest{}, fmt.Errorf("%s:%d: forbidden Lean source text %q", name, line, data[bad[0]:bad[1]])
+		}
+		for i, line := range strings.Split(string(data), "\n") {
+			if leanImport.MatchString(line) && !allowedLeanImport.MatchString(line) {
+				return Digest{}, fmt.Errorf("%s:%d: Lean import is outside the allowlist", name, i+1)
+			}
+		}
+	}
+	return hashFiles(fsys, files)
+}
+
+// The differential harness asserts this same literal through proof.Exhaust.
+// Keep it separate from Go spec tests that provide assure proof receipts.
+func (s *Scan) scanLeanDifferential() error {
+	const file = "internal/layout/lean_diff_test.go"
+	const name = "exhaustiveLayoutTransitions"
+	src := s.files[file]
+	if src == nil {
+		return fmt.Errorf("%s: missing Lean differential test source", file)
+	}
+	for _, decl := range src.ast.Decls {
+		g, ok := decl.(*ast.GenDecl)
+		if !ok || g.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range g.Specs {
+			v, ok := spec.(*ast.ValueSpec)
+			if !ok || len(v.Names) != 1 || v.Names[0].Name != name || len(v.Values) != 1 {
+				continue
+			}
+			n, err := literalUint(v.Values[0])
+			if err != nil || n == 0 {
+				return fmt.Errorf("%s: %s must be a positive literal", file, name)
+			}
+			s.Ledger.LeanDifferentialTransitions = n
+			return nil
+		}
+	}
+	return fmt.Errorf("%s: missing %s declaration", file, name)
 }
 
 func (s *Scan) scanLean() error {
@@ -82,10 +149,7 @@ func (s *Scan) scanLean() error {
 		}
 		return err
 	}
-	if err := CheckLeanSources(s.fsys); err != nil {
-		return err
-	}
-	digest, err := hashFiles(s.fsys, []string{leanSpecFile, leanModelFile})
+	digest, err := LeanSourceInventory(s.fsys)
 	if err != nil {
 		return err
 	}
@@ -115,7 +179,7 @@ func (s *Scan) scanLean() error {
 			FileSHA256: sha(proof), StatementSHA256: sha(statements[0]),
 		})
 	}
-	return nil
+	return s.scanLeanDifferential()
 }
 
 func allowedLeanAxioms(axioms []string) bool {
@@ -138,6 +202,10 @@ func (s *Scan) AddLeanAudit(receipt io.Reader) error {
 	}
 	records := make(map[string][]string)
 	scanner := bufio.NewScanner(receipt)
+	source := s.Ledger.Specs[leanSpec].SHA256
+	if source == "" || !scanner.Scan() || scanner.Text() != "source-sha256\t"+source {
+		return fmt.Errorf("Lean audit: missing or mismatched source digest")
+	}
 	for scanner.Scan() {
 		fields := strings.Split(scanner.Text(), "\t")
 		if len(fields) != 3 || expected[fields[0]] == "" || expected[fields[0]] != fields[1] {

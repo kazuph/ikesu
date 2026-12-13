@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path"
@@ -45,7 +46,7 @@ func replacements(fsys fs.FS, mod *modfile.File) ([]string, error) {
 	return dirs, nil
 }
 
-func hashTCB(fsys fs.FS, mod *modfile.File, hasLean bool) (TCB, error) {
+func hashTCB(fsys fs.FS, mod *modfile.File, leanFiles []string) (TCB, error) {
 	tcb := TCB{
 		Go:         mod.Go.Version,
 		FileHashes: make(map[string]string),
@@ -58,8 +59,8 @@ func hashTCB(fsys fs.FS, mod *modfile.File, hasLean bool) (TCB, error) {
 	}
 	files := []string{"go.mod", "go.sum", "tools/assure/go.mod", "tools/assure/go.sum",
 		".golangci.yml", "scripts/assure.sh", "scripts/test-go.py", "docs/formal/APPROVERS"}
-	if hasLean {
-		files = append(files, leanTCB...)
+	if len(leanFiles) > 0 {
+		files = append(files, leanFiles...)
 		tcb.Gates["Lean: kernel audit and Go differential test (linux/amd64, darwin/arm64)"] = "CI"
 	}
 	for _, name := range append(slices.Clone(files), ".github/workflows/ci.yml") {
@@ -122,7 +123,15 @@ func TrustedPaths(fsys fs.FS) ([]string, error) {
 	for i := range dirs {
 		dirs[i] += "/"
 	}
-	dirs = append(dirs, leanTCB...)
+	if _, err := fs.Stat(fsys, strings.TrimSuffix(leanRoot, "/")); err == nil {
+		inputs, err := leanInputs(fsys)
+		if err != nil {
+			return nil, err
+		}
+		dirs = append(dirs, inputs...)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
 	return append(dirs, "tools/assure/", ".github/workflows/", "internal/assure/", "internal/teststate/",
 		".golangci.yml", "scripts/assure.sh", "scripts/test-go.py", "go.mod", "go.sum",
 		"docs/formal/APPROVERS", "docs/formal/ASSUMPTIONS.md"), nil

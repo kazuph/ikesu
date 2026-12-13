@@ -9,7 +9,8 @@ def floatOps : RatioOps Float where
   add := (· + ·)
   eq := (· == ·)
   cut n r :=
-    let rounded := (n.toFloat.toFloat32 * r.toFloat32).toFloat.round
+    -- Go lengths are nonnegative machine ints, which fit in UInt64.
+    let rounded := (n.toUInt64.toFloat32 * r.toFloat32).toFloat.round
     if rounded.isNaN || rounded.isInf || rounded < 0 || rounded >= 9223372036854775808.0
     then 0
     else rounded.toUInt64.toNat

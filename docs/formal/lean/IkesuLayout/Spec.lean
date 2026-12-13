@@ -26,7 +26,9 @@ def RunWF : Prop := ∀ (ρ : Type) (ops : RatioOps ρ) (l : Layout ρ) (actions
 def AdmissibleStepExists : Prop := ∀ (ρ : Type) (ops : RatioOps ρ) (l : Layout ρ),
   WF l → ∃ fresh : Nat,
     let op := Op.splitFocused (ρ := ρ) .vertical fresh
-    op.Admissible l ∧ (stepResult ops op l).2 = true ∧ WF (step ops op l)
+    let next := step ops op l
+    op.Admissible l ∧ (stepResult ops op l).2 = true ∧ WF next ∧
+      next.root.leaves.Perm (l.root.leaves ++ [fresh]) ∧ next.focus = fresh
 
 def WfBoolIff : Prop := ∀ (ρ : Type) (l : Layout ρ), wfBool l = true ↔ WF l
 

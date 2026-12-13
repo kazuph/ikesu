@@ -70,7 +70,10 @@ theorem admissible_step_exists : Spec.AdmissibleStepExists := by
     intro hm
     have h := le_sum_of_mem l.root.leaves id hm
     omega
-  refine ⟨id, hfresh, ?_, step_wf ρ ops l (.splitFocused .vertical id) hw hfresh⟩
-  simp [stepResult, splitLayout, hw.focus_mem]
+  refine ⟨id, hfresh, ?_, step_wf ρ ops l (.splitFocused .vertical id) hw hfresh, ?_, ?_⟩
+  · simp [stepResult, splitLayout, hw.focus_mem]
+  · simpa [step, stepResult, splitLayout, hw.focus_mem] using
+      leaves_splitAt_perm l.root l.focus .vertical id (ops.clamp ops.half) hw.nodup hw.focus_mem
+  · simp [step, stepResult, splitLayout, hw.focus_mem]
 
 end IkesuLayout

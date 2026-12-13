@@ -38,6 +38,12 @@ private theorem splitIds_perm (target fresh : Nat) (ids : List Nat)
         if_false, List.singleton_append]
       exact ((ih hnrest hmrest).cons id).trans (List.Perm.swap _ _ _)
 
+theorem leaves_splitAt_perm (t : Tree ρ) (target : Nat) (dir : Dir) (fresh : Nat) (ratio : ρ)
+    (hn : t.leaves.Nodup) (hm : target ∈ t.leaves) :
+    (t.splitAt target dir fresh ratio).leaves.Perm (t.leaves ++ [fresh]) := by
+  rw [leaves_splitAt]
+  exact (splitIds_perm target fresh t.leaves hn hm).trans (List.perm_append_singleton _ _).symm
+
 private theorem insertAfter_perm (target fresh : Nat) (ids : List Nat) :
     (insertAfter target fresh ids).Perm (fresh :: ids) := by
   induction ids with
