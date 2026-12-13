@@ -103,7 +103,7 @@ func run(args []string) error {
 			name string
 			data []byte
 		}{
-			{ledgerPath, json}, {markdownPath, ledger.Markdown(s.Ledger)},
+			{ledgerPath, json}, {markdownPath, s.Markdown()},
 		}
 		var differences error
 		for _, f := range files {
