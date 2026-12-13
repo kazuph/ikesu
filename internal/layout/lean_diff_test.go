@@ -104,25 +104,67 @@ func stateTokens(l *Layout) tokens {
 	return ts
 }
 
+// The count of containing panes is constant between consecutive rectangle
+// edges. Sample the first in-bounds cell in each such region.
+func tileCoversEveryCell(panes []PaneRect, area Rect) bool {
+	if area.W == 0 || area.H == 0 {
+		return true
+	}
+	xs, ys := []int{area.X}, []int{area.Y}
+	for _, p := range panes {
+		xs = append(xs, p.Rect.X, p.Rect.X+p.Rect.W)
+		ys = append(ys, p.Rect.Y, p.Rect.Y+p.Rect.H)
+	}
+	slices.Sort(xs)
+	slices.Sort(ys)
+	xs, ys = slices.Compact(xs), slices.Compact(ys)
+	for _, x := range xs {
+		if x < area.X || x >= area.X+area.W {
+			continue
+		}
+		for _, y := range ys {
+			if y < area.Y || y >= area.Y+area.H {
+				continue
+			}
+			count := 0
+			for _, p := range panes {
+				if p.Rect.Contains(x, y) {
+					count++
+				}
+			}
+			if count != 1 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func stateLine(l *Layout, area Rect, ok bool) (string, error) {
 	wf := checkLayoutState(l)
 	if wf != nil {
 		return "", wf
 	}
-	tile := checkLayoutTiles(l, area)
+	if err := checkLayoutTiles(l, area); err != nil {
+		return "", err
+	}
+	panes := l.Panes(area)
+	tile := tileCoversEveryCell(panes, area)
+	if !tile {
+		return "", fmt.Errorf("expected exactly one containing pane per cell: area=%+v panes=%+v", area, panes)
+	}
 	var ts tokens
 	ts.flag(ok)
 	ts.flag(wf == nil)
-	ts.flag(tile == nil)
+	ts.flag(tile)
 	ts = append(ts, stateTokens(l)...)
-	panes := l.Panes(area)
 	ts.ints(len(panes))
 	for _, p := range panes {
 		ts.ints(p.ID)
 		ts.rect(p.Rect)
 		ts.flag(p.IsFocused)
 	}
-	return strings.Join(ts, " "), tile
+	return strings.Join(ts, " "), nil
 }
 
 type leanOracle struct {
@@ -288,7 +330,7 @@ func layoutSpecCases() []layoutCase {
 	}
 	// A valid raw gob may contain ratios that did not go through SplitNode.
 	// These values exercise the checked conversion itself on both sides.
-	for _, r := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), math.MaxFloat32, 1.5, -.5} {
+	for _, r := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), math.Ldexp(1, 63), 1.5, -.5} {
 		cases = append(cases, layoutCase{area: Rect{X: -3, Y: -2, W: 7, H: 1},
 			root:  &Node{Leaf: -1, Ratio: r, First: LeafNode(1), Second: LeafNode(2)},
 			focus: 1, order: []int{1, 2}, gob: true})
@@ -456,5 +498,28 @@ func TestLeanLayoutComparisonRejectsDifferentExpectedLine(t *testing.T) {
 	}
 	if err := compareOracleLine("1 0 1\n", "1 1 1"); err == nil {
 		t.Fatal("comparison accepted a different expected line")
+	}
+}
+
+func TestTileCoverageChecksCells(t *testing.T) {
+	area := Rect{X: -2, Y: 3, W: 3, H: 1}
+	start := PaneRect{ID: 1, Rect: Rect{X: -2, Y: 3, W: 2, H: 1}}
+	for _, tc := range []struct {
+		name  string
+		tailX int
+		want  bool
+	}{
+		{"partition", 0, true},
+		{"equal total area with overlap and hole", -1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tail := PaneRect{ID: 2, Rect: Rect{X: tc.tailX, Y: 3, W: 1, H: 1}}
+			if got := tileCoversEveryCell([]PaneRect{start, tail}, area); got != tc.want {
+				t.Errorf("cell coverage = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	if !tileCoversEveryCell(nil, Rect{W: 0, H: 65535}) {
+		t.Fatal("an empty area has no uncovered cells")
 	}
 }
