@@ -345,6 +345,7 @@ func (d *PruneDialog) Input(ev input.Event, area layout.Rect) PruneAction {
 			d.stage = pruneExecuting
 			return PruneStartExec
 		}
+	case pruneExecuting:
 	}
 	return PruneNoAction
 }

@@ -93,12 +93,12 @@ func TestNativeMenuSignalMenuOpenMoveClose(t *testing.T) {
 	if len(got) != 1 || got[0]["kind"] != "menu" {
 		t.Fatal("open", got)
 	}
-	items := got[0]["items"].([]any)
+	items := teststate.RequireType[[]any](t, got[0]["items"])
 	if len(items) != len(a.menu.m.Items) || got[0]["title"] != a.menu.m.Title || got[0]["filterable"] != false {
 		t.Fatal("payload", got[0])
 	}
 	for i, raw := range items {
-		item := raw.(map[string]any)
+		item := teststate.RequireType[map[string]any](t, raw)
 		want := a.menu.m.Items[i]
 		if item["label"] != want.Label || item["disabled"] != want.Disabled || item["separator"] != want.Separator {
 			t.Fatal("item", i, item, want)
@@ -109,14 +109,18 @@ func TestNativeMenuSignalMenuOpenMoveClose(t *testing.T) {
 			}
 		}
 	}
-	first := got[0]["sel"].(float64)
+	first := teststate.RequireType[float64](t, got[0]["sel"])
 	if got := nativeFrame(t, a, buf); len(got) != 0 {
 		t.Fatal("unchanged frame repeated the signal", got)
 	}
 	nativeKey(a, uv.KeyDown, "")
 	got = nativeFrame(t, a, buf)
-	if len(got) != 1 || got[0]["kind"] != "menu" || got[0]["sel"].(float64) == first || int(got[0]["sel"].(float64)) != a.menu.m.Sel {
+	if len(got) != 1 || got[0]["kind"] != "menu" {
 		t.Fatal("down", first, got, a.menu.m.Sel)
+	}
+	selected := teststate.RequireType[float64](t, got[0]["sel"])
+	if selected == first || int(selected) != a.menu.m.Sel {
+		t.Fatal("down selection", first, got, a.menu.m.Sel)
 	}
 	nativeKey(a, uv.KeyEscape, "")
 	if a.menu != nil {

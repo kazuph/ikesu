@@ -2,6 +2,7 @@ package android
 
 import (
 	"context"
+	"github.com/kazuph/ikesu/internal/teststate"
 	"testing"
 	"time"
 
@@ -39,7 +40,7 @@ func TestAnswerClearsResolvedEntriesWithoutWaitingForWatchEvent(t *testing.T) {
 	if len(snap) != 1 {
 		t.Fatalf("expected 1 snapshot entry, got %d", len(snap))
 	}
-	pub1 := snap[0]["id"].(string)
+	pub1 := teststate.RequireType[string](t, snap[0]["id"])
 	res1, err := r1.Answer(ctx, AnswerMessage{ID: pub1, Sequence: "seq-1", Options: []string{"yes"}})
 	if err != nil {
 		t.Fatalf("Answer failed: %v", err)
@@ -59,7 +60,7 @@ func TestAnswerClearsResolvedEntriesWithoutWaitingForWatchEvent(t *testing.T) {
 	}
 	d2 := makeDecision("d-self", "pending", "")
 	r2.OnWatchEvent(ctx, core.WatchEvent{Event: "created", Machine: core.Machine{ID: "local", Label: "local"}, Decision: &d2})
-	pub2 := r2.Snapshot(ctx)[0]["id"].(string)
+	pub2 := teststate.RequireType[string](t, r2.Snapshot(ctx)[0]["id"])
 	res2, err := r2.Answer(ctx, AnswerMessage{ID: pub2, Sequence: "seq-2", Options: []string{"yes"}})
 	if err != nil {
 		t.Fatalf("Answer failed: %v", err)
@@ -87,7 +88,7 @@ func TestAnswerClearsResolvedEntriesWithoutWaitingForWatchEvent(t *testing.T) {
 	}
 	d3 := makeDecision("d-ok", "pending", "")
 	r3.OnWatchEvent(ctx, core.WatchEvent{Event: "created", Machine: core.Machine{ID: "local", Label: "local"}, Decision: &d3})
-	pub3 := r3.Snapshot(ctx)[0]["id"].(string)
+	pub3 := teststate.RequireType[string](t, r3.Snapshot(ctx)[0]["id"])
 	res3, err := r3.Answer(ctx, AnswerMessage{ID: pub3, Sequence: "seq-3", Options: []string{"yes"}})
 	if err != nil {
 		t.Fatalf("Answer failed: %v", err)

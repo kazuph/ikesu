@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"github.com/kazuph/ikesu/internal/teststate"
 	"strings"
 	"testing"
 
@@ -27,7 +28,7 @@ func TestExtGlobExpansionPaths(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			word := tree.Stmts[0].Cmd.(*syntax.CallExpr).Args[1]
+			word := teststate.RequireType[*syntax.CallExpr](t, tree.Stmts[0].Cmd).Args[1]
 			if _, err := shellLiteral(&expand.Config{NoUnset: true}, word); err == nil {
 				t.Fatal("shell literal accepted extglob")
 			}

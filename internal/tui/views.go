@@ -3,6 +3,7 @@ package tui
 import "github.com/kazuph/ikesu/internal/benchstage"
 
 import (
+	"errors"
 	"fmt"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/kazuph/ikesu/internal/api"
@@ -583,7 +584,7 @@ func CollectInput(f *os.File, d time.Duration) ([]byte, error) {
 		}
 		n, err := unix.Poll(pfd, ms)
 		if err != nil {
-			if err == unix.EINTR {
+			if errors.Is(err, unix.EINTR) {
 				continue
 			}
 			return collected, err

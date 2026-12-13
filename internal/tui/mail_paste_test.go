@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -23,7 +24,7 @@ func TestBracketedPasteHoldsMailOnRealPTY(t *testing.T) {
 	specWaitText(t, p, "READY")
 	specFeed(a, "\x1b[200~draft\x1b[201~")
 	specWaitFile(t, capture, []byte("draft"))
-	if _, err := p.WriteMail([]byte("notice\r")); err != runtime.ErrMailInputActive {
+	if _, err := p.WriteMail([]byte("notice\r")); !errors.Is(err, runtime.ErrMailInputActive) {
 		t.Fatalf("paste did not hold mail: %v", err)
 	}
 	time.Sleep(runtime.MailInputQuiet)

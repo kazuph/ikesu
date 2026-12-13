@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"github.com/kazuph/ikesu/internal/teststate"
 	"io"
 	"net"
 	"os"
@@ -320,7 +321,7 @@ sock.on('data', chunk => {
     }
   }
 });
-`, hex.EncodeToString(room), hex.EncodeToString(goRespKP.PublicKey), ln.Addr().(*net.TCPAddr).Port)
+`, hex.EncodeToString(room), hex.EncodeToString(goRespKP.PublicKey), teststate.RequireType[*net.TCPAddr](t, ln.Addr()).Port)
 
 	c2 := exec.Command("node", "--input-type=module", "-e", js)
 	c2.Dir = bridgeDir

@@ -81,6 +81,9 @@ func TestTransparentSidebarCardsKeepDefaultBackgroundOnlyOnCards(t *testing.T) {
 			if clear.Cell(3, pos.Y).Style != painted.Cell(3, pos.Y).Style {
 				t.Fatal("card flag changed section header")
 			}
+		case RowAgent, RowSep, RowSection, RowRule, RowBlank, RowJob, RowMobileSpaces,
+			RowMobileNewWorkspace, RowMobileTabs, RowMobileNewTab, RowMobileTab, RowMobileMenu,
+			RowMobileMenuItem, RowMobileOyagoi, RowMobileForeignOyagoi:
 		}
 	}
 	if cards == 0 {

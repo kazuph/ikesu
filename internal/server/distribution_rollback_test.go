@@ -160,7 +160,7 @@ func TestDistributionResponseLossRollback(t *testing.T) {
 				}
 				registered, err := store.Registration("fixture.rollback")
 				if err != nil || registered == nil {
-					observed <- fmt.Errorf("backend did not save registration: %v", err)
+					observed <- fmt.Errorf("backend did not save registration: %w", err)
 					return
 				}
 				if operation != "saved-response-lost" {

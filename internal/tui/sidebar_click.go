@@ -51,6 +51,11 @@ func (a *App) sidebarClick(m uv.Mouse) {
 	case render.RowAgent:
 		_ = a.exec(model.CmdSelectWorkspace{Index: r.Ws})
 		_ = a.exec(model.CmdFocusPane{Pane: r.Pane})
+	case render.RowSep, render.RowTitle, render.RowSection, render.RowRule, render.RowBlank,
+		render.RowGit, render.RowCardBlank, render.RowJob, render.RowMobileSpaces,
+		render.RowMobileNewWorkspace, render.RowMobileTabs, render.RowMobileNewTab,
+		render.RowMobileTab, render.RowMobileMenu, render.RowMobileMenuItem, render.RowMobileOyagoi,
+		render.RowMobileForeignOyagoi:
 	}
 }
 

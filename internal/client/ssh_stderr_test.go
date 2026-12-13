@@ -1,6 +1,8 @@
 package client
 
 import (
+	"bufio"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -81,3 +83,30 @@ func TestSSHStderrProcessPreservesFullFinalErrorAndApprovalURL(t *testing.T) {
 		t.Fatal("owned SSH process did not exit")
 	}
 }
+
+func TestSSHStderrContinuesAfterWrappedBufferFull(t *testing.T) {
+	const url = "https://login.tailscale.com/approval"
+	step := 0
+	reader := iotestReaderFunc(func(p []byte) (int, error) {
+		step++
+		switch step {
+		case 1:
+			return copy(p, sshApprovalPrefix+" https://login.tailscale.com/"), fmt.Errorf("stderr fragment: %w", bufio.ErrBufferFull)
+		case 2:
+			return copy(p, "approval\n"), nil
+		default:
+			return 0, io.EOF
+		}
+	})
+	var opened string
+	s := &sshEndpoint{deadline: time.NewTimer(time.Hour), onApproval: func(u string) { opened = u }}
+	defer s.deadline.Stop()
+	s.readStderr(reader)
+	if opened != url {
+		t.Fatalf("approval URL = %q, want %q", opened, url)
+	}
+}
+
+type iotestReaderFunc func([]byte) (int, error)
+
+func (f iotestReaderFunc) Read(p []byte) (int, error) { return f(p) }

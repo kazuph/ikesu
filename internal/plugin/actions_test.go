@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"encoding/json"
+	"errors"
 	"github.com/kazuph/ikesu/internal/api"
 	"os"
 	"path/filepath"
@@ -76,7 +77,9 @@ command=["/bin/sh", "-c", "printf failure >&2; exit 7"]
 	if _, err = e.Store.SetEnabled(p.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = e.Invoke(p.ID, "fail", Context{}); err == nil || err.(*api.Error).Code != "plugin_disabled" {
+	_, _, err = e.Invoke(p.ID, "fail", Context{})
+	var apiErr *api.Error
+	if !errors.As(err, &apiErr) || apiErr.Code != "plugin_disabled" {
 		t.Fatal(err)
 	}
 	logs, _ = e.Store.Logs(p.ID, nil)
@@ -100,7 +103,9 @@ platforms=[]
 	if err != nil || len(actions) != 2 || len(actions[0].Platforms) != 2 {
 		t.Fatal(actions, err)
 	}
-	if _, _, err = e.Invoke(p.ID, "no", Context{}); err == nil || err.(*api.Error).Code != "platform_unsupported" {
+	_, _, err = e.Invoke(p.ID, "no", Context{})
+	var apiErr *api.Error
+	if !errors.As(err, &apiErr) || apiErr.Code != "platform_unsupported" {
 		t.Fatal(err)
 	}
 	if _, err = e.Store.Link(writeManifest(t, strings.ReplaceAll(minimal, "example.local", "another")+`[[actions]]
@@ -110,7 +115,8 @@ command=["/bin/echo","ok"]
 `), true, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = e.Invoke("", "run", Context{}); err == nil || err.(*api.Error).Code != "ambiguous_target" {
+	_, _, err = e.Invoke("", "run", Context{})
+	if !errors.As(err, &apiErr) || apiErr.Code != "ambiguous_target" {
 		t.Fatal(err)
 	}
 	if _, _, err = e.Invoke("", p.ID+".run", Context{}); err != nil {

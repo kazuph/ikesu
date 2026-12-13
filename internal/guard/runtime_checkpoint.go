@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,7 +31,7 @@ var stableRuntimeNames = []string{"claude-prefix", "bash-env", "bash-env.current
 func captureRuntimeFile(dir *privateDirectory, name string) (runtimeFile, error) {
 	var st unix.Stat_t
 	err := unix.Fstatat(dir.fd(), name, &st, unix.AT_SYMLINK_NOFOLLOW)
-	if err == unix.ENOENT {
+	if errors.Is(err, unix.ENOENT) {
 		return runtimeFile{absent: true}, nil
 	}
 	if err != nil {
@@ -81,11 +82,11 @@ func restoreRuntimeFile(dir *privateDirectory, name string, f runtimeFile) error
 // old directory before a later handoff step fails and rolls back.
 func captureRuntimeGeneration(shell *privateDirectory, name string) (map[string]runtimeFile, error) {
 	if !generationName(name) {
-		return nil, nil
+		return map[string]runtimeFile{}, nil
 	}
 	dir, err := shell.child(name, false)
 	if os.IsNotExist(err) {
-		return nil, nil
+		return map[string]runtimeFile{}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -103,7 +104,7 @@ func captureRuntimeGeneration(shell *privateDirectory, name string) (map[string]
 }
 
 func restoreRuntimeGeneration(shell *privateDirectory, name string, files map[string]runtimeFile) error {
-	if files == nil {
+	if len(files) == 0 {
 		return nil
 	}
 	dir, err := shell.child(name, true)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/kazuph/ikesu/internal/teststate"
 	"image/color"
 	"image/png"
 	"net"
@@ -142,7 +143,7 @@ func TestTextSnapshotsRealSocketRetainOffscreenBaseWithoutControlsOrUploads(t *t
 		}
 		for y := 0; y < restored.Height; y++ {
 			for x := 0; x < restored.Width; x++ {
-				c := color.NRGBAModel.Convert(decoded.At(x, y)).(color.NRGBA)
+				c := teststate.RequireType[color.NRGBA](t, color.NRGBAModel.Convert(decoded.At(x, y)))
 				index := (y*restored.Width + x) * 4
 				if !bytes.Equal([]byte{c.R, c.G, c.B, c.A}, changed[index:index+4]) {
 					t.Fatal("held patch pixels differ", x, y)

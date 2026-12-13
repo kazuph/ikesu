@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/kazuph/ikesu/internal/teststate"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -308,7 +309,7 @@ func TestAuditHTMLIsSelfContainedAndEscaped(t *testing.T) {
 		t.Fatal(err)
 	}
 	var back map[string]any
-	if json.Unmarshal(j.Bytes(), &back) != nil || back["total"].(float64) != 1 || back["missed_samples"] == nil {
+	if json.Unmarshal(j.Bytes(), &back) != nil || teststate.RequireType[float64](t, back["total"]) != 1 || back["missed_samples"] == nil {
 		t.Fatalf("json=%s", j.String())
 	}
 }

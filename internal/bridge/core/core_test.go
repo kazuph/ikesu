@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -210,7 +211,7 @@ func TestAcquireDaemonLock(t *testing.T) {
 		t.Fatal("expected LockHeld true")
 	}
 	second, err := AcquireDaemonLock(dir)
-	if err != nil || second != nil {
+	if !errors.Is(err, ErrLockHeld) || second != nil {
 		t.Fatalf("expected second lock nil, got non-nil=%v err=%v", second != nil, err)
 	}
 	unlock()
@@ -275,7 +276,7 @@ func TestExtractPageMetadataAndNamedLock(t *testing.T) {
 		t.Fatalf("AcquireNamedLock failed: %v", err)
 	}
 	second, err := AcquireNamedLock(dir, "run.lock")
-	if err != nil || second != nil {
+	if !errors.Is(err, ErrLockHeld) || second != nil {
 		t.Fatalf("expected second named lock nil, got non-nil=%v err=%v", second != nil, err)
 	}
 	unlock()

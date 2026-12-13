@@ -373,6 +373,8 @@ func (a *App) activateMenu(i int) {
 			a.addMachineDialog()
 		case "remove machine...":
 			a.removeMachineDialog(profile)
+		case recoverMachineLabel:
+			a.recoverMachine(profile)
 		case "connect", "disconnect":
 			action := "enable"
 			if label == "disconnect" {
@@ -699,6 +701,8 @@ func (a *App) menuMouse(ev input.Event) {
 		if i >= 0 {
 			a.activateMenu(i)
 		}
+	case input.KindKey, input.KindMouseWheel, input.KindPaste, input.KindFocus, input.KindBlur,
+		input.KindUnknown, input.KindTerminalReport, input.KindKeyRelease:
 	}
 }
 

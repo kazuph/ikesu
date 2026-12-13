@@ -234,6 +234,9 @@ func (a *App) popupMouse(ev input.Event) bool {
 		} else if m.Button == uv.MouseLeft && m.Mod == 0 {
 			a.beginSelection(p, inner, m)
 		}
+	case input.KindKey, input.KindMouseRelease, input.KindMouseMotion, input.KindPaste,
+		input.KindFocus, input.KindBlur, input.KindUnknown, input.KindTerminalReport,
+		input.KindKeyRelease:
 	}
 	return true
 }

@@ -7,10 +7,10 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"image"
-	"image/color"
 	"image/png"
 	"io"
 	"os"
@@ -37,14 +37,15 @@ func rgba(data []byte, format, width, height int) ([]byte, error) {
 		if img.Bounds().Dx() != width || img.Bounds().Dy() != height {
 			return nil, fmt.Errorf("PNG dimensions changed")
 		}
-		out := make([]byte, width*height*4)
-		for y := 0; y < height; y++ {
-			for x := 0; x < width; x++ {
-				c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
-				copy(out[(y*width+x)*4:], []byte{c.R, c.G, c.B, c.A})
+		out := image.NewNRGBA(image.Rect(0, 0, width, height))
+		// Set preserves palette RGB values even when alpha is zero.
+		origin := img.Bounds().Min
+		for y := range out.Bounds().Dy() {
+			for x := range out.Bounds().Dx() {
+				out.Set(x, y, img.At(origin.X+x, origin.Y+y))
 			}
 		}
-		return out, nil
+		return out.Pix, nil
 	}
 	if format == 32 && len(data) == width*height*4 {
 		return data, nil
@@ -63,7 +64,7 @@ func snapshots(data []byte) ([]record, error) {
 			SurfaceCodecs []string `json:"surface_codecs"`
 		}
 		err := stream.Decode(&message)
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return records, nil
 		}
 		if err != nil {
