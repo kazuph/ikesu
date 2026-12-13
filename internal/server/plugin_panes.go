@@ -2,7 +2,6 @@ package server
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/model"
@@ -16,11 +15,7 @@ type pluginPaneOwner struct {
 
 func (s *Server) pluginPaneRequest(req *api.Request) api.Response {
 	fail := func(err error) api.Response {
-		code := "plugin_error"
-		var e *api.Error
-		if errors.As(err, &e) {
-			code = e.Code
-		}
+		code := pluginErrorCode(err)
 		if err.Error() == "ui_busy" {
 			code = "ui_busy"
 		}

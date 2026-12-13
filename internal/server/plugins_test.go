@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/plugin"
 	"github.com/kazuph/ikesu/internal/teststate"
@@ -158,5 +159,15 @@ func TestOverlaySocketCommandAndPaneAddressing(t *testing.T) {
 	apiOK(t, dir, "pane.list", map[string]any{}, &after)
 	if len(after.Panes) != len(before.Panes) || after.Panes[0].PaneID != "p1" || !after.Panes[0].Focused {
 		t.Fatal(after)
+	}
+}
+
+func TestPluginErrorCodeRecognizesWrappedAPIError(t *testing.T) {
+	err := fmt.Errorf("plugin action: %w", &api.Error{Code: "plugin_disabled", Message: "disabled"})
+	if got := pluginErrorCode(err); got != "plugin_disabled" {
+		t.Fatalf("wrapped error code = %q", got)
+	}
+	if got := pluginErrorCode(errors.New("plain failure")); got != "plugin_error" {
+		t.Fatalf("fallback error code = %q", got)
 	}
 }
