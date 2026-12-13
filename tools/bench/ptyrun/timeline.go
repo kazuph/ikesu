@@ -69,6 +69,7 @@ func newTimeline(path string, emu *vt.Emulator, cols, rows int) *timeline {
 	}
 	file, err := os.Create(path)
 	if err != nil {
+		// PANIC: タイムラインを作れなければ、観測した時刻を評価できない。
 		panic(err)
 	}
 	t := &timeline{file: file, log: json.NewEncoder(file), emu: emu, cols: cols, rows: rows}
@@ -86,6 +87,7 @@ func newTimeline(path string, emu *vt.Emulator, cols, rows int) *timeline {
 		}
 		t.record(map[string]any{"type": "terminal.status_query", "clock_ns": t.receiver.clock(), "parsed_ns": monotonicNS()})
 		if len(t.receiver.pending) != 0 {
+			// PANIC: 画像受信が完了する前の状態照会は、画面応答の計測条件を満たさない。
 			panic("status query before image payload completed")
 		}
 		if t.reply != nil {
@@ -103,6 +105,7 @@ func (t *timeline) record(v any) {
 		return
 	}
 	if err := t.log.Encode(v); err != nil {
+		// PANIC: イベントをタイムラインに保存できなければ、欠けた計測結果を受け入れず停止する。
 		panic(err)
 	}
 }

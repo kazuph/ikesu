@@ -42,7 +42,12 @@ func TestParseLogSince(t *testing.T) {
 
 func TestGuardLogCLIOptions(t *testing.T) {
 	teststate.Lock(t)
-	d := t.TempDir()
+	// Record the same path that --repo . derives from the working directory
+	// on hosts with a symlinked temporary directory.
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	for k, v := range map[string]string{"HOME": d, "IKESU_CONFIG": filepath.Join(d, "config.toml"), "IKESU_STATE_DIR": filepath.Join(d, "state"), "IKESU_GUARD_MARKER": "", "IKESU_SOCKET_PATH": filepath.Join(d, "absent.sock")} {
 		teststate.Setenv(t, k, v)
 	}

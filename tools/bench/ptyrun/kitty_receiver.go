@@ -73,6 +73,7 @@ func (k *kittyReceiver) accept(data []byte) bool {
 	case "t", "T":
 		chunk, err := base64.StdEncoding.DecodeString(payload)
 		if err != nil {
+			// PANIC: 画像文字列が Base64 として壊れていれば、計測用の画像を復元できない。
 			panic(fmt.Errorf("invalid terminal image base64: %w", err))
 		}
 		k.pending = append(k.pending, chunk...)
@@ -86,24 +87,29 @@ func (k *kittyReceiver) accept(data []byte) bool {
 		transport := fields["t"]
 		if transport != "" && transport != "d" {
 			if transport != "f" {
+				// PANIC: 未対応の画像転送方式では、試験対象の画像データを受け取れない。
 				panic("UNSUPPORTED terminal image transport: " + transport)
 			}
 			encoded, err = os.ReadFile(string(encoded))
 			if err != nil {
+				// PANIC: ファイル転送の画像が読めなければ、その画像を含む試験結果を検証できない。
 				panic(err)
 			}
 		}
 		if fields["o"] != "" {
 			if fields["o"] != "z" {
+				// PANIC: 未対応の圧縮方式では、画像データを検証できない。
 				panic("UNSUPPORTED terminal image compression")
 			}
 			reader, err := zlib.NewReader(bytes.NewReader(encoded))
 			if err != nil {
+				// PANIC: zlib ストリームを開けない場合は、期待される画像データを復元できない。
 				panic(err)
 			}
 			encoded, err = io.ReadAll(reader)
 			reader.Close()
 			if err != nil {
+				// PANIC: zlib ストリームを最後まで読めなければ、画像データの完全性を確認できない。
 				panic(err)
 			}
 		}
@@ -117,6 +123,7 @@ func (k *kittyReceiver) accept(data []byte) bool {
 		case 24, 32:
 			channels := format / 8
 			if width <= 0 || height <= 0 || len(encoded) != width*height*channels {
+				// PANIC: 寸法とデータ長が一致しなければ、試験用画像の画素の範囲を確定できない。
 				panic("invalid terminal image dimensions/length")
 			}
 			pixels = make([]byte, width*height*4)
@@ -129,6 +136,7 @@ func (k *kittyReceiver) accept(data []byte) bool {
 		case 100:
 			decoded, err := png.Decode(bytes.NewReader(encoded))
 			if err != nil {
+				// PANIC: PNG がデコードできない場合は、受信画像を検証できない。
 				panic(err)
 			}
 			width, height = decoded.Bounds().Dx(), decoded.Bounds().Dy()
@@ -140,9 +148,11 @@ func (k *kittyReceiver) accept(data []byte) bool {
 				}
 			}
 		default:
+			// PANIC: 未対応の画像形式では、受信した画像を検証できない。
 			panic(fmt.Sprintf("UNSUPPORTED terminal image format: %d", format))
 		}
 		if id <= 0 {
+			// PANIC: 画像 ID が無ければ、その後の描画操作を受信画像と対応付けられない。
 			panic("UNSUPPORTED terminal image without explicit ID")
 		}
 		hash := fmt.Sprintf("%x", sha256.Sum256(pixels))
@@ -172,6 +182,7 @@ func (k *kittyReceiver) accept(data []byte) bool {
 		}
 		k.record(map[string]any{"type": "image.deleted", "clock_ns": k.clock(), "control": fields})
 	default:
+		// PANIC: 未対応の画像操作を含む結果は、画像の表示状態を再現できないため停止する。
 		panic("UNSUPPORTED terminal image action: " + action)
 	}
 	return true
@@ -179,6 +190,7 @@ func (k *kittyReceiver) accept(data []byte) bool {
 func (k *kittyReceiver) place(id int, fields map[string]string) {
 	image, ok := k.images[id]
 	if !ok {
+		// PANIC: 受信していない画像 ID の配置は、画面上の画像を検証できないため停止する。
 		panic(fmt.Sprintf("placement of unknown terminal image %d", id))
 	}
 	event := map[string]any{"type": "image.placed", "clock_ns": k.clock(), "parsed_ns": monotonicNS(), "id": id, "sha256": image.Hash, "control": fields}
