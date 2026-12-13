@@ -42,7 +42,18 @@ var leanClaims = []leanClaim{
 
 // Match raw text, including comments and strings. Imports outside the
 // auditor must use a single, canonical import line from the allowlist.
-var forbiddenLean = regexp.MustCompile(`\b(sorry|admit|axiom|native_decide|bv_decide|implemented_by|extern|unsafe|partial|opaque|csimp|macro|macro_rules|syntax|declare_syntax_cat|notation|elab|elab_rules|set_option|register_option|run_cmd|run_elab|run_meta|initialize|builtin_initialize|init|builtin_init)\b|#[\s]*[\pL_]`)
+// Execution and extension forms follow Lean 4.29.1's Init/Tactics,
+// Init/Notation, Init/Simproc, Init/Grind/Propagator and Lean/Parser.
+var forbiddenLean = regexp.MustCompile(`\b(?:` +
+	`sorry|admit|axiom|native_decide|bv_decide|implemented_by|extern|unsafe|partial|opaque|csimp|` +
+	`run_cmd|run_elab|run_meta|run_tac|by_elab|include_str|eval_prec|eval_prio|` +
+	`macro|macro_rules|syntax|declare_syntax_cat|notation|infix|infixl|infixr|prefix|postfix|binder_predicate|` +
+	`elab|elab_rules|register_parser_alias|register_tactic_tag|tactic_extension|attribute|docs_to_verso|` +
+	`(?:builtin_)?(?:d?simproc(?:_decl|_pattern)?|grind_propagator)|` +
+	`set_option|register_option|register_builtin_option|initialize|builtin_initialize|init|builtin_init)\b|` +
+	`#[\s]*[\pL_][\pL\pN_]*`)
+var leanAnnotation = regexp.MustCompile(`@\s*\[`)
+var allowedLeanAnnotation = regexp.MustCompile(`^@\s*\[\s*simp\s*\]`)
 var leanImport = regexp.MustCompile(`\bimport\b`)
 var allowedLeanImport = regexp.MustCompile(`^[ \t]*import[ \t]+(Init|IkesuLayout(\.[A-Za-z_][A-Za-z0-9_]*)+)[ \t]*\r?$`)
 
@@ -102,6 +113,14 @@ func LeanSourceInventory(fsys fs.FS) (Digest, error) {
 		if bad := forbiddenLean.FindIndex(data); bad != nil {
 			line := strings.Count(string(data[:bad[0]]), "\n") + 1
 			return Digest{}, fmt.Errorf("%s:%d: forbidden Lean source text %q", name, line, data[bad[0]:bad[1]])
+		}
+		// Registration attributes can install tactics, elaborators, macros or
+		// parser hooks. Proofs currently use only the standard simp attribute.
+		for _, loc := range leanAnnotation.FindAllIndex(data, -1) {
+			if !allowedLeanAnnotation.Match(data[loc[0]:]) {
+				line := strings.Count(string(data[:loc[0]]), "\n") + 1
+				return Digest{}, fmt.Errorf("%s:%d: Lean annotation is outside the allowlist", name, line)
+			}
 		}
 		for i, line := range strings.Split(string(data), "\n") {
 			if leanImport.MatchString(line) && !allowedLeanImport.MatchString(line) {
