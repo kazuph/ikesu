@@ -389,24 +389,25 @@ func (c *impactCounter) walk(root string) {
 		}
 		if err != nil {
 			c.partial = true
-			return nil
+			// WalkDir reports inaccessible directory contents after visiting the directory.
+			return filepath.SkipDir
 		}
 		info, err := d.Info()
-		if err != nil {
-			c.partial = true
-			return nil
-		}
-		if d.IsDir() {
-			if g, err := os.Lstat(filepath.Join(path, ".git")); err == nil {
-				switch {
-				case g.IsDir() && c.removing:
-					c.notes = append(c.notes, "注意: "+showPath(path)+" の git の記録（.git）も一緒に消えるため、その中は git では戻せません")
-				case path != root || c.removing:
-					c.notes = append(c.notes, "注意: "+showPath(path)+" は別の git リポジトリ（サブモジュールなど）です。その中のコミットしていない変更は戻せません")
+		if err == nil {
+			if d.IsDir() {
+				if g, err := os.Lstat(filepath.Join(path, ".git")); err == nil {
+					switch {
+					case g.IsDir() && c.removing:
+						c.notes = append(c.notes, "注意: "+showPath(path)+" の git の記録（.git）も一緒に消えるため、その中は git では戻せません")
+					case path != root || c.removing:
+						c.notes = append(c.notes, "注意: "+showPath(path)+" は別の git リポジトリ（サブモジュールなど）です。その中のコミットしていない変更は戻せません")
+					}
 				}
 			}
+			c.count(path, info, repo, inRepo)
+		} else {
+			c.partial = true
 		}
-		c.count(path, info, repo, inRepo)
 		return nil
 	})
 }

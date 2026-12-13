@@ -133,35 +133,38 @@ func observeClaudeRoot(configRoot, cwd string, start time.Time) (string, bool) {
 	found := ""
 	count := 0
 	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".jsonl") {
+		if err != nil {
+			// A projects directory can disappear while Claude rotates it.
+			return filepath.SkipDir
+		}
+		if d.IsDir() || !strings.HasSuffix(d.Name(), ".jsonl") {
 			return nil
 		}
-		if info, err := d.Info(); err != nil || info.ModTime().Before(cutoff) {
-			return nil
-		}
-		var id, fcwd string
-		var ts time.Time
-		headLines(path, 64, func(line string) bool {
-			if id == "" {
-				id = jsonStringField(line, "sessionId")
-			}
-			if fcwd == "" {
-				fcwd = jsonStringField(line, "cwd")
-			}
-			if ts.IsZero() {
-				if v := jsonStringField(line, "timestamp"); v != "" {
-					if t, ok := parseSessionTS(v); ok {
-						ts = t
+		if info, err := d.Info(); err == nil && !info.ModTime().Before(cutoff) {
+			var id, fcwd string
+			var ts time.Time
+			headLines(path, 64, func(line string) bool {
+				if id == "" {
+					id = jsonStringField(line, "sessionId")
+				}
+				if fcwd == "" {
+					fcwd = jsonStringField(line, "cwd")
+				}
+				if ts.IsZero() {
+					if v := jsonStringField(line, "timestamp"); v != "" {
+						if t, ok := parseSessionTS(v); ok {
+							ts = t
+						}
 					}
 				}
+				return id == "" || fcwd == "" || ts.IsZero()
+			})
+			if id == "" || fcwd != cwd || ts.IsZero() || absDur(ts.Sub(start)) > sessionFileWindow {
+				return nil
 			}
-			return id == "" || fcwd == "" || ts.IsZero()
-		})
-		if id == "" || fcwd != cwd || ts.IsZero() || absDur(ts.Sub(start)) > sessionFileWindow {
-			return nil
+			count++
+			found = id
 		}
-		count++
-		found = id
 		return nil
 	})
 	if count != 1 {

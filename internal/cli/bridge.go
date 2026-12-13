@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -524,7 +525,7 @@ func (r *runner) bridgeAndroidPair(cfg android.Config, args []string, logFn func
 	defer releaseLock()
 
 	sess, err := android.RemotePairSession(cfg.StateDir)
-	if err != nil {
+	if err != nil && !errors.Is(err, android.ErrPairControlUnavailable) {
 		fmt.Fprintln(r.errOut(), err)
 		return 1
 	}
