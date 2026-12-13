@@ -140,8 +140,8 @@ func TestExample(t *testing.T) { _ = p.Bound{Name:"one", Claim:"fixed", Depth:1,
 	if err != nil {
 		t.Fatal(err)
 	}
-	literal, ok := expr.(*ast.CompositeLit)
-	if !ok {
+	literal, isComposite := expr.(*ast.CompositeLit)
+	if !isComposite {
 		t.Fatalf("expected a Bound literal, got %T", expr)
 	}
 	if _, err := parseBound(literal); err == nil {
@@ -151,8 +151,8 @@ func TestExample(t *testing.T) { _ = p.Bound{Name:"one", Claim:"fixed", Depth:1,
 	if err != nil {
 		t.Fatal(err)
 	}
-	literal, ok = noDomain.(*ast.CompositeLit)
-	if !ok {
+	literal, isComposite = noDomain.(*ast.CompositeLit)
+	if !isComposite {
 		t.Fatalf("expected a Bound literal, got %T", noDomain)
 	}
 	if _, err := parseBound(literal); err == nil || !strings.Contains(err.Error(), "Domain") {
