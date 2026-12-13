@@ -647,3 +647,44 @@ func TestLegacyRestoreRejectsProcessStartedAfterDecision(t *testing.T) {
 		t.Fatalf("input reached terminal: %q, %v", keys, err)
 	}
 }
+
+func TestVerifiedCodexSelectionClosesOnlyItsPendingQuestion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	data := `{"type":"session_meta","payload":{"id":"s"}}
+{"timestamp":"2026-12-13T09:48:01Z","type":"retained_context","payload":{"type":"verified_answer","call_id":"exec-1","questions":[{"question":"どのマシンで検証しますか？\n代替機 (Recommended): テストを実行します。","answer":"代替機 (Recommended)"}]}}
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	qs, err := session.ReadCodexQuestions(path, "s")
+	if err != nil || len(qs) != 1 {
+		t.Fatal(qs, err)
+	}
+	label, desc := "Question 1/1 (1 unanswered)", "テストを実行 します。"
+	d := api.Decision{CreatedUnixMS: qs[0].Timestamp.UnixMilli() - 5000, QuestionLabel: &label, Title: "どのマシンで検証しますか？", Options: []api.DecisionOption{{Label: "代替機 (Recommended)", Description: &desc}}}
+	d.Body = &d.Title
+	if got, ok := restoredCodexMatch(d, qs, ""); !ok || got.State != session.CodexAnswered {
+		t.Fatal("missed verified answer", got)
+	}
+	if _, ok := restoredCodexMatch(d, append(qs, qs...), ""); ok {
+		t.Fatal("ambiguous")
+	}
+	d.DecisionID = "one"
+	d.Kind = "agent_prompt"
+	d.Origin = &api.DecisionOrigin{PaneID: "p1", Agent: "codex", Reason: "screen_prompt"}
+	other := d
+	other.DecisionID = "two"
+	visible := &screenprompt.Prompt{CodexQuestion: true, Params: api.DecisionCreateParams{Title: d.Title, QuestionLabel: d.QuestionLabel, Options: d.Options}}
+	if uniqueVerifiedCodexAnswer(d, qs[0], []api.Decision{d, other}, nil) || uniqueVerifiedCodexAnswer(d, qs[0], []api.Decision{d}, visible) || !uniqueVerifiedCodexAnswer(d, qs[0], []api.Decision{d}, nil) {
+		t.Fatal("verified answer should only close one hidden notification")
+	}
+	desc = "別の動作"
+	if _, ok := restoredCodexMatch(d, qs, ""); ok {
+		t.Fatal("wrong choice")
+	}
+	desc = "テストを実行します。"
+	d.CreatedUnixMS += 10000
+	if _, ok := restoredCodexMatch(d, qs, ""); ok {
+		t.Fatal("old answer")
+	}
+}

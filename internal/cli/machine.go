@@ -20,6 +20,7 @@ const machineHelp = `Usage:
   ikesu machine rename <label-or-id> --label <label>
   ikesu machine remove <label-or-id>
   ikesu machine connect <label-or-id>
+  ikesu machine recover <label-or-id>
   ikesu machine disconnect <label-or-id>
   ikesu machine enable <label-or-id>
   ikesu machine disable <label-or-id>
@@ -27,6 +28,7 @@ const machineHelp = `Usage:
 Saved machines contain only a label, SSH target, explicit ikesu session, and enabled state.
 SSH credentials and key material remain owned by OpenSSH.
 Adding probes SSH reachability first; unreachable machines are not saved.
+Recover checks an existing SSH machine, starts its session server if stopped, then reconnects.
 Enable and disable are aliases for connect and disconnect.
 Removing or disconnecting a machine leaves its remote sessions running.
 `
@@ -83,6 +85,20 @@ func (r *runner) machineCLI(args []string) int {
 	}
 	action, ref := args[0], args[1]
 	switch action {
+	case "recover":
+		if len(args) != 2 {
+			return usageErr(r, "usage: ikesu machine recover <label-or-id>")
+		}
+		p, err := machine.Resolve(c.Load(), ref, false)
+		if err == nil {
+			err = c.Recover(context.Background(), p, r.remoteMachineBinary())
+		}
+		if err != nil {
+			fmt.Fprintln(r.errOut(), "error:", err)
+			return 1
+		}
+		fmt.Fprintf(r.out(), "%s: server responded, reconnect requested.\n", p.Label)
+		return 0
 	case "connect":
 		action = "enable"
 	case "disconnect":

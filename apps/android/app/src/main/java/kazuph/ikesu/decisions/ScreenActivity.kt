@@ -45,6 +45,24 @@ internal fun screenRoute(from: String, type: String, shown: String?, openingFrom
     else -> ScreenRoute.IGNORE
 }
 
+// MainActivity is translucent. Its keyboard can resize the still-started terminal
+// behind it. Only the foreground terminal may negotiate a size with the PC.
+internal class ScreenSizeGate {
+    private var pending: Pair<Int, Int>? = null
+
+    fun defer(cols: Int, rows: Int, resumed: Boolean, opening: Boolean): Boolean {
+        pending = if (!resumed || opening) cols to rows else null
+        return pending != null
+    }
+
+    fun take(resumed: Boolean, opening: Boolean): Pair<Int, Int>? {
+        if (!resumed || opening) return null
+        return pending.also { pending = null }
+    }
+
+    fun clear() { pending = null }
+}
+
 /** Size changes may only open a remote screen while the activity is started and listening, with no screen open or opening. */
 internal fun shouldOpenOnSize(started: Boolean, hasListener: Boolean, screenId: Int, opening: Boolean): Boolean =
     started && hasListener && screenId < 0 && !opening
@@ -298,7 +316,7 @@ class ScreenActivity : Activity() {
                 cover.visibility = View.GONE
                 offlineBanner.visibility = View.GONE
                 setStatusText(name)
-                if (started && screenId < 0 && !opening && view.cols > 0) open(view.cols, view.rows)
+                if (started && resumed && screenId < 0 && !opening && view.cols > 0) open(view.cols, view.rows)
             }
         }
         updateInputHint()
@@ -322,7 +340,7 @@ class ScreenActivity : Activity() {
     private fun dropScreen() {
         closeNative(); choosing = null; answeredInput = null; view.removeCallbacks(choiceTimeout)
         if (screenId >= 0) target()?.send(JSONObject().put("type", "screen_close").put("screen", screenId))
-        screenId = -1; supportsScreenReply = false; opening = false; openingFrom = null; wanted = null; paneLayout = null
+        screenId = -1; supportsScreenReply = false; opening = false; openingFrom = null; sizes.clear(); paneLayout = null
     }
 
     private fun choosePc() {
@@ -354,7 +372,7 @@ class ScreenActivity : Activity() {
     private var opening = false
     /** The PC the pending screen_open went to; a screen_opened from any other PC is closed, not shown. */
     private var openingFrom: String? = null
-    private var wanted: Pair<Int, Int>? = null
+    private val sizes = ScreenSizeGate()
     private var mods = 0
     private val modifierViews = mutableMapOf<Int, TextView>()
     private val voice by lazy { VoiceRecorder(this) }
@@ -527,7 +545,7 @@ class ScreenActivity : Activity() {
         root.setOnApplyWindowInsetsListener { v, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
             val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
-            v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            if (resumed) v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
             insets
         }
         setContentView(root)
@@ -571,9 +589,14 @@ class ScreenActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        window.decorView.requestApplyInsets()
         // Opening the app asks for a face or fingerprint before showing what the PCs sent.
         askedUnlock = DecisionState.lockedLinks().isNotEmpty()
         unlock()
+        sizes.take(resumed, opening)?.let { (cols, rows) ->
+            if (screenId >= 0) sizeChanged(cols, rows)
+        }
+        refresh()
     }
     override fun onPause() { resumed = false; super.onPause() }
 
@@ -1042,7 +1065,7 @@ class ScreenActivity : Activity() {
             }
         }
         // Coming back after the unlock ended: do not keep showing the old screen.
-        if (screenId < 0) { opening = false; openingFrom = null; wanted = null }
+        if (screenId < 0) { opening = false; openingFrom = null; sizes.clear() }
         started = true
         if (target()?.operable != true && !hasRenderedScreen) { dropScreen(); view.clear() }
         refresh()
@@ -1095,8 +1118,8 @@ class ScreenActivity : Activity() {
     }
 
     private fun sizeChanged(cols: Int, rows: Int) {
+        if (sizes.defer(cols, rows, resumed, opening)) return
         if (screenId >= 0) target()?.send(JSONObject().put("type", "screen_resize").put("screen", screenId).put("cols", cols).put("rows", rows))
-        else if (opening) wanted = cols to rows
         else if (shouldOpenOnSize(started, ScreenBus.listener != null, screenId, opening)) open(cols, rows)
     }
 
@@ -1110,8 +1133,7 @@ class ScreenActivity : Activity() {
                 setStatusText(target()?.name ?: "PC")
                 updateInputHint()
                 // The size changed while opening (the keyboard, for example): send the latest one.
-                wanted?.let { (c, r) -> if (c != message.optInt("cols") || r != message.optInt("rows")) sizeChanged(c, r) }
-                wanted = null
+                sizes.take(resumed, opening)?.let { (c, r) -> if (c != message.optInt("cols") || r != message.optInt("rows")) sizeChanged(c, r) }
                 pendingFile?.let { (name, data) -> pendingFile = null; sendFileNow(name, data) }
             }
             "screen_data" -> if (message.optInt("screen") == screenId) {
@@ -1129,7 +1151,7 @@ class ScreenActivity : Activity() {
             "connection_lost" -> {
                 if (isFinishing) return
                 closeNative(); choosing = null; answeredInput = null; view.removeCallbacks(choiceTimeout)
-                screenId = -1; supportsScreenReply = false; opening = false; openingFrom = null; wanted = null
+                screenId = -1; supportsScreenReply = false; opening = false; openingFrom = null; sizes.clear()
                 // The last screen stays readable, but its space is no longer the one shown on the PC.
                 showSpace("")
                 askedUnlock = false
