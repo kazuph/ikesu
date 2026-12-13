@@ -50,6 +50,7 @@ func (m *machineClient) pruneInput(event input.Event) {
 		m.scanPruneWorkspaces()
 	case tui.PruneStartExec:
 		m.execPruneWorkspaces()
+	case tui.PruneNoAction:
 	}
 }
 

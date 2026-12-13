@@ -109,6 +109,10 @@ func (m *machineClient) dragInput(event input.Event) error {
 				// HQ is always drawn above the machine sections.
 				d.drop++
 			}
+		case render.RowAgent, render.RowSep, render.RowTitle, render.RowRule, render.RowJob,
+			render.RowMobileSpaces, render.RowMobileNewWorkspace, render.RowMobileTabs,
+			render.RowMobileNewTab, render.RowMobileTab, render.RowMobileMenu, render.RowMobileMenuItem,
+			render.RowMobileOyagoi, render.RowMobileForeignOyagoi:
 		}
 	}
 	if !d.released {
@@ -174,6 +178,11 @@ func (m *machineClient) snapSidebarDropHit(machineID string, x, y int) *render.M
 		}
 		switch h.Row.Kind {
 		case render.RowSection, render.RowBlank, render.RowWorkspace, render.RowGit, render.RowCardBlank:
+		case render.RowAgent, render.RowSep, render.RowTitle, render.RowRule, render.RowJob,
+			render.RowMobileSpaces, render.RowMobileNewWorkspace, render.RowMobileTabs,
+			render.RowMobileNewTab, render.RowMobileTab, render.RowMobileMenu, render.RowMobileMenuItem,
+			render.RowMobileOyagoi, render.RowMobileForeignOyagoi:
+			fallthrough
 		default:
 			continue
 		}

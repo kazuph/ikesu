@@ -273,6 +273,7 @@ func (c *impactCounter) index(dir string) *gitIndex {
 			return c.indexes[root]
 		case doomUnknown:
 			c.gitUncertain = "時間が足りず、git の記録（.git）も消えるかを確かめられませんでした"
+		case doomNo:
 		}
 	}
 	idx, err := readGitIndex(root, gitDir, impactIndexBytes, c.deadline)
@@ -369,6 +370,8 @@ func (c *impactCounter) count(path string, info fs.FileInfo, repo *gitIndex, inR
 			c.clean++
 		case gitModified:
 			c.modified++
+		case gitUntracked, gitSubmodule:
+			fallthrough
 		default:
 			c.outside++
 		}

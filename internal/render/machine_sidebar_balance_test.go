@@ -297,6 +297,10 @@ func checkMachineSidebarBalance(t *testing.T, f *Frame, in Input, m *MachineSide
 				if text := machineSidebarBalanceLine(f, r.X, r.Y, r.W); !strings.HasPrefix(text, "  run") || !strings.Contains(text, "build-ikesu") {
 					t.Fatalf("job row = %q", text)
 				}
+			case RowWorkspace, RowSep, RowTitle, RowSection, RowRule, RowBlank, RowGit,
+				RowCardBlank, RowMobileSpaces, RowMobileNewWorkspace, RowMobileTabs,
+				RowMobileNewTab, RowMobileTab, RowMobileMenu, RowMobileMenuItem, RowMobileOyagoi,
+				RowMobileForeignOyagoi:
 			}
 		} else {
 			if r.X != left.X+1 || f.Cell(left.X, r.Y).Content != "│" || f.Cell(left.X, r.Y).Style.Fg != f.Palette.Dim {
@@ -340,6 +344,9 @@ func checkMachineSidebarBalance(t *testing.T, f *Frame, in Input, m *MachineSide
 						}
 					}
 				}
+			case RowAgent, RowSep, RowTitle, RowRule, RowBlank, RowCardBlank, RowJob,
+				RowMobileSpaces, RowMobileNewWorkspace, RowMobileTabs, RowMobileNewTab,
+				RowMobileTab, RowMobileMenu, RowMobileMenuItem, RowMobileOyagoi, RowMobileForeignOyagoi:
 			}
 		}
 	}

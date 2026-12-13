@@ -273,6 +273,9 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 						rows = append(rows, machineRow{group: gi, row: SidebarRow{Kind: RowBlank}, indented: indent > 0})
 					}
 					cardGaps = 0
+				case RowAgent, RowSep, RowTitle, RowGit, RowJob, RowMobileSpaces,
+					RowMobileNewWorkspace, RowMobileTabs, RowMobileNewTab, RowMobileTab,
+					RowMobileMenu, RowMobileMenuItem, RowMobileOyagoi, RowMobileForeignOyagoi:
 				}
 			}
 			rows = append(rows, machineRow{group: gi, row: row, indented: indent > 0})

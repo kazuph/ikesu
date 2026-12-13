@@ -92,6 +92,9 @@ func (a *App) sidebarPress(m uv.Mouse) bool {
 		return true
 	case render.RowRule, render.RowBlank:
 		return true
+	case render.RowAgent, render.RowSep, render.RowJob, render.RowMobileSpaces, render.RowMobileNewWorkspace,
+		render.RowMobileTabs, render.RowMobileNewTab, render.RowMobileTab, render.RowMobileMenu,
+		render.RowMobileMenuItem, render.RowMobileOyagoi, render.RowMobileForeignOyagoi:
 	}
 	return false
 }
@@ -282,6 +285,11 @@ func (a *App) snapSidebarDropRow(x, y int) (render.SidebarRow, bool) {
 		}
 		switch pos.Row.Kind {
 		case render.RowSection, render.RowBlank, render.RowWorkspace, render.RowGit, render.RowCardBlank:
+		case render.RowAgent, render.RowSep, render.RowTitle, render.RowRule, render.RowJob,
+			render.RowMobileSpaces, render.RowMobileNewWorkspace, render.RowMobileTabs,
+			render.RowMobileNewTab, render.RowMobileTab, render.RowMobileMenu, render.RowMobileMenuItem,
+			render.RowMobileOyagoi, render.RowMobileForeignOyagoi:
+			fallthrough
 		default:
 			continue
 		}

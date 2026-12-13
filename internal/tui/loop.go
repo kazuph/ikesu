@@ -208,6 +208,7 @@ func (a *App) onRuntimeEvent(ev runtime.Event) {
 		} else {
 			_ = a.exec(model.CmdPaneExited{Pane: ev.Pane})
 		}
+	case runtime.EventStatus:
 	}
 }
 

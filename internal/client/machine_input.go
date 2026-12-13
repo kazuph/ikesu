@@ -13,6 +13,7 @@ import (
 	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/input"
@@ -177,6 +178,8 @@ func (m *machineClient) input(event input.Event) error {
 			}
 			return nil
 		}
+	case input.KindKey, input.KindPaste, input.KindFocus, input.KindBlur, input.KindUnknown,
+		input.KindTerminalReport, input.KindKeyRelease:
 	}
 	if event.Kind == input.KindBlur {
 		m.blurred = true
@@ -323,6 +326,10 @@ func (m *machineClient) input(event input.Event) error {
 					m.sidebar.RightScroll--
 				case uv.MouseWheelDown:
 					m.sidebar.RightScroll++
+				case ansi.MouseNone, ansi.MouseButton1, ansi.MouseButton2, ansi.MouseButton3,
+					ansi.MouseButton6, ansi.MouseButton7, ansi.MouseButton8, ansi.MouseButton9,
+					ansi.MouseButton10, ansi.MouseButton11:
+					fallthrough
 				default:
 					return nil
 				}
@@ -341,6 +348,10 @@ func (m *machineClient) input(event input.Event) error {
 						m.sidebar.Scroll -= step
 					case uv.MouseWheelDown:
 						m.sidebar.Scroll += step
+					case ansi.MouseNone, ansi.MouseButton1, ansi.MouseButton2, ansi.MouseButton3,
+						ansi.MouseButton6, ansi.MouseButton7, ansi.MouseButton8, ansi.MouseButton9,
+						ansi.MouseButton10, ansi.MouseButton11:
+						fallthrough
 					default:
 						return nil
 					}

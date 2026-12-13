@@ -216,6 +216,7 @@ func (m *machineClient) workspaceSearchInput(event input.Event) (handled bool) {
 		}
 		m.workspaceSearchClick(cellEv.Mouse)
 		return true
+	case input.KindFocus, input.KindBlur, input.KindTerminalReport:
 	}
 	return false
 }
@@ -268,6 +269,8 @@ func (m *machineClient) workspaceSearchOpenInput(event input.Event) bool {
 			m.searchRelease = false
 			return true
 		}
+	case input.KindMouseWheel, input.KindMouseMotion, input.KindPaste, input.KindFocus,
+		input.KindBlur, input.KindUnknown, input.KindTerminalReport, input.KindKeyRelease:
 	}
 	return false
 }

@@ -82,6 +82,9 @@ func (a *App) mobileMouse(ev input.Event) bool {
 					} else {
 						_ = a.exec(model.CmdSelectWorkspace{Index: row.Ws})
 					}
+				case render.RowAgent, render.RowSep, render.RowTitle, render.RowRule,
+					render.RowBlank, render.RowCardBlank, render.RowJob, render.RowMobileSpaces,
+					render.RowMobileTabs, render.RowMobileMenu:
 				}
 			}
 		}

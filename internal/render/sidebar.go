@@ -641,6 +641,8 @@ func drawSidebarRowContent(f *Frame, s *model.AppState, in Input, r SidebarRow, 
 
 		drawConfiguredAgent(f, s, in, r, []config.SidebarToken{{Token: "workspace"}, {Token: "tab"}, {Token: "agent"}}, ix, y, iw)
 
+	case RowBlank, RowMobileSpaces, RowMobileNewWorkspace, RowMobileTabs, RowMobileNewTab,
+		RowMobileTab, RowMobileMenu, RowMobileMenuItem, RowMobileOyagoi, RowMobileForeignOyagoi:
 	}
 }
 func WorkspaceDisplayName(ws *model.Workspace, panes map[int]*PaneSnap) string {

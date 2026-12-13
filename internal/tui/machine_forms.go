@@ -76,6 +76,9 @@ func (f *MachineForms) Input(event input.Event, state *model.AppState) bool {
 		} else {
 			a.menuMouse(event)
 		}
+	case input.KindFocus, input.KindBlur, input.KindUnknown, input.KindTerminalReport,
+		input.KindKeyRelease:
+		fallthrough
 	default:
 		return false
 	}

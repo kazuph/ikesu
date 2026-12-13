@@ -222,6 +222,7 @@ func (h *screenPromptHub) scan(s *Server) {
 					s.closeCodexAnsweredElsewhere(w)
 					delete(h.watches, pid)
 					w = nil
+				case session.CodexPending:
 				}
 			}
 		}

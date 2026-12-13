@@ -137,6 +137,8 @@ func unitLabel(stmt *syntax.Stmt) string {
 			if t, ok := literalWord(r.Word); !ok || t != "/dev/null" {
 				writes = true
 			}
+		case syntax.RdrIn, syntax.RdrInOut, syntax.DplIn, syntax.DplOut, syntax.Hdoc,
+			syntax.DashHdoc, syntax.WordHdoc:
 		}
 	}
 	if len(call.Args) == 0 {
