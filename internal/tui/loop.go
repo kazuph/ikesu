@@ -208,6 +208,7 @@ func (a *App) onRuntimeEvent(ev runtime.Event) {
 		} else {
 			_ = a.exec(model.CmdPaneExited{Pane: ev.Pane})
 		}
+	case runtime.EventStatus:
 	}
 }
 
@@ -504,7 +505,7 @@ func (a *App) exec(cmd model.Command) error {
 		if err != nil {
 			a.lastSpawnError = err
 			a.ShowToast("workspace close failed", err.Error(), "error", a.focusedPane())
-			return nil
+			return err
 		}
 		a.lastSpawnError = nil
 		if err := a.exec(model.CmdNewWorkspace{Cwd: home, Name: filepath.Base(home)}); err != nil {
@@ -514,7 +515,7 @@ func (a *App) exec(cmd model.Command) error {
 		if a.lastSpawnError != nil {
 			a.execWithoutClosedRecord(model.CmdCloseWorkspace{Index: 1})
 			a.ShowToast("workspace close failed", a.lastSpawnError.Error(), "error", a.focusedPane())
-			return nil
+			return a.lastSpawnError
 		}
 		delete(a.workspaceNames, 0)
 		delete(a.workspaceGit, 0)

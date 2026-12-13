@@ -81,7 +81,8 @@ func (c *testConn) readUntilResult(timeout time.Duration, pred func(clientMsg) b
 		part, err := c.rd.ReadBytes('\n')
 		c.pending = append(c.pending, part...)
 		if err != nil {
-			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() {
 				continue
 			}
 			c.readClosed = true

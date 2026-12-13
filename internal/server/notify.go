@@ -142,6 +142,7 @@ func (s *Server) deliverNotification(pid int, kind string) {
 		s.sendOSC9(title, body)
 	case config.ToastSystem:
 		// OS delivery belongs to the attached host.
+	case config.ToastOff:
 	}
 	if kind == "finished" || kind == "needs_attention" || s.cfg.ToastDelivery() == config.ToastSystem {
 		agent := ""

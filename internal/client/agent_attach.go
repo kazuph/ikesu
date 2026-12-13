@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -104,7 +105,7 @@ func AttachAgent(socket, target string, takeover bool, in, out *os.File) (int, e
 			}
 			poll := []unix.PollFd{{Fd: int32(in.Fd()), Events: unix.POLLIN}}
 			n, e := unix.Poll(poll, framer.TimeoutMs())
-			if e == syscall.EINTR {
+			if errors.Is(e, syscall.EINTR) {
 				continue
 			}
 			if e != nil {

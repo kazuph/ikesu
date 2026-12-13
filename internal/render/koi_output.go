@@ -219,7 +219,7 @@ func drawKoiOctantsThemed(f *Frame, fish KoiFish, theme string) {
 				if oldMask >= 0 && oldMask&(1<<i) != 0 && cell.Style.Fg != nil {
 					previous = cell.Style.Fg
 				}
-				px[i] = color.RGBAModel.Convert(previous).(color.RGBA)
+				px[i] = rgba8(previous)
 				c := source.RGBAAt(x*2+i%2-ox, y*4+i/2-oy)
 				if c.A != 0 {
 					px[i] = c
@@ -230,7 +230,7 @@ func drawKoiOctantsThemed(f *Frame, fish KoiFish, theme string) {
 				continue
 			}
 			fg, back, mask := twoColorOctant(px)
-			background := color.RGBAModel.Convert(bg).(color.RGBA)
+			background := rgba8(bg)
 			hasBackground := false
 			counts := map[color.RGBA]int{}
 			for _, c := range px {
@@ -377,4 +377,9 @@ func koiRippleCached(key koiRingKey) kitty.Image {
 		result := kitty.Image{ID: koiRingID.Add(1), Format: 100, Width: key.W, Height: key.H, Data: b.Bytes()}
 		return result, len(result.Data)
 	})
+}
+
+func rgba8(c color.Color) color.RGBA {
+	r, g, b, a := c.RGBA()
+	return color.RGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: uint8(a >> 8)}
 }

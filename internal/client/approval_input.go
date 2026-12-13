@@ -5,6 +5,7 @@ import (
 	"unicode/utf8"
 
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/input"
 )
@@ -38,6 +39,10 @@ func (m *machineClient) approvalInputEvent(event input.Event) (bool, error) {
 				state.scrollBy(-3)
 			case uv.MouseWheelDown:
 				state.scrollBy(3)
+			case ansi.MouseNone, ansi.MouseButton1, ansi.MouseButton2, ansi.MouseButton3,
+				ansi.MouseButton6, ansi.MouseButton7, ansi.MouseButton8, ansi.MouseButton9,
+				ansi.MouseButton10, ansi.MouseButton11:
+				fallthrough
 			default:
 				return true, nil
 			}
@@ -100,6 +105,7 @@ func (m *machineClient) approvalInputEvent(event input.Event) (bool, error) {
 				state.follow = true
 			}
 			return true, m.paint()
+		case input.KindFocus, input.KindBlur, input.KindUnknown, input.KindTerminalReport:
 		}
 		return false, nil
 	}

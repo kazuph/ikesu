@@ -72,7 +72,7 @@ func TestAcceptSurvivesRealEMFILE(t *testing.T) {
 
 func emfileChild() {
 	sock := os.Getenv("IKESU_EMFILE_CHILD")
-	ln, err := net.Listen("unix", sock)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sock, Net: "unix"})
 	if err != nil {
 		fmt.Println("listen", err)
 		os.Exit(1)
@@ -95,7 +95,7 @@ func emfileChild() {
 	}
 	fmt.Println("full")
 	sawEMFILE := make(chan struct{}, 1)
-	probe := &observingListener{UnixListener: ln.(*net.UnixListener), emfile: sawEMFILE}
+	probe := &observingListener{UnixListener: ln, emfile: sawEMFILE}
 	accepted := make(chan error, 1)
 	go func() {
 		c, err := acceptWithRetry(probe, func() bool { return false })

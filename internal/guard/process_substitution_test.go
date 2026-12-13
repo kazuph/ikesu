@@ -2,6 +2,7 @@ package guard
 
 import (
 	"bytes"
+	"github.com/kazuph/ikesu/internal/teststate"
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
 	"os"
@@ -92,7 +93,7 @@ func TestShellLiteralRejectsUnsupportedOrMissingWords(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		call := tree.Stmts[0].Cmd.(*syntax.CallExpr)
+		call := teststate.RequireType[*syntax.CallExpr](t, tree.Stmts[0].Cmd)
 		if _, err := shellLiteral(&expand.Config{NoUnset: true}, call.Args[1]); err == nil {
 			t.Errorf("unsupported expansion accepted: %s", line)
 		}

@@ -701,6 +701,8 @@ func (a *App) menuMouse(ev input.Event) {
 		if i >= 0 {
 			a.activateMenu(i)
 		}
+	case input.KindKey, input.KindMouseWheel, input.KindPaste, input.KindFocus, input.KindBlur,
+		input.KindUnknown, input.KindTerminalReport, input.KindKeyRelease:
 	}
 }
 

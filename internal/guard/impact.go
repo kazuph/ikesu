@@ -273,6 +273,7 @@ func (c *impactCounter) index(dir string) *gitIndex {
 			return c.indexes[root]
 		case doomUnknown:
 			c.gitUncertain = "時間が足りず、git の記録（.git）も消えるかを確かめられませんでした"
+		case doomNo:
 		}
 	}
 	idx, err := readGitIndex(root, gitDir, impactIndexBytes, c.deadline)
@@ -369,6 +370,8 @@ func (c *impactCounter) count(path string, info fs.FileInfo, repo *gitIndex, inR
 			c.clean++
 		case gitModified:
 			c.modified++
+		case gitUntracked, gitSubmodule:
+			fallthrough
 		default:
 			c.outside++
 		}
@@ -386,24 +389,24 @@ func (c *impactCounter) walk(root string) {
 		}
 		if err != nil {
 			c.partial = true
-			return nil
+			return nil //nolint:nilerr // WalkDir must visit entries returned alongside a ReadDir error.
 		}
 		info, err := d.Info()
-		if err != nil {
-			c.partial = true
-			return nil
-		}
-		if d.IsDir() {
-			if g, err := os.Lstat(filepath.Join(path, ".git")); err == nil {
-				switch {
-				case g.IsDir() && c.removing:
-					c.notes = append(c.notes, "注意: "+showPath(path)+" の git の記録（.git）も一緒に消えるため、その中は git では戻せません")
-				case path != root || c.removing:
-					c.notes = append(c.notes, "注意: "+showPath(path)+" は別の git リポジトリ（サブモジュールなど）です。その中のコミットしていない変更は戻せません")
+		if err == nil {
+			if d.IsDir() {
+				if g, err := os.Lstat(filepath.Join(path, ".git")); err == nil {
+					switch {
+					case g.IsDir() && c.removing:
+						c.notes = append(c.notes, "注意: "+showPath(path)+" の git の記録（.git）も一緒に消えるため、その中は git では戻せません")
+					case path != root || c.removing:
+						c.notes = append(c.notes, "注意: "+showPath(path)+" は別の git リポジトリ（サブモジュールなど）です。その中のコミットしていない変更は戻せません")
+					}
 				}
 			}
+			c.count(path, info, repo, inRepo)
+		} else {
+			c.partial = true
 		}
-		c.count(path, info, repo, inRepo)
 		return nil
 	})
 }

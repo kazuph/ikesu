@@ -3,6 +3,7 @@ package guard
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -387,7 +388,8 @@ func TestBashRuntimeWrappedFailureRunsUserERR(t *testing.T) {
 						err, output := runGuardOptionsScript(t, root, shell, env, []string{option}, script)
 						after, readErr := os.ReadFile(filepath.Join(root, "after"))
 						if option == "-eE" {
-							code, ok := err.(*exec.ExitError)
+							var code *exec.ExitError
+							ok := errors.As(err, &code)
 							if !ok || code.ExitCode() != 128 || !os.IsNotExist(readErr) {
 								t.Fatalf("expected exit 128 without a following line: err=%v after=%q readErr=%v\n%s", err, after, readErr, output)
 							}

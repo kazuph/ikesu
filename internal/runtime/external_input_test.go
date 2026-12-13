@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -33,7 +34,7 @@ func TestExternalInputSequenceAndScreenWriteAdmission(t *testing.T) {
 	s.Kill(1)
 	// No input timestamp change can make a closed descriptor writable.
 	closed := &Pane{ptyFile: nil}
-	if _, err := closed.WriteScreenPrompt([]byte("closed"), nil, time.Time{}); err != os.ErrClosed {
+	if _, err := closed.WriteScreenPrompt([]byte("closed"), nil, time.Time{}); !errors.Is(err, os.ErrClosed) {
 		t.Fatal(err)
 	}
 }

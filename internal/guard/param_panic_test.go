@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"github.com/kazuph/ikesu/internal/teststate"
 	"strings"
 	"testing"
 
@@ -36,7 +37,7 @@ func TestSupportedParamExpansionsRemainUsable(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			word := tree.Stmts[0].Cmd.(*syntax.CallExpr).Args[1]
+			word := teststate.RequireType[*syntax.CallExpr](t, tree.Stmts[0].Cmd).Args[1]
 			got, err := shellLiteral(&expand.Config{Env: expand.ListEnviron("HOME=/tmp/home"), NoUnset: true}, word)
 			if err != nil || got != tc.want {
 				t.Fatalf("got %q, err=%v; want %q", got, err, tc.want)

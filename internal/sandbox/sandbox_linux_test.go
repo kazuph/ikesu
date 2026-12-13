@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"fmt"
+	"github.com/kazuph/ikesu/internal/teststate"
 	"net"
 	"os"
 	"os/exec"
@@ -103,7 +104,7 @@ func TestLandlockNetwork(t *testing.T) {
 			c.Close()
 		}
 	}()
-	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	port := strconv.Itoa(teststate.RequireType[*net.TCPAddr](t, ln.Addr()).Port)
 	connect := "bash -c 'exec 3<>/dev/tcp/127.0.0.1/" + port + "' && echo connected"
 	dir := t.TempDir()
 	if out, err := runBoxed(t, dir, connect); err == nil || strings.Contains(out, "connected") {
@@ -215,8 +216,8 @@ func TestSeccompAndScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = sleeper.Process.Kill(); _ = sleeper.Wait() }()
-	udpPort := strconv.Itoa(udp.LocalAddr().(*net.UDPAddr).Port)
-	tcpPort := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	udpPort := strconv.Itoa(teststate.RequireType[*net.UDPAddr](t, udp.LocalAddr()).Port)
+	tcpPort := strconv.Itoa(teststate.RequireType[*net.TCPAddr](t, ln.Addr()).Port)
 	denied := [][2]string{{"udp", udpPort}, {"mptcp", tcpPort}, {"uring", ""}, {"tiocsti", ""}}
 	// seccomp で止めたものは EACCES になる（カーネルの設定で TIOCSTI が元から使えないときの EIO などと見分ける）。
 	if ABI() >= 6 {

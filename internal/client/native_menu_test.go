@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/kazuph/ikesu/internal/teststate"
 	"io"
 	"os"
 	"regexp"
@@ -97,10 +98,14 @@ func TestClientNativeMenuSignal(t *testing.T) {
 	}
 	e.snapshot.Menu = &render.Menu{Title: "tab", Sel: 0, Hover: -1, Items: []render.MenuItem{{Label: "Rename"}, {Separator: true}, {Label: "Close", Detail: "x", Status: "busy", Disabled: true}}}
 	got := paintSignals(t, m, file)
-	if len(got) != 1 || got[0]["kind"] != "menu" || got[0]["sel"] != float64(0) || len(got[0]["items"].([]any)) != 3 {
+	if len(got) != 1 || got[0]["kind"] != "menu" || got[0]["sel"] != float64(0) {
 		t.Fatal("open", got)
 	}
-	closeItem := got[0]["items"].([]any)[2].(map[string]any)
+	items := teststate.RequireType[[]any](t, got[0]["items"])
+	if len(items) != 3 {
+		t.Fatal("items", items)
+	}
+	closeItem := teststate.RequireType[map[string]any](t, items[2])
 	if closeItem["detail"] != "x" || closeItem["status"] != "busy" || closeItem["disabled"] != true {
 		t.Fatal("item", closeItem)
 	}
@@ -162,7 +167,7 @@ func TestClientNativePanesOrderingAndModal(t *testing.T) {
 	}
 	e.snapshot.Menu = &render.Menu{Title: "menu", Items: []render.MenuItem{{Label: "one"}}}
 	got = paintAllSignals(t, m, file)
-	if len(got) != 2 || got[0]["kind"] != "panes" || len(got[0]["panes"].([]any)) != 0 || got[1]["kind"] != "menu" {
+	if len(got) != 2 || got[0]["kind"] != "panes" || len(teststate.RequireType[[]any](t, got[0]["panes"])) != 0 || got[1]["kind"] != "menu" {
 		t.Fatalf("modal order: %#v", got)
 	}
 	if got = paintAllSignals(t, m, file); len(got) != 0 {
@@ -190,11 +195,11 @@ func TestClientNativePanesMatchRenderedCells(t *testing.T) {
 	if len(got) != 1 || got[0]["kind"] != "panes" {
 		t.Fatal(got)
 	}
-	panes := got[0]["panes"].([]any)
+	panes := teststate.RequireType[[]any](t, got[0]["panes"])
 	if len(panes) != 1 {
 		t.Fatal(panes)
 	}
-	p := panes[0].(map[string]any)
+	p := teststate.RequireType[map[string]any](t, panes[0])
 	if p["id"] != float64(id) || p["x"] != float64(0) || p["y"] != float64(2) || p["w"] != float64(54) || p["h"] != float64(44) {
 		t.Fatal(p)
 	}

@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/kazuph/ikesu/internal/childenv"
 	"os"
@@ -185,7 +186,8 @@ func ForwardMachine(ref string, args []string, o Options) int {
 	cmd := childenv.Command("ssh", machine.ForwardArgs(p, r.remoteMachineBinary(), args)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, r.out(), r.errOut()
 	if err := cmd.Run(); err != nil {
-		if e, ok := err.(*exec.ExitError); ok {
+		var e *exec.ExitError
+		if errors.As(err, &e) {
 			if e.ExitCode() == 255 {
 				fmt.Fprintln(r.errOut(), "SSH connection failed; no local command was executed")
 				return 1

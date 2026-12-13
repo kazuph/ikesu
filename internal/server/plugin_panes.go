@@ -15,10 +15,7 @@ type pluginPaneOwner struct {
 
 func (s *Server) pluginPaneRequest(req *api.Request) api.Response {
 	fail := func(err error) api.Response {
-		code := "plugin_error"
-		if e, ok := err.(*api.Error); ok {
-			code = e.Code
-		}
+		code := pluginErrorCode(err)
 		if err.Error() == "ui_busy" {
 			code = "ui_busy"
 		}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/kazuph/ikesu/internal/teststate"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -153,7 +154,7 @@ func TestDecisionLogReadersAcceptLongArchiveLine(t *testing.T) {
 	})
 	t.Run("status", func(t *testing.T) {
 		status, err := Status(Config{}, root, Input{})
-		if err != nil || status.(map[string]any)["log_records"] != 2 {
+		if err != nil || teststate.RequireType[map[string]any](t, status)["log_records"] != 2 {
 			t.Fatalf("status count: %v, %v", status, err)
 		}
 	})

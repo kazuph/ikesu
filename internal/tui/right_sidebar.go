@@ -75,6 +75,11 @@ func (a *App) rightSidebarClick(m uv.Mouse) {
 			}
 
 			a.changed()
+		case render.RowWorkspace, render.RowTitle, render.RowSection, render.RowRule,
+			render.RowBlank, render.RowGit, render.RowCardBlank, render.RowMobileSpaces,
+			render.RowMobileNewWorkspace, render.RowMobileTabs, render.RowMobileNewTab,
+			render.RowMobileTab, render.RowMobileMenu, render.RowMobileMenuItem, render.RowMobileOyagoi,
+			render.RowMobileForeignOyagoi:
 		}
 		return
 	}

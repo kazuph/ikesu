@@ -35,7 +35,7 @@ func TestReview1LoginPATHTimeoutFailsClosed(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) || time.Since(before) < loginShellPATHTimeout || time.Since(before) > time.Second {
 		t.Fatal(err, time.Since(before))
 	}
-	if retry := s.WaitLoginPath(); retry != err {
+	if retry := s.WaitLoginPath(); !errors.Is(retry, err) {
 		t.Fatal("failure not cached", retry, err)
 	}
 	// A deadline may cancel before exec begins; either outcome must never retry.

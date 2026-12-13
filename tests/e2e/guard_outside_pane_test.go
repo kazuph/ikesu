@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/kazuph/ikesu/internal/teststate"
 	"net"
 	"os"
 	"os/exec"
@@ -165,7 +166,8 @@ func testGuardExitedWriter(t *testing.T, claimParent bool) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	childFD, err := conn.(*net.UnixConn).File()
+	unixConn := teststate.RequireType[*net.UnixConn](t, conn)
+	childFD, err := unixConn.File()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +176,7 @@ func testGuardExitedWriter(t *testing.T, claimParent bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rawConn, err := conn.(*net.UnixConn).SyscallConn()
+	rawConn, err := unixConn.SyscallConn()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +240,7 @@ func TestGuardIdentityPassedSocketUsesKernelPeer(t *testing.T) {
 		if err != nil || resp.Err != nil {
 			t.Fatalf("before transfer: %+v %v", resp, err)
 		}
-		file, err := conn.(*net.UnixConn).File()
+		file, err := teststate.RequireType[*net.UnixConn](t, conn).File()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -848,9 +850,14 @@ func runGuardWireFailure(t *testing.T, exitedWriter bool) {
 				defer server.Close()
 				_ = server.SetDeadline(time.Now().Add(5 * time.Second))
 				if exitedWriter && req.Method == api.MethodGuardIdentity {
+					unixConn, ok := server.(*net.UnixConn)
+					if !ok {
+						t.Errorf("guard server connection is %T, want *net.UnixConn", server)
+						return
+					}
 					suspension.Lock()
 					signalLossProcess(t, pid, syscall.SIGSTOP, binPath)
-					fd, err := server.(*net.UnixConn).File()
+					fd, err := unixConn.File()
 					if err != nil {
 						signalLossProcess(t, pid, syscall.SIGCONT, binPath)
 						suspension.Unlock()

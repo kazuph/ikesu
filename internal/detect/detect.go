@@ -32,6 +32,7 @@ func (s State) String() string {
 		return "working"
 	case Blocked:
 		return "blocked"
+	case Unknown:
 	}
 	return "unknown"
 }

@@ -403,6 +403,7 @@ func (p *pathCheck) redirects(files []*syntax.File) {
 					if n.Word != nil && !descriptorTarget(wordText(n.Word)) && wordText(n.Word) != "/dev/null" {
 						p.word(n.Word)
 					}
+				case syntax.RdrIn, syntax.DplIn, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
 				}
 			}
 			return true

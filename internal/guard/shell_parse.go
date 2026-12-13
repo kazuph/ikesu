@@ -41,8 +41,10 @@ func lineCommands(i Input, line string) ([]Input, error) {
 	}
 	var commands []Input
 	setError := func(e error) {
-		if err == errSpaceTrap && e != errSpaceTrap || e == errSpaceTrap && err != nil && err != errSpaceTrap {
-			err = fmt.Errorf("%v: %v", err, e)
+		previousTrap, nextTrap := errors.Is(err, errSpaceTrap), errors.Is(e, errSpaceTrap)
+		if previousTrap && !nextTrap || nextTrap && err != nil && !previousTrap {
+			// Mixed failures cannot be approved as a standalone trap.
+			err = errors.New(err.Error() + ": " + e.Error())
 			return
 		}
 		if i.scriptBody {
@@ -610,7 +612,7 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 		verdict := result("ask", "shell-line", err.Error()).withTier(maxTier)
 		verdict.GrantKeys = grants
 		parseVerdict := askAt("shell-line", err.Error(), errTier(err), "")
-		if err == errSpaceTrap {
+		if errors.Is(err, errSpaceTrap) {
 			parseVerdict = parseVerdict.withGrantClass("trap")
 			verdict.GrantClass = parseVerdict.GrantClass
 		}
