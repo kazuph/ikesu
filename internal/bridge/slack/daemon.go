@@ -3,6 +3,7 @@ package slack
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1796,7 +1797,8 @@ func (d *Daemon) deletePostByTS(post postRef, stillOwned func() bool, onDeleteSt
 		return d.slack.DeleteMessage(d.ctxOrBg(), post.TS)
 	}, stillOwned)
 	if err != nil {
-		if apiErr, ok := err.(*APIError); ok && apiErr.Code == "message_not_found" {
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.Code == "message_not_found" {
 			return true
 		}
 		d.log(fmt.Sprintf("Slack 投稿の削除に失敗 (%s): %v", post.TS, err))

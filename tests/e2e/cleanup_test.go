@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"bufio"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -41,7 +42,7 @@ func (s *session) stopServer() {
 			_ = unix.Flock(int(lock.Fd()), unix.LOCK_UN)
 			return
 		}
-		if err != unix.EWOULDBLOCK && err != unix.EAGAIN || time.Now().After(deadline) {
+		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EAGAIN) || time.Now().After(deadline) {
 			s.t.Errorf("test server did not finish teardown: %v", err)
 			return
 		}

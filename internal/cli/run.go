@@ -3,6 +3,7 @@ package cli
 import (
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/kazuph/ikesu/internal/childenv"
 	"github.com/kazuph/ikesu/internal/machine"
@@ -573,7 +574,8 @@ func (r *runner) paneRunWrapper(args []string) int {
 		}
 		_ = progress.Close()
 		if err != nil {
-			if exit, ok := err.(*exec.ExitError); ok {
+			var exit *exec.ExitError
+			if errors.As(err, &exit) {
 				code = exit.ExitCode()
 			} else {
 				fmt.Fprintln(r.errOut(), err)
@@ -636,7 +638,8 @@ func validPaneJobID(id string) bool {
 // signalled processes, like a shell; 1 for a spawn failure).
 func runCmdExitCode(cmd *exec.Cmd) int {
 	if err := cmd.Run(); err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
 			if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
 				return 128 + int(ws.Signal())
 			}

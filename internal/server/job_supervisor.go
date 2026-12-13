@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/gob"
+	"errors"
 	"fmt"
 	"os"
 	"syscall"
@@ -143,8 +144,8 @@ func RunJobSupervisor() (int, error) {
 		// The monitor may have died before it could execute its own abort.
 		// Its startup response proves ownership of this child group.
 		state := jobCancelState{VerifiedPGID: owned.PID, VerifiedIdentity: owned.Identity}
-		if e := signalCancellationGroup(owned, state, syscall.SIGKILL); e != nil && e != syscall.ESRCH {
-			relayErr = fmt.Errorf("%w; startup child abort: %v", relayErr, e)
+		if e := signalCancellationGroup(owned, state, syscall.SIGKILL); e != nil && !errors.Is(e, syscall.ESRCH) {
+			relayErr = fmt.Errorf("%w; startup child abort: %w", relayErr, e)
 		} else if !waitJobGroupGone(owned.PID, handoffWait, nil) {
 			relayErr = fmt.Errorf("%w; startup child group did not exit", relayErr)
 		}

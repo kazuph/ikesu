@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -171,7 +172,8 @@ func trapActionCommands(i Input, action string) ([]Input, error) {
 		}
 	}
 	if unresolvedFailure(err) {
-		err = fmt.Errorf("トラップの実行内容を安全に確定できません: %v", err)
+		// Trap registration must block on unresolved commands.
+		err = errors.New("トラップの実行内容を安全に確定できません: " + err.Error())
 	}
 	return commands, err
 }
