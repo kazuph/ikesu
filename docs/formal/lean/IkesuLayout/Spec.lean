@@ -17,11 +17,16 @@ def RestoreWF : Prop := ∀ (ρ : Type) (root : Tree ρ) focus order,
 
 -- The transition invariant describes live layouts. The final RemoveLeaf
 -- may empty the Go tree as its owning tab dissolves, outside this domain.
-def StepWF : Prop := ∀ (ρ : Type) (ops : RatioOps ρ) area (l : Layout ρ) (op : Op ρ),
-  WF l → op.Admissible l → WF (step ops area op l)
+def StepWF : Prop := ∀ (ρ : Type) (ops : RatioOps ρ) (l : Layout ρ) (op : Op ρ),
+  WF l → op.Admissible l → WF (step ops op l)
 
-def RunWF : Prop := ∀ (ρ : Type) (ops : RatioOps ρ) area (l : Layout ρ) (actions : List (Op ρ)),
-  WF l → admissibleRun ops area l actions → WF (run ops area l actions)
+def RunWF : Prop := ∀ (ρ : Type) (ops : RatioOps ρ) (l : Layout ρ) (actions : List (Op ρ)),
+  WF l → admissibleRun ops l actions → WF (run ops l actions)
+
+def AdmissibleStepExists : Prop := ∀ (ρ : Type) (ops : RatioOps ρ) (l : Layout ρ),
+  WF l → ∃ fresh : Nat,
+    let op := Op.splitFocused (ρ := ρ) .vertical fresh
+    op.Admissible l ∧ (stepResult ops op l).2 = true ∧ WF (step ops op l)
 
 def WfBoolIff : Prop := ∀ (ρ : Type) (l : Layout ρ), wfBool l = true ↔ WF l
 
@@ -34,9 +39,13 @@ def PanesInside : Prop := ∀ (ρ : Type) (ops : RatioOps ρ) (t : Tree ρ) area
   p ∈ panes ops t area → p.rect.inside area
 
 -- Count list entries, so two identical panes would also be an overlap.
-def PanesTile : Prop := ∀ (ρ : Type) (ops : RatioOps ρ) (t : Tree ρ) area x y,
-  area.contains x y →
-  ((panes ops t area).filter fun p => decide (p.rect.contains x y)).length = 1
+def Tiles (ps : List Pane) (area : Rect) : Prop := ∀ x y, area.contains x y →
+  (ps.filter fun p => decide (p.rect.contains x y)).length = 1
+
+def PanesTile : Prop := ∀ (ρ : Type) (ops : RatioOps ρ) (t : Tree ρ) area,
+  Tiles (panes ops t area) area
+
+def TileBoolIff : Prop := ∀ ps area, tileBool ps area = true ↔ Tiles ps area
 
 def FocusedUnique : Prop := ∀ (ρ : Type) (ops : RatioOps ρ) (l : Layout ρ) area,
   WF l → ((panes ops l.root area).filter fun p => p.id == l.focus).length = 1

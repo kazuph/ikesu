@@ -62,13 +62,13 @@ def initial : Decode (Layout Float) := do
     pure (restore root focus order)
   else pure (new (← nat))
 
-def operation : Decode (Op Float) := do
+def operation (area : Rect) : Decode (Op Float) := do
   match ← nat with
   | 0 => pure (.splitAt (← nat) (← direction) (← nat) (← ratio) (← flag))
   | 1 => pure (.close (← nat))
   | 2 => pure (.focus (← nat))
   | 3 => pure (.cycle (← flag))
-  | 4 => pure (.focusDir (← nav))
+  | 4 => pure (.focusDir (← nav) area)
   | 5 => pure (.swapLeaves (← nat) (← nat))
   | 6 => pure (.rotate (← flag))
   | 7 => pure .equalize
@@ -88,7 +88,7 @@ def operation : Decode (Op Float) := do
 def decodeCase : Decode (Rect × Layout Float × List (Op Float)) := do
   let area := ⟨← number, ← number, ← nat, ← nat⟩
   let state ← initial
-  let ops ← many operation (← nat)
+  let ops ← many (operation area) (← nat)
   pure (area, state, ops)
 
 def bit (b : Bool) : Int := if b then 1 else 0
@@ -119,7 +119,7 @@ def handle (input : String) : Except String (List String) := do
   let ((area, state, ops), remaining) ← decodeCase.run tokens
   if !remaining.isEmpty then throw "extra integers"
   let (_, lines) := ops.foldl (fun (l, lines) op =>
-    let (next, ok) := stepResult floatOps area op l
+    let (next, ok) := stepResult floatOps op l
     (next, stateLine area next ok :: lines)) (state, [stateLine area state true])
   pure lines.reverse
 

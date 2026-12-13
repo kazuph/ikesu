@@ -67,16 +67,6 @@ instance (r : Rect) (x y : Int) : Decidable (r.contains x y) :=
 def Rect.inside (r area : Rect) : Prop :=
   area.x ≤ r.x ∧ r.right ≤ area.right ∧ area.y ≤ r.y ∧ r.bottom ≤ area.bottom
 
-instance (r area : Rect) : Decidable (r.inside area) :=
-  inferInstanceAs (Decidable (_ ∧ _ ∧ _ ∧ _))
-
-def Rect.overlaps (r s : Rect) : Prop :=
-  r.w > 0 ∧ r.h > 0 ∧ s.w > 0 ∧ s.h > 0 ∧
-  r.x < s.right ∧ s.x < r.right ∧ r.y < s.bottom ∧ s.y < r.bottom
-
-instance (r s : Rect) : Decidable (r.overlaps s) :=
-  inferInstanceAs (Decidable (_ ∧ _ ∧ _ ∧ _ ∧ _ ∧ _ ∧ _ ∧ _))
-
 def splitRect (ops : RatioOps ρ) (area : Rect) (dir : Dir) (ratio : ρ) : Rect × Rect :=
   match dir with
   | .vertical =>
@@ -101,17 +91,28 @@ def wfBool (l : Layout ρ) : Bool :=
     decide l.order.Nodup && l.order.all l.root.leaves.contains &&
     l.root.leaves.all l.order.contains
 
+def xEdges (ps : List Pane) : List Int :=
+  ps.flatMap fun p => [p.rect.x, p.rect.right]
+
+def yEdges (ps : List Pane) : List Int :=
+  ps.flatMap fun p => [p.rect.y, p.rect.bottom]
+
+def axisSamples (lo hi : Int) (edges : List Int) : List Int :=
+  (lo :: edges).eraseDups.filter fun x => decide (lo ≤ x ∧ x < hi)
+
+-- A pane's cell membership only changes at one of its rectangle edges.
+-- Check the cell at the low corner of each region of constant membership.
 def tileBool (ps : List Pane) (area : Rect) : Bool :=
-  ps.all (fun p => decide (p.rect.inside area)) &&
-    ps.all (fun p => ps.all (fun q => p.id == q.id || !(decide (p.rect.overlaps q.rect)))) &&
-    decide ((ps.map (fun p => p.rect.w * p.rect.h)).sum = area.w * area.h)
+  (axisSamples area.x area.right (xEdges ps)).all fun x =>
+    (axisSamples area.y area.bottom (yEdges ps)).all fun y =>
+      decide (ps.countP (fun p => decide (p.rect.contains x y)) = 1)
 
 inductive Op (ρ : Type)
   | splitAt (target : Nat) (dir : Dir) (newPane : Nat) (ratio : ρ) (focus : Bool)
   | close (pane : Nat)
   | focus (pane : Nat)
   | cycle (next : Bool)
-  | focusDir (dir : Nav)
+  | focusDir (dir : Nav) (area : Rect)
   | swapLeaves (a b : Nat)
   | rotate (forward : Bool)
   | equalize
@@ -322,14 +323,14 @@ def presetRoot (ops : RatioOps ρ) (root : Tree ρ) (ids : List Nat) : Tree ρ :
     choices[next]?.getD root
   | _ => root
 
-def stepResult (ops : RatioOps ρ) (area : Rect) (op : Op ρ) (l : Layout ρ) :
+def stepResult (ops : RatioOps ρ) (op : Op ρ) (l : Layout ρ) :
     Layout ρ × Bool :=
   match op with
   | .splitAt target dir id ratio focus => splitLayout ops l target dir id ratio focus false
   | .close pane => closeLayout l pane true
   | .focus pane => (if l.root.leaves.contains pane then { l with focus := pane } else l, true)
   | .cycle next => (cycleLayout l next, true)
-  | .focusDir dir => (focusDirLayout ops l dir area, true)
+  | .focusDir dir area => (focusDirLayout ops l dir area, true)
   | .swapLeaves a b =>
     if a != b && l.root.leaves.contains a && l.root.leaves.contains b then
       ({ l with root := l.root.mapIds (swapId a b) }, true)
@@ -352,8 +353,8 @@ def stepResult (ops : RatioOps ρ) (area : Rect) (op : Op ρ) (l : Layout ρ) :
     ({ l with root }, ok)
   | .setOrder ids => ({ l with order := sanitizeOrder l.root.leaves ids }, true)
 
-def step (ops : RatioOps ρ) (area : Rect) (op : Op ρ) (l : Layout ρ) : Layout ρ :=
-  (stepResult ops area op l).1
+def step (ops : RatioOps ρ) (op : Op ρ) (l : Layout ρ) : Layout ρ :=
+  (stepResult ops op l).1
 
 def Op.Admissible (op : Op ρ) (l : Layout ρ) : Prop :=
   match op with
@@ -362,11 +363,11 @@ def Op.Admissible (op : Op ρ) (l : Layout ρ) : Prop :=
   | .removeLeaf _ => 2 ≤ l.root.leaves.length
   | _ => True
 
-def run (ops : RatioOps ρ) (area : Rect) (l : Layout ρ) (actions : List (Op ρ)) : Layout ρ :=
-  actions.foldl (fun state op => step ops area op state) l
+def run (ops : RatioOps ρ) (l : Layout ρ) (actions : List (Op ρ)) : Layout ρ :=
+  actions.foldl (fun state op => step ops op state) l
 
-def admissibleRun (ops : RatioOps ρ) (area : Rect) (l : Layout ρ) : List (Op ρ) → Prop
+def admissibleRun (ops : RatioOps ρ) (l : Layout ρ) : List (Op ρ) → Prop
   | [] => True
-  | op :: rest => op.Admissible l ∧ admissibleRun ops area (step ops area op l) rest
+  | op :: rest => op.Admissible l ∧ admissibleRun ops (step ops op l) rest
 
 end IkesuLayout

@@ -41,7 +41,7 @@ func TestSplitRectInvalidCut(t *testing.T) {
 		cut   int
 	}{
 		{math.NaN(), 0}, {math.Inf(1), 0}, {math.Inf(-1), 0},
-		{math.MaxFloat32 / 2, 0}, {-0.5, 0}, {1.5, area.W},
+		{math.Ldexp(1, 63), 0}, {-0.5, 0}, {1.5, area.W},
 	} {
 		a, b := splitRect(area, Vertical, tc.ratio)
 		if a.W != tc.cut || b.W != area.W-tc.cut || b.X != area.X+tc.cut {
