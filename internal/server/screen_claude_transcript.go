@@ -46,6 +46,9 @@ func matchClaudeQuestionShown(p *screenprompt.Prompt, q session.ClaudeQuestion, 
 	if p == nil || p.CodexQuestion || p.MCPServer != "" || p.Params.Kind != "agent_prompt" || p.Params.MultiSelect != q.Multi || len(p.Params.Options) != len(q.Options) || q.Question == "" {
 		return false
 	}
+	if header := screenprompt.AskHeader(p.Params); header != "" && header != strings.TrimSpace(q.Header) {
+		return false
+	}
 	if p.Total > 0 && (p.Question != q.Index || p.Total <= q.Index) {
 		return false
 	}
@@ -105,7 +108,7 @@ func containsShown(whole, shown string) bool {
 }
 
 func matchesClaudeDisplay(previous, current *screenprompt.Prompt, display api.DecisionCreateParams) bool {
-	q := session.ClaudeQuestion{Question: display.Title, Multi: display.MultiSelect, Index: current.Question}
+	q := session.ClaudeQuestion{Header: screenprompt.AskHeader(display), Question: display.Title, Multi: display.MultiSelect, Index: current.Question}
 	for _, option := range display.Options {
 		description := ""
 		if option.Description != nil {
@@ -377,7 +380,7 @@ func (s *Server) waitClaudeQuestion(pid int, w *screenPromptWatch, matched, pend
 					break
 				}
 				rule := strings.HasPrefix(line, "─") && strings.Trim(line, "─") == ""
-				if !rule && !strings.HasPrefix(line, "☐ ") && !(strings.Contains(line, "☐ ") && strings.Contains(line, "Submit")) {
+				if !rule && !strings.HasPrefix(line, "Ask · ") && !strings.HasPrefix(line, "☐ ") && !(strings.Contains(line, "☐ ") && strings.Contains(line, "Submit")) {
 					continue
 				}
 				expanded := screenprompt.Parse("claude", lines[i:])
@@ -387,7 +390,7 @@ func (s *Server) waitClaudeQuestion(pid int, w *screenPromptWatch, matched, pend
 					if params.Body != nil && strings.HasPrefix(*params.Body, params.Title) {
 						full = *params.Body
 					}
-					q := session.ClaudeQuestion{Question: full, Multi: params.MultiSelect, Index: expanded.Question}
+					q := session.ClaudeQuestion{Header: screenprompt.AskHeader(params), Question: full, Multi: params.MultiSelect, Index: expanded.Question}
 					for _, option := range params.Options {
 						description := ""
 						if option.Description != nil {

@@ -41,6 +41,8 @@ type Prompt struct {
 	SpaceToggle bool
 }
 
+var claudeEditorFooter = regexp.MustCompile(`(?i)↑/↓\s+to\s+navigate\s*·\s*enter\s+to\s+submit\s*·\s*(?:ctrl\+g\s+to\s+edit\s+in\s+vim\s*·\s*)?esc\s+to\s+cancel\s*$`)
+
 var numberedQuestionLabel = regexp.MustCompile(`^Question [0-9]+/[0-9]+$`)
 var numbered = regexp.MustCompile(`^\s*([❯›>]?)\s*(\d+)[.)]\s+(.*)$`)
 var checkbox = regexp.MustCompile(`^\[([ ✔✓xX])\]\s*(.*)$`)
@@ -89,6 +91,19 @@ func unglue(lines []string) []string {
 	return out
 }
 
+// Claude renders a single AskUserQuestion header above the question body.
+// It stays visible when the horizontal rule scrolls off a narrow terminal.
+func AskHeader(params api.DecisionCreateParams) string {
+	if params.QuestionLabel == nil {
+		return ""
+	}
+	name, ok := strings.CutPrefix(*params.QuestionLabel, "Ask · ")
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(name)
+}
+
 func Parse(agent string, screen []string) *Prompt {
 	return ParseWithTextID(agent, screen, "")
 }
@@ -123,7 +138,7 @@ func ParseWithTextID(agent string, screen []string, textID string) *Prompt {
 	screen, notice := cleanNotice(screen)
 	columns := screenColumns(screen)
 	plain, preview, hasPreview := extractPreview(screen)
-	lines := unglue(mergeCommandRows(plain, columns))
+	lines := unglue(mergeCommandRows(plain, columns, agent == "claude"))
 	positional, chatID := positionalTextIDs(lines)
 	if textID == "" {
 		textID = positional
@@ -185,6 +200,22 @@ func ParseWithTextID(agent string, screen []string, textID string) *Prompt {
 		}
 		title = append(title, physical)
 	}
+	// A standalone Ask heading identifies a complete question even without
+	// the top rule. Keep it as text if no question follows it.
+	if agent == "claude" && p.Params.QuestionLabel == nil {
+		for i, row := range title {
+			line := strings.TrimSpace(row)
+			if line == "" {
+				continue
+			}
+			if strings.HasPrefix(line, "Ask · ") && strings.TrimSpace(strings.Join(title[i+1:], "")) != "" {
+				p.Params.QuestionLabel = &line
+				title = title[i+1:]
+				header = true
+			}
+			break
+		}
+	}
 	p.Params.Title = questionParagraphs(title, columns)
 	if p.Params.Title == "" {
 		return nil
@@ -206,6 +237,21 @@ func ParseWithTextID(agent string, screen []string, textID string) *Prompt {
 			body = *p.Params.Body + "\n" + body
 		}
 		p.Params.Body = &body
+	}
+	// In the single Ask editor the last selected row contains private text
+	// instead of "Type something". Never turn it into another option.
+	if AskHeader(p.Params) != "" && claudeEditorFooter.MatchString(strings.Join(lines[first:], "\n")) {
+		for i := len(lines) - 1; i > first; i-- {
+			m := numbered.FindStringSubmatch(lines[i])
+			if m == nil {
+				continue
+			}
+			if m[1] != "" && !strings.HasPrefix(strings.ToLower(m[3]), "type something") {
+				textID = m[2]
+				p.TextOpen = true
+			}
+			break
+		}
 	}
 	lastOption := -1
 	previousDescription := ""
@@ -389,7 +435,7 @@ func (p *Prompt) Signature() string {
 		options = append(options, option{o.ID, stableText(o.Label), description})
 	}
 	var label *string
-	if p.Params.QuestionLabel != nil && (codexQuestionHeader.MatchString(*p.Params.QuestionLabel) || numberedQuestionLabel.MatchString(*p.Params.QuestionLabel)) {
+	if p.Params.QuestionLabel != nil && (AskHeader(p.Params) != "" || codexQuestionHeader.MatchString(*p.Params.QuestionLabel) || numberedQuestionLabel.MatchString(*p.Params.QuestionLabel)) {
 		label = p.Params.QuestionLabel
 	}
 	command, tool, warning, columns := "", "", "", 0

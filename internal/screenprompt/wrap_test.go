@@ -134,3 +134,25 @@ func TestHardRowBreakEdges(t *testing.T) {
 		}
 	}
 }
+
+func TestClaudeAskTypedTextIsNotAnOption(t *testing.T) {
+	lines := fixture(t, "claude-ask-edit")
+	p := Parse("claude", lines)
+	if p == nil || p.TextID != "5" || !p.TextOpen || !p.Params.AllowText || len(p.Params.Options) != 4 || p.Cursor != 4 {
+		t.Fatalf("typed answer became an option: %+v", p)
+	}
+	raw := strings.Join(lines, "\n")
+	withoutEditor := Parse("claude", strings.Split(strings.Replace(raw, " · ctrl+g to edit in Vim", "", 1), "\n"))
+	if withoutEditor == nil || !withoutEditor.TextOpen || withoutEditor.Signature() != p.Signature() {
+		t.Fatal("editor hint must not expose the draft")
+	}
+	before := strings.Replace(raw, "❯ 5. 追加の説明を\n       入れたいです。", "  5. Type something.", 1)
+	before = strings.Replace(before, "  1. 最初", "❯ 1. 最初", 1)
+	q := Parse("claude", strings.Split(before, "\n"))
+	if q == nil || q.TextOpen || q.Signature() != p.Signature() {
+		t.Fatalf("editing lost the original question: %+v", q)
+	}
+	if q := Parse("claude", strings.Split(strings.Replace(raw, "❯ 5. 追加の説明を", "  5. 追加の説明を", 1), "\n")); q == nil || q.TextOpen || len(q.Params.Options) != 5 {
+		t.Fatal("unselected option treated as text")
+	}
+}

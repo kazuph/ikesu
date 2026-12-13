@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	uv "github.com/charmbracelet/ultraviolet"
@@ -176,4 +177,32 @@ func (a *App) removeMachineDialog(p machine.Profile) {
 		a.dialog.d.BoldDetailPrefix = true
 	}
 	a.dirty = true
+}
+
+func (a *App) recoverMachine(profile machine.Profile) {
+	ctx, cancel := context.WithCancel(a.machineContext)
+	pending := &uiDialog{d: render.Dialog{Title: "Checking remote server", Detail: profile.Label + " · " + profile.Session, Confirm: "cancel", Cancel: "cancel"}, cancel: func(*App) { cancel() }, run: func(*App) { cancel() }}
+	a.dialog = pending
+	a.dirty = true
+	catalog := a.machines()
+	a.machineWorkers.Add(1)
+	go func() {
+		defer a.machineWorkers.Done()
+		defer cancel()
+		err := catalog.Recover(ctx, profile, os.Getenv("IKESU_MACHINE_REMOTE_BINARY"))
+		if ctx.Err() != nil {
+			return
+		}
+		a.machinePost(func() {
+			if a.dialog != pending {
+				return
+			}
+			if err != nil {
+				a.machineError(err)
+				return
+			}
+			a.dialog = &uiDialog{d: render.Dialog{Title: "Server ready", Detail: profile.Label + " · reconnect requested", Confirm: "OK", Cancel: "close"}, run: func(*App) {}}
+			a.dirty = true
+		})
+	}()
 }
