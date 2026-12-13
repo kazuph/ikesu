@@ -2,6 +2,7 @@ package machine
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -99,7 +100,8 @@ func TestRunPrivateMarkerCannotClearOtherMachineOrLeakOutput(t *testing.T) {
 	command.Env = env
 	command.Stdout, command.Stderr = out, errOut
 	err := command.Run()
-	if e, ok := err.(*exec.ExitError); !ok || e.ExitCode() != 7 {
+	var e *exec.ExitError
+	if !errors.As(err, &e) || e.ExitCode() != 7 {
 		t.Fatal(err)
 	}
 	if err := out.Close(); err != nil {
@@ -178,7 +180,8 @@ func TestRunMarkerHandlesShellStartupStderrLines(t *testing.T) {
 	command.Env = env
 	command.Stdout, command.Stderr = out, errOut
 	err := command.Run()
-	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 7 {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 7 {
 		t.Fatal(err)
 	}
 	if err := out.Close(); err != nil {

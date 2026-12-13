@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"math"
 	"net"
 	"os"
@@ -132,9 +133,10 @@ func TestGraphicsFileClientRejectionCopiesBeforeAcknowledgementAndDisablesOnlyDi
 	viewer.send(t, clientMsg{Type: endpoint.GraphicsResultMessage,
 		GraphicsResult: &endpoint.GraphicsTransmissionResult{GraphicsTransmission: identity, Success: true}})
 	conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	var timeout net.Error
 	if response, err := api.ReadResponse(reader); err == nil {
 		t.Fatal("success before Started acknowledged the producer", response)
-	} else if timeout, ok := err.(net.Error); !ok || !timeout.Timeout() {
+	} else if !errors.As(err, &timeout) || !timeout.Timeout() {
 		t.Fatal("stream ended rather than ignoring premature success", err)
 	}
 	viewer.send(t, clientMsg{Type: endpoint.GraphicsResultMessage,

@@ -2,6 +2,7 @@ package machine
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -76,7 +77,8 @@ func TestSyncPriorStagesClearApprovalBeforeNextStage(t *testing.T) {
 	_ = progress.Close()
 	_ = out.Close()
 	_ = errOut.Close()
-	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 7 {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 7 {
 		t.Fatal(err)
 	}
 	if stdout.String() != "BODY" || stderr.String() != "To authenticate, visit: https://example.invalid/first\nTo authenticate, visit: https://example.invalid/rsync\nBODY_ERR" {
@@ -112,7 +114,8 @@ func TestSyncFailedApprovalKeepsRecordAndDoesNotExecuteBody(t *testing.T) {
 	err = cmd.Wait()
 	_ = progress.Close()
 	_ = stream.Close()
-	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 255 {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 255 {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(body); !os.IsNotExist(err) {

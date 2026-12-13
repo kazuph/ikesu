@@ -267,7 +267,7 @@ func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLi
 		}
 		if !transferred {
 			if restore := s.sup.RestoreGuardState(guardState); restore != nil {
-				err = fmt.Errorf("%w; guard rollback failed: %v", err, restore)
+				err = fmt.Errorf("%w; guard rollback failed: %w", err, restore)
 			}
 			s.sup.ResumeHandoff()
 		}
@@ -317,7 +317,7 @@ func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLi
 		var errno syscall.Errno
 		if errors.As(err, &errno) {
 			message := errno.Error()
-			return fmt.Errorf("failed to spawn handoff import server at %s: %s (os error %d)", exe, strings.ToUpper(message[:1])+message[1:], errno)
+			return fmt.Errorf("failed to spawn handoff import server at %s: %s (os error %d)", exe, strings.ToUpper(message[:1])+message[1:], uintptr(errno))
 		}
 		return fmt.Errorf("failed to spawn handoff import server at %s: %w", exe, err)
 	}

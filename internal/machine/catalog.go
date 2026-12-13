@@ -126,7 +126,7 @@ func Probe(ctx context.Context, target string) error {
 	}
 	b, err := childenv.CommandContext(ctx, "ssh", ProbeArgs(target)...).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("ssh probe to %q failed: %v: %s; machine was not saved", target, err, strings.TrimSpace(string(b)))
+		return fmt.Errorf("ssh probe to %q failed: %w: %s; machine was not saved", target, err, strings.TrimSpace(string(b)))
 	}
 	return nil
 }

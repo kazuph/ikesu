@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,7 +31,7 @@ var stableRuntimeNames = []string{"claude-prefix", "bash-env", "bash-env.current
 func captureRuntimeFile(dir *privateDirectory, name string) (runtimeFile, error) {
 	var st unix.Stat_t
 	err := unix.Fstatat(dir.fd(), name, &st, unix.AT_SYMLINK_NOFOLLOW)
-	if err == unix.ENOENT {
+	if errors.Is(err, unix.ENOENT) {
 		return runtimeFile{absent: true}, nil
 	}
 	if err != nil {

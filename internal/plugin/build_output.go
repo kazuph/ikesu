@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -35,7 +36,8 @@ func runBuild(cmd *exec.Cmd, pluginID string, index, count int) error {
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
 		status := err.Error()
-		if exited, ok := err.(*exec.ExitError); ok {
+		var exited *exec.ExitError
+		if errors.As(err, &exited) {
 			status = fmt.Sprintf("exit status: %d", exited.ExitCode())
 		}
 		var message strings.Builder

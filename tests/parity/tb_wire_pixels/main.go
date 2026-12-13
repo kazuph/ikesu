@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"image"
@@ -63,7 +64,7 @@ func snapshots(data []byte) ([]record, error) {
 			SurfaceCodecs []string `json:"surface_codecs"`
 		}
 		err := stream.Decode(&message)
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return records, nil
 		}
 		if err != nil {

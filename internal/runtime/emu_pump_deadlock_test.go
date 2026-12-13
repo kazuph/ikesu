@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -74,7 +75,7 @@ func TestInputReservationsCountAgainstQueuedPTYBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer second.Release()
-	if _, err := p.ReserveInputOperation(payload, nil); err != ErrPTYInputFull {
+	if _, err := p.ReserveInputOperation(payload, nil); !errors.Is(err, ErrPTYInputFull) {
 		t.Fatalf("third reservation: %v", err)
 	}
 	p.writer.mu.Lock()
@@ -460,7 +461,7 @@ func TestKeyInputToAnAppThatStopsReadingReturns(t *testing.T) {
 			s.Input(p.ID, chunk)
 		}
 	})
-	if err := p.QueuePTY(chunk); err != ErrPTYInputFull {
+	if err := p.QueuePTY(chunk); !errors.Is(err, ErrPTYInputFull) {
 		t.Fatalf("queue beyond the limit: %v", err)
 	}
 }

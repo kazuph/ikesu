@@ -56,7 +56,7 @@ func (a *Assets) rebindSocket(checkpoint *RuntimeCheckpoint, socket string) (err
 	defer func() {
 		if err != nil {
 			if restore := a.restoreCheckpointLocked(checkpoint); restore != nil {
-				err = fmt.Errorf("%w; guard rollback failed: %v", err, restore)
+				err = fmt.Errorf("%w; guard rollback failed: %w", err, restore)
 			}
 		}
 	}()
