@@ -662,7 +662,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/herdrimport | 0 | 6 | 0 | 0 | 6 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/input | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/latency | 4 | 2 | 3 | 3 | 2 | 3 | 3 |
-| github.com/kazuph/ikesu/internal/layout | 1 | 0 | 11 | 19 | 0 | 11 | 19 |
+| github.com/kazuph/ikesu/internal/layout | 0 | 0 | 2 | 2 | 0 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/machine | 10 | 2 | 5 | 5 | 2 | 5 | 5 |
 | github.com/kazuph/ikesu/internal/model | 1 | 9 | 13 | 17 | 9 | 13 | 17 |
 | github.com/kazuph/ikesu/internal/notify | 0 | 2 | 1 | 1 | 2 | 1 | 1 |
@@ -687,7 +687,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 735 | 885 | 782 | 1107 | 895 | 781 | 1104 |
+| 合計 | 734 | 885 | 773 | 1090 | 895 | 772 | 1087 |
 
 ## 有界全数検査 (1 件)
 
@@ -695,7 +695,7 @@ Go 1.27.5、スキーマ 2
 
 - github.com/kazuph/ikesu/internal/cli（テスト 37 ファイル） `1581800897c41d46fa77915c443f1e96fbc161e201497e6486ea95715f5adaac`
 
-- github.com/kazuph/ikesu/internal/layout（テスト 9 ファイル） `f3bb3f236e8a0625cae79ec417f9fb02ecb7d761409c7c2d658e55cf160a7a1f`
+- github.com/kazuph/ikesu/internal/layout（テスト 9 ファイル） `7c6d737b76e7041ce6677e0de6234d9e9d7609e4f78ce0615e1486db18437923`
 
 - github.com/kazuph/ikesu/internal/render（テスト 144 ファイル） `f153b31125dbdfc556dd7afb123cefe1f6ccd944ed9acb8cd3a360cf3d9f428e`
 

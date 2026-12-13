@@ -3313,13 +3313,6 @@
       },
       {
         "kind": "discarded-error",
-        "path": "internal/layout/lean_diff_test.go",
-        "decl": "testLeanLayoutDifferential",
-        "ordinal": 1,
-        "text": "cmd.Wait()"
-      },
-      {
-        "kind": "discarded-error",
         "path": "internal/machine/approval.go",
         "decl": "OpenApproval",
         "ordinal": 1,
@@ -23279,78 +23272,6 @@
       },
       {
         "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/layout",
-        "function": "tokens.ints",
-        "fingerprint": "101806884415734b",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `ts` used as receiver to call `list()` - \u003c位置\u003e: read by method receiver `ts` used as receiver to call `ints()` - \u003c位置\u003e: read by method receiver `ts` dereferenced",
-        "count": 2
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/layout",
-        "function": "tokens.ints",
-        "fingerprint": "1199dab905d082b7",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `ts` used as receiver to call `rect()` - \u003c位置\u003e: read by method receiver `ts` used as receiver to call `ints()` - \u003c位置\u003e: read by method receiver `ts` dereferenced",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/layout",
-        "function": "tokens.ints",
-        "fingerprint": "606c9d50c8417b01",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `ts` used as receiver to call `flag()` - \u003c位置\u003e: read by method receiver `ts` used as receiver to call `ints()` - \u003c位置\u003e: read by method receiver `ts` dereferenced",
-        "count": 3
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/layout",
-        "function": "tokens.ints",
-        "fingerprint": "789ebefc690dbd2e",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `ts` used as receiver to call `ints()` - \u003c位置\u003e: read by method receiver `ts` dereferenced",
-        "count": 4
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/layout",
-        "function": "tokens.ints",
-        "fingerprint": "89c484cb318d1236",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `ts` returned from `stateTokens()` in position 0 - \u003c位置\u003e: result 0 of `stateTokens()` used as receiver to call `rect()` via the assignment(s): - `append(...)` to `ts` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `ts` used as receiver to call `ints()` - \u003c位置\u003e: read by method receiver `ts` dereferenced",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/layout",
-        "function": "tokens.ints",
-        "fingerprint": "c893a341568a565c",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `ts` returned from `stateTokens()` in position 0 - \u003c位置\u003e: result 0 of `stateTokens()` used as receiver to call `flag()` via the assignment(s): - `append(...)` to `ts` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `ts` used as receiver to call `ints()` - \u003c位置\u003e: read by method receiver `ts` dereferenced",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/layout",
-        "function": "tokens.ints",
-        "fingerprint": "e72cbdb657cf0b4d",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `ts` returned from `stateTokens()` in position 0 - \u003c位置\u003e: result 0 of `stateTokens()` used as receiver to call `ints()` via the assignment(s): - `append(...)` to `ts` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `ts` dereferenced",
-        "count": 2
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/layout",
-        "function": "tokens.ints",
-        "fingerprint": "f30d4924a5eb9240",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `ts` used as receiver to call `tree()` - \u003c位置\u003e: read by method receiver `ts` used as receiver to call `ints()` - \u003c位置\u003e: read by method receiver `ts` dereferenced",
-        "count": 2
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/layout",
-        "function": "tokens.ratio",
-        "fingerprint": "f76bb3cbdeef239d",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `handshake` used as receiver to call `ratio()` - \u003c位置\u003e: read by method receiver `ts` dereferenced",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/machine",
         "function": "SyncProgress.Close",
         "fingerprint": "7752c60b73f7d79e",
@@ -29537,78 +29458,6 @@
       },
       {
         "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/layout",
-        "function": "tokens.ints",
-        "fingerprint": "101806884415734b",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `ts` used as receiver to call `list()` - \u003c位置\u003e: read by method receiver `ts` used as receiver to call `ints()` - \u003c位置\u003e: read by method receiver `ts` dereferenced",
-        "count": 2
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/layout",
-        "function": "tokens.ints",
-        "fingerprint": "1199dab905d082b7",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `ts` used as receiver to call `rect()` - \u003c位置\u003e: read by method receiver `ts` used as receiver to call `ints()` - \u003c位置\u003e: read by method receiver `ts` dereferenced",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/layout",
-        "function": "tokens.ints",
-        "fingerprint": "606c9d50c8417b01",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `ts` used as receiver to call `flag()` - \u003c位置\u003e: read by method receiver `ts` used as receiver to call `ints()` - \u003c位置\u003e: read by method receiver `ts` dereferenced",
-        "count": 3
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/layout",
-        "function": "tokens.ints",
-        "fingerprint": "789ebefc690dbd2e",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `ts` used as receiver to call `ints()` - \u003c位置\u003e: read by method receiver `ts` dereferenced",
-        "count": 4
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/layout",
-        "function": "tokens.ints",
-        "fingerprint": "89c484cb318d1236",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `ts` returned from `stateTokens()` in position 0 - \u003c位置\u003e: result 0 of `stateTokens()` used as receiver to call `rect()` via the assignment(s): - `append(...)` to `ts` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `ts` used as receiver to call `ints()` - \u003c位置\u003e: read by method receiver `ts` dereferenced",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/layout",
-        "function": "tokens.ints",
-        "fingerprint": "c893a341568a565c",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `ts` returned from `stateTokens()` in position 0 - \u003c位置\u003e: result 0 of `stateTokens()` used as receiver to call `flag()` via the assignment(s): - `append(...)` to `ts` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `ts` used as receiver to call `ints()` - \u003c位置\u003e: read by method receiver `ts` dereferenced",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/layout",
-        "function": "tokens.ints",
-        "fingerprint": "e72cbdb657cf0b4d",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `ts` returned from `stateTokens()` in position 0 - \u003c位置\u003e: result 0 of `stateTokens()` used as receiver to call `ints()` via the assignment(s): - `append(...)` to `ts` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `ts` dereferenced",
-        "count": 2
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/layout",
-        "function": "tokens.ints",
-        "fingerprint": "f30d4924a5eb9240",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `ts` used as receiver to call `tree()` - \u003c位置\u003e: read by method receiver `ts` used as receiver to call `ints()` - \u003c位置\u003e: read by method receiver `ts` dereferenced",
-        "count": 2
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/layout",
-        "function": "tokens.ratio",
-        "fingerprint": "f76bb3cbdeef239d",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `handshake` used as receiver to call `ratio()` - \u003c位置\u003e: read by method receiver `ts` dereferenced",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/machine",
         "function": "SyncProgress.Close",
         "fingerprint": "7752c60b73f7d79e",
@@ -35638,7 +35487,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/layout": {
-      "sha256": "f3bb3f236e8a0625cae79ec417f9fb02ecb7d761409c7c2d658e55cf160a7a1f",
+      "sha256": "7c6d737b76e7041ce6677e0de6234d9e9d7609e4f78ce0615e1486db18437923",
       "files": [
         "internal/layout/layout_test.go",
         "internal/layout/lean_diff_spec_test.go",

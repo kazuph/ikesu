@@ -18,15 +18,21 @@ import (
 	"github.com/kazuph/ikesu/internal/assure/proof"
 )
 
-type tokens []string
+type tokens struct {
+	fields []string
+}
+
+func (ts *tokens) line() string { return strings.Join(ts.fields, " ") }
 
 func (ts *tokens) ints(values ...int) {
 	for _, n := range values {
-		*ts = append(*ts, strconv.Itoa(n))
+		ts.fields = append(ts.fields, strconv.Itoa(n))
 	}
 }
 
-func (ts *tokens) ratio(r float64) { *ts = append(*ts, strconv.FormatUint(math.Float64bits(r), 10)) }
+func (ts *tokens) ratio(r float64) {
+	ts.fields = append(ts.fields, strconv.FormatUint(math.Float64bits(r), 10))
+}
 
 func (ts *tokens) flag(b bool) {
 	if b {
@@ -96,12 +102,10 @@ func (o layoutOp) encode(ts *tokens) {
 	}
 }
 
-func stateTokens(l *Layout) tokens {
-	var ts tokens
+func (ts *tokens) state(l *Layout) {
 	ts.ints(l.Focused())
 	ts.list(l.Order())
 	ts.tree(l.Root(), true)
-	return ts
 }
 
 // The count of containing panes is constant between consecutive rectangle
@@ -157,14 +161,14 @@ func stateLine(l *Layout, area Rect, ok bool) (string, error) {
 	ts.flag(ok)
 	ts.flag(wf == nil)
 	ts.flag(tile)
-	ts = append(ts, stateTokens(l)...)
+	ts.state(l)
 	ts.ints(len(panes))
 	for _, p := range panes {
 		ts.ints(p.ID)
 		ts.rect(p.Rect)
 		ts.flag(p.IsFocused)
 	}
-	return strings.Join(ts, " "), nil
+	return ts.line(), nil
 }
 
 type leanOracle struct {
@@ -232,7 +236,7 @@ func (o *leanOracle) check(c layoutCase) error {
 	for _, op := range c.ops {
 		op.encode(&ts)
 	}
-	input := strings.Join(ts, " ")
+	input := ts.line()
 	if _, err := fmt.Fprintln(o.stdin, input); err != nil {
 		return err
 	}
@@ -387,7 +391,11 @@ func exhaustLayout(t *testing.T, oracle *leanOracle, bound proof.Bound) {
 			s.ops = append(s.ops, o)
 			return s
 		},
-		Key: func(s layoutPath) string { return strings.Join(stateTokens(s.l), " ") },
+		Key: func(s layoutPath) string {
+			var ts tokens
+			ts.state(s.l)
+			return ts.line()
+		},
 		Inv: func(s layoutPath) error {
 			return oracle.check(layoutCase{area: area, id: startID, ops: s.ops})
 		},
@@ -422,7 +430,9 @@ func testLeanLayoutDifferential(t *testing.T, bound proof.Bound) {
 	defer func() {
 		if !waited {
 			cancel()
-			_ = cmd.Wait()
+			if err := cmd.Wait(); err != nil {
+				t.Errorf("wait for Lean oracle during cleanup: %v", err)
+			}
 		}
 	}()
 	oracle := leanOracle{stdin: input, out: bufio.NewReader(output)}
@@ -430,10 +440,10 @@ func testLeanLayoutDifferential(t *testing.T, bound proof.Bound) {
 	for _, ratio := range []float64{0.1, 0.9, 0.5, 0.05} {
 		handshake.ratio(ratio)
 	}
-	if err := oracle.match(strings.Join(handshake, " ")); err != nil {
+	if err := oracle.match(handshake.line()); err != nil {
 		t.Fatalf("Float handshake: %v", err)
 	}
-	t.Logf("Float bit handshake: %s", strings.Join(handshake, " "))
+	t.Logf("Float bit handshake: %s", handshake.line())
 	start := oracle.lines
 	for i, seed := range layoutFuzzSeeds {
 		c, err := scriptCase(fuzzLayoutArea, seed, false)
@@ -503,7 +513,7 @@ func testLeanLayoutDifferential(t *testing.T, bound proof.Bound) {
 	err = cmd.Wait()
 	waited = true
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("wait for Lean oracle: %v", err)
 	}
 	t.Logf("Lean layout matched: handshake=1 fixtures=%d exhaustive=%d random=%d total=%d",
 		fixtures, exhaustive, random, oracle.lines)
