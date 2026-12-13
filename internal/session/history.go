@@ -2,6 +2,7 @@ package session
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 )
@@ -38,11 +39,12 @@ func SaveHistory(dir string, h History) error {
 	}
 	return os.Rename(file.Name(), path)
 }
+
+// ErrHistoryUnavailable marks an older or newer pane history format.
+var ErrHistoryUnavailable = errors.New("unsupported pane history version")
+
 func LoadHistory(dir string) (*History, error) {
 	data, err := os.ReadFile(HistoryPath(dir))
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +53,7 @@ func LoadHistory(dir string) (*History, error) {
 		return nil, err
 	}
 	if h.Version != CurrentVersion {
-		return nil, nil
+		return nil, ErrHistoryUnavailable
 	}
 	return &h, nil
 }

@@ -1308,9 +1308,9 @@ func (d *Daemon) establishAnswerBaseline(e *slackEntry) bool {
 	ctx := d.ctxOrBg()
 	msg, err1 := d.slack.Message(ctx, postTS)
 	replies, err2 := d.slack.Replies(ctx, postTS)
-	if err1 != nil || err2 != nil {
+	if err1 != nil && !errors.Is(err1, ErrMessageNotFound) || err2 != nil {
 		err := err1
-		if err == nil {
+		if err == nil || errors.Is(err, ErrMessageNotFound) {
 			err = err2
 		}
 		d.log(fmt.Sprintf("使い回す投稿の既読化に失敗: %v", err))

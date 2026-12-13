@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"github.com/kazuph/ikesu/internal/session"
 	"github.com/kazuph/ikesu/internal/teststate"
 	"os"
@@ -23,7 +24,7 @@ func TestPaneHistoryOptInSaveReplayAndNativeResumeExclusion(t *testing.T) {
 	f := s.app.State().Snapshot()
 	s.savePaneHistory(f)
 	h, err := session.LoadHistory(s.dir)
-	if err != nil || h != nil {
+	if !errors.Is(err, os.ErrNotExist) || h != nil {
 		t.Fatal("off must not save", h, err)
 	}
 	s.cfg.Experimental.PaneHistory = true

@@ -73,21 +73,21 @@ func sameGraphicsKey(a, b render.GraphicsImageKey) bool {
 }
 
 // makeGraphicsPatch uses a bounding rectangle over exact RGBA differences.
-// A nil patch requires an ordinary full-image transmission.
-func makeGraphicsPatch(pane int, previous, current kitty.Image) (*render.GraphicsImagePatch, error) {
+// A false result requires an ordinary full-image transmission.
+func makeGraphicsPatch(pane int, previous, current kitty.Image) (render.GraphicsImagePatch, bool, error) {
 	if current.Format != 24 && current.Format != 32 || len(current.Data) < imageCompressionMinimum {
-		return nil, nil
+		return render.GraphicsImagePatch{}, false, nil
 	}
 	if previous.Width != current.Width || previous.Height != current.Height || previous.ID != current.ID {
-		return nil, nil
+		return render.GraphicsImagePatch{}, false, nil
 	}
 	base, err := canonicalGraphics(previous)
 	if err != nil {
-		return nil, err
+		return render.GraphicsImagePatch{}, false, err
 	}
 	next, err := canonicalGraphics(current)
 	if err != nil {
-		return nil, err
+		return render.GraphicsImagePatch{}, false, err
 	}
 	left, top, right, bottom := next.Width, next.Height, 0, 0
 	for y := 0; y < next.Height; y++ {
@@ -101,22 +101,22 @@ func makeGraphicsPatch(pane int, previous, current kitty.Image) (*render.Graphic
 			}
 		}
 	}
-	patch := &render.GraphicsImagePatch{Key: graphicsKey(pane, next), Base: graphicsKey(pane, base), Rects: []render.GraphicsPatchRect{}}
+	patch := render.GraphicsImagePatch{Key: graphicsKey(pane, next), Base: graphicsKey(pane, base), Rects: []render.GraphicsPatchRect{}}
 	if right == 0 {
-		return patch, nil
+		return patch, true, nil
 	}
 	area, pixels := (right-left)*(bottom-top), next.Width*next.Height
 	if area > pixels/100*graphicsFullAreaPercent+pixels%100*graphicsFullAreaPercent/100 {
-		return nil, nil
+		return render.GraphicsImagePatch{}, false, nil
 	}
 	rgba := &image.NRGBA{Pix: next.Data, Stride: next.Width * 4, Rect: image.Rect(0, 0, next.Width, next.Height)}
 	var data bytes.Buffer
 	encoder := png.Encoder{CompressionLevel: png.BestSpeed}
 	if err := encoder.Encode(&data, rgba.SubImage(image.Rect(left, top, right, bottom))); err != nil {
-		return nil, err
+		return render.GraphicsImagePatch{}, false, err
 	}
 	patch.Rects = append(patch.Rects, render.GraphicsPatchRect{X: left, Y: top, Width: right - left, Height: bottom - top, PNG: data.Bytes()})
-	return patch, nil
+	return patch, true, nil
 }
 
 func applyGraphicsPatch(pane int, previous kitty.Image, patch render.GraphicsImagePatch) (kitty.Image, error) {

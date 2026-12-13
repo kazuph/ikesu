@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"github.com/kazuph/ikesu/internal/session"
 	"os"
@@ -39,11 +40,11 @@ func (s *Server) restorePaneHistory(f *session.File) {
 		return
 	}
 	h, err := session.LoadHistory(s.dir)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "ikesu: read pane history: %v\n", err)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, session.ErrHistoryUnavailable) {
 		return
 	}
-	if h == nil {
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ikesu: read pane history: %v\n", err)
 		return
 	}
 	f.EachPane(func(_ *session.Workspace, _ *session.Tab, p *session.Pane) {

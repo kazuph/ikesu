@@ -33,7 +33,7 @@ func ParseThemeColor(value string) (color.Color, error) {
 	s := strings.ToLower(strings.TrimSpace(value))
 	switch s {
 	case "reset", "default", "none", "transparent":
-		return nil, nil
+		return nil, nil //nolint:nilnil // A nil color is the valid terminal-default fill.
 	}
 	if strings.HasPrefix(s, "#") {
 		hex := s[1:]

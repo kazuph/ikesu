@@ -21,7 +21,7 @@ type oyagoiStore struct{ path string }
 func (s oyagoiStore) load() (*oyagoiSelection, error) {
 	data, err := os.ReadFile(s.path)
 	if os.IsNotExist(err) {
-		return nil, nil
+		return nil, nil //nolint:nilnil // A missing file and a saved JSON null both clear the HQ selection.
 	}
 	if err != nil {
 		return nil, err
