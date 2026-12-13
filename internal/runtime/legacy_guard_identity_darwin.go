@@ -24,6 +24,7 @@ func legacyShellStart(fd, pid int) (string, error) {
 		return "", fmt.Errorf("pane is not its terminal session leader")
 	}
 	var name [128]byte
+	// SAFETY: TIOCPTYGNAME の同期 ioctl に固定長の書き込み可能な端末名バッファを渡し、戻った後に NUL 終端を検査する。
 	_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), uintptr(unix.TIOCPTYGNAME), uintptr(unsafe.Pointer(&name[0])))
 	if errno != 0 {
 		return "", errno

@@ -11,6 +11,7 @@ import (
 )
 
 func TestShortLineDropBatchMatchesByteWrites(t *testing.T) {
+	// SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。
 	rowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{}))
 	texts := []string{
 		strings.Repeat("short\r\n\r\n", 30) + "TAIL",

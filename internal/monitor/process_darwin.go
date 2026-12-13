@@ -12,7 +12,7 @@ func executablePath(pid int) (string, error) {
 	const procInfoCallPIDInfo, procPIDPathInfo = 2, 11
 	var path [4096]byte // PROC_PIDPATHINFO_MAXSIZE
 	_, _, err := unix.Syscall6(unix.SYS_PROC_INFO, procInfoCallPIDInfo, uintptr(pid), procPIDPathInfo,
-		0, uintptr(unsafe.Pointer(&path[0])), uintptr(len(path)))
+		0, uintptr(unsafe.Pointer(&path[0])), uintptr(len(path))) // SAFETY: proc_pidpath の同期呼び出しに固定長の出力領域を渡し、カーネルにそのバイト数を渡す。
 	if err != 0 {
 		return "", err
 	}
