@@ -70,6 +70,14 @@ type TCB struct {
 	Gates      map[string]string `json:"gates"`
 }
 
+// LeanProof reserves the fields for a future Lean verification job.
+type LeanProof struct {
+	Theorem    string   `json:"theorem"`
+	Axioms     []string `json:"axioms"`
+	Toolchain  string   `json:"toolchain"`
+	FileSHA256 string   `json:"file_sha256"`
+}
+
 type Ledger struct {
 	Schema          int                            `json:"schema"`
 	Promise         string                         `json:"promise"`
@@ -81,6 +89,7 @@ type Ledger struct {
 	Ratchet         map[string][]Finding           `json:"ratchet"`
 	VetCoverage     map[string]map[string][]string `json:"vet_coverage"`
 	Checks          []Bound                        `json:"checks"`
+	Lean            []LeanProof                    `json:"lean"`
 	Specs           map[string]Digest              `json:"specs"`
 	Assumptions     string                         `json:"assumptions"`
 }
