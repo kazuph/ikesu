@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/token"
@@ -248,7 +249,7 @@ func (s *Scan) VerifyProofs(receipts, tests io.Reader) error {
 	for {
 		var event struct{ Action, Package, Test string }
 		err := events.Decode(&event)
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
@@ -270,7 +271,7 @@ func (s *Scan) VerifyProofs(receipts, tests io.Reader) error {
 	for {
 		var r receipt
 		err := decoder.Decode(&r)
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {

@@ -17,7 +17,8 @@ func git(root string, args ...string) ([]byte, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = root
 	raw, err := cmd.Output()
-	if status, ok := err.(*exec.ExitError); ok {
+	var status *exec.ExitError
+	if errors.As(err, &status) {
 		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, status.Stderr)
 	}
 	return raw, err
