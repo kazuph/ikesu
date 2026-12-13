@@ -56,7 +56,7 @@ func (a *Assets) rebindSocket(checkpoint *RuntimeCheckpoint, socket string) (err
 	defer func() {
 		if err != nil {
 			if restore := a.restoreCheckpointLocked(checkpoint); restore != nil {
-				err = fmt.Errorf("%w; guard rollback failed: %v", err, restore)
+				err = fmt.Errorf("%w; guard rollback failed: %w", err, restore)
 			}
 		}
 	}()
@@ -71,7 +71,10 @@ func (a *Assets) rebindSocket(checkpoint *RuntimeCheckpoint, socket string) (err
 	if err != nil {
 		return err
 	}
-	a.native = executableFileIdentity(info)
+	a.native, err = executableFileIdentity(info)
+	if err != nil {
+		return err
+	}
 	if err = a.publishRuntime(); err != nil {
 		return err
 	}

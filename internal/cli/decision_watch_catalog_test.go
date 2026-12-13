@@ -3,6 +3,7 @@ package cli_test
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/kazuph/ikesu/internal/teststate"
 	"net"
 	"os"
 	"os/exec"
@@ -52,7 +53,7 @@ func TestDecisionWatchAllMachinesFollowsCatalogOverSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	addr := bound.Addr().String()
-	port := bound.Addr().(*net.TCPAddr).Port
+	port := teststate.RequireType[*net.TCPAddr](t, bound.Addr()).Port
 	bound.Close()
 	hostKey, err := os.ReadFile(filepath.Join(dir, "host.pub"))
 	if err != nil {

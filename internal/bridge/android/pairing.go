@@ -312,6 +312,8 @@ func (p *Pairing) Close() {
 	p.candidates = nil
 }
 
+var errPairControlActive = errors.New("pairing control already active")
+
 // ListenPairControl serves pair_start/pair_confirm/pair_cancel over <stateDir>/pair.sock.
 func ListenPairControl(sockPath string, hub *MobileHub) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(sockPath), 0700); err != nil {
@@ -319,7 +321,7 @@ func ListenPairControl(sockPath string, hub *MobileHub) (func(), error) {
 	}
 	if conn, err := net.DialTimeout("unix", sockPath, 300*time.Millisecond); err == nil {
 		_ = conn.Close()
-		return nil, nil
+		return nil, errPairControlActive
 	}
 	_ = os.Remove(sockPath)
 	ln, err := net.Listen("unix", sockPath)
@@ -446,12 +448,15 @@ type PairSession struct {
 	Close       func()
 }
 
-// RemotePairSession connects to a live bridge's <stateDir>/pair.sock, returning (nil, nil) if unavailable.
+// ErrPairControlUnavailable means pairing must use a temporary local runtime.
+var ErrPairControlUnavailable = errors.New("pairing control unavailable")
+
+// RemotePairSession connects to a live bridge's <stateDir>/pair.sock.
 func RemotePairSession(stateDir string) (*PairSession, error) {
 	sockPath := filepath.Join(stateDir, "pair.sock")
 	conn, err := net.DialTimeout("unix", sockPath, 500*time.Millisecond)
 	if err != nil {
-		return nil, nil
+		return nil, fmt.Errorf("%w: %w", ErrPairControlUnavailable, err)
 	}
 	type reply struct {
 		OK     bool   `json:"ok"`

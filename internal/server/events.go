@@ -112,7 +112,9 @@ func (s *Server) emitEvent(kind string, data any) {
 func ev(kind string, kv ...any) map[string]any {
 	m := map[string]any{"type": kind}
 	for i := 0; i+1 < len(kv); i += 2 {
-		m[kv[i].(string)] = kv[i+1]
+		if key, ok := kv[i].(string); ok {
+			m[key] = kv[i+1]
+		}
 	}
 	return m
 }

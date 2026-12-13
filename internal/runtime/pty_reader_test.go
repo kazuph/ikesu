@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"errors"
 	"io"
 	"testing"
 	"time"
@@ -39,7 +40,7 @@ func TestPTYHandoffWakePreservesUnreadOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	buf := make([]byte, 64)
-	if n, err := p.readPTYReady(buf); n != 0 || err != io.EOF {
+	if n, err := p.readPTYReady(buf); n != 0 || !errors.Is(err, io.EOF) {
 		t.Fatalf("pause consumed pane output: n=%d err=%v bytes=%q", n, err, buf[:n])
 	}
 	if _, err := p.wakeRead.Read(make([]byte, 1)); err != nil {

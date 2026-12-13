@@ -429,6 +429,7 @@ func treeBoundary(i Input, tree *syntax.File) error {
 				} else if guardPathPattern(i, path) {
 					failure = fmt.Errorf("ガードの置き場所へのリダイレクトには承認が必要です")
 				}
+			case syntax.RdrIn, syntax.DplIn, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
 			}
 		}
 		return true
@@ -557,6 +558,8 @@ func commandScript(i Input, redirs []*syntax.Redirect, commands *[]Input) error 
 			return e
 		case syntax.RdrIn, syntax.RdrInOut, syntax.DplIn:
 			return tierError(fmt.Errorf("ファイル・パイプから渡すスクリプトを確定できません"), scriptInputTier(i, shell))
+		case syntax.RdrOut, syntax.AppOut, syntax.DplOut, syntax.ClbOut, syntax.RdrAll,
+			syntax.AppAll:
 		}
 	}
 	if !shell || len(i.Args) == 0 || has(i.Args, "-") {
@@ -762,6 +765,10 @@ func reservedExpansionWrite(i Input, node syntax.Node) bool {
 		switch n.Op {
 		case syntax.Assgn, syntax.AddAssgn, syntax.SubAssgn, syntax.MulAssgn, syntax.QuoAssgn, syntax.RemAssgn, syntax.AndAssgn, syntax.OrAssgn, syntax.XorAssgn, syntax.ShlAssgn, syntax.ShrAssgn:
 			target = n.X
+		case syntax.Add, syntax.Sub, syntax.Mul, syntax.Quo, syntax.Rem, syntax.Pow,
+			syntax.Eql, syntax.Gtr, syntax.Lss, syntax.Neq, syntax.Leq, syntax.Geq,
+			syntax.And, syntax.Or, syntax.Xor, syntax.Shr, syntax.Shl, syntax.AndArit,
+			syntax.OrArit, syntax.Comma, syntax.TernQuest, syntax.TernColon:
 		}
 	case *syntax.UnaryArithm:
 		if n.Op == syntax.Inc || n.Op == syntax.Dec {

@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"errors"
+	"github.com/kazuph/ikesu/internal/teststate"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -101,7 +102,7 @@ func TestCleanupWaitingOnOldInodePreservesReplacement(t *testing.T) {
 			if e == nil {
 				e = syscall.Fstat(fd, &info)
 			}
-			st := old.Sys().(*syscall.Stat_t)
+			st := teststate.RequireType[*syscall.Stat_t](t, old.Sys())
 			if e == nil && info.Dev == st.Dev && info.Ino == st.Ino {
 				n++
 			}

@@ -143,6 +143,11 @@ func sidebarContinuousTwoServersEveryCell(t *testing.T, right, upperHalf bool) {
 				}
 			case render.RowJob:
 				glyph = "●"
+			case render.RowSep, render.RowTitle, render.RowSection, render.RowRule,
+				render.RowBlank, render.RowGit, render.RowCardBlank, render.RowMobileSpaces,
+				render.RowMobileNewWorkspace, render.RowMobileTabs, render.RowMobileNewTab,
+				render.RowMobileTab, render.RowMobileMenu, render.RowMobileMenuItem,
+				render.RowMobileOyagoi, render.RowMobileForeignOyagoi:
 			}
 			x := hit.Rect.X + min(1, width-2)
 			if right {

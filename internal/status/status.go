@@ -158,6 +158,7 @@ func Key(state detect.State, seen bool) string {
 		return "working"
 	case detect.Blocked:
 		return "blocked"
+	case detect.Unknown:
 	}
 	return "unknown"
 }

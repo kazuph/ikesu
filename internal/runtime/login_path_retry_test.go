@@ -43,7 +43,7 @@ func TestLoginPathRecoversAfterTimeoutAndCachesSuccess(t *testing.T) {
 	if err := os.WriteFile(first, []byte("retry ready"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if retry := s.WaitLoginPath(); retry != err {
+	if retry := s.WaitLoginPath(); !errors.Is(retry, err) {
 		t.Fatal("failure must be returned during cooldown")
 	}
 	// The brief proposes five seconds of failure cooldown, without a setting.
@@ -147,7 +147,7 @@ func TestLoginPathRecoversAfterExitFailureAndEmptyPATH(t *testing.T) {
 			if err == nil {
 				t.Fatal("invalid PATH lookup accepted")
 			}
-			if retry := s.WaitLoginPath(); retry != err {
+			if retry := s.WaitLoginPath(); !errors.Is(retry, err) {
 				t.Fatal("failure cooldown not retained")
 			}
 			time.Sleep(5*time.Second + time.Millisecond)

@@ -56,6 +56,7 @@ type screenPromptWatch struct {
 	decisionID          string
 	prompt              *screenprompt.Prompt
 	mismatches          int
+	redrawUntil         time.Time
 	lastMatched         bool
 	resolved            bool
 	preview             *screenPreviewScan
@@ -123,6 +124,42 @@ func (s *Server) readScreenPrompt(pid int) *screenprompt.Prompt {
 	}
 	return current
 }
+
+func (s *Server) hasScreenOptions(pid int) bool {
+	if pane := s.sup.Get(pid); pane != nil {
+		visible, _ := pane.ReadLines("visible", true)
+		return screenprompt.HasOptionRows(visible)
+	}
+	return false
+}
+
+func (w *screenPromptWatch) freeTextAsk() bool {
+	return w.prompt != nil && w.prompt.Params.Kind == "agent_prompt" && w.prompt.Params.AllowText &&
+		screenprompt.AskHeader(w.prompt.Params) != ""
+}
+
+// Keep a partial Ask pending briefly while only choices are visible or
+// rows are missing under the same header. Never change the signature used
+// for delivery or extend the deadline on successive damaged reads.
+func (w *screenPromptWatch) waitAskRedraw(p *screenprompt.Prompt, optionsOnly bool, now time.Time) bool {
+	if w.resolved || w.decisionID == "" || w.transcriptID != "" || !w.freeTextAsk() {
+		return false
+	}
+	partial := optionsOnly
+	if p != nil {
+		partial = p.Params.Kind == "agent_prompt" && p.Params.AllowText &&
+			p.Signature() != w.signature && p.ChoiceSignature() == w.prompt.ChoiceSignature()
+	}
+	if !partial {
+		w.redrawUntil = time.Time{}
+		return false
+	}
+	if w.redrawUntil.IsZero() {
+		w.redrawUntil = now.Add(5 * screenPromptWaitPoll)
+	}
+	return now.Before(w.redrawUntil)
+}
+
 func (s *Server) cancelScreenPrompt(w *screenPromptWatch) {
 	if w.decisionID == "" || w.resolved {
 		return
@@ -222,6 +259,7 @@ func (h *screenPromptHub) scan(s *Server) {
 					s.closeCodexAnsweredElsewhere(w)
 					delete(h.watches, pid)
 					w = nil
+				case session.CodexPending:
 				}
 			}
 		}
@@ -289,7 +327,12 @@ func (h *screenPromptHub) scan(s *Server) {
 				w.lastMatched = false
 				continue
 			}
-			if p != nil && !w.resolved && w.decisionID != "" && w.transcriptID == "" && !transcriptOK && p.MCPServer == w.prompt.MCPServer && p.Signature() != w.signature && s.screenRebuildFlood(pid) && p.ChoiceSignature() == w.prompt.ChoiceSignature() {
+			ask := w.freeTextAsk()
+			if !transcriptOK && ask && w.waitAskRedraw(p, p == nil && s.hasScreenOptions(pid), time.Now()) {
+				w.lastMatched = false
+				continue
+			}
+			if !ask && p != nil && !w.resolved && w.decisionID != "" && w.transcriptID == "" && !transcriptOK && p.MCPServer == w.prompt.MCPServer && p.Signature() != w.signature && s.screenRebuildFlood(pid) && p.ChoiceSignature() == w.prompt.ChoiceSignature() {
 				w.signature = p.Signature()
 				w.prompt = p
 				s.updateScreenPrompt(w)

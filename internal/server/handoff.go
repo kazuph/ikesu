@@ -72,8 +72,8 @@ type handoffResult struct {
 	PendingInputs map[int][]byte
 }
 
-func exportListener(ln net.Listener) (*os.File, error) {
-	raw, err := ln.(*net.UnixListener).SyscallConn()
+func exportListener(ln *net.UnixListener) (*os.File, error) {
+	raw, err := ln.SyscallConn()
 	if err != nil {
 		return nil, err
 	}
@@ -243,6 +243,14 @@ func (s *Server) liveHandoff(ctx context.Context, req *api.Request) api.Response
 }
 
 func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLiveHandoffParams) (err error) {
+	apiListener, ok := s.apiLn.(*net.UnixListener)
+	if !ok {
+		return fmt.Errorf("cannot hand off API listener of type %T", s.apiLn)
+	}
+	clientListener, ok := s.clientLn.(*net.UnixListener)
+	if !ok {
+		return fmt.Errorf("cannot hand off client listener of type %T", s.clientLn)
+	}
 	// Drain old disk writes before the importer can publish state. Rollback
 	// reopens normal writing; success retires every captured old generation.
 	s.saveWriteMu.Lock()
@@ -267,7 +275,7 @@ func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLi
 		}
 		if !transferred {
 			if restore := s.sup.RestoreGuardState(guardState); restore != nil {
-				err = fmt.Errorf("%w; guard rollback failed: %v", err, restore)
+				err = fmt.Errorf("%w; guard rollback failed: %w", err, restore)
 			}
 			s.sup.ResumeHandoff()
 		}
@@ -297,12 +305,12 @@ func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLi
 	deadline, _ := ctx.Deadline()
 	_ = control.SetDeadline(deadline)
 	enc, dec := gob.NewEncoder(control), gob.NewDecoder(control)
-	apiFile, err := exportListener(s.apiLn)
+	apiFile, err := exportListener(apiListener)
 	if err != nil {
 		return err
 	}
 	defer apiFile.Close()
-	clientFile, err := exportListener(s.clientLn)
+	clientFile, err := exportListener(clientListener)
 	if err != nil {
 		return err
 	}
@@ -317,7 +325,7 @@ func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLi
 		var errno syscall.Errno
 		if errors.As(err, &errno) {
 			message := errno.Error()
-			return fmt.Errorf("failed to spawn handoff import server at %s: %s (os error %d)", exe, strings.ToUpper(message[:1])+message[1:], errno)
+			return fmt.Errorf("failed to spawn handoff import server at %s: %s (os error %d)", exe, strings.ToUpper(message[:1])+message[1:], uintptr(errno))
 		}
 		return fmt.Errorf("failed to spawn handoff import server at %s: %w", exe, err)
 	}
@@ -362,8 +370,8 @@ func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLi
 		return fmt.Errorf("handoff import failed: %s", result.Error)
 	}
 	// Stop accepting on old descriptors; File duplicates remain available for rollback.
-	s.apiLn.(*net.UnixListener).SetUnlinkOnClose(false)
-	s.clientLn.(*net.UnixListener).SetUnlinkOnClose(false)
+	apiListener.SetUnlinkOnClose(false)
+	clientListener.SetUnlinkOnClose(false)
 	s.apiLn.Close()
 	s.clientLn.Close()
 	restartListeners := func() {

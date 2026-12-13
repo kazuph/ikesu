@@ -6,6 +6,7 @@ import (
 	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
 
 	"github.com/kazuph/ikesu/internal/input"
@@ -39,6 +40,8 @@ func (a *App) onMouse(ev input.Event) {
 					a.forwardTo(pr.ID, uv.MouseMotionEvent(ev.Mouse))
 				case input.KindMouseWheel:
 					a.forwardTo(pr.ID, uv.MouseWheelEvent(ev.Mouse))
+				case input.KindKey, input.KindPaste, input.KindFocus, input.KindBlur,
+					input.KindUnknown, input.KindTerminalReport, input.KindKeyRelease:
 				}
 			}
 		}
@@ -103,6 +106,8 @@ func (a *App) onMouse(ev input.Event) {
 			a.wheel(m)
 		case input.KindMouseMotion:
 			a.forwardTrackingBody(m, uv.MouseMotionEvent(m))
+		case input.KindKey, input.KindMouseRelease, input.KindPaste, input.KindFocus,
+			input.KindBlur, input.KindUnknown, input.KindTerminalReport, input.KindKeyRelease:
 		}
 	}
 	a.dirty = true
@@ -433,6 +438,9 @@ func (a *App) tabBarClick(m uv.Mouse) {
 			a.tabGesture = &tabGesture{ws: a.st.Active, tab: i, x: m.X, y: m.Y, drop: -1, target: -1}
 		case uv.MouseRight:
 			a.openTabMenu(m.X, m.Y, a.st.Active, i)
+		case ansi.MouseNone, ansi.MouseButton2, ansi.MouseButton4, ansi.MouseButton5,
+			ansi.MouseButton6, ansi.MouseButton7, ansi.MouseButton8, ansi.MouseButton9,
+			ansi.MouseButton10, ansi.MouseButton11:
 		}
 		return
 	}
@@ -708,6 +716,8 @@ func (a *App) forwardMouse(ev input.Event) {
 		a.forwardTo(pid, uv.MouseClickEvent(m))
 	case input.KindMouseWheel:
 		a.forwardTo(pid, uv.MouseWheelEvent(m))
+	case input.KindKey, input.KindPaste, input.KindFocus, input.KindBlur, input.KindUnknown,
+		input.KindTerminalReport, input.KindKeyRelease:
 	}
 }
 

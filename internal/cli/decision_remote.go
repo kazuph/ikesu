@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/kazuph/ikesu/internal/childenv"
 	"io"
@@ -81,7 +82,8 @@ func (r *runner) decisionMachineCommand(command string, args []string) (bool, in
 	cmd := childenv.Command("ssh", machine.ForwardArgs(p, r.remoteMachineBinary(), append([]string{"decision", command}, clean...))...)
 	cmd.Stdout, cmd.Stderr = r.out(), r.errOut()
 	if err := cmd.Run(); err != nil {
-		if e, ok := err.(*exec.ExitError); ok {
+		var e *exec.ExitError
+		if errors.As(err, &e) {
 			return true, e.ExitCode()
 		}
 		fmt.Fprintln(r.errOut(), err)

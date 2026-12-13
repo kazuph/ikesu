@@ -113,13 +113,14 @@ func (p *Prompt) ChoiceSignature() string {
 }
 
 // Claude's permission command wraps inside left-bordered rows, separate from preview boxes.
-func mergeCommandRows(lines []string, columns int) []string {
+func mergeCommandRows(lines []string, columns int, claude bool) []string {
+	ask := false
 	var out []string
 	var command []string
 	commandColumns := columns
 	flush := func() {
 		if len(command) > 0 {
-			out = append(out, joinBoxRows(command, commandColumns))
+			out = append(out, joinBoxRows(command, commandColumns, ask))
 			command = nil
 		}
 	}
@@ -135,6 +136,11 @@ func mergeCommandRows(lines []string, columns int) []string {
 			command = append(command, content)
 		} else {
 			flush()
+			if claude && strings.HasPrefix(trim, "Ask · ") {
+				ask = true
+			} else if solidRule(line) || numbered.MatchString(line) {
+				ask = false
+			}
 			out = append(out, line)
 		}
 	}

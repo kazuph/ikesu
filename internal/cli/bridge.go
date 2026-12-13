@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -524,7 +525,7 @@ func (r *runner) bridgeAndroidPair(cfg android.Config, args []string, logFn func
 	defer releaseLock()
 
 	sess, err := android.RemotePairSession(cfg.StateDir)
-	if err != nil {
+	if err != nil && !errors.Is(err, android.ErrPairControlUnavailable) {
 		fmt.Fprintln(r.errOut(), err)
 		return 1
 	}
@@ -535,12 +536,12 @@ func (r *runner) bridgeAndroidPair(cfg android.Config, args []string, logFn func
 			IkesuBin:  cfg.IkesuBin,
 			Log:       logFn,
 		}, cfg.StateDir, false, time.Second)
-		if err != nil {
-			fmt.Fprintln(r.errOut(), err)
+		if errors.Is(err, android.ErrRelayNotConfigured) {
+			fmt.Fprintln(r.errOut(), "relay.json がありません。先に relay-setup --url <wss://…> を実行してください")
 			return 1
 		}
-		if runtime == nil {
-			fmt.Fprintln(r.errOut(), "relay.json がありません。先に relay-setup --url <wss://…> を実行してください")
+		if err != nil {
+			fmt.Fprintln(r.errOut(), err)
 			return 1
 		}
 		defer runtime.Stop()

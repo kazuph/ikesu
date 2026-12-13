@@ -46,6 +46,9 @@ func TestG2SlimRowsHighlightAndFixedTarget(t *testing.T) {
 			git = iy + i
 		case RowAgent:
 			agent = 2
+		case RowSep, RowTitle, RowSection, RowRule, RowBlank, RowCardBlank, RowJob,
+			RowMobileSpaces, RowMobileNewWorkspace, RowMobileTabs, RowMobileNewTab,
+			RowMobileTab, RowMobileMenu, RowMobileMenuItem, RowMobileOyagoi, RowMobileForeignOyagoi:
 		}
 	}
 	if git != name+1 {

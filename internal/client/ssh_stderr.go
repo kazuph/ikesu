@@ -2,6 +2,7 @@ package client
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"strings"
 )
@@ -34,7 +35,7 @@ func (s *sshEndpoint) readStderr(input io.Reader) {
 				search = search[len(search)-len(sshApprovalPrefix)+1:]
 			}
 		}
-		if err != bufio.ErrBufferFull {
+		if !errors.Is(err, bufio.ErrBufferFull) {
 			if found {
 				s.noteApprovalURL(strings.TrimSpace(url.String()))
 			}

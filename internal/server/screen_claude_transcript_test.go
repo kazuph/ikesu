@@ -302,3 +302,59 @@ func TestClaudeRestoreKeepsAQuestionWhenALaterOneOnlyBeginsTheSame(t *testing.T)
 		t.Fatal("the later question shown in full should count")
 	}
 }
+
+func TestClaudeAskHeaderIsNotQuestionText(t *testing.T) {
+	lines := []string{" Ask · 保存先", "", " │ どこに保存しますか？", " │", " │ 前の保存先も使えます。",
+		"❯ 1. ローカル", "  2. クラウド", "  3. 両方", "  4. Type something else", "Enter to select · Esc to cancel"}
+	p := screenprompt.Parse("claude", lines)
+	q := session.ClaudeQuestion{Header: "保存先", Question: "どこに保存しますか？\n\n前の保存先も使えます。",
+		Options: []session.ClaudeQuestionOption{{Label: "ローカル"}, {Label: "クラウド"}, {Label: "両方"}}}
+	if p == nil || !p.Params.AllowText || p.Truncated || !matchClaudeQuestion(p, q) {
+		t.Fatalf("Ask heading prevented transcript match: %+v", p)
+	}
+	wide := screenprompt.Parse("claude", append([]string{strings.Repeat("─", 60)}, lines...))
+	if wide == nil || wide.Signature() != p.Signature() {
+		t.Fatal("scrolling the frame off screen changed the question")
+	}
+	q.Header = "別の質問"
+	if matchClaudeQuestion(p, q) {
+		t.Fatal("accepted a different Ask header")
+	}
+	q.Header = "保存先"
+	q.Question = "どこに保存しますか？\n\n前の保存先は使えません。"
+	if matchClaudeQuestion(p, q) {
+		t.Fatal("accepted a different body")
+	}
+}
+
+func TestClaudeAskReflowDoesNotRebindAnotherQuestion(t *testing.T) {
+	parse := func(header, body string) *screenprompt.Prompt {
+		lines := append([]string{"Ask · " + header, ""}, strings.Split(body, "\n")...)
+		lines = append(lines, "❯ 1. はい", "  2. いいえ", "  3. Type something else", "Enter to select · Esc to cancel")
+		p := screenprompt.Parse("claude", lines)
+		if p == nil || !p.Params.AllowText {
+			t.Fatal("missing question")
+		}
+		return p
+	}
+	if parse("保存", "ファイル A B").Signature() == parse("保存", "ファイル AB").Signature() {
+		t.Fatal("removed an explicit space inside the same row")
+	}
+	orig := parse("件数", " │ 画像が12\n │ 3枚あります。PDF\n │ を作りますか？")
+	w := screenPromptWatch{decisionID: "one", prompt: orig, signature: orig.Signature()}
+	unwrapped := parse("件数", "画像が123枚あります。PDFを作りますか？")
+	if unwrapped.Signature() != w.signature {
+		t.Fatal("whitespace from reflow changed identity")
+	}
+	now := time.Now()
+	if !w.waitAskRedraw(nil, true, now) || w.waitAskRedraw(nil, false, now) {
+		t.Fatal("only keep an incomplete Ask when options remain")
+	}
+	changed := parse("件数", "画像が124枚あります。PDFを作りますか？")
+	if !w.waitAskRedraw(changed, false, now) || w.waitAskRedraw(changed, false, now.Add(6*screenPromptWaitPoll)) || w.signature == changed.Signature() {
+		t.Fatal("changed text must expire and never inherit the draft")
+	}
+	if w.waitAskRedraw(parse("別件", unwrapped.Params.Title), false, now) {
+		t.Fatal("different heading was deferred")
+	}
+}

@@ -259,8 +259,12 @@ func upgradeLocal(home, entry string, opts upgradeOptions, out, warnings io.Writ
 	if err != nil {
 		return false, err
 	}
-	if actual, err := binaryVersion(target); err != nil || actual != version {
-		return false, fmt.Errorf("retained executable version mismatch: %s (%v)", actual, err)
+	actual, err := binaryVersion(target)
+	if err != nil {
+		return false, fmt.Errorf("retained executable version mismatch: %s (%w)", actual, err)
+	}
+	if actual != version {
+		return false, fmt.Errorf("retained executable version mismatch: %s (<nil>)", actual)
 	}
 	probe = target
 	fmt.Fprintf(out, "retained: %s (%s)\n", version, target)
@@ -283,8 +287,11 @@ func upgradeLocal(home, entry string, opts upgradeOptions, out, warnings io.Writ
 		if _, err := checkedUpgradeCommand(childenv.Command(target, "--session", session, "server", "live-handoff", "--import-exe", target, "--expected-version", version)); err != nil {
 			return false, fmt.Errorf("live-handoff failed for %s; remaining sessions and entry unchanged: %w", session, err)
 		}
-		if current, err = upgradePing(target, session); err != nil || current != version {
-			return false, fmt.Errorf("handoff version verification failed for %s: %s (%v)", session, current, err)
+		if current, err = upgradePing(target, session); err != nil {
+			return false, fmt.Errorf("handoff version verification failed for %s: %s (%w)", session, current, err)
+		}
+		if current != version {
+			return false, fmt.Errorf("handoff version verification failed for %s: %s (<nil>)", session, current)
 		}
 		changed = true
 	}
@@ -304,9 +311,12 @@ func upgradeLocal(home, entry string, opts upgradeOptions, out, warnings io.Writ
 		}
 		changed = true
 	}
-	actual, err := binaryVersion(entry)
-	if err != nil || actual != version {
-		return false, fmt.Errorf("cannot verify updated entry version %q: got %q: %v", version, actual, err)
+	actual, err = binaryVersion(entry)
+	if err != nil {
+		return false, fmt.Errorf("cannot verify updated entry version %q: got %q: %w", version, actual, err)
+	}
+	if actual != version {
+		return false, fmt.Errorf("cannot verify updated entry version %q: got %q: <nil>", version, actual)
 	}
 	*after = actual
 	observeDecisionWatches(watches, version, out, warnings)
@@ -422,7 +432,11 @@ func upgradePing(binary, session string) (string, error) {
 			return "", fmt.Errorf("cannot establish server state for %s: %w", session, dialErr)
 		}
 	}
-	return "", fmt.Errorf("server ping failed for %s: %v %s", session, err, strings.TrimSpace(string(raw)))
+	output := strings.TrimSpace(string(raw))
+	if err != nil {
+		return "", fmt.Errorf("server ping failed for %s: %w %s", session, err, output)
+	}
+	return "", fmt.Errorf("server ping failed for %s: <nil> %s", session, output)
 }
 
 func publishUpgradeEntry(entry, target string) error {

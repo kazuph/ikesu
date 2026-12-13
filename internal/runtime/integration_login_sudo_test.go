@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"errors"
 	"github.com/kazuph/ikesu/internal/teststate"
 	"os"
 	"os/exec"
@@ -31,7 +32,7 @@ func TestIntegratedLoginRecoveryThenSudoOverlayClears(t *testing.T) {
 	if err := os.WriteFile(ready, []byte("ready"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.WaitLoginPath(); err != first {
+	if err := s.WaitLoginPath(); !errors.Is(err, first) {
 		t.Fatal("failure cooldown changed", err)
 	}
 	time.Sleep(loginPathFailureCooldown + time.Millisecond)
@@ -68,7 +69,8 @@ func TestIntegratedLoginRecoveryThenSudoOverlayClears(t *testing.T) {
 		t.Helper()
 		out, err := exec.Command("pgrep", "-f", pattern).Output()
 		if err != nil {
-			if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 1 {
+			var exit *exec.ExitError
+			if errors.As(err, &exit) && exit.ExitCode() == 1 {
 				return nil
 			}
 			t.Fatal("find sudo child", err)
