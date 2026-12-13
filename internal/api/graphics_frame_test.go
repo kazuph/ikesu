@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func TestGraphicsFileFrameUsesPathObjectAndUnsignedReceiptValues(t *testing.T) {
@@ -57,5 +59,25 @@ func TestGraphicsFrameHeaderBoundaryAndCompleteLine(t *testing.T) {
 	frame, err = ReadGraphicsFrame(reader)
 	if err != nil || frame.DataLength == nil || *frame.DataLength != 0 {
 		t.Fatal("header decoder lost the next frame", frame, err)
+	}
+}
+
+func TestGraphicsFrameEOFBoundary(t *testing.T) {
+	wrappedEOF := fmt.Errorf("frame transport: %w", io.EOF)
+	for _, tc := range []struct {
+		name, input string
+		stop, want  error
+	}{
+		{name: "empty", stop: io.EOF, want: io.EOF},
+		{name: "empty wrapped", stop: wrappedEOF, want: wrappedEOF},
+		{name: "partial", input: "{}", stop: io.EOF, want: io.ErrUnexpectedEOF},
+		{name: "partial wrapped", input: "{", stop: wrappedEOF, want: io.ErrUnexpectedEOF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader := bufio.NewReader(io.MultiReader(strings.NewReader(tc.input), iotest.ErrReader(tc.stop)))
+			if _, err := ReadGraphicsFrame(reader); !errors.Is(err, tc.want) {
+				t.Fatalf("ReadGraphicsFrame error = %v, want %v", err, tc.want)
+			}
+		})
 	}
 }

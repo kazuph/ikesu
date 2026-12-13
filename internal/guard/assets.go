@@ -47,6 +47,7 @@ type Assets struct {
 	checkedMeta                             Marker
 	checkedNative                           executableIdentity
 	native                                  executableIdentity
+	nativeErr                               error
 	meta                                    Marker
 	active                                  string
 	closed                                  bool
@@ -57,9 +58,13 @@ type Assets struct {
 
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 func NewAssets(root, pane, exe string, c Config) *Assets {
+	return newAssets(root, pane, exe, c, os.Stat)
+}
+
+func newAssets(root, pane, exe string, c Config, stat func(string) (os.FileInfo, error)) *Assets {
 	a := &Assets{Root: root, Pane: pane, Bin: filepath.Join(root, "guard", "bin", pane), MarkerPath: filepath.Join(root, "guard", "agent-panes", pane+".json"), Executable: exe, Config: c}
-	if info, err := os.Stat(exe); err == nil {
-		a.native, _ = executableFileIdentity(info)
+	if info, err := stat(exe); err == nil {
+		a.native, a.nativeErr = executableFileIdentity(info)
 	}
 	return a
 }
@@ -74,6 +79,9 @@ func (a *Assets) Prepare(env []string, cwd string) ([]string, error) {
 	a.meta = Marker{Pane: m["IKESU_PANE_ID"], Cwd: cwd, Workspace: m["IKESU_WORKSPACE_ID"], Tab: m["IKESU_TAB_ID"], Socket: m["IKESU_SOCKET_PATH"], Mode: a.Config.EffectiveMode()}
 	if !a.Config.Active() {
 		return env, nil
+	}
+	if a.nativeErr != nil {
+		return nil, a.nativeErr
 	}
 	if m["IKESU_PANE_ID"] == "" {
 		return env, nil

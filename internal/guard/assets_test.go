@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -162,5 +163,38 @@ func TestRestoreInheritedGuardPreservesUserEnvironment(t *testing.T) {
 		if strings.HasPrefix(k, "IKESU_GUARD_") {
 			t.Fatal("inherited guard env", k)
 		}
+	}
+}
+
+type fileInfoWithoutExecutableStat struct{ os.FileInfo }
+
+func (fileInfoWithoutExecutableStat) Sys() any { return nil }
+
+func TestPrepareRejectsInvalidInitialExecutableIdentity(t *testing.T) {
+	root := t.TempDir()
+	exe := "/usr/bin/true"
+	info, err := os.Stat(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newAssets(root, "p1", exe, Config{}, func(string) (os.FileInfo, error) {
+		return fileInfoWithoutExecutableStat{info}, nil
+	})
+	env := []string{"IKESU_PANE_ID=p1"}
+	got, err := a.Prepare(env, root)
+	if got != nil || err == nil || !strings.Contains(err.Error(), "missing executable stat data") {
+		t.Fatalf("Prepare = %v, %v, want the initial stat error", got, err)
+	}
+	if _, err := os.Stat(a.Bin); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("guard created assets after failing identity verification: %v", err)
+	}
+	if _, _, err := a.trustedSource(); !errors.Is(err, a.nativeErr) {
+		t.Fatalf("trustedSource did not retain the initial identity error: %v", err)
+	}
+	disabled := false
+	a.Config.Enabled = &disabled
+	got, err = a.Prepare(env, root)
+	if err != nil || len(got) != 1 || got[0] != env[0] {
+		t.Fatalf("disabled Prepare = %v, %v, want original environment", got, err)
 	}
 }

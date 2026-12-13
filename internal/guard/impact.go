@@ -389,8 +389,7 @@ func (c *impactCounter) walk(root string) {
 		}
 		if err != nil {
 			c.partial = true
-			// WalkDir reports inaccessible directory contents after visiting the directory.
-			return filepath.SkipDir
+			return nil //nolint:nilerr // WalkDir must visit entries returned alongside a ReadDir error.
 		}
 		info, err := d.Info()
 		if err == nil {

@@ -94,7 +94,7 @@ func ReadGraphicsFrame(reader *bufio.Reader) (PaneGraphicsStreamFrame, error) {
 		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
 		}
-		if err == io.EOF && len(line) > 0 {
+		if errors.Is(err, io.EOF) && len(line) > 0 {
 			err = io.ErrUnexpectedEOF
 		}
 		return frame, err

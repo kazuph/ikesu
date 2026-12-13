@@ -9,7 +9,6 @@ import (
 	"flag"
 	"fmt"
 	"image"
-	"image/draw"
 	"image/png"
 	"io"
 	"os"
@@ -96,7 +95,13 @@ func run() error {
 					continue
 				}
 				rgba := image.NewNRGBA(image.Rect(0, 0, img.Width, img.Height))
-				draw.Draw(rgba, rgba.Bounds(), decoded, decoded.Bounds().Min, draw.Src)
+				// Set preserves palette RGB values even when alpha is zero.
+				origin := decoded.Bounds().Min
+				for y := range rgba.Bounds().Dy() {
+					for x := range rgba.Bounds().Dx() {
+						rgba.Set(x, y, decoded.At(origin.X+x, origin.Y+y))
+					}
+				}
 				pixels = rgba.Pix
 			}
 			hashes[id] = fmt.Sprintf("%x", sha256.Sum256(pixels))
