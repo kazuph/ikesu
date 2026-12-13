@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/token"
@@ -10,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const proofImport = "github.com/kazuph/ikesu/internal/assure/proof"
@@ -19,33 +22,43 @@ func (s *Scan) scanProofs() error {
 	names := make(map[[2]string]bool)
 	for _, filename := range slices.Sorted(maps.Keys(s.files)) {
 		src := s.files[filename]
-		if !strings.HasSuffix(filename, "_spec_test.go") {
-			continue
+		isSpec := strings.HasSuffix(filename, "_spec_test.go")
+		if isSpec {
+			specFiles = append(specFiles, filename)
 		}
-		specFiles = append(specFiles, filename)
-		alias := ""
+		proofAlias, testingAlias := "", ""
 		for _, imp := range src.ast.Imports {
-			if pkg, _ := strconv.Unquote(imp.Path.Value); pkg == proofImport {
-				alias = "proof"
-				if imp.Name != nil {
-					alias = imp.Name.Name
+			pkg, _ := strconv.Unquote(imp.Path.Value)
+			switch pkg {
+			case proofImport:
+				if proofAlias != "" {
+					return fmt.Errorf("%s: multiple imports of the proof package", filename)
 				}
+				proofAlias = importAlias(imp, "proof")
+			case "testing":
+				testingAlias = importAlias(imp, "testing")
 			}
 		}
-		if alias == "" || alias == "_" {
+		if proofAlias == "" || proofAlias == "_" {
 			continue
 		}
 		var invalid error
-		ast.Inspect(src.ast, func(node ast.Node) bool {
+		ast.PreorderStack(src.ast, nil, func(node ast.Node, ancestors []ast.Node) bool {
+			if invalid != nil {
+				return false
+			}
 			literal, ok := node.(*ast.CompositeLit)
-			if !ok || !proofLiteral(literal.Type, alias) {
+			if !ok || !proofLiteral(literal.Type, proofAlias) {
 				return true
 			}
-			bound, err := parseBound(literal)
-			bound.Package, bound.Path = src.pkg, filename
-			if decl := src.declarationAt(literal.Pos()); strings.HasPrefix(decl, "Test") {
-				bound.Test = decl
+			test := declaringTest(ancestors, testingAlias)
+			if !isSpec || test == "" {
+				invalid = fmt.Errorf("%s:%d: proof.Bound must be declared within a Test function in a *_spec_test.go file",
+					filename, src.file.PositionFor(literal.Pos(), false).Line)
+				return false
 			}
+			bound, err := parseBound(literal)
+			bound.Package, bound.Path, bound.Test = src.pkg, filename, test
 			key := [2]string{bound.Package, bound.Name}
 			if err == nil && names[key] {
 				err = fmt.Errorf("duplicate proof name %q in %s", bound.Name, bound.Package)
@@ -66,6 +79,48 @@ func (s *Scan) scanProofs() error {
 	}
 	sortJSON(s.Ledger.Checks)
 	return s.specHashes(specFiles)
+}
+
+func importAlias(imp *ast.ImportSpec, name string) string {
+	if imp.Name != nil {
+		return imp.Name.Name
+	}
+	return name
+}
+
+func declaringTest(ancestors []ast.Node, testingAlias string) string {
+	if testingAlias == "" || testingAlias == "_" {
+		return ""
+	}
+	for _, node := range ancestors {
+		fn, ok := node.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		suffix, isTest := strings.CutPrefix(fn.Name.Name, "Test")
+		first, _ := utf8.DecodeRuneInString(suffix)
+		params := fn.Type.Params.List
+		if !isTest || unicode.IsLower(first) || fn.Recv != nil || fn.Type.TypeParams != nil ||
+			fn.Type.Results.NumFields() != 0 || len(params) != 1 || len(params[0].Names) > 1 {
+			return ""
+		}
+		pointer, ok := ast.Unparen(params[0].Type).(*ast.StarExpr)
+		if !ok {
+			return ""
+		}
+		switch expr := ast.Unparen(pointer.X).(type) {
+		case *ast.SelectorExpr:
+			if pkg, ok := expr.X.(*ast.Ident); ok && pkg.Name == testingAlias && pkg.Obj == nil && expr.Sel.Name == "T" {
+				return fn.Name.Name
+			}
+		case *ast.Ident:
+			if testingAlias == "." && expr.Name == "T" && expr.Obj == nil {
+				return fn.Name.Name
+			}
+		}
+		return ""
+	}
+	return ""
 }
 
 func proofLiteral(expr ast.Expr, alias string) bool {
@@ -194,7 +249,7 @@ func (s *Scan) VerifyProofs(receipts, tests io.Reader) error {
 	for {
 		var event struct{ Action, Package, Test string }
 		err := events.Decode(&event)
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
@@ -216,7 +271,7 @@ func (s *Scan) VerifyProofs(receipts, tests io.Reader) error {
 	for {
 		var r receipt
 		err := decoder.Decode(&r)
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
@@ -233,7 +288,7 @@ func (s *Scan) VerifyProofs(receipts, tests io.Reader) error {
 		}
 		test, _, _ := strings.Cut(r.Test, "/")
 		if r.BoundSHA256 != digest || !r.OK || r.States == 0 || r.Test == "" ||
-			(bound.Test != "" && test != bound.Test) ||
+			bound.Test == "" || test != bound.Test ||
 			!passed[[2]string{r.Package, r.Test}] || !passed[[2]string{r.Package, ""}] ||
 			r.Transitions != bound.WantCases || r.Assumed != bound.WantAssumed || !maps.Equal(r.PerAction, bound.WantPerAction) {
 			return fmt.Errorf("proof receipt does not match a passing test and declared bound and counts: %s %q (%+v)", r.Package, r.Name, r)

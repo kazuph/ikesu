@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"encoding/json"
+	"errors"
 	"github.com/kazuph/ikesu/internal/api"
 	"path/filepath"
 	"reflect"
@@ -96,7 +97,8 @@ func TestDecisionFirstAnswerAndValidation(t *testing.T) {
 		t.Fatalf("wins=%d errs=%d", len(out), len(errs))
 	}
 	winner := <-out
-	if e, ok := (<-errs).(*api.Error); !ok || e.Code != api.ErrDecisionResolved {
+	var e *api.Error
+	if !errors.As(<-errs, &e) || e.Code != api.ErrDecisionResolved {
 		t.Fatalf("error=%v", e)
 	}
 	if _, err := s.CancelDecision(d.DecisionID, time.Now()); err == nil {

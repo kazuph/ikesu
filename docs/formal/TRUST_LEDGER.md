@@ -13,15 +13,15 @@ Go 1.27.5、スキーマ 2
 | ゲート | 強制場所 |
 | --- | --- |
 | Lean: kernel audit and Go differential test (linux/amd64, darwin/arm64) | CI |
-| assure-delta: base analyzer and regenerated head ledger | CI |
+| assure-delta: base analyzer and regenerated PR merge ledger | CI |
 | assure: analyzers, ledger, bounded checks, library race | CI |
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `b890547eccb865fb122999b548e397e64a1c31ed80d7eb336bd5158fdd24bf1c`。仮定の SHA-256 は `59f90e5fa91761ea8169c58ae361fe55c4c964a0fe4bbcdf9aae8aaad0d9bde5`。
+基盤全体の SHA-256 は `6c033d897004f30631c701989bc6e60d5a52a51635b183fa107335280a9b04b0`。仮定の SHA-256 は `d391e11e8b3859e407d09b4b05674bb5414cd9455942b46ccfd441a31eaada08`。
 
 - .github/workflows/ci.yml `52b5ef222c32cfd5c19685adfb6fabcf127b365b69a0e414240eba9f53fd9b6a`
-- .golangci.yml `c2b23bb6d4255f91a770c8d88c087ceb4cc4bf75a9c56b07917c9059cd41b08c`
+- .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
 - docs/formal/APPROVERS `bb63c8509d794f4ff8f88b3fc2832b8ecea415ad3bb51d1f4f61e74f96ff6fdb`
 - docs/formal/lean/Audit.lean `bbf70801d4d6b7bfa6c92a491e6532f095e3a8f519fa6f85b0aee2f066035d9f`
 - docs/formal/lean/IkesuLayout.lean `c50e1002241cd4f9c101b8c41873442acf54e89e1be6b9cb42ae1dbb670eca63`
@@ -42,7 +42,7 @@ Go 1.27.5、スキーマ 2
 - docs/formal/lean/lean-toolchain `7dc000621e0046d1aada809e2b7177e64454645cf4c741e9daaf79c99ec2e7a2`
 - go.mod `d4b54270f338bfd779015d12a7e46bbef7458c52e8b9f649e78c639492173b02`
 - go.sum `d7df7ee2753ddf6b148b3d2bcabf1332fb58d7fbf51799fc2805006339c2edf7`
-- scripts/assure.sh `bc444b23c37f04b045f954f590bc67ac6ace583d20b8460a86da939470a6ef46`
+- scripts/assure.sh `6848517f97b8c9f29f7d958f3ebf17eb7e44159932e115e0e3155ff28ca3c511`
 - scripts/test-go.py `62de7ac0ee77a71bb85dd6c6ae050ba801c88a1edc47c2d81ae27c7878989bdf`
 - tools/assure/go.mod `251ff8c717a725160e85716cb428102597d179049114d05d0d3e23ad3d38b825`
 - tools/assure/go.sum `08717fa3d648dbf05ce81bd0fe6e307b4555056689bf9e136221d5bd46146061`
@@ -96,6 +96,7 @@ Go 1.27.5、スキーマ 2
 - internal/teststate/main_test.go
 - internal/teststate/parallel.go
 - internal/teststate/parallel_test.go
+- internal/teststate/require_type.go
 - internal/teststate/state.go
 - internal/teststate/state_test.go
 - scripts/assure.sh
@@ -440,6 +441,8 @@ Go 1.27.5、スキーマ 2
 - third_party/vt/wide_wrap_test.go
 - tools/assure/analyzers/coverageaudit/coverageaudit.go
 - tools/assure/analyzers/discardaudit/discardaudit.go
+- tools/assure/analyzers/discardaudit/discardaudit_test.go
+- tools/assure/analyzers/discardaudit/testdata/src/example/example.go
 - tools/assure/analyzers/panicaudit/panicaudit.go
 - tools/assure/analyzers/panicaudit/panicaudit_test.go
 - tools/assure/analyzers/panicaudit/testdata/src/example/example.go
@@ -468,7 +471,7 @@ Go 1.27.5、スキーマ 2
 
 </details>
 
-## 例外と監査対象 (140 件)
+## 例外と監査対象 (149 件)
 
 | 種類 | ファイル | 宣言 | 通番 | 内容 |
 | --- | --- | --- | ---: | --- |
@@ -503,16 +506,25 @@ Go 1.27.5、スキーマ 2
 | golangci-exclusion | .golangci.yml | linters.settings.errcheck.exclude-functions | 9 | (net.Conn).Close |
 | nolint | internal/bridge/slack/daemon.go | Daemon.onResolved | 1 | nolint:staticcheck // SA2001: intentional barrier |
 | nolint | internal/bridge/slack/daemon.go | Daemon.postUnseenDecision | 1 | nolint:staticcheck // SA2001: intentional barrier |
+| nolint | internal/client/oyagoi_store.go | oyagoiStore.load | 1 | nolint:nilnil // A missing file and a saved JSON null both clear the HQ selection. |
+| nolint | internal/config/theme_custom.go | ParseThemeColor | 1 | nolint:nilnil // A nil color is the valid terminal-default fill. |
 | nolint | internal/guard/assets.go | Assets | 1 | nolint:unused // used by watch_darwin.go |
 | nolint | internal/guard/execute.go | authorize | 1 | nolint:staticcheck // SA4009: see above |
+| nolint | internal/guard/impact.go | impactCounter.walk | 1 | nolint:nilerr // WalkDir must visit entries returned alongside a ReadDir error. |
 | nolint | internal/guard/impact.go | snapshotTarget | 1 | nolint:unconvert // darwin と linux で Dev の型が違う |
 | nolint | internal/guard/impact_stat_linux.go | statCtime | 1 | nolint:unconvert // 32ビット環境では型が違う |
 | nolint | internal/guard/shell_runtime_test.go | runGuardOptionsScript | 1 | nolint:staticcheck // ST1008: (err, output) order is shared by every caller in this package. |
 | nolint | internal/guard/trap_runtime_test.go | runGuardEntry | 1 | nolint:staticcheck // ST1008: (err, output) order is shared by every caller in this package. |
 | nolint | internal/server/handoff.go | Server.transferHandoff | 1 | nolint:errcheck // a killed import server exits with an error by design |
+| nolint | internal/session/observe_agent.go | observeClaudeRoot | 1 | nolint:nilerr // WalkDir must visit entries returned alongside a ReadDir error. |
+| nolint | internal/session/session.go | Load | 1 | nolint:nilnil // The session load contract treats a missing file as a fresh session. |
 | nolint | tests/e2e/client_upgrade_test.go | buildStoppedClientUpgradeVersions | 1 | nolint:unused // used by the darwin-only upgrade tests |
 | nolint | tests/e2e/isolated_server_test.go | migrationRPC | 1 | nolint:unused // used by rename_ssh_test.go (build tag stage3_ssh) |
 | nolint | tests/e2e/isolated_server_test.go | migrationServer | 1 | nolint:unused // used by rename_ssh_test.go (build tag stage3_ssh) |
+| nolint | tools/assure/analyzers/coverageaudit/coverageaudit.go | Analyzer | 1 | nolint:nilnil // The analysis driver requires a nil result when ResultType is unset. |
+| nolint | tools/assure/analyzers/discardaudit/discardaudit.go | run | 1 | nolint:nilnil // The analysis driver requires a nil result when ResultType is unset. |
+| nolint | tools/assure/analyzers/panicaudit/panicaudit.go | run | 1 | nolint:nilnil // The analysis driver requires a nil result when ResultType is unset. |
+| nolint | tools/assure/analyzers/unsafeaudit/unsafeaudit.go | run | 1 | nolint:nilnil // The analysis driver requires a nil result when ResultType is unset. |
 | panic | cmd/ikesu/bench_stats_pprof.go | init | 1 | panic(err) PANIC: 計測ログを作れなければ、測定値なしで計測を続けず停止する。 |
 | panic | cmd/ikesu/heap_series_pprof.go | init | 1 | panic("IKESU_HEAP_SERIES_AT must contain increasing positive durations") PANIC: 計測時刻が正の昇順でなければ、指定した順序のスナップショットを保証できない。 |
 | panic | cmd/ikesu/heap_series_pprof.go | init | 2 | panic(err) PANIC: スナップショットの出力先を作れなければ、計測を停止する。 |
@@ -620,31 +632,31 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 59 パッケージ（テスト構成を含む）、1771 ファイル。
+- linux/amd64 の解析対象は 59 パッケージ（テスト構成を含む）、1780 ファイル。
 
-- darwin/arm64 の解析対象は 59 パッケージ（テスト構成を含む）、1778 ファイル。
+- darwin/arm64 の解析対象は 59 パッケージ（テスト構成を含む）、1787 ファイル。
 
-全タグの列は構文走査で見つかった単独代入 `_ = 呼び出し` の件数です。対象別の破棄は型検査で見つかった複数代入の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
+全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
 | パッケージ | 全タグ 単独破棄 | linux/amd64 破棄 | 同 指紋 | 同 診断 | darwin/arm64 破棄 | 同 指紋 | 同 診断 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | github.com/kazuph/ikesu/cmd/ikesu | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/agentview | 0 | 4 | 0 | 0 | 4 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/assure/guarded | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
-| github.com/kazuph/ikesu/internal/bridge/android | 36 | 59 | 19 | 81 | 59 | 19 | 81 |
+| github.com/kazuph/ikesu/internal/bridge/android | 37 | 59 | 18 | 80 | 59 | 18 | 80 |
 | github.com/kazuph/ikesu/internal/bridge/core | 34 | 8 | 2 | 9 | 8 | 2 | 9 |
 | github.com/kazuph/ikesu/internal/bridge/macdialog | 11 | 3 | 16 | 27 | 3 | 16 | 27 |
 | github.com/kazuph/ikesu/internal/bridge/slack | 36 | 17 | 14 | 27 | 17 | 14 | 27 |
 | github.com/kazuph/ikesu/internal/childenv | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/claudeteam | 0 | 2 | 1 | 3 | 2 | 1 | 3 |
 | github.com/kazuph/ikesu/internal/cli | 31 | 48 | 7 | 7 | 48 | 7 | 7 |
-| github.com/kazuph/ikesu/internal/client | 60 | 41 | 327 | 343 | 42 | 327 | 343 |
+| github.com/kazuph/ikesu/internal/client | 60 | 41 | 327 | 345 | 42 | 327 | 345 |
 | github.com/kazuph/ikesu/internal/config | 0 | 5 | 4 | 5 | 5 | 4 | 5 |
 | github.com/kazuph/ikesu/internal/copybuf | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/detect | 1 | 3 | 3 | 3 | 3 | 3 | 3 |
-| github.com/kazuph/ikesu/internal/dispatch | 6 | 27 | 6 | 6 | 27 | 6 | 6 |
+| github.com/kazuph/ikesu/internal/dispatch | 6 | 27 | 5 | 5 | 27 | 5 | 5 |
 | github.com/kazuph/ikesu/internal/distribution | 0 | 16 | 2 | 2 | 16 | 2 | 2 |
-| github.com/kazuph/ikesu/internal/endpoint | 0 | 0 | 30 | 31 | 0 | 30 | 31 |
+| github.com/kazuph/ikesu/internal/endpoint | 0 | 0 | 29 | 30 | 0 | 29 | 30 |
 | github.com/kazuph/ikesu/internal/filewatch | 0 | 0 | 3 | 4 | 0 | 3 | 4 |
 | github.com/kazuph/ikesu/internal/guard | 32 | 171 | 27 | 33 | 171 | 26 | 30 |
 | github.com/kazuph/ikesu/internal/herdrimport | 0 | 6 | 0 | 0 | 6 | 0 | 0 |
@@ -656,16 +668,16 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/notify | 0 | 2 | 1 | 1 | 2 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/platform | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/plugin | 5 | 5 | 2 | 3 | 5 | 2 | 3 |
-| github.com/kazuph/ikesu/internal/render | 4 | 28 | 79 | 110 | 28 | 79 | 110 |
+| github.com/kazuph/ikesu/internal/render | 4 | 28 | 78 | 109 | 28 | 78 | 109 |
 | github.com/kazuph/ikesu/internal/runtime | 35 | 37 | 41 | 71 | 38 | 41 | 71 |
 | github.com/kazuph/ikesu/internal/sandbox | 3 | 6 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 13 | 23 | 3 | 13 | 23 |
-| github.com/kazuph/ikesu/internal/server | 167 | 208 | 76 | 133 | 209 | 76 | 133 |
-| github.com/kazuph/ikesu/internal/session | 1 | 10 | 4 | 4 | 10 | 4 | 4 |
+| github.com/kazuph/ikesu/internal/server | 167 | 211 | 76 | 133 | 212 | 76 | 133 |
+| github.com/kazuph/ikesu/internal/session | 1 | 10 | 3 | 3 | 10 | 3 | 3 |
 | github.com/kazuph/ikesu/internal/sidebarplugin | 1 | 2 | 4 | 8 | 2 | 4 | 8 |
 | github.com/kazuph/ikesu/internal/snapshot | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/teststate | 1 | 0 | 2 | 2 | 0 | 2 | 2 |
-| github.com/kazuph/ikesu/internal/tui | 163 | 54 | 64 | 122 | 54 | 64 | 122 |
+| github.com/kazuph/ikesu/internal/tui | 163 | 54 | 63 | 121 | 54 | 63 | 121 |
 | github.com/kazuph/ikesu/internal/weblink | 1 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/worktree | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/tests/e2e | 58 | 80 | 2 | 2 | 91 | 2 | 2 |
@@ -675,17 +687,19 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 734 | 882 | 788 | 1111 | 892 | 787 | 1108 |
+| 合計 | 735 | 885 | 782 | 1107 | 895 | 781 | 1104 |
 
-## 有界全数検査 (0 件)
+## 有界全数検査 (1 件)
 
-- github.com/kazuph/ikesu/internal/cli（テスト 36 ファイル） `eac6f9f8b3ca85172dcda8cde93f1692c0ec49f23ba220d5523fd84d479fde15`
+- lean-layout-operations (internal/layout/lean_diff_spec_test.go) Go and Lean agree after each reachable bounded transition。深さ 4、遷移 2846、除外 0、定義域 map[initial:New(1) operations:one concrete input per admissible operation per state]、有効遷移 map[0:178 1:178 10:178 11:178 12:176 13:178 14:178 15:178 2:178 3:178 4:178 5:178 6:178 7:178 8:178 9:178]。
 
-- github.com/kazuph/ikesu/internal/layout（テスト 8 ファイル） `a69dd0e93e17e570866502bb0c59a2ef3755a53ce5d4e22cb8335b9787d20871`
+- github.com/kazuph/ikesu/internal/cli（テスト 37 ファイル） `1581800897c41d46fa77915c443f1e96fbc161e201497e6486ea95715f5adaac`
 
-- github.com/kazuph/ikesu/internal/render（テスト 143 ファイル） `e3dc714be18820c8c586f8f163c5023b6c55c5cd1601119133ec6c41432c81f3`
+- github.com/kazuph/ikesu/internal/layout（テスト 9 ファイル） `f3bb3f236e8a0625cae79ec417f9fb02ecb7d761409c7c2d658e55cf160a7a1f`
 
-- github.com/kazuph/ikesu/internal/tui（テスト 187 ファイル） `7f933cdaac1ae2c7eb83fd5c844b91fe149196e05616f69489db56bb9fc416bd`
+- github.com/kazuph/ikesu/internal/render（テスト 144 ファイル） `f153b31125dbdfc556dd7afb123cefe1f6ccd944ed9acb8cd3a360cf3d9f428e`
+
+- github.com/kazuph/ikesu/internal/tui（テスト 187 ファイル） `8fe4f6dfce3b8bfb616c2d544d5e919ef18ffdec7b66822febab92b4332a3f62`
 
 ## Lean 4 の定理 (11 件)
 

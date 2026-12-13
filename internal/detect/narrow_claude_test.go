@@ -15,7 +15,7 @@ func TestClaudeNarrowRealQuestionIsBlocked(t *testing.T) {
 	if d.State != Blocked || d.RuleID != "live_blocked_form" {
 		t.Fatal(d)
 	}
-	if m := manifestFor("claude"); m.version != "2026.12.11.1" {
+	if m := manifestFor("claude"); m.version != "2026.12.13.1" {
 		t.Fatal(m.version)
 	}
 }
@@ -64,5 +64,22 @@ func TestClaudeCompleteFooterAcceptsWhitespaceWrapOnly(t *testing.T) {
 	d := Detect("claude", Input{Screen: base + strings.Join([]string{"Enter to select", "↑/↓ to navigate", "n to add notes", "Esc to cancel"}, " · ")})
 	if d.State != Blocked {
 		t.Fatal(d)
+	}
+}
+
+func TestClaudeAskSubmitFooter(t *testing.T) {
+	b, err := os.ReadFile("../screenprompt/testdata/claude-ask-edit.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, screen := range []string{string(b), strings.Replace(string(b), " · ctrl+g", "\n · ctrl+g", 1), strings.Replace(string(b), " · ctrl+g to edit in Vim", "", 1)} {
+		if d := Detect("claude", Input{Screen: screen}); d.State != Blocked || !d.VisibleBlocker {
+			t.Fatalf("missed Ask: %+v", d)
+		}
+	}
+	for _, screen := range []string{strings.Replace(string(b), "Ask · 送付先", "Help", 1), string(b) + "\n❯ next prompt", strings.Replace(string(b), "esc to cancel", "", 1)} {
+		if d := Detect("claude", Input{Screen: screen}); d.State == Blocked {
+			t.Fatalf("stale or incomplete Ask: %+v", d)
+		}
 	}
 }

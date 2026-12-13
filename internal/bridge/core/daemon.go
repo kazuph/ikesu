@@ -125,8 +125,10 @@ func WriteAtomicJSON(target string, value any) error {
 	return nil
 }
 
+// ErrLockHeld indicates that another process already holds a bridge lock.
+var ErrLockHeld = errors.New("bridge lock already held")
+
 // AcquireNamedLock holds an exclusive non-blocking flock on <stateDir>/<fileName>.
-// It returns (nil, nil) if another process already holds the lock.
 func AcquireNamedLock(stateDir, fileName string) (func(), error) {
 	if err := os.MkdirAll(stateDir, 0700); err != nil {
 		return nil, err
@@ -140,7 +142,7 @@ func AcquireNamedLock(stateDir, fileName string) (func(), error) {
 	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		_ = f.Close()
 		if errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EAGAIN) {
-			return nil, nil
+			return nil, ErrLockHeld
 		}
 		return nil, err
 	}
@@ -151,7 +153,6 @@ func AcquireNamedLock(stateDir, fileName string) (func(), error) {
 }
 
 // AcquireDaemonLock holds an exclusive non-blocking flock on <stateDir>/daemon.lock.
-// It returns (nil, nil) if another daemon instance already holds the lock.
 func AcquireDaemonLock(stateDir string) (func(), error) {
 	return AcquireNamedLock(stateDir, "daemon.lock")
 }

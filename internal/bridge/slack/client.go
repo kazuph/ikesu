@@ -256,6 +256,9 @@ func (c *Client) AddReactions(ctx context.Context, ts string, names []string) {
 	}
 }
 
+// ErrMessageNotFound indicates that Slack returned no matching message.
+var ErrMessageNotFound = errors.New("Slack message not found")
+
 // Message fetches a single message and its reactions by exact ts.
 func (c *Client) Message(ctx context.Context, ts string) (*SlackMessage, error) {
 	res, err := c.API(ctx, "conversations.history", map[string]any{
@@ -273,7 +276,7 @@ func (c *Client) Message(ctx context.Context, ts string) (*SlackMessage, error) 
 		return nil, err
 	}
 	if len(msgs) == 0 {
-		return nil, nil
+		return nil, ErrMessageNotFound
 	}
 	return &msgs[0], nil
 }

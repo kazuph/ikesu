@@ -11,7 +11,8 @@ import (
 )
 
 // Bound declares the checked domain and expected coverage. Declare it with
-// constant literals in a *_spec_test.go file so the trust ledger can read it.
+// constant literals inside the owning Test function in a *_spec_test.go file
+// so the trust ledger can match the declaration to the test receipt.
 // Domain must describe the checked input.
 // WantCases counts all attempted transitions, including WantAssumed exclusions.
 // WantPerAction counts valid transitions by action name.

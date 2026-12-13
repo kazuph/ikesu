@@ -685,7 +685,7 @@ func TestKoiOctantsKeepSourcePalette(t *testing.T) {
 		fish := KoiFish{Agent: KoiAgent{Seed: variety}, Rect: layout.Rect{W: 10, H: 2}}
 		source := KoiSprite(variety, 0, 0, 20, 8)
 		frame := NewFrame(10, 2)
-		colors := map[color.RGBA]bool{color.RGBAModel.Convert(frame.Palette.PanelBG).(color.RGBA): true}
+		colors := map[color.RGBA]bool{teststate.RequireType[color.RGBA](t, color.RGBAModel.Convert(frame.Palette.PanelBG)): true}
 		for y := 0; y < 8; y++ {
 			for x := 0; x < 20; x++ {
 				c := source.RGBAAt(x, y)
@@ -697,7 +697,7 @@ func TestKoiOctantsKeepSourcePalette(t *testing.T) {
 		drawKoiOctants(frame, fish)
 		for _, cell := range frame.Cells {
 			for _, c := range []color.Color{cell.Style.Fg, cell.Style.Bg} {
-				if c != nil && !colors[color.RGBAModel.Convert(c).(color.RGBA)] {
+				if c != nil && !colors[teststate.RequireType[color.RGBA](t, color.RGBAModel.Convert(c))] {
 					t.Fatal("octant introduced an interpolated color", variety, c)
 				}
 			}

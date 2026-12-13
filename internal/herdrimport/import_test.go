@@ -2,6 +2,7 @@ package herdrimport
 
 import (
 	"encoding/json"
+	"github.com/kazuph/ikesu/internal/teststate"
 	"net"
 	"os"
 	"path/filepath"
@@ -36,8 +37,12 @@ func change(t *testing.T, d string, fn func(map[string]any)) {
 	b, _ = json.Marshal(src)
 	os.WriteFile(path, b, 0600)
 }
-func tabMap(src map[string]any) map[string]any {
-	return src["workspaces"].([]any)[0].(map[string]any)["tabs"].([]any)[0].(map[string]any)
+func tabMap(t *testing.T, src map[string]any) map[string]any {
+	t.Helper()
+	workspaces := teststate.RequireType[[]any](t, src["workspaces"])
+	workspace := teststate.RequireType[map[string]any](t, workspaces[0])
+	tabs := teststate.RequireType[[]any](t, workspace["tabs"])
+	return teststate.RequireType[map[string]any](t, tabs[0])
 }
 func TestConversionPreservesStructureAndExactID(t *testing.T) {
 	d := fixture(t)
@@ -64,16 +69,18 @@ func TestRejectUnreadableAndUnsupported(t *testing.T) {
 	}{
 		{"version", func(s map[string]any) { s["version"] = 4 }},
 		{"unknown", func(s map[string]any) { s["surprise"] = true }},
-		{"focus", func(s map[string]any) { tabMap(s)["focused"] = 99 }},
+		{"focus", func(s map[string]any) { tabMap(t, s)["focused"] = 99 }},
 
 		{"direction", func(s map[string]any) {
-			tabMap(s)["layout"].(map[string]any)["Split"].(map[string]any)["direction"] = "Diagonal"
+			teststate.RequireType[map[string]any](t, teststate.RequireType[map[string]any](t, tabMap(t, s)["layout"])["Split"])["direction"] = "Diagonal"
 		}},
-		{"ratio", func(s map[string]any) { tabMap(s)["layout"].(map[string]any)["Split"].(map[string]any)["ratio"] = 1 }},
+		{"ratio", func(s map[string]any) {
+			teststate.RequireType[map[string]any](t, teststate.RequireType[map[string]any](t, tabMap(t, s)["layout"])["Split"])["ratio"] = 1
+		}},
 		{"missingcwd", func(s map[string]any) {
-			tabMap(s)["panes"].(map[string]any)["7"].(map[string]any)["cwd"] = "/no-such-import-dir"
+			teststate.RequireType[map[string]any](t, teststate.RequireType[map[string]any](t, tabMap(t, s)["panes"])["7"])["cwd"] = "/no-such-import-dir"
 		}},
-		{"duplicate", func(s map[string]any) { tabMap(s)["pane_order"] = []int{7, 7} }},
+		{"duplicate", func(s map[string]any) { tabMap(t, s)["pane_order"] = []int{7, 7} }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := fixture(t)
@@ -153,7 +160,7 @@ func TestUnsafeAndDuplicateReferencesStayShell(t *testing.T) {
 		t.Run(id, func(t *testing.T) {
 			d := fixture(t)
 			change(t, d, func(src map[string]any) {
-				tabMap(src)["panes"].(map[string]any)["8"].(map[string]any)["agent_session"] = map[string]string{"agent": "claude", "kind": "id", "value": id}
+				teststate.RequireType[map[string]any](t, teststate.RequireType[map[string]any](t, tabMap(t, src)["panes"])["8"])["agent_session"] = map[string]string{"agent": "claude", "kind": "id", "value": id}
 			})
 			p, err := Load(d, config.Config{})
 			if err != nil {
@@ -168,7 +175,7 @@ func TestUnsafeAndDuplicateReferencesStayShell(t *testing.T) {
 
 func TestHerdrZoomRestoresFocusedPane(t *testing.T) {
 	d := fixture(t)
-	change(t, d, func(s map[string]any) { tabMap(s)["zoomed"] = true })
+	change(t, d, func(s map[string]any) { tabMap(t, s)["zoomed"] = true })
 	p, err := Load(d, config.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -182,21 +189,22 @@ func TestHerdrZoomRestoresFocusedPane(t *testing.T) {
 func TestMultipleWorkspaceTabsRetainIndependentFocus(t *testing.T) {
 	d := fixture(t)
 	change(t, d, func(src map[string]any) {
-		w := src["workspaces"].([]any)[0].(map[string]any)
+		workspaces := teststate.RequireType[[]any](t, src["workspaces"])
+		w := teststate.RequireType[map[string]any](t, workspaces[0])
 		clone := func(value any) map[string]any {
 			b, _ := json.Marshal(value)
 			var out map[string]any
 			json.Unmarshal(b, &out)
 			return out
 		}
-		tab2 := clone(tabMap(src))
+		tab2 := clone(tabMap(t, src))
 		tab2["custom_name"] = "second"
 		tab2["layout"] = map[string]int{"Pane": 9}
 		tab2["pane_order"] = []int{9}
 		tab2["focused"] = 9
 		tab2["root_pane"] = 9
 		tab2["panes"] = map[string]any{"9": map[string]any{"global_pane_number": 9, "cwd": d}}
-		w["tabs"] = append(w["tabs"].([]any), tab2)
+		w["tabs"] = append(teststate.RequireType[[]any](t, w["tabs"]), tab2)
 		w["active_tab"] = 1
 		w["public_tab_numbers"] = []int{1, 2}
 		w["next_public_tab_number"] = 3

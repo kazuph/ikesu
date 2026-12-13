@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/teststate"
@@ -33,15 +34,28 @@ func TestStage5LastWorkspaceCloseRecreatesHome(t *testing.T) {
 
 func TestStage5HomeSpawnFailureKeepsLastWorkspace(t *testing.T) {
 	teststate.Lock(t)
-	a := specRuntimeApp(t)
-	if err := a.StartInitialPane(); err != nil {
-		t.Fatal(err)
-	}
-	old := a.focusedPane()
-	ws := a.st.ActiveWorkspace().ID
-	t.Setenv("HOME", t.TempDir()+"/missing-home")
-	a.ExecCmd(model.CmdCloseWorkspace{Index: 0})
-	if a.lastSpawnError == nil || a.quit || len(a.st.Workspaces) != 1 || a.st.ActiveWorkspace().ID != ws || a.focusedPane() != old || a.sup.Get(old) == nil || a.toast == nil || !a.toast.shown || a.toast.kind != "error" || a.toast.body != a.lastSpawnError.Error() {
-		t.Fatal("failed home spawn must keep original workspace and terminal")
+	for _, tc := range []struct {
+		name string
+		home string
+	}{
+		{name: "missing directory", home: t.TempDir() + "/missing-home"},
+		{name: "unset HOME"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := specRuntimeApp(t)
+			if err := a.StartInitialPane(); err != nil {
+				t.Fatal(err)
+			}
+			old := a.focusedPane()
+			ws := a.st.ActiveWorkspace().ID
+			t.Setenv("HOME", tc.home)
+			err := a.ExecCmd(model.CmdCloseWorkspace{Index: 0})
+			if err == nil || !errors.Is(err, a.lastSpawnError) {
+				t.Fatalf("close returned %v, expected replacement failure %v", err, a.lastSpawnError)
+			}
+			if a.quit || len(a.st.Workspaces) != 1 || a.st.ActiveWorkspace().ID != ws || a.focusedPane() != old || a.sup.Get(old) == nil || a.toast == nil || !a.toast.shown || a.toast.kind != "error" || a.toast.body != err.Error() {
+				t.Fatal("failed home spawn must keep original workspace and terminal")
+			}
+		})
 	}
 }

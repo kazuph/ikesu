@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/token"
 	"io"
 	"io/fs"
 	"regexp"
@@ -131,34 +129,17 @@ func LeanSourceInventory(fsys fs.FS) (Digest, error) {
 	return hashFiles(fsys, files)
 }
 
-// The differential harness asserts this same literal through proof.Exhaust.
-// Keep it separate from Go spec tests that provide assure proof receipts.
+// The separately displayed count comes from the same declared bound used
+// for the mandatory Go proof receipt.
 func (s *Scan) scanLeanDifferential() error {
-	const file = "internal/layout/lean_diff_test.go"
-	const name = "exhaustiveLayoutTransitions"
-	src := s.files[file]
-	if src == nil {
-		return fmt.Errorf("%s: missing Lean differential test source", file)
-	}
-	for _, decl := range src.ast.Decls {
-		g, ok := decl.(*ast.GenDecl)
-		if !ok || g.Tok != token.CONST {
-			continue
-		}
-		for _, spec := range g.Specs {
-			v, ok := spec.(*ast.ValueSpec)
-			if !ok || len(v.Names) != 1 || v.Names[0].Name != name || len(v.Values) != 1 {
-				continue
-			}
-			n, err := literalUint(v.Values[0])
-			if err != nil || n == 0 {
-				return fmt.Errorf("%s: %s must be a positive literal", file, name)
-			}
-			s.Ledger.LeanDifferentialTransitions = n
+	for _, b := range s.Ledger.Checks {
+		if b.Path == "internal/layout/lean_diff_spec_test.go" &&
+			b.Test == "TestLeanLayoutDifferential" && b.Name == "lean-layout-operations" {
+			s.Ledger.LeanDifferentialTransitions = b.WantCases
 			return nil
 		}
 	}
-	return fmt.Errorf("%s: missing %s declaration", file, name)
+	return errors.New("missing bounded check owned by TestLeanLayoutDifferential")
 }
 
 func (s *Scan) scanLean() error {

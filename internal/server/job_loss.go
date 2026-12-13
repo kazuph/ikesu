@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"syscall"
@@ -36,7 +37,7 @@ func monitorProcessGone(pid int, identity string) (bool, error) {
 		return true, nil
 	}
 	current, err := jobProcessState(pid)
-	if os.IsNotExist(err) || err == syscall.ESRCH {
+	if os.IsNotExist(err) || errors.Is(err, syscall.ESRCH) {
 		return true, nil
 	}
 	if err != nil {

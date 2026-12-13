@@ -52,7 +52,7 @@ func hashTCB(fsys fs.FS, mod *modfile.File, leanFiles []string) (TCB, error) {
 		FileHashes: make(map[string]string),
 		Gates: map[string]string{
 			"assure: analyzers, ledger, bounded checks, library race":         "CI",
-			"assure-delta: base analyzer and regenerated head ledger":         "CI",
+			"assure-delta: base analyzer and regenerated PR merge ledger":     "CI",
 			"existing lint, pure-package race, fuzz, TLC, vulnerability scan": "CI",
 			"full tests and full race":                                        "mini only",
 		},

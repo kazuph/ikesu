@@ -89,10 +89,6 @@ func (i *Installer) macStatus(s *Status) error {
 	if err != nil {
 		return err
 	}
-	var owner struct {
-		PID                                                              int `json:"pid"`
-		Bridge, Executable, Owner, Node, Script, Root, Version, StateDir string
-	}
 	data, err := os.ReadFile(filepath.Join(directory, "daemon.json"))
 	if os.IsNotExist(err) {
 		return nil
@@ -100,40 +96,50 @@ func (i *Installer) macStatus(s *Status) error {
 	if err != nil {
 		return err
 	}
+	i.inspectMacDaemon(s, registeredRoot, directory, data)
+	return nil
+}
+
+// inspectMacDaemon reports unknown status when it cannot verify a running owner.
+func (i *Installer) inspectMacDaemon(s *Status, registeredRoot, directory string, data []byte) {
+	var owner struct {
+		PID                                                              int `json:"pid"`
+		Bridge, Executable, Owner, Node, Script, Root, Version, StateDir string
+	}
 	if err := json.Unmarshal(data, &owner); err != nil {
 		s.RunningUnknown = true
 		s.SwitchPending = true
-		return nil
+		return
 	}
 	if owner.PID <= 0 {
-		return nil
+		return
 	}
 	if err := syscall.Kill(owner.PID, 0); err != nil && err != syscall.EPERM {
-		return nil
+		return
 	}
 	s.RunningUnknown = true
 	if owner.Bridge == "mac-dialog" {
 		s.SwitchPending = strings.HasPrefix(registeredRoot, i.Directory()+string(filepath.Separator)) && registeredRoot != owner.Root
 		if owner.Executable == "" {
-			return nil
+			return
 		}
 		exe, err := monitor.Executable(owner.PID)
 		if err != nil || !samePath(exe, owner.Executable) {
-			return nil
+			return
 		}
 	} else {
 		s.SwitchPending = registeredRoot != "" && registeredRoot != owner.Root
 		if owner.Node == "" || owner.Script == "" {
-			return nil
+			return
 		}
 		command, err := exec.Command("ps", "-o", "command=", "-p", fmt.Sprint(owner.PID)).Output()
 		if err != nil || strings.TrimSpace(string(command)) != owner.Node+" "+owner.Script+" run" {
-			return nil
+			return
 		}
 	}
 	actual, err := filepath.EvalSymlinks(directory)
 	if err != nil || owner.StateDir != actual {
-		return nil
+		return
 	}
 	var state struct {
 		PID                  int `json:"pid"`
@@ -142,14 +148,13 @@ func (i *Installer) macStatus(s *Status) error {
 	}
 	data, err = os.ReadFile(filepath.Join(directory, "daemon-state.json"))
 	if err != nil {
-		return nil
+		return
 	}
 	if json.Unmarshal(data, &state) != nil || state.PID != owner.PID || state.Owner != owner.Owner || !state.AllMachines || (owner.Bridge != "mac-dialog" && state.Root != owner.Root) {
-		return nil
+		return
 	}
 	s.RunningUnknown = false
 	s.RunningVersion = state.Version
-	return nil
 }
 
 func samePath(a, b string) bool {

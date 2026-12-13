@@ -1,10 +1,12 @@
 package tui
 
 import (
+	"errors"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/model"
+	"os"
 )
 
 type displayState struct {
@@ -105,7 +107,7 @@ func (a *App) applyViewPreferences(p *endpoint.ViewPreferences) {
 func (a *App) configureStandalonePreferences() error {
 	path := endpoint.ViewPreferencesPath(api.DefaultSession)
 	preferences, err := endpoint.LoadViewPreferences(path)
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	a.applyViewPreferences(preferences)

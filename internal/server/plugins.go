@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/filewatch"
@@ -295,6 +296,14 @@ func (s *Server) pluginRegistryRequest(req *api.Request) api.Response {
 	}
 	return resp
 }
+func pluginErrorCode(err error) string {
+	var apiErr *api.Error
+	if errors.As(err, &apiErr) {
+		return apiErr.Code
+	}
+	return "plugin_error"
+}
+
 func (s *Server) pluginRequest(req *api.Request) api.Response {
 	if strings.HasPrefix(req.Method, "plugin.pane.") {
 		return s.pluginPaneRequest(req)
@@ -311,11 +320,7 @@ func (s *Server) pluginRequest(req *api.Request) api.Response {
 		return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
 	}
 	fail := func(err error) api.Response {
-		code := "plugin_error"
-		if e, ok := err.(*api.Error); ok {
-			code = e.Code
-		}
-		return api.Failure(req.ID, code, err.Error())
+		return api.Failure(req.ID, pluginErrorCode(err), err.Error())
 	}
 	switch req.Method {
 	case "plugin.action.list":
