@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "128803a225cddcc3c7a11fed5c6fbfeeb74749e8ccb0bc3919039b69f628b63a",
+      "sha256": "593a035a9d595903dc402a47c21a3018ae037485e0af86e27e3cdaec191587f7",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -35212,6 +35212,7 @@
     }
   },
   "checks": [],
+  "lean": [],
   "specs": {
     "github.com/kazuph/ikesu/internal/cli": {
       "sha256": "eac6f9f8b3ca85172dcda8cde93f1692c0ec49f23ba220d5523fd84d479fde15",

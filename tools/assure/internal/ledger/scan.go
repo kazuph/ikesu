@@ -90,7 +90,7 @@ func ReadSources(root string, fsys fs.FS) (*Scan, error) {
 			EscapeHatches: []Entry{}, Checklocks: []Lock{},
 			DiscardedErrors: map[string][]Entry{"all": {}},
 			Ratchet:         make(map[string][]Finding),
-			Checks:          []Bound{}, Specs: make(map[string]Digest),
+			Checks:          []Bound{}, Lean: []LeanProof{}, Specs: make(map[string]Digest),
 		},
 		files: make(map[string]*source), fsys: fsys, root: root, module: mod.Module.Mod.Path,
 	}
