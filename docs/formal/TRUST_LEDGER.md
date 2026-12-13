@@ -18,7 +18,7 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `bc9b0876b989338750acca92a34fe731e8f4d0b190923589c232a63697a57661`。仮定の SHA-256 は `63a602b1db9b4852f38792d8b6ef44928884b0819427611a2f678a84e5af6baf`。
+基盤全体の SHA-256 は `b890547eccb865fb122999b548e397e64a1c31ed80d7eb336bd5158fdd24bf1c`。仮定の SHA-256 は `59f90e5fa91761ea8169c58ae361fe55c4c964a0fe4bbcdf9aae8aaad0d9bde5`。
 
 - .github/workflows/ci.yml `52b5ef222c32cfd5c19685adfb6fabcf127b365b69a0e414240eba9f53fd9b6a`
 - .golangci.yml `c2b23bb6d4255f91a770c8d88c087ceb4cc4bf75a9c56b07917c9059cd41b08c`

@@ -11,7 +11,7 @@ func leanFixture() fstest.MapFS {
 		leanRoot + "Oracle.lean":                  {Data: []byte("import IkesuLayout.Float\n")},
 		leanRoot + "IkesuLayout.lean":             {Data: []byte("import IkesuLayout.Proofs.Tree\n")},
 		leanRoot + "Audit.lean":                   {Data: []byte("import Lean\n")},
-		leanRoot + "IkesuLayout/Proofs/Tree.lean": {},
+		leanRoot + "IkesuLayout/Proofs/Tree.lean": {Data: []byte("@[simp] theorem okay : True := True.intro\n")},
 		leanRoot + "lean-toolchain":               {},
 		leanRoot + "lakefile.toml":                {},
 		leanRoot + "lake-manifest.json":           {},
@@ -35,6 +35,68 @@ func TestLeanSourceRestrictions(t *testing.T) {
 		fsys[proof].Data = []byte(source)
 		if _, err := LeanSourceInventory(fsys); err == nil || !strings.Contains(err.Error(), proof) {
 			t.Fatalf("source restriction accepted %q: %v", source, err)
+		}
+	}
+}
+
+func TestLeanExecutionAndExtensionForms(t *testing.T) {
+	const proof = leanRoot + "IkesuLayout/Proofs/Tree.lean"
+	fsys := leanFixture()
+	for _, tc := range []struct {
+		form, source string
+	}{
+		{"run_tac", "example : True := by run_tac pure ()"},
+		{"by_elab", "def x : Nat := by_elab pure (Lean.mkNatLit 1)"},
+		{"include_str", "def x := include_str \"payload.txt\""},
+		{"eval_prec", "def x := eval_prec max"},
+		{"eval_prio", "def x := eval_prio default"},
+		{"elab_rules", "elab_rules : tactic | _ => pure ()"},
+		{"elab", "elab \"newtactic\" : tactic => pure ()"},
+		{"syntax", "syntax \"newtactic\" : tactic"},
+		{"macro", "macro \"newtactic\" : tactic => `(tactic| skip)"},
+		{"infix", "infix:50 \" ⊙ \" => Nat.add"},
+		{"infixl", "infixl:50 \" ⊙ \" => Nat.add"},
+		{"infixr", "infixr:50 \" ⊙ \" => Nat.add"},
+		{"prefix", "prefix:50 \"⊙\" => Nat.succ"},
+		{"postfix", "postfix:50 \"⊙\" => Nat.succ"},
+		{"binder_predicate", "binder_predicate p x => x = 0"},
+		{"register_parser_alias", "def x := register_parser_alias custom"},
+		{"register_tactic_tag", "register_tactic_tag custom \"custom\""},
+		{"tactic_extension", "tactic_extension custom"},
+		{"attribute", "attribute [tactic custom] myProc"},
+		{"docs_to_verso", "docs_to_verso hidden"},
+		{"register_builtin_option", "register_builtin_option test.x : Bool := { defValue := false, descr := \"x\" }"},
+		{"simproc", "simproc x (Nat.succ _) := fun _ => pure .continue"},
+		{"dsimproc", "dsimproc x (Nat.succ _) := fun _ => pure .continue"},
+		{"simproc_decl", "simproc_decl x (Nat.succ _) := fun _ => pure .continue"},
+		{"dsimproc_decl", "dsimproc_decl x (Nat.succ _) := fun _ => pure .continue"},
+		{"builtin_simproc", "builtin_simproc x (Nat.succ _) := fun _ => pure .continue"},
+		{"builtin_dsimproc", "builtin_dsimproc x (Nat.succ _) := fun _ => pure .continue"},
+		{"builtin_simproc_decl", "builtin_simproc_decl x (Nat.succ _) := fun _ => pure .continue"},
+		{"builtin_dsimproc_decl", "builtin_dsimproc_decl x (Nat.succ _) := fun _ => pure .continue"},
+		{"simproc_pattern", "simproc_pattern% (Nat.succ _) => x"},
+		{"builtin_simproc_pattern", "builtin_simproc_pattern% (Nat.succ _) => x"},
+		{"grind_propagator", "grind_propagator ↑ custom (e) := pure ()"},
+		{"builtin_grind_propagator", "builtin_grind_propagator custom ↑ f := fun _ => pure ()"},
+	} {
+		t.Run(tc.form, func(t *testing.T) {
+			fsys[proof].Data = []byte(tc.source)
+			if _, err := LeanSourceInventory(fsys); err == nil ||
+				!strings.Contains(err.Error(), "forbidden Lean source text \""+tc.form+"\"") {
+				t.Fatalf("source restriction did not reject %q for %s: %v", tc.source, tc.form, err)
+			}
+		})
+	}
+	for _, source := range []string{
+		"@[tactic custom] def payload := 1", "@[builtin_tactic custom] def payload := 1",
+		"@[command_elab custom] def payload := 1", "@[term_elab custom] def payload := 1",
+		"@[doElem_elab custom] def payload := 1", "@[try_tactic] def payload := 1",
+		"@[simp, tactic custom] def payload := 1",
+	} {
+		fsys[proof].Data = []byte(source)
+		if _, err := LeanSourceInventory(fsys); err == nil ||
+			!strings.Contains(err.Error(), "Lean annotation is outside the allowlist") {
+			t.Errorf("source restriction did not reject annotation in %q: %v", source, err)
 		}
 	}
 }
