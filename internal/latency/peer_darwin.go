@@ -29,8 +29,11 @@ func PeerIdentityOf(conn net.Conn) PeerIdentity {
 			return
 		}
 		var token [8]uint32
+		// SAFETY: 固定長の監査トークン配列のバイト数を求める。
 		size := uint32(unsafe.Sizeof(token))
+		// SAFETY: 同期の getsockopt に 32 バイトの出力配列と書き換え可能な長さを渡す。
 		_, _, errno := unix.Syscall6(unix.SYS_GETSOCKOPT, fd, unix.SOL_LOCAL, unix.LOCAL_PEERTOKEN, uintptr(unsafe.Pointer(&token[0])), uintptr(unsafe.Pointer(&size)), 0)
+		// SAFETY: 返却されたバイト数を固定長配列の実サイズと比較してから PID と世代を読む。
 		if errno != 0 || size != uint32(unsafe.Sizeof(token)) || int(token[5]) != pid || token[7] == 0 {
 			return
 		}

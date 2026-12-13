@@ -27,6 +27,7 @@ func init() {
 	path = strings.ReplaceAll(path, "{binary}", filepath.Base(os.Args[0]))
 	file, err := os.Create(path)
 	if err != nil {
+		// PANIC: 計測ログを作れなければ、測定値なしで計測を続けず停止する。
 		panic(err)
 	}
 	go func() {

@@ -14,6 +14,7 @@ const Enabled = true
 func clock() int64 {
 	var ts unix.Timespec
 	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts); err != nil {
+		// PANIC: 単調時計を読めなければ、区間を正しく計測できないため計測ビルドを停止する。
 		panic(err)
 	}
 	return ts.Nano()

@@ -85,9 +85,11 @@ func Output(pane int, data []byte) {
 		SHA256 string `json:"sha256"`
 	}{s.count, hex.EncodeToString(s.hash.Sum(nil))})
 	if err != nil {
+		// PANIC: バイト数とハッシュを符号化できなければ、正しさの検査結果を保存できない。
 		panic(err)
 	}
 	if err = os.WriteFile(filepath.Join(outputDirectory, "p"+strconv.Itoa(pane)+".json"), result, 0600); err != nil {
+		// PANIC: 検査結果ファイルが書けなければ、出力を検証できないため計測ビルドを停止する。
 		panic(err)
 	}
 }
