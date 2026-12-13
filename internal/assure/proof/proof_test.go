@@ -34,7 +34,7 @@ func TestBrokenStepReportsTrace(t *testing.T) {
 		return nil
 	}
 	_, err := Run(Bound{Name: "broken", Depth: 2}, sys)
-	checkError(t, err, "actions [1 2]: negative state")
+	checkError(t, err, "actions [0 1]: negative state")
 }
 
 func TestWantCasesMismatch(t *testing.T) {
@@ -93,6 +93,7 @@ func TestReplayIsolatesMutableBranches(t *testing.T) {
 func TestReceiptRecordsSuccessAndFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "receipt.jsonl")
 	t.Setenv("ASSURE_PROOF_RECEIPT", path)
+	t.Setenv("ASSURE_PROOF_PACKAGE", "example/proof")
 	sys := counterSystem()
 	b := Bound{Name: "receipt", Depth: 1, WantCases: 2, WantPerAction: map[string]uint64{"1": 1, "2": 1}}
 	Exhaust(t, b, sys)
@@ -104,8 +105,8 @@ func TestReceiptRecordsSuccessAndFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"name":"receipt","states":3,"transitions":2,"assumed":0,"per_action":{"1":1,"2":1},"ok":true}` + "\n" +
-		`{"name":"receipt","states":3,"transitions":2,"assumed":0,"per_action":{"1":1,"2":1},"ok":false}` + "\n"
+	want := `{"package":"example/proof","test":"TestReceiptRecordsSuccessAndFailure","name":"receipt","states":3,"transitions":2,"assumed":0,"per_action":{"1":1,"2":1},"ok":true}` + "\n" +
+		`{"package":"example/proof","test":"TestReceiptRecordsSuccessAndFailure","name":"receipt","states":3,"transitions":2,"assumed":0,"per_action":{"1":1,"2":1},"ok":false}` + "\n"
 	if string(raw) != want {
 		t.Fatalf("receipt = %s, want %s", raw, want)
 	}
