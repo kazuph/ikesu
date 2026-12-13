@@ -72,6 +72,24 @@ func Compare(base, head Ledger, changedTCB []string) Changes {
 		c.compareCounts("捨てた戻り値 "+target, counts(base.DiscardedErrors[target], entryKey), counts(head.DiscardedErrors[target], entryKey))
 		c.compareCounts("解析診断 "+target, findingCounts(base.Ratchet[target]), findingCounts(head.Ratchet[target]))
 	}
+	for _, target := range Targets {
+		for pkg, files := range base.VetCoverage[target] {
+			current, ok := head.VetCoverage[target][pkg]
+			if !ok {
+				c.Expansion = append(c.Expansion, "vet 対象パッケージの削除 "+target+": "+pkg)
+				continue
+			}
+			present := make(map[string]bool, len(current))
+			for _, file := range current {
+				present[file] = true
+			}
+			for _, file := range files {
+				if !present[file] {
+					c.Expansion = append(c.Expansion, "vet 対象ファイルの削除 "+target+": "+pkg+" "+file)
+				}
+			}
+		}
+	}
 	var oldProtection, newProtection, oldSuppressions, newSuppressions []Lock
 	for _, l := range base.Checklocks {
 		if suppressed(l) {

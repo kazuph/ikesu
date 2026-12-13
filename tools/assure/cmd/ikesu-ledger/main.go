@@ -19,8 +19,8 @@ const ledgerPath = "docs/formal/TRUST_LEDGER.json"
 const markdownPath = "docs/formal/TRUST_LEDGER.md"
 
 type options struct {
-	root, base, head, repo, pr, comments, receipt, testJSON string
-	vet                                                     []string
+	root, base, head, approvalHead, repo, pr, comments, receipt, testJSON string
+	vet                                                                   []string
 }
 
 func main() {
@@ -38,7 +38,8 @@ func run(args []string) error {
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.StringVar(&opts.root, "root", ".", "repository root")
 	flags.StringVar(&opts.base, "base", "", "Git ref or commit for the base")
-	flags.StringVar(&opts.head, "head", "HEAD", "Git ref or commit for the head")
+	flags.StringVar(&opts.head, "head", "HEAD", "Git ref or commit for the audited tree")
+	flags.StringVar(&opts.approvalHead, "approval-head", "", "PR head SHA for approvals (defaults to the audited tree)")
 	flags.StringVar(&opts.repo, "repo", "", "PR repository (owner/name)")
 	flags.StringVar(&opts.pr, "pr", "", "PR number")
 	flags.StringVar(&opts.comments, "approval-comments", "", "all PR comment pages from the GitHub API")

@@ -24,8 +24,85 @@ vet_targets() {
                 return 1
             fi
         fi
+        # The footer distinguishes a complete stream from truncation even
+        # when the last surviving package object is valid JSON.
+        printf '{"@assure-complete":{}}\n' >>"$output/${target%/*}.json"
     done
 }
+
+premerge() (
+    local pr=$1 repo identity base head merge links run old_attempt attempt initial completed log
+    cd -- "$root"
+    if [[ ! $pr =~ ^[1-9][0-9]*$ ]]; then
+        echo 'usage: assure.sh premerge <PR number>' >&2
+        return 2
+    fi
+    repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
+    pr_identity() {
+        gh api "repos/$repo/pulls/$pr" --jq 'select(.state == "open") | [.base.sha, .head.sha, .merge_commit_sha] | @tsv'
+    }
+    identity=$(pr_identity)
+    read -r base head merge <<<"$identity"
+    if [[ ! $base =~ ^[[:xdigit:]]{40}$ || ! $head =~ ^[[:xdigit:]]{40}$ || ! $merge =~ ^[[:xdigit:]]{40}$ ]]; then
+        echo 'The open PR must have a current base, head and synthetic merge commit.' >&2
+        return 1
+    fi
+    links=$(gh pr checks "$pr" --repo "$repo" --json name,link --jq '.[] | select(.name == "assure-delta") | .link')
+    if [[ ! $links =~ /actions/runs/([0-9]+)/job/[0-9]+$ || $links == *$'\n'* ]]; then
+        echo 'Expected one assure-delta check on this PR.' >&2
+        return 1
+    fi
+    run=${BASH_REMATCH[1]}
+    run_state() {
+        gh api "repos/$repo/actions/runs/$run" --jq '
+            select(.event == "pull_request" and (.path | split("@")[0]) == ".github/workflows/assure-delta.yml") |
+            [.head_sha, .run_attempt, .status, .conclusion] | @tsv'
+    }
+    initial=$(run_state)
+    local run_head status conclusion
+    read -r run_head old_attempt status conclusion <<<"$initial"
+    if [[ $run_head != "$head" || ! $old_attempt =~ ^[0-9]+$ || $status != completed ]]; then
+        echo 'The assure-delta run must be finished and belong to the current PR head.' >&2
+        return 1
+    fi
+    gh run rerun "$run" --repo "$repo"
+    # Wait for GitHub to expose a newer attempt before watching. A completed
+    # result from the previous attempt cannot authorize this merge.
+    attempt=$old_attempt
+    for ((i=0; i<30; i++)); do
+        completed=$(run_state)
+        read -r run_head attempt status conclusion <<<"$completed"
+        [[ $run_head == "$head" && $attempt =~ ^[0-9]+$ ]] || return 1
+        (( attempt > old_attempt )) && break
+        sleep 1
+    done
+    if (( attempt <= old_attempt )); then
+        echo 'GitHub did not expose a new assure-delta attempt.' >&2
+        return 1
+    fi
+    gh run watch "$run" --repo "$repo" --exit-status
+    completed=$(run_state)
+    read -r run_head attempt status conclusion <<<"$completed"
+    if [[ $run_head != "$head" || ! $attempt =~ ^[0-9]+$ || $status != completed || $conclusion != success ]] ||
+        (( attempt <= old_attempt )); then
+        echo 'The new assure-delta attempt did not succeed.' >&2
+        return 1
+    fi
+    log=$(mktemp "${TMPDIR:-/tmp}/ikesu-premerge.XXXXXX")
+    trap 'rm -f -- "$log"' EXIT
+    gh run view "$run" --repo "$repo" --attempt "$attempt" --log >"$log"
+    if ! grep -Fq "assure trees base=$base head=$head merge=$merge" "$log" || [[ $(pr_identity) != "$identity" ]]; then
+        echo 'The reviewed base, head or merge tree changed. Wait for a new PR run.' >&2
+        return 1
+    fi
+    printf 'assure-delta passed: PR #%s head=%s merge=%s run=%s attempt=%s\n' "$pr" "$head" "$merge" "$run" "$attempt"
+)
+
+if [[ ${1:-} == premerge ]]; then
+    [[ $# == 2 ]] || { echo 'usage: assure.sh premerge <PR number>' >&2; exit 2; }
+    premerge "$2"
+    exit
+fi
 
 if [[ ${1:-} == vet ]]; then
     [[ $# == 4 ]] || { echo 'usage: assure.sh vet <trusted-vet> <source-root> <output-dir>' >&2; exit 2; }

@@ -34,6 +34,8 @@ func (s *Scan) AddVet(target string, input io.Reader) error {
 	dec := json.NewDecoder(input)
 	findings := make(map[string]Finding)
 	typed := make(map[[2]string]Entry)
+	coverage := make(map[string][]string)
+	complete := false
 	objects := 0
 	for {
 		var tree map[string]map[string]json.RawMessage
@@ -46,11 +48,24 @@ func (s *Scan) AddVet(target string, input io.Reader) error {
 		if tree == nil {
 			return fmt.Errorf("%s vet JSON: expected a package object", target)
 		}
+		if complete {
+			return fmt.Errorf("%s vet JSON: data after completion marker", target)
+		}
+		if footer, exists := tree["@assure-complete"]; exists {
+			if len(tree) != 1 || footer == nil || len(footer) != 0 {
+				return fmt.Errorf("%s vet JSON: invalid completion marker", target)
+			}
+			complete = true
+			continue
+		}
 		objects++
 		for _, pkg := range slices.Sorted(maps.Keys(tree)) {
 			analyzers := tree[pkg]
 			if analyzers == nil || pkg == "" {
 				return fmt.Errorf("%s vet JSON: invalid package %q", target, pkg)
+			}
+			if _, exists := coverage[pkg]; exists {
+				return fmt.Errorf("%s vet JSON: duplicate package %s", target, pkg)
 			}
 			for _, analyzer := range slices.Sorted(maps.Keys(analyzers)) {
 				raw := bytes.TrimSpace(analyzers[analyzer])
@@ -61,17 +76,35 @@ func (s *Scan) AddVet(target string, input io.Reader) error {
 				if err := json.Unmarshal(raw, &diagnostics); err != nil {
 					return fmt.Errorf("%s %s %s: %w", target, pkg, analyzer, err)
 				}
+				if analyzer == "coverageaudit" {
+					files, err := s.coveredFiles(diagnostics)
+					if err != nil {
+						return fmt.Errorf("%s %s: %w", target, pkg, err)
+					}
+					coverage[pkg] = files
+					continue
+				}
 				for _, d := range diagnostics {
 					if err := s.addDiagnostic(target, pkg, analyzer, d, findings, typed); err != nil {
 						return err
 					}
 				}
 			}
+			if _, exists := coverage[pkg]; !exists {
+				return fmt.Errorf("%s vet JSON: missing file coverage for %s", target, pkg)
+			}
 		}
 	}
 	if objects == 0 {
 		return fmt.Errorf("%s vet JSON: empty input", target)
 	}
+	if !complete || len(coverage) == 0 {
+		return fmt.Errorf("%s vet JSON: missing completion marker or analyzed packages", target)
+	}
+	if s.Ledger.VetCoverage == nil {
+		s.Ledger.VetCoverage = make(map[string]map[string][]string)
+	}
+	s.Ledger.VetCoverage[target] = coverage
 	s.Ledger.Ratchet[target] = make([]Finding, 0, len(findings))
 	for _, finding := range findings {
 		s.Ledger.Ratchet[target] = append(s.Ledger.Ratchet[target], finding)
@@ -83,6 +116,28 @@ func (s *Scan) AddVet(target string, input io.Reader) error {
 	}
 	sortJSON(s.Ledger.DiscardedErrors[target])
 	return nil
+}
+
+func (s *Scan) coveredFiles(diagnostics []diagnostic) ([]string, error) {
+	if len(diagnostics) == 0 {
+		return nil, fmt.Errorf("empty analyzed file list")
+	}
+	files := make([]string, 0, len(diagnostics))
+	for _, d := range diagnostics {
+		if d.Message == "" {
+			return nil, fmt.Errorf("missing physical filename")
+		}
+		name, err := pathWithin(s.root, d.Message)
+		if err != nil {
+			return nil, err
+		}
+		if s.files[name] == nil {
+			return nil, fmt.Errorf("analyzed file is absent from indexed source: %s", name)
+		}
+		files = append(files, name)
+	}
+	slices.Sort(files)
+	return slices.Compact(files), nil
 }
 
 func (s *Scan) addDiagnostic(target, pkg, analyzer string, d diagnostic, findings map[string]Finding, typed map[[2]string]Entry) error {

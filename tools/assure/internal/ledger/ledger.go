@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-const Schema = 1
+const Schema = 2
 const Promise = "TCB と仮定が正しく、CI の assure ジョブが緑なら、対象の検査が通り、宣言された上限と実行件数が一致し、信頼台帳が入力と一致する。ASSUMPTIONS.md に挙げる保証外の性質は主張しない。"
 const Scope = "本番コードへの有界全数検査の適用は PR1 時点で 0 件（PR2 から）。配布4構成のうち linux/arm64 と darwin/amd64 は vet 未検査。"
 
@@ -71,17 +71,18 @@ type TCB struct {
 }
 
 type Ledger struct {
-	Schema          int                  `json:"schema"`
-	Promise         string               `json:"promise"`
-	Scope           string               `json:"scope"`
-	TCB             TCB                  `json:"tcb"`
-	EscapeHatches   []Entry              `json:"escape_hatches"`
-	Checklocks      []Lock               `json:"checklocks"`
-	DiscardedErrors map[string][]Entry   `json:"discarded_errors"`
-	Ratchet         map[string][]Finding `json:"ratchet"`
-	Checks          []Bound              `json:"checks"`
-	Specs           map[string]Digest    `json:"specs"`
-	Assumptions     string               `json:"assumptions"`
+	Schema          int                            `json:"schema"`
+	Promise         string                         `json:"promise"`
+	Scope           string                         `json:"scope"`
+	TCB             TCB                            `json:"tcb"`
+	EscapeHatches   []Entry                        `json:"escape_hatches"`
+	Checklocks      []Lock                         `json:"checklocks"`
+	DiscardedErrors map[string][]Entry             `json:"discarded_errors"`
+	Ratchet         map[string][]Finding           `json:"ratchet"`
+	VetCoverage     map[string]map[string][]string `json:"vet_coverage"`
+	Checks          []Bound                        `json:"checks"`
+	Specs           map[string]Digest              `json:"specs"`
+	Assumptions     string                         `json:"assumptions"`
 }
 
 type Scan struct {

@@ -120,8 +120,8 @@ func parseBound(literal *ast.CompositeLit) (Bound, error) {
 			return bound, fmt.Errorf("proof.Bound.%s: %w", id.Name, err)
 		}
 	}
-	if bound.Name == "" || bound.Claim == "" || bound.Depth < 1 || bound.WantCases <= bound.WantAssumed {
-		return bound, fmt.Errorf("proof.Bound requires a name, a claim, positive depth and valid transitions")
+	if bound.Name == "" || bound.Claim == "" || bound.Depth < 1 || len(bound.Domain) == 0 || bound.WantCases <= bound.WantAssumed {
+		return bound, fmt.Errorf("proof.Bound requires a name, a claim, positive depth, Domain and valid transitions")
 	}
 	var total uint64
 	for name, count := range bound.WantPerAction {
@@ -181,6 +181,7 @@ type receipt struct {
 	Test        string
 	Name        string
 	OK          bool
+	BoundSHA256 string `json:"bound_sha256"`
 	States      uint64
 	Transitions uint64
 	Assumed     uint64
@@ -226,12 +227,16 @@ func (s *Scan) VerifyProofs(receipts, tests io.Reader) error {
 		if !exists {
 			return fmt.Errorf("unknown or duplicate proof receipt: %s %q", r.Package, r.Name)
 		}
+		digest, err := boundDigest(bound)
+		if err != nil {
+			return err
+		}
 		test, _, _ := strings.Cut(r.Test, "/")
-		if !r.OK || r.States == 0 || r.Test == "" ||
+		if r.BoundSHA256 != digest || !r.OK || r.States == 0 || r.Test == "" ||
 			(bound.Test != "" && test != bound.Test) ||
 			!passed[[2]string{r.Package, r.Test}] || !passed[[2]string{r.Package, ""}] ||
 			r.Transitions != bound.WantCases || r.Assumed != bound.WantAssumed || !maps.Equal(r.PerAction, bound.WantPerAction) {
-			return fmt.Errorf("proof receipt does not match a passing test and declared counts: %s %q (%+v)", r.Package, r.Name, r)
+			return fmt.Errorf("proof receipt does not match a passing test and declared bound and counts: %s %q (%+v)", r.Package, r.Name, r)
 		}
 		delete(bounds, key)
 	}
@@ -246,4 +251,14 @@ func (s *Scan) VerifyProofs(receipts, tests io.Reader) error {
 		}
 	}
 	return nil
+}
+
+// Keep this field order in sync with proof.boundDigest in the runtime module.
+func boundDigest(bound Bound) (string, error) {
+	data, err := json.Marshal([]any{bound.Name, bound.Claim, bound.Depth, bound.Domain,
+		bound.WantCases, bound.WantAssumed, bound.WantPerAction})
+	if err != nil {
+		return "", fmt.Errorf("encode proof bound: %w", err)
+	}
+	return sha(data), nil
 }

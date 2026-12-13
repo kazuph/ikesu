@@ -64,4 +64,4 @@ ikesu は開発者体験を良くするための道具なので、ikesu 自身�
 
 - `docs/formal/TRUST_LEDGER.json` に例外と検査の範囲を記録する。関連する変更は `scripts/assure.sh generate` で台帳を再生成し、JSON と Markdown をまとめてコミットする。
 - `unsafe` の使用には `// SAFETY:`、テスト外の明示的な `panic` には `// PANIC:` を添え、成立条件または停止理由を書く。
-- 信頼面の拡大は自動マージ条件の範囲外。店長が台帳を確認し、監査が出力した SHA とダイジェスト付きの1行を PR にコメントする。承認後は同じ head の失敗した監査ジョブを `gh run rerun <run> --failed` で再実行する。エージェントは承認コメントや旧方式の `trust-expansion` ラベルを付けない。
+- 信頼面の拡大は自動マージ条件の範囲外。店長が台帳を確認し、監査が出力した SHA とダイジェスト付きの1行を PR にコメントする。承認は指定の head SHA に限る。緑の後でコメントを削除した場合、緑は再実行まで残る。マージ直前に `scripts/assure.sh premerge <PR番号>` を実行し、同じ head の監査を再実行して新しい緑を確認する。エージェントは承認コメントや旧方式の `trust-expansion` ラベルを付けない。

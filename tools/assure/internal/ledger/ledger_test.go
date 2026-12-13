@@ -83,9 +83,9 @@ func TestTypedDiscardAndStableFingerprint(t *testing.T) {
 			t.Fatal(err)
 		}
 		n := string(rune('0' + line))
-		raw := `{}
-		{"example/internal/example":{"discardaudit":[{"posn":"internal/example/example.go:` + n + `:5","message":"discarded error result"}],
+		raw := `{"example/internal/example":{"coverageaudit":[{"message":"internal/example/example.go"}],"discardaudit":[{"posn":"internal/example/example.go:` + n + `:5","message":"discarded error result"}],
 		"nilaway":[{"posn":"internal/example/example.go:` + n + `:5","message":"flow from internal/example/example.go:` + n + `:2 on line ` + n + `"}]}}
+		{"@assure-complete":{}}
 		`
 		if err := s.AddVet("linux/amd64", strings.NewReader(raw)); err != nil {
 			t.Fatal(err)
@@ -104,7 +104,7 @@ func TestProofReceipts(t *testing.T) {
 	const filename = "internal/example/example_spec_test.go"
 	s := fixtureScan(filename, `package example
 import p "github.com/kazuph/ikesu/internal/assure/proof"
-func TestExample() { _ = p.Bound{Name:"one", Claim:"fixed", Depth:1, WantCases:1, WantPerAction:map[string]uint64{"move":1}} }
+func TestExample() { _ = p.Bound{Name:"one", Claim:"fixed", Depth:1, Domain:map[string]string{"state":"two"}, WantCases:1, WantPerAction:map[string]uint64{"move":1}} }
 `)
 	if err := s.scanGo(filename); err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestExample() { _ = p.Bound{Name:"one", Claim:"fixed", Depth:1, WantCases:1
 	if err := s.scanProofs(); err != nil {
 		t.Fatal(err)
 	}
-	const ok = `{"package":"example/internal/example","test":"TestExample","name":"one","ok":true,"states":2,"transitions":1,"assumed":0,"per_action":{"move":1}}`
+	const ok = `{"package":"example/internal/example","test":"TestExample","name":"one","bound_sha256":"9df8802d4dadb1f799e8ba79fe9d31c9172f8611360969dbd478c736bcfe7600","ok":true,"states":2,"transitions":1,"assumed":0,"per_action":{"move":1}}`
 	const events = `{"Action":"pass","Package":"example/internal/example","Test":"TestExample"}
 {"Action":"pass","Package":"example/internal/example"}`
 	for _, tc := range []struct {
@@ -121,6 +121,8 @@ func TestExample() { _ = p.Bound{Name:"one", Claim:"fixed", Depth:1, WantCases:1
 	}{
 		{"match", ok, events, true}, {"missing", "", events, false},
 		{"duplicate", ok + "\n" + ok, events, false}, {"unexecuted", ok, "", false},
+		{"different bound", strings.Replace(ok, "9df8802d4dadb1f799e8ba79fe9d31c9172f8611360969dbd478c736bcfe7600", strings.Repeat("0", 64), 1), events, false},
+		{"wrong test", strings.Replace(ok, `"TestExample"`, `"TestOther"`, 1), events, false},
 		{"wrong count", strings.Replace(ok, `"transitions":1`, `"transitions":2`, 1), events, false},
 		{"failed", strings.Replace(ok, `"ok":true`, `"ok":false`, 1), events, false},
 		{"unknown", strings.Replace(ok, `"one"`, `"two"`, 1), events, false},
@@ -138,6 +140,13 @@ func TestExample() { _ = p.Bound{Name:"one", Claim:"fixed", Depth:1, WantCases:1
 	}
 	if _, err := parseBound(expr.(*ast.CompositeLit)); err == nil {
 		t.Fatal("accepted a non-literal bound")
+	}
+	noDomain, err := parser.ParseExpr(`p.Bound{Name:"one", Claim:"fixed", Depth:1, WantCases:1, WantPerAction:map[string]uint64{"move":1}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseBound(noDomain.(*ast.CompositeLit)); err == nil || !strings.Contains(err.Error(), "Domain") {
+		t.Fatalf("missing Domain: %v", err)
 	}
 }
 
@@ -157,5 +166,108 @@ func fixtureScan(name, content string) *Scan {
 		fsys: fstest.MapFS{name: {Data: []byte(content)}}, root: "/repo", module: "example",
 		files:  make(map[string]*source),
 		Ledger: Ledger{DiscardedErrors: make(map[string][]Entry), Ratchet: make(map[string][]Finding), Specs: make(map[string]Digest)},
+	}
+}
+
+func TestUnsafeAliasesInTaggedFiles(t *testing.T) {
+	for _, imports := range []string{
+		"\"unsafe\"; second \"unsafe\"; . \"unsafe\"",
+		". \"unsafe\"; second \"unsafe\"; \"unsafe\"",
+	} {
+		for _, call := range []string{"unsafe.Sizeof", "second.Sizeof", "Sizeof"} {
+			const file = "internal/example/tagged.go"
+			s := fixtureScan(file, "//go:build custom\n\npackage example\nimport ("+imports+")\nvar _ = "+call+"(1)\n")
+			if err := s.scanGo(file); err == nil || !strings.Contains(err.Error(), "unsafe.Sizeof requires a SAFETY:") {
+				t.Errorf("imports %q, use %q: %v", imports, call, err)
+			}
+		}
+	}
+}
+
+func TestUnsafeArgumentChangeExpandsTrust(t *testing.T) {
+	const file = "internal/example/example.go"
+	scan := func(arg string) Ledger {
+		s := fixtureScan(file, "package example\nimport \"unsafe\"\n// SAFETY: reads only the byte size.\nvar n = unsafe.Sizeof("+arg+")\n")
+		if err := s.scanGo(file); err != nil {
+			t.Fatal(err)
+		}
+		return s.Ledger
+	}
+	changes := Compare(scan("int(1)"), scan("int64(1)"), nil)
+	if len(changes.Expansion) != 1 || !strings.Contains(changes.Expansion[0], "unsafe.Sizeof(int64(1))") {
+		t.Fatalf("changed unsafe call with unchanged explanation: %+v", changes)
+	}
+}
+
+func TestPhysicalCommentLinesAndRequiredReason(t *testing.T) {
+	const file = "internal/example/example.go"
+	const header = "package example\nimport \"unsafe\"\nfunc f() {\n"
+	for _, body := range []string{
+		"// SAFETY:\n_ = unsafe.Sizeof(1)",
+		"panic(1) // PANIC:",
+		"// SAFETY: physical separation below\n//line hidden.go:40\n\n_ = unsafe.Sizeof(1)",
+	} {
+		s := fixtureScan(file, header+body+"\n}\n")
+		if err := s.scanGo(file); err == nil || !strings.HasPrefix(err.Error(), file+":") {
+			t.Errorf("accepted missing reason or used remapped path: %q: %v", body, err)
+		}
+	}
+	s := fixtureScan(file, header+"//line hidden.go:40\n// SAFETY: fixed byte size.\n_ = unsafe.Sizeof(1)\n}\n")
+	if err := s.scanGo(file); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValueSpecDiscardsAndGeneratedSuppressions(t *testing.T) {
+	const file = "internal/example/generated.go"
+	s := fixtureScan(file, `// Code generated by fixture. DO NOT EDIT.
+//lint:file-ignore U1000 generated fixtures
+package example
+var _ = f()
+var value, _ = g()
+`)
+	if err := s.scanGo(file); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Ledger.DiscardedErrors["all"]; len(got) != 1 || got[0].Text != "f()" {
+		t.Fatalf("single value spec = %+v", got)
+	}
+	raw := `{"example/internal/example":{"coverageaudit":[{"message":"internal/example/generated.go"}],"discardaudit":[{"posn":"internal/example/generated.go:5:12","message":"discarded error result"}]}}
+{"@assure-complete":{}}`
+	if err := s.AddVet("linux/amd64", strings.NewReader(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Ledger.DiscardedErrors["linux/amd64"]; len(got) != 1 || got[0].Text != "result 2 of g()" {
+		t.Fatalf("multi-value spec = %+v", got)
+	}
+	got := s.Ledger.EscapeHatches
+	if len(got) != 2 || got[0].Kind != "lint-ignore" || got[1].Text != "generated file marker" {
+		t.Fatalf("suppression inventory = %+v", got)
+	}
+}
+
+func TestVetCoverageRejectsTruncationAndShrinkage(t *testing.T) {
+	const file = "internal/example/a.go"
+	const object = `{"example/internal/example":{"coverageaudit":[{"message":"internal/example/a.go"}]}}`
+	const footer = `{"@assure-complete":{}}`
+	for _, raw := range []string{object, object[:len(object)-1], object + footer + object, `{"example/internal/example":{}}` + footer} {
+		s := fixtureScan(file, "package example\n")
+		if err := s.scanGo(file); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.AddVet("linux/amd64", strings.NewReader(raw)); err == nil {
+			t.Errorf("accepted incomplete or invalid vet stream %s", raw)
+		}
+	}
+	base := Ledger{VetCoverage: map[string]map[string][]string{
+		"linux/amd64": {"example/internal/example": {file, "internal/example/tagged.go"}, "example/tools/now-nested": {"tools/now-nested/main.go"}},
+	}}
+	head := Ledger{VetCoverage: map[string]map[string][]string{
+		"linux/amd64": {"example/internal/example": {file}},
+	}}
+	got := Compare(base, head, nil)
+	if len(got.Expansion) != 2 || !strings.Contains(strings.Join(got.Expansion, "\n"), "internal/example/tagged.go") ||
+		!strings.Contains(strings.Join(got.Expansion, "\n"), "example/tools/now-nested") {
+		t.Fatalf("coverage shrinkage = %+v", got)
 	}
 }
