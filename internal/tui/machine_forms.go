@@ -86,6 +86,16 @@ func (f *MachineForms) Input(event input.Event, state *model.AppState) bool {
 }
 
 func (f *MachineForms) OpenMachine(profile machine.Profile, state *model.AppState, x, y int) {
+	f.openMachine(profile, state, x, y, false)
+}
+
+func (f *MachineForms) OpenOfflineMachine(profile machine.Profile, state *model.AppState, x, y int) {
+	f.openMachine(profile, state, x, y, true)
+}
+
+const recoverMachineLabel = "start & reconnect"
+
+func (f *MachineForms) openMachine(profile machine.Profile, state *model.AppState, x, y int, offline bool) {
 	f.CloseDialog()
 	f.app.st = state
 	items := make([]render.MenuItem, 0, 4)
@@ -94,7 +104,11 @@ func (f *MachineForms) OpenMachine(profile machine.Profile, state *model.AppStat
 		if profile.Enabled {
 			label = "disconnect"
 		}
-		items = append(items, render.MenuItem{Label: label}, render.MenuItem{Separator: true})
+		items = append(items, render.MenuItem{Label: label})
+		if offline {
+			items = append(items, render.MenuItem{Label: recoverMachineLabel})
+		}
+		items = append(items, render.MenuItem{Separator: true})
 	}
 	items = append(items, render.MenuItem{Label: "add machine..."}, render.MenuItem{Label: "remove machine..."})
 	f.app.menu = &uiMenu{

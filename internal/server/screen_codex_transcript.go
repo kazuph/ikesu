@@ -387,6 +387,47 @@ type codexBindingResult struct {
 	group           int
 }
 
+// The verified record includes the selected label and its description after
+// the question. It is evidence of completion only for an existing decision.
+func verifiedCodexAnswer(p *screenprompt.Prompt, q session.CodexQuestion, created int64) bool {
+	if !q.Verified || q.State != session.CodexAnswered || len(q.Answers) != 1 || created <= 0 || q.Timestamp.UnixMilli() < created || p.Params.QuestionLabel == nil {
+		return false
+	}
+	pos := codexQuestionPosition.FindStringSubmatch(*p.Params.QuestionLabel)
+	if len(pos) != 3 || pos[1] != strconv.Itoa(q.Index+1) || pos[2] != strconv.Itoa(q.Total) {
+		return false
+	}
+	for _, o := range p.Params.Options {
+		if compactQuestion(o.Label) != compactQuestion(q.Answers[0]) {
+			continue
+		}
+		suffix := o.Label
+		if o.Description != nil && *o.Description != "" {
+			suffix += ": " + *o.Description
+		}
+		question, selected, ok := strings.Cut(strings.TrimSpace(q.Question), "\n"+q.Answers[0])
+		if ok && compactQuestion(q.Answers[0]+selected) == compactQuestion(suffix) && matchesCodexQuestionText(p.Params, question) {
+			return true
+		}
+	}
+	return false
+}
+
+func uniqueVerifiedCodexAnswer(d api.Decision, q session.CodexQuestion, pending []api.Decision, visible *screenprompt.Prompt) bool {
+	if visible != nil && visible.CodexQuestion && verifiedCodexAnswer(visible, q, d.CreatedUnixMS) {
+		return false
+	}
+	for _, other := range pending {
+		if other.DecisionID == d.DecisionID || !codexScreenQuestion(other) || other.Origin.PaneID != d.Origin.PaneID {
+			continue
+		}
+		if _, ok := restoredCodexMatch(other, []session.CodexQuestion{q}, ""); ok {
+			return false
+		}
+	}
+	return true
+}
+
 func readCodexBinding(pane *runtime.Pane, prompt *screenprompt.Prompt, cutoff int64) codexBindingResult {
 	if pane == nil || pane.Snapshot().Dead || foregroundAgent(pane) != "codex" {
 		return codexBindingResult{}
@@ -424,6 +465,13 @@ func readCodexBinding(pane *runtime.Pane, prompt *screenprompt.Prompt, cutoff in
 	} else {
 		count := 0
 		for _, candidate := range questions {
+			if candidate.Verified {
+				if verifiedCodexAnswer(prompt, candidate, cutoff) {
+					q = candidate
+					count++
+				}
+				continue
+			}
 			if candidate.Timestamp.IsZero() || candidate.Timestamp.UnixMilli() > cutoff {
 				continue
 			}
@@ -489,7 +537,18 @@ func (s *Server) waitCodexBinding(pid int, w *screenPromptWatch) bool {
 				return false
 			}
 			d, err := store.Decision(w.decisionID)
-			if err != nil || d.Status != "pending" || result.binding.question.Timestamp.IsZero() || result.binding.question.Timestamp.UnixMilli() > d.CreatedUnixMS {
+			if err != nil || d.Status != "pending" || result.binding.question.Timestamp.IsZero() || !result.binding.question.Verified && result.binding.question.Timestamp.UnixMilli() > d.CreatedUnixMS {
+				return false
+			}
+			if result.binding.question.Verified {
+				pending, err := store.Decisions("pending")
+				if err != nil || !uniqueVerifiedCodexAnswer(d, result.binding.question, pending, s.readScreenPrompt(pid)) {
+					return false
+				}
+				s.closeCodexAnsweredElsewhere(w)
+				if w.resolved {
+					delete(s.screenPrompts.verifying, d.DecisionID)
+				}
 				return false
 			}
 			if err := store.BindScreenQuestion(d.DecisionID, fmtPaneID(pid), result.binding.identity); err != nil {
