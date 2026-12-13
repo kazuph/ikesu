@@ -1,6 +1,7 @@
 package endpoint
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -36,5 +37,12 @@ func TestRightSidebarPreferenceRejectsNegativeWidth(t *testing.T) {
 	p := ViewPreferences{SidebarWidth: 26, RightSidebarWidth: -1}
 	if p.Validate() == nil {
 		t.Fatal("negative sidebar width accepted")
+	}
+}
+
+func TestLoadViewPreferencesMissingFile(t *testing.T) {
+	got, err := LoadViewPreferences(filepath.Join(t.TempDir(), "missing.json"))
+	if got != nil || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("preferences = %v, error = %v", got, err)
 	}
 }
