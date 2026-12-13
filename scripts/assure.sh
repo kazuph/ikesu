@@ -31,7 +31,7 @@ vet_targets() {
 }
 
 premerge() (
-    local pr=$1 repo identity base head merge links run old_attempt attempt initial completed log
+    local pr=$1 repo identity base head merge links run old_attempt attempt initial completed temp i
     cd -- "$root"
     if [[ ! $pr =~ ^[1-9][0-9]*$ ]]; then
         echo 'usage: assure.sh premerge <PR number>' >&2
@@ -54,15 +54,36 @@ premerge() (
     fi
     run=${BASH_REMATCH[1]}
     run_state() {
-        gh api "repos/$repo/actions/runs/$run" --jq '
-            select(.event == "pull_request" and (.path | split("@")[0]) == ".github/workflows/assure-delta.yml") |
-            [.head_sha, .run_attempt, .status, .conclusion] | @tsv'
+        gh api "repos/$repo/actions/runs/$run" |
+            jq -r --arg head "$head" --arg base "$base" --argjson pr "$pr" --argjson run "$run" '
+                select(.id == $run and .event == "pull_request" and .head_sha == $head and
+                    (.path | split("@")[0]) == ".github/workflows/assure-delta.yml") |
+                (.pull_requests // []) as $prs |
+                select(($prs | length) == 0 or any($prs[]; .number == $pr and .base.sha == $base and .head.sha == $head)) |
+                [.head_sha, .run_attempt, .status, .conclusion] | @tsv'
+    }
+    run_identity_matches() {
+        local checked_attempt=$1 directory="$temp/$1"
+        mkdir -p "$directory" &&
+            gh run download "$run" --repo "$repo" --name "assure-run-identity-$checked_attempt" --dir "$directory" &&
+            jq -e --arg repo "$repo" --argjson pr "$pr" --arg base "$base" --arg head "$head" \
+                --arg merge "$merge" --argjson run "$run" --argjson attempt "$checked_attempt" \
+                '. == {repo: $repo, pr: $pr, base: $base, head: $head, merge: $merge, run: $run, attempt: $attempt}' \
+                "$directory/assure-run-identity.json" >/dev/null
     }
     initial=$(run_state)
     local run_head status conclusion
     read -r run_head old_attempt status conclusion <<<"$initial"
     if [[ $run_head != "$head" || ! $old_attempt =~ ^[0-9]+$ || $status != completed ]]; then
-        echo 'The assure-delta run must be finished and belong to the current PR head.' >&2
+        echo 'Expected a finished assure-delta run for this PR, base and head. If the base or merge tree changed, wait for a new PR run.' >&2
+        return 1
+    fi
+    temp=$(mktemp -d "${TMPDIR:-/tmp}/ikesu-premerge.XXXXXX")
+    trap 'rm -rf -- "$temp"' EXIT
+    # GitHub can omit pull_requests on a run. Validate the event identity
+    # published by that exact run attempt in both cases.
+    if ! run_identity_matches "$old_attempt"; then
+        echo 'The existing run does not cover the current PR merge tree. Wait for a new PR run.' >&2
         return 1
     fi
     gh run rerun "$run" --repo "$repo"
@@ -88,10 +109,7 @@ premerge() (
         echo 'The new assure-delta attempt did not succeed.' >&2
         return 1
     fi
-    log=$(mktemp "${TMPDIR:-/tmp}/ikesu-premerge.XXXXXX")
-    trap 'rm -f -- "$log"' EXIT
-    gh run view "$run" --repo "$repo" --attempt "$attempt" --log >"$log"
-    if ! grep -Fq "assure trees base=$base head=$head merge=$merge" "$log" || [[ $(pr_identity) != "$identity" ]]; then
+    if ! run_identity_matches "$attempt" || [[ $(pr_identity) != "$identity" ]]; then
         echo 'The reviewed base, head or merge tree changed. Wait for a new PR run.' >&2
         return 1
     fi
