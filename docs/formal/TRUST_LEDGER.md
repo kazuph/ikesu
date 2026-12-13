@@ -17,10 +17,10 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `72f0496634a3da1c58b7f5ef863326dac5c157b320e229a5997ed971881e9bfc`。仮定の SHA-256 は `8bd1ada2c401d002dc976c3e4f26f2f205a38ec773b3b3c3f28b21f6be26e62d`。
+基盤全体の SHA-256 は `cac43e9700dcf9137ce03d04b31af677b689571ff55d23070cfddf698041100e`。仮定の SHA-256 は `8bd1ada2c401d002dc976c3e4f26f2f205a38ec773b3b3c3f28b21f6be26e62d`。
 
 - .github/workflows/ci.yml `533f70b82ae664ceb1c52b371b4170959f98af0ae9c6498e71fdf2eef575bbed`
-- .golangci.yml `c2b23bb6d4255f91a770c8d88c087ceb4cc4bf75a9c56b07917c9059cd41b08c`
+- .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
 - docs/formal/APPROVERS `bb63c8509d794f4ff8f88b3fc2832b8ecea415ad3bb51d1f4f61e74f96ff6fdb`
 - go.mod `d4b54270f338bfd779015d12a7e46bbef7458c52e8b9f649e78c639492173b02`
 - go.sum `d7df7ee2753ddf6b148b3d2bcabf1332fb58d7fbf51799fc2805006339c2edf7`
@@ -61,6 +61,7 @@ Go 1.27.5、スキーマ 2
 - internal/teststate/main_test.go
 - internal/teststate/parallel.go
 - internal/teststate/parallel_test.go
+- internal/teststate/require_type.go
 - internal/teststate/state.go
 - internal/teststate/state_test.go
 - scripts/assure.sh
@@ -433,7 +434,7 @@ Go 1.27.5、スキーマ 2
 
 </details>
 
-## 例外と監査対象 (140 件)
+## 例外と監査対象 (149 件)
 
 | 種類 | ファイル | 宣言 | 通番 | 内容 |
 | --- | --- | --- | ---: | --- |
@@ -468,16 +469,25 @@ Go 1.27.5、スキーマ 2
 | golangci-exclusion | .golangci.yml | linters.settings.errcheck.exclude-functions | 9 | (net.Conn).Close |
 | nolint | internal/bridge/slack/daemon.go | Daemon.onResolved | 1 | nolint:staticcheck // SA2001: intentional barrier |
 | nolint | internal/bridge/slack/daemon.go | Daemon.postUnseenDecision | 1 | nolint:staticcheck // SA2001: intentional barrier |
+| nolint | internal/client/oyagoi_store.go | oyagoiStore.load | 1 | nolint:nilnil // A missing file and a saved JSON null both clear the HQ selection. |
+| nolint | internal/config/theme_custom.go | ParseThemeColor | 1 | nolint:nilnil // A nil color is the valid terminal-default fill. |
 | nolint | internal/guard/assets.go | Assets | 1 | nolint:unused // used by watch_darwin.go |
 | nolint | internal/guard/execute.go | authorize | 1 | nolint:staticcheck // SA4009: see above |
+| nolint | internal/guard/impact.go | impactCounter.walk | 1 | nolint:nilerr // WalkDir must visit entries returned alongside a ReadDir error. |
 | nolint | internal/guard/impact.go | snapshotTarget | 1 | nolint:unconvert // darwin と linux で Dev の型が違う |
 | nolint | internal/guard/impact_stat_linux.go | statCtime | 1 | nolint:unconvert // 32ビット環境では型が違う |
 | nolint | internal/guard/shell_runtime_test.go | runGuardOptionsScript | 1 | nolint:staticcheck // ST1008: (err, output) order is shared by every caller in this package. |
 | nolint | internal/guard/trap_runtime_test.go | runGuardEntry | 1 | nolint:staticcheck // ST1008: (err, output) order is shared by every caller in this package. |
 | nolint | internal/server/handoff.go | Server.transferHandoff | 1 | nolint:errcheck // a killed import server exits with an error by design |
+| nolint | internal/session/observe_agent.go | observeClaudeRoot | 1 | nolint:nilerr // WalkDir must visit entries returned alongside a ReadDir error. |
+| nolint | internal/session/session.go | Load | 1 | nolint:nilnil // The session load contract treats a missing file as a fresh session. |
 | nolint | tests/e2e/client_upgrade_test.go | buildStoppedClientUpgradeVersions | 1 | nolint:unused // used by the darwin-only upgrade tests |
 | nolint | tests/e2e/isolated_server_test.go | migrationRPC | 1 | nolint:unused // used by rename_ssh_test.go (build tag stage3_ssh) |
 | nolint | tests/e2e/isolated_server_test.go | migrationServer | 1 | nolint:unused // used by rename_ssh_test.go (build tag stage3_ssh) |
+| nolint | tools/assure/analyzers/coverageaudit/coverageaudit.go | Analyzer | 1 | nolint:nilnil // The analysis driver requires a nil result when ResultType is unset. |
+| nolint | tools/assure/analyzers/discardaudit/discardaudit.go | run | 1 | nolint:nilnil // The analysis driver requires a nil result when ResultType is unset. |
+| nolint | tools/assure/analyzers/panicaudit/panicaudit.go | run | 1 | nolint:nilnil // The analysis driver requires a nil result when ResultType is unset. |
+| nolint | tools/assure/analyzers/unsafeaudit/unsafeaudit.go | run | 1 | nolint:nilnil // The analysis driver requires a nil result when ResultType is unset. |
 | panic | cmd/ikesu/bench_stats_pprof.go | init | 1 | panic(err) PANIC: 計測ログを作れなければ、測定値なしで計測を続けず停止する。 |
 | panic | cmd/ikesu/heap_series_pprof.go | init | 1 | panic("IKESU_HEAP_SERIES_AT must contain increasing positive durations") PANIC: 計測時刻が正の昇順でなければ、指定した順序のスナップショットを保証できない。 |
 | panic | cmd/ikesu/heap_series_pprof.go | init | 2 | panic(err) PANIC: スナップショットの出力先を作れなければ、計測を停止する。 |
@@ -585,9 +595,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 59 パッケージ（テスト構成を含む）、1768 ファイル。
+- linux/amd64 の解析対象は 59 パッケージ（テスト構成を含む）、1776 ファイル。
 
-- darwin/arm64 の解析対象は 59 パッケージ（テスト構成を含む）、1775 ファイル。
+- darwin/arm64 の解析対象は 59 パッケージ（テスト構成を含む）、1783 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -596,20 +606,20 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/cmd/ikesu | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/agentview | 0 | 4 | 0 | 0 | 4 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/assure/guarded | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
-| github.com/kazuph/ikesu/internal/bridge/android | 36 | 59 | 19 | 81 | 59 | 19 | 81 |
+| github.com/kazuph/ikesu/internal/bridge/android | 37 | 59 | 18 | 80 | 59 | 18 | 80 |
 | github.com/kazuph/ikesu/internal/bridge/core | 34 | 8 | 2 | 9 | 8 | 2 | 9 |
 | github.com/kazuph/ikesu/internal/bridge/macdialog | 11 | 3 | 16 | 27 | 3 | 16 | 27 |
 | github.com/kazuph/ikesu/internal/bridge/slack | 36 | 17 | 14 | 27 | 17 | 14 | 27 |
 | github.com/kazuph/ikesu/internal/childenv | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/claudeteam | 0 | 2 | 1 | 3 | 2 | 1 | 3 |
 | github.com/kazuph/ikesu/internal/cli | 31 | 48 | 7 | 7 | 48 | 7 | 7 |
-| github.com/kazuph/ikesu/internal/client | 60 | 41 | 327 | 343 | 42 | 327 | 343 |
+| github.com/kazuph/ikesu/internal/client | 60 | 41 | 327 | 345 | 42 | 327 | 345 |
 | github.com/kazuph/ikesu/internal/config | 0 | 5 | 4 | 5 | 5 | 4 | 5 |
 | github.com/kazuph/ikesu/internal/copybuf | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/detect | 1 | 3 | 3 | 3 | 3 | 3 | 3 |
-| github.com/kazuph/ikesu/internal/dispatch | 6 | 27 | 6 | 6 | 27 | 6 | 6 |
+| github.com/kazuph/ikesu/internal/dispatch | 6 | 27 | 5 | 5 | 27 | 5 | 5 |
 | github.com/kazuph/ikesu/internal/distribution | 0 | 16 | 2 | 2 | 16 | 2 | 2 |
-| github.com/kazuph/ikesu/internal/endpoint | 0 | 0 | 30 | 31 | 0 | 30 | 31 |
+| github.com/kazuph/ikesu/internal/endpoint | 0 | 0 | 29 | 30 | 0 | 29 | 30 |
 | github.com/kazuph/ikesu/internal/filewatch | 0 | 0 | 3 | 4 | 0 | 3 | 4 |
 | github.com/kazuph/ikesu/internal/guard | 32 | 171 | 27 | 33 | 171 | 26 | 30 |
 | github.com/kazuph/ikesu/internal/herdrimport | 0 | 6 | 0 | 0 | 6 | 0 | 0 |
@@ -621,16 +631,16 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/notify | 0 | 2 | 1 | 1 | 2 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/platform | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/plugin | 5 | 5 | 2 | 3 | 5 | 2 | 3 |
-| github.com/kazuph/ikesu/internal/render | 4 | 28 | 79 | 110 | 28 | 79 | 110 |
+| github.com/kazuph/ikesu/internal/render | 4 | 28 | 78 | 109 | 28 | 78 | 109 |
 | github.com/kazuph/ikesu/internal/runtime | 35 | 37 | 41 | 71 | 38 | 41 | 71 |
 | github.com/kazuph/ikesu/internal/sandbox | 3 | 6 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 13 | 23 | 3 | 13 | 23 |
-| github.com/kazuph/ikesu/internal/server | 167 | 208 | 76 | 133 | 209 | 76 | 133 |
-| github.com/kazuph/ikesu/internal/session | 1 | 10 | 4 | 4 | 10 | 4 | 4 |
+| github.com/kazuph/ikesu/internal/server | 167 | 211 | 76 | 133 | 212 | 76 | 133 |
+| github.com/kazuph/ikesu/internal/session | 1 | 10 | 3 | 3 | 10 | 3 | 3 |
 | github.com/kazuph/ikesu/internal/sidebarplugin | 1 | 2 | 4 | 8 | 2 | 4 | 8 |
 | github.com/kazuph/ikesu/internal/snapshot | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/teststate | 1 | 0 | 2 | 2 | 0 | 2 | 2 |
-| github.com/kazuph/ikesu/internal/tui | 163 | 54 | 64 | 122 | 54 | 64 | 122 |
+| github.com/kazuph/ikesu/internal/tui | 163 | 54 | 63 | 121 | 54 | 63 | 121 |
 | github.com/kazuph/ikesu/internal/weblink | 1 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/worktree | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/tests/e2e | 58 | 80 | 2 | 2 | 91 | 2 | 2 |
@@ -640,12 +650,12 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 733 | 882 | 779 | 1094 | 892 | 778 | 1091 |
+| 合計 | 734 | 885 | 773 | 1090 | 895 | 772 | 1087 |
 
 ## 有界全数検査 (0 件)
 
-- github.com/kazuph/ikesu/internal/cli（テスト 36 ファイル） `eac6f9f8b3ca85172dcda8cde93f1692c0ec49f23ba220d5523fd84d479fde15`
+- github.com/kazuph/ikesu/internal/cli（テスト 37 ファイル） `1581800897c41d46fa77915c443f1e96fbc161e201497e6486ea95715f5adaac`
 
-- github.com/kazuph/ikesu/internal/render（テスト 143 ファイル） `e3dc714be18820c8c586f8f163c5023b6c55c5cd1601119133ec6c41432c81f3`
+- github.com/kazuph/ikesu/internal/render（テスト 144 ファイル） `f153b31125dbdfc556dd7afb123cefe1f6ccd944ed9acb8cd3a360cf3d9f428e`
 
-- github.com/kazuph/ikesu/internal/tui（テスト 187 ファイル） `7f933cdaac1ae2c7eb83fd5c844b91fe149196e05616f69489db56bb9fc416bd`
+- github.com/kazuph/ikesu/internal/tui（テスト 187 ファイル） `8fe4f6dfce3b8bfb616c2d544d5e919ef18ffdec7b66822febab92b4332a3f62`
