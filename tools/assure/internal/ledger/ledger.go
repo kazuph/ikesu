@@ -80,19 +80,20 @@ type LeanProof struct {
 }
 
 type Ledger struct {
-	Schema          int                            `json:"schema"`
-	Promise         string                         `json:"promise"`
-	Scope           string                         `json:"scope"`
-	TCB             TCB                            `json:"tcb"`
-	EscapeHatches   []Entry                        `json:"escape_hatches"`
-	Checklocks      []Lock                         `json:"checklocks"`
-	DiscardedErrors map[string][]Entry             `json:"discarded_errors"`
-	Ratchet         map[string][]Finding           `json:"ratchet"`
-	VetCoverage     map[string]map[string][]string `json:"vet_coverage"`
-	Checks          []Bound                        `json:"checks"`
-	Lean            []LeanProof                    `json:"lean"`
-	Specs           map[string]Digest              `json:"specs"`
-	Assumptions     string                         `json:"assumptions"`
+	Schema                      int                            `json:"schema"`
+	Promise                     string                         `json:"promise"`
+	Scope                       string                         `json:"scope"`
+	TCB                         TCB                            `json:"tcb"`
+	EscapeHatches               []Entry                        `json:"escape_hatches"`
+	Checklocks                  []Lock                         `json:"checklocks"`
+	DiscardedErrors             map[string][]Entry             `json:"discarded_errors"`
+	Ratchet                     map[string][]Finding           `json:"ratchet"`
+	VetCoverage                 map[string]map[string][]string `json:"vet_coverage"`
+	Checks                      []Bound                        `json:"checks"`
+	LeanDifferentialTransitions uint64                         `json:"lean_differential_transitions,omitempty"`
+	Lean                        []LeanProof                    `json:"lean"`
+	Specs                       map[string]Digest              `json:"specs"`
+	Assumptions                 string                         `json:"assumptions"`
 }
 
 type Scan struct {

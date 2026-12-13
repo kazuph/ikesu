@@ -258,9 +258,9 @@ func (o *leanOracle) check(c layoutCase) error {
 	return nil
 }
 
-func scriptCase(area Rect, script []byte) (layoutCase, error) {
+func scriptCase(area Rect, script []byte, mixMissing bool) (layoutCase, error) {
 	c := layoutCase{area: area, id: 1}
-	err := replayLayoutScript(New(c.id), area, script, func(op layoutOp) error {
+	err := replayLayoutScript(New(c.id), area, script, mixMissing, func(op layoutOp) error {
 		c.ops = append(c.ops, op)
 		return nil
 	})
@@ -269,7 +269,20 @@ func scriptCase(area Rect, script []byte) (layoutCase, error) {
 
 func layoutSpecCases() []layoutCase {
 	three := chain(Vertical, []int{1, 2, 3})
-	var cases []layoutCase
+	// The low-order bit is lost if an int is rounded through Float64 first.
+	const float32Tie = 1<<54 + 1<<30 + 1
+	cases := []layoutCase{
+		{area: Rect{W: 90, H: 30}, root: SplitNode(Vertical, .5, LeafNode(1), LeafNode(3)),
+			focus: 1, order: []int{1, 3}, ops: []layoutOp{
+				{kind: opSplitAt, pane: 2, other: 9, ratio: .5, flag: true},
+				{kind: opClose, pane: 2}, {kind: opFocus, pane: 2},
+				{kind: opSwapLeaves, pane: 2, other: 1}, {kind: opSwapLeaves, pane: 3, other: 2},
+				{kind: opMoveToSide, pane: 2, nav: NavLeft},
+				{kind: opResizeDir, pane: 2, nav: NavRight, ratio: .05},
+				{kind: opRemoveLeaf, pane: 2},
+			}},
+		{area: Rect{W: float32Tie, H: 1}, id: 1, ops: []layoutOp{{kind: opSplitFocused, other: 2}}},
+	}
 	for _, side := range []NavDir{NavLeft, NavUp, NavDown} {
 		cases = append(cases, layoutCase{area: Rect{W: 90, H: 30}, root: three,
 			focus: 2, order: []int{1, 2, 3}, ops: []layoutOp{
@@ -433,7 +446,7 @@ func TestLeanLayoutDifferential(t *testing.T) {
 	t.Logf("Float bit handshake: %s", strings.Join(handshake, " "))
 	start := oracle.lines
 	for i, seed := range layoutFuzzSeeds {
-		c, err := scriptCase(fuzzLayoutArea, seed)
+		c, err := scriptCase(fuzzLayoutArea, seed, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -456,6 +469,7 @@ func TestLeanLayoutDifferential(t *testing.T) {
 	const randomCases, randomOps = 2000, 64
 	rng := rand.New(rand.NewPCG(0x1ce5, 0xcafe))
 	dimensions := []int{0, 1, 2, 7, 65, 65535}
+	var missing [layoutOpCount]int
 	start = oracle.lines
 	for i := range randomCases {
 		area := Rect{X: rng.IntN(65536) - 32768, Y: rng.IntN(65536) - 32768,
@@ -464,16 +478,29 @@ func TestLeanLayoutDifferential(t *testing.T) {
 		for j := range script {
 			script[j] = byte(rng.Uint32N(256))
 		}
-		c, err := scriptCase(area, script[:])
+		c, err := scriptCase(area, script[:], true)
 		if err != nil {
 			t.Fatal(err)
+		}
+		for _, op := range c.ops {
+			if op.pane == missingPaneID || op.kind == opSwapLeaves && op.other == missingPaneID {
+				missing[op.kind]++
+			}
 		}
 		if err := oracle.check(c); err != nil {
 			t.Fatalf("random case %d: %v", i, err)
 		}
 	}
+	for _, kind := range []int{opSplitAt, opClose, opFocus, opSwapLeaves, opMoveToSide, opResizeDir, opRemoveLeaf} {
+		if missing[kind] == 0 {
+			t.Fatalf("random inputs omitted a missing ID for operation %d", kind)
+		}
+	}
+	t.Logf("random missing IDs: SplitAt=%d Close=%d Focus=%d SwapLeaves=%d MoveToSide=%d ResizeDir=%d RemoveLeaf=%d",
+		missing[opSplitAt], missing[opClose], missing[opFocus], missing[opSwapLeaves],
+		missing[opMoveToSide], missing[opResizeDir], missing[opRemoveLeaf])
 	random := oracle.lines - start
-	const wantFixtures, wantExhaustive = 131, 13723
+	const wantFixtures, wantExhaustive = 142, 13723
 	if fixtures != wantFixtures || exhaustive != wantExhaustive || random != randomCases*(1+randomOps) {
 		t.Fatalf("coverage differs: fixtures=%d exhaustive=%d random=%d", fixtures, exhaustive, random)
 	}

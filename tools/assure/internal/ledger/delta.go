@@ -127,6 +127,10 @@ func Compare(base, head Ledger, changedTCB []string) Changes {
 			}
 		}
 	}
+	if base.LeanDifferentialTransitions != head.LeanDifferentialTransitions {
+		c.Expansion = append(c.Expansion, fmt.Sprintf("Lean 差分テストの有界遷移数変更: %d → %d",
+			base.LeanDifferentialTransitions, head.LeanDifferentialTransitions))
+	}
 	leanHead := make(map[string]LeanProof, len(head.Lean))
 	for _, p := range head.Lean {
 		leanHead[p.Theorem] = p

@@ -32,7 +32,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: ikesu-ledger generate|check|delta|spec-packages|tcb|lean-source [options]")
+		return errors.New("usage: ikesu-ledger generate|check|delta|spec-packages|tcb|lean-source|lean-inputs [options]")
 	}
 	var opts options
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
@@ -67,8 +67,19 @@ func run(args []string) error {
 	}
 	defer fsys.Close()
 	switch args[0] {
-	case "lean-source":
-		return ledger.CheckLeanSources(fsys.FS())
+	case "lean-source", "lean-inputs":
+		digest, err := ledger.LeanSourceInventory(fsys.FS())
+		if err != nil {
+			return err
+		}
+		if args[0] == "lean-source" {
+			fmt.Println(digest.SHA256)
+		} else {
+			for _, name := range digest.Files {
+				fmt.Println(name)
+			}
+		}
+		return nil
 	case "tcb":
 		paths, err := changedTrustedPaths(opts, fsys)
 		if err != nil {

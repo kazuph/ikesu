@@ -105,11 +105,14 @@ var edgeRatios = []float64{
 	1, -0.05, 0.05, math.Nextafter(0.1, 0), math.Nextafter(0.9, 1),
 }
 
+// Byte scripts attempt at most 64 new IDs, all starting at 2.
+const missingPaneID = 1000
+
 var fuzzLayoutArea = Rect{W: 120, H: 40}
 
 // replayLayoutScript decodes two bytes per operation, with dynamic pane IDs
 // selected in Go. The callback can retain the concrete operations for replay.
-func replayLayoutScript(l *Layout, area Rect, script []byte, check func(layoutOp) error) error {
+func replayLayoutScript(l *Layout, area Rect, script []byte, mixMissing bool, check func(layoutOp) error) error {
 	next := 2
 	for i := 0; i+1 < min(len(script), 128); i += 2 {
 		kind, arg := int(script[i])%layoutOpCount, int(script[i+1])
@@ -150,6 +153,18 @@ func replayLayoutScript(l *Layout, area Rect, script []byte, check func(layoutOp
 				op.order = append(op.order, ids...)
 			}
 		}
+		if mixMissing && script[i]&0x30 == 0x30 {
+			switch op.kind {
+			case opSplitAt, opClose, opFocus, opMoveToSide, opResizeDir, opRemoveLeaf:
+				op.pane = missingPaneID
+			case opSwapLeaves:
+				if script[i]&0x40 == 0 {
+					op.pane = missingPaneID
+				} else {
+					op.other = missingPaneID
+				}
+			}
+		}
 		op.apply(l, area)
 		if err := check(op); err != nil {
 			return fmt.Errorf("byte %d, operation %d, arg %d: %w", i, kind, arg, err)
@@ -160,7 +175,7 @@ func replayLayoutScript(l *Layout, area Rect, script []byte, check func(layoutOp
 
 func runLayoutScript(script []byte) error {
 	l := New(1)
-	return replayLayoutScript(l, fuzzLayoutArea, script, func(_ layoutOp) error {
+	return replayLayoutScript(l, fuzzLayoutArea, script, false, func(_ layoutOp) error {
 		return checkLayoutInvariants(l, fuzzLayoutArea)
 	})
 }
