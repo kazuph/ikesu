@@ -43,10 +43,11 @@ func TestMachineStallSidebarClicksMatchVisibleWorkspaces(t *testing.T) {
 			return true
 		})
 		for _, name := range names {
-			// Begin this frame with the same warning state set by the probe
-			// supervisor. Let the real writer process the eventual click.
-			remote.connection.inputStalledAt = time.Now()
+			// Hold the warning for this frame. The live reader can otherwise
+			// advance lastProgress halfway through rendering a width change.
+			remote.connection.inputStalledAt = time.Now().Add(remoteProbeTimeout)
 			h.paintNow()
+			remote.connection.inputStalledAt = time.Time{}
 			data, err := os.ReadFile(m.out.Name())
 			if err != nil {
 				t.Fatal(err)

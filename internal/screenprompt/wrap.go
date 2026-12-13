@@ -82,15 +82,25 @@ func joinWrapped(lines []string, columns int) string {
 	return out.String()
 }
 
+// After a resize, the previous width is unknown. Claude may have split
+// a number or a token next to Japanese text even on a now-short row.
+// Never remove a space that appeared within a physical row.
+func askSplitToken(previous, next string) bool {
+	left, _ := utf8.DecodeLastRuneInString(strings.TrimSpace(previous))
+	right, _ := utf8.DecodeRuneInString(strings.TrimSpace(next))
+	return unicode.IsDigit(left) && unicode.IsDigit(right) ||
+		(left == '-' || left < unicode.MaxASCII && (unicode.IsLetter(left) || unicode.IsDigit(left))) && cjk(right)
+}
+
 // joinBoxRows joins the rows of Claude's left-bordered box (a question or a
 // command). Claude wraps the box text itself, moving a whole word to the
 // next row only when it does not fit; a row that ends while the next row's
 // first word would still have fit ended at a line break in the text, which
 // is kept as "\n" (bullets, a command on its own line).
-func joinBoxRows(lines []string, columns int) string {
+func joinBoxRows(lines []string, columns int, ask bool) string {
 	var out strings.Builder
 	for i, line := range lines {
-		if i > 0 {
+		if i > 0 && !(ask && askSplitToken(lines[i-1], line)) {
 			if hardRowBreak(lines[i-1], line, columns) {
 				out.WriteString("\n")
 			} else {

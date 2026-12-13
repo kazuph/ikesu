@@ -77,12 +77,13 @@ func (m *machineClient) syncMachineCatalog() error {
 			m.endpoints[profile.ID] = e
 		}
 		wasEnabled := e.profile.Enabled
-		if profile.Enabled && (!wasEnabled || profile.ConnectRevision > e.profile.ConnectRevision) {
+		retry := profile.ConnectRevision > e.profile.ConnectRevision && e.connection == nil
+		if profile.Enabled && (!wasEnabled || retry) {
 			e.autoDisconnected = false
 		}
 		e.profile = profile
 		e.removed = false
-		if profile.Enabled && !e.autoDisconnected && (!wasEnabled || e.status == "disconnected") {
+		if profile.Enabled && !e.autoDisconnected && (!wasEnabled || retry || e.status == "disconnected") {
 			if m.legacyLocal() {
 				e.status, e.reason = "unsupported", machineSidebarUnsupported
 				continue

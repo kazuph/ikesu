@@ -53,6 +53,13 @@ func restoredCodexMatch(d api.Decision, questions []session.CodexQuestion, ident
 	prompt := &screenprompt.Prompt{CodexQuestion: true, Params: api.DecisionCreateParams{Title: d.Title, Body: d.Body, Options: d.Options, QuestionLabel: d.QuestionLabel}}
 	matches := []session.CodexQuestion{}
 	for _, q := range questions {
+		if q.Verified {
+			raw, _ := json.Marshal([]string{q.SessionID, q.CallID, q.ID})
+			if (identity == "" || string(raw) == identity) && verifiedCodexAnswer(prompt, q, d.CreatedUnixMS) {
+				matches = append(matches, q)
+			}
+			continue
+		}
 		if identity == "" {
 			if q.Timestamp.IsZero() || d.CreatedUnixMS <= 0 {
 				continue
@@ -154,6 +161,14 @@ func (s *Server) readRestoredCodexQuestion(pid int, pane *runtime.Pane, d api.De
 		}
 		saved, err := s.store.Decision(d.DecisionID)
 		if err != nil || saved.Status != "pending" {
+			return
+		}
+		if q.Verified {
+			live, err := s.store.Decisions("pending")
+			if err != nil || !uniqueVerifiedCodexAnswer(d, q, live, s.readScreenPrompt(pid)) {
+				return
+			}
+			s.closeCodexAnsweredElsewhere(&screenPromptWatch{decisionID: d.DecisionID, prompt: &screenprompt.Prompt{Params: api.DecisionCreateParams{Kind: d.Kind, Title: d.Title, Body: d.Body, Options: d.Options, QuestionLabel: d.QuestionLabel, AllowText: d.AllowText, Origin: d.Origin}}})
 			return
 		}
 		if visible := s.readScreenPrompt(pid); visible != nil && visible.CodexQuestion {

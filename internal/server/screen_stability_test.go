@@ -214,3 +214,50 @@ func TestScreenFinalSubmitRetriesOnceAfterSettle(t *testing.T) {
 	})
 	waitPromptCondition(t, func() bool { b, _ := os.ReadFile(input); return string(b) == "\r\r" })
 }
+
+func TestClaudeFreeInputSurvivesKeyboardReflow(t *testing.T) {
+	teststate.Lock(t)
+	s, pane, input := screenTerminal(t, "claude-single", "claude")
+	lines := []string{" Ask · 保存先", "", " │ どこに保存しますか？", " │", " │ 別の場所も選べます。", " │ 選んだ後に変更できます。",
+		"❯ 1. ローカル", "  2. クラウド", "  3. 両方", "  4. Type something else", "Enter to select · Esc to cancel"}
+	picture := strings.Join(lines, "\n")
+	paintScreen(pane, strings.Repeat("─", 60)+"\n"+picture)
+	scanScreen(s)
+	original := screenRecord(t, s)
+	if !original.AllowText || len(original.Options) != 3 {
+		t.Fatal(original)
+	}
+	// One row can be missing for several scans while the terminal is reflowing.
+	paintScreen(pane, strings.Replace(picture, " │ 別の場所も選べます。\n", "", 1))
+	scanScreen(s)
+	scanScreen(s)
+	if got := screenRecord(t, s); got.DecisionID != original.DecisionID {
+		t.Fatal("draft lost during reflow", got)
+	}
+	answer := "入力中の回答"
+	if r := answerScreen(s, original, "", &answer); r.Err == nil {
+		t.Fatal("accepted input against changed text")
+	}
+	paintScreen(pane, strings.Join(lines[6:], "\n"))
+	if r := answerScreen(s, original, "", &answer); r.Err == nil {
+		t.Fatal("accepted input without a question")
+	}
+	scanScreen(s)
+	scanScreen(s)
+	if got := screenRecord(t, s); got.DecisionID != original.DecisionID || got.Status != "pending" {
+		t.Fatal("draft lost with only choices visible", got)
+	}
+	if keys, _ := os.ReadFile(input); len(keys) != 0 {
+		t.Fatal("typed into an incomplete question")
+	}
+	paintScreen(pane, picture)
+	scanScreen(s)
+	scanScreen(s)
+	if got := screenRecord(t, s); got.DecisionID != original.DecisionID {
+		t.Fatal("draft lost after reflow", got)
+	}
+	if r := answerScreen(s, original, "", &answer); r.Err != nil {
+		t.Fatal(r.Err)
+	}
+	waitPromptCondition(t, func() bool { keys, _ := os.ReadFile(input); return strings.Contains(string(keys), answer) })
+}
