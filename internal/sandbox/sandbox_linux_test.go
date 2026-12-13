@@ -172,6 +172,7 @@ func boxAction(action, arg string) error {
 		}
 		defer f.Close()
 		c := byte('x')
+		// SAFETY: 同期 ioctl に、テスト用の 1 バイト入力変数への有効なアドレスを渡す。
 		_, _, e := unix.Syscall(unix.SYS_IOCTL, f.Fd(), unix.TIOCSTI, uintptr(unsafe.Pointer(&c)))
 		if e != 0 {
 			return e

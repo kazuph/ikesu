@@ -87,7 +87,7 @@ func procCwd(pid int) string {
 	buf := make([]byte, vnodePathInfoSize+16)
 	n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, callPIDInfo, uintptr(pid),
 		flavorVnodePathInfo, 0,
-		uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+		uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf))) // SAFETY: proc_info の同期呼び出しに空でない出力配列の先頭とバイト数を渡す。
 	if errno != 0 || n <= 0 {
 		return ""
 	}
@@ -143,7 +143,7 @@ func groupPids(pgid int) []int {
 		buf := make([]int32, capacity)
 		n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, callListPids,
 			typePgrpOnly, uintptr(pgid), 0,
-			uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)*4))
+			uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)*4)) // SAFETY: proc_info の同期呼び出しに空でない int32 配列と、要素数を 4 倍したバイト長を渡す。
 		if errno != 0 || n <= 0 {
 			return nil
 		}

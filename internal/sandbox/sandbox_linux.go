@@ -78,14 +78,17 @@ func Restrict(p Policy) error {
 	}
 	runtime.LockOSThread()
 	attr := rulesetAttr{fs: writeAccess(abi)}
+	// SAFETY: Landlock ABI 3 の属性長は先頭のファイルアクセス項目のバイト数に等しい。
 	size := unsafe.Sizeof(attr.fs)
 	if abi >= 4 {
+		// SAFETY: Landlock ABI 4 または 5 では scoped より手前の属性だけを渡すため、そのオフセットを長さにする。
 		size = unsafe.Offsetof(attr.scoped)
 		if !p.Network {
 			attr.net = unix.LANDLOCK_ACCESS_NET_BIND_TCP | unix.LANDLOCK_ACCESS_NET_CONNECT_TCP
 		}
 	}
 	if abi >= 6 {
+		// SAFETY: Landlock ABI 6 以降には scoped を含む属性構造体の全バイトを渡す。
 		size = unsafe.Sizeof(attr)
 		// 箱の外のプロセスへのシグナルを止める。通信を止めるときは、外の abstract の unix ソケット
 		// （パス名の無いもの）への接続も止める。
@@ -94,6 +97,7 @@ func Restrict(p Policy) error {
 			attr.scoped |= unix.LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET
 		}
 	}
+	// SAFETY: 同期の Landlock 呼び出しに属性のアドレスと ABI に合う有効なバイト数を渡す。
 	fd, _, e := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&attr)), size, 0)
 	if e != 0 {
 		return fmt.Errorf("landlock_create_ruleset: %w", e)
@@ -140,6 +144,7 @@ func Restrict(p Policy) error {
 
 func addPort(ruleset uintptr, port uint16, access uint64) error {
 	rule := netPortAttr{allowed: access, port: uint64(port)}
+	// SAFETY: ネットワーク属性を規則種別に対応する構造体に詰め、同期のカーネル呼び出しに直接渡す。
 	if _, _, e := unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, ruleset, landlockRuleNetPort, uintptr(unsafe.Pointer(&rule)), 0, 0, 0); e != 0 {
 		return fmt.Errorf("landlock_add_rule port %d: %w", port, e)
 	}
@@ -153,6 +158,7 @@ func addPath(ruleset int, path string, access uint64) error {
 	}
 	defer unix.Close(f)
 	rule := unix.LandlockPathBeneathAttr{Allowed_access: access, Parent_fd: int32(f)}
+	// SAFETY: 有効な親 FD を含む x/sys の属性のアドレスを同期呼び出しに渡し、呼出後に FD を閉じる。
 	if _, _, e := unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, uintptr(ruleset), unix.LANDLOCK_RULE_PATH_BENEATH, uintptr(unsafe.Pointer(&rule)), 0, 0, 0); e != 0 {
 		return fmt.Errorf("landlock_add_rule %s: %w", path, e)
 	}

@@ -10,6 +10,7 @@ import (
 
 func TestByteBoundedScrollbackKeepsLogicalRowsStylesAndResize(t *testing.T) {
 	p := recordedTestPane(t)
+	// SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。
 	rowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{}))
 	p.emu.Scrollback().SetMaxBytes(3 * rowBytes)
 	p.writeRecorded([]byte(strings.Repeat("\x1b[31mabcdefghXYZ\x1b[0m\r\n", 30) + "TAIL"))

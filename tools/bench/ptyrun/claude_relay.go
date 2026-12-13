@@ -21,12 +21,14 @@ import (
 func runClaudeRelay(args []string, logPath, closePath string) {
 	size, err := pty.GetsizeFull(os.Stdin)
 	if err != nil {
+		// PANIC: 中継元の端末寸法が取れなければ同じ環境を再現できない。
 		panic(err)
 	}
 	command := exec.Command(args[0], args[1:]...)
 	command.Env = os.Environ()
 	terminal, err := pty.StartWithSize(command, size)
 	if err != nil {
+		// PANIC: 計測対象の PTY が起動しなければ中継試験を続けられない。
 		panic(err)
 	}
 	defer terminal.Close()
@@ -67,6 +69,7 @@ func runClaudeRelay(args []string, logPath, closePath string) {
 				if next.Cols != size.Cols || next.Rows != size.Rows {
 					if err := pty.Setsize(terminal, next); err != nil {
 						mu.Unlock()
+						// PANIC: PTY の寸法が追従しない試験は画面の結果を比較できないため停止する。
 						panic(err)
 					}
 					resizedAt = monotonicNS()

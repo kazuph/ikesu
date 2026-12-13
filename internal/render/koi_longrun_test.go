@@ -15,6 +15,8 @@ import (
 	"time"
 )
 
+// The retention check makes 10,000 unique ripple requests in a fresh process
+// so an existing cache cannot hide growth. Encoding can take over five seconds.
 func TestKoiLongRunRippleCache(t *testing.T) {
 	if teststate.RunIsolatedParallel(t) {
 		return
@@ -29,6 +31,9 @@ func TestKoiLongRunRippleCache(t *testing.T) {
 		t.Fatalf("unbounded ripple retention: %d", n)
 	}
 }
+
+// The 10,000 distinct sprites exercise real encoding and cache eviction in
+// a fresh process. The encoding can take over five seconds under load.
 func TestKoiLongRunSpriteCache(t *testing.T) {
 	if teststate.RunIsolatedParallel(t) {
 		return

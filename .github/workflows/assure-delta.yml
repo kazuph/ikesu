@@ -1,0 +1,102 @@
+name: Assure delta
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+
+jobs:
+  assure-delta:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ASSURE_BASE: ${{ github.event.pull_request.base.sha }}
+      ASSURE_MERGE: ${{ github.sha }}
+      ASSURE_HEAD: ${{ github.event.pull_request.head.sha }}
+      ASSURE_PR: ${{ github.event.pull_request.number }}
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      GOFLAGS: -mod=readonly
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Record the audited PR tree
+        shell: bash
+        run: |
+          jq -n --arg repo "$GITHUB_REPOSITORY" --argjson pr "$ASSURE_PR" \
+            --arg base "$ASSURE_BASE" --arg head "$ASSURE_HEAD" --arg merge "$ASSURE_MERGE" \
+            --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+            '{repo: $repo, pr: $pr, base: $base, head: $head, merge: $merge, run: $run, attempt: $attempt}' \
+            > "$RUNNER_TEMP/assure-run-identity.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assure-run-identity-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/assure-run-identity.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Check bootstrap eligibility
+        id: bootstrap
+        working-directory: base
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$ASSURE_BASE"
+          tools=$(git ls-tree "$ASSURE_BASE" -- tools/assure)
+          if [[ -z $tools ]]; then
+            history=$(git log --full-history --format=%H -1 "$ASSURE_BASE" -- tools/assure)
+            test -z "$history" || { echo 'assure was previously present'; exit 1; }
+            echo 'bootstrap: base has no assure history' | tee -a "$GITHUB_STEP_SUMMARY"
+            echo 'skip=true' >> "$GITHUB_OUTPUT"
+          else
+            test -f docs/formal/TRUST_LEDGER.json
+          fi
+      - uses: actions/checkout@v4
+        if: steps.bootstrap.outputs.skip != 'true'
+        with:
+          ref: ${{ github.sha }}
+          path: merged
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        if: steps.bootstrap.outputs.skip != 'true'
+        with:
+          go-version-file: base/go.mod
+          cache: false
+      - name: Build analyzers from base and classify TCB paths
+        if: steps.bootstrap.outputs.skip != 'true'
+        working-directory: base/tools/assure
+        shell: bash
+        run: |
+          go build -o "$RUNNER_TEMP/ikesu-ledger" ./cmd/ikesu-ledger
+          go build -o "$RUNNER_TEMP/ikesu-vet" ./cmd/ikesu-vet
+          merged="$GITHUB_WORKSPACE/merged"
+          test "$(git -C "$merged" rev-parse HEAD)" = "$ASSURE_MERGE"
+          test "$(git -C "$merged" rev-parse HEAD^1)" = "$ASSURE_BASE"
+          test "$(git -C "$merged" rev-parse HEAD^2)" = "$ASSURE_HEAD"
+          "$RUNNER_TEMP/ikesu-ledger" tcb --root "$merged" --base "$ASSURE_BASE" --head "$ASSURE_MERGE" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Type check the PR merge tree using the base analyzer
+        if: steps.bootstrap.outputs.skip != 'true'
+        shell: bash
+        run: |
+          "$GITHUB_WORKSPACE/base/scripts/assure.sh" vet "$RUNNER_TEMP/ikesu-vet" "$GITHUB_WORKSPACE/merged" "$RUNNER_TEMP"
+      - name: Read current PR comments
+        if: steps.bootstrap.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$ASSURE_PR/comments?per_page=100" > "$RUNNER_TEMP/assure-comments.json"
+      - name: Compare the independently generated trust ledger
+        if: steps.bootstrap.outputs.skip != 'true'
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/ikesu-ledger" delta --root "$GITHUB_WORKSPACE/merged" \
+            --base "$ASSURE_BASE" --head "$ASSURE_MERGE" --approval-head "$ASSURE_HEAD" --repo "$GITHUB_REPOSITORY" --pr "$ASSURE_PR" \
+            --vet-json "linux/amd64=$RUNNER_TEMP/linux.json" --vet-json "darwin/arm64=$RUNNER_TEMP/darwin.json" \
+            --approval-comments "$RUNNER_TEMP/assure-comments.json"

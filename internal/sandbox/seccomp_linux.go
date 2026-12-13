@@ -137,6 +137,7 @@ func installSeccomp(blockNet bool) error {
 		return err
 	}
 	prog := unix.SockFprog{Len: uint16(len(code)), Filter: &code[0]}
+	// SAFETY: SockFprog を同期呼び出しに直接渡す。Filter は構築済みの SockFilter 配列を参照し、Len にその要素数を渡す。
 	if _, _, e := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, 0, uintptr(unsafe.Pointer(&prog))); e != 0 {
 		return fmt.Errorf("seccomp: %w", e)
 	}

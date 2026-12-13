@@ -69,6 +69,8 @@ func TestTraceClientFileDisabled(t *testing.T) {
 	nilTrace.Event("ignored")
 }
 
+// Each startup setting needs a fresh subprocess because the trace flag is read
+// at init time. Under -race, the five process exits can take over five seconds.
 func TestTraceStartupEnvironmentAndExistingBytes(t *testing.T) {
 	if os.Getenv("IKESU_TRACE_TEST_CHILD") == "1" {
 		path := os.Getenv("IKESU_TRACE_TEST_PATH")
