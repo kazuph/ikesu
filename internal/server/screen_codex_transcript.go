@@ -375,6 +375,7 @@ func (s *Server) scanVerifyingCodexQuestions() {
 				s.closeCodexAnsweredElsewhere(old.w)
 			}
 			delete(s.screenPrompts.verifying, id)
+		case session.CodexPending:
 		}
 	}
 }

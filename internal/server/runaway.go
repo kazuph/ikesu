@@ -260,6 +260,7 @@ func (s *Server) notifyRunaway(alert endpoint.RunawayAlert) {
 				c.post(clientMsg{Type: "notify", Notification: n})
 			}
 		}
+	case config.ToastOff, config.ToastIKESU:
 	}
 }
 

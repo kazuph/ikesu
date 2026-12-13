@@ -95,6 +95,8 @@ func (f *MachineForms) sidebarStyleInput(event input.Event) {
 		} else if cancel.Contains(mouse.X, mouse.Y) {
 			f.closeSidebarStyle()
 		}
+	case input.KindMouseRelease, input.KindMouseWheel, input.KindPaste, input.KindFocus,
+		input.KindBlur, input.KindUnknown, input.KindTerminalReport, input.KindKeyRelease:
 	}
 }
 

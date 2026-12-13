@@ -308,6 +308,9 @@ func (a *App) navigatorMouse(ev input.Event) {
 		}
 		n.selected = index
 		a.navigatorSelect()
+	case input.KindKey, input.KindMouseRelease, input.KindMouseMotion, input.KindPaste,
+		input.KindFocus, input.KindBlur, input.KindUnknown, input.KindTerminalReport,
+		input.KindKeyRelease:
 	}
 	a.dirty = true
 }

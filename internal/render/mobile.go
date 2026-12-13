@@ -261,6 +261,9 @@ func drawMobile(f *Frame, in Input, out *Output) {
 					arrow = "▸"
 				}
 				label = " " + arrow + " " + row.Section.Label()
+			case RowWorkspace, RowAgent, RowSep, RowTitle, RowRule, RowBlank, RowGit,
+				RowCardBlank, RowJob, RowMobileSpaces, RowMobileNewWorkspace, RowMobileNewTab,
+				RowMobileTab, RowMobileMenuItem, RowMobileForeignOyagoi:
 			}
 			style := uv.Style{Fg: f.Palette.Overlay1, Bg: bg, Attrs: uv.AttrBold, Underline: uv.UnderlineSingle}
 			f.Fill(1, y, max(0, s.Cols-2), 1, " ", style)
@@ -329,6 +332,7 @@ func drawMobile(f *Frame, in Input, out *Output) {
 				f.Fill(1, y, max(0, s.Cols-1), 1, " ", style)
 			}
 			f.Text(1, y, "  "+truncate(label, max(0, s.Cols-3)), style, s.Cols)
+		case RowAgent, RowSep, RowTitle, RowRule, RowBlank, RowCardBlank, RowJob:
 		}
 		if row.Kind == RowWorkspace && row.Ws == s.Active || row.Kind == RowMobileTab && row.Line == s.ActiveWorkspace().ActiveTab {
 			for x := 3; x < s.Cols; x++ {

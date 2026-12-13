@@ -18,8 +18,13 @@ linters:
   enable:
     - copyloopvar
     - durationcheck
+    - errorlint
+    - exhaustive
+    - forcetypeassert
     - makezero
     - misspell
+    - nilerr
+    - nilnil
     - rowserrcheck
     - sqlclosecheck
   settings:

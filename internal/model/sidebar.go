@@ -29,6 +29,7 @@ func (s Section) Label() string {
 		return "💼 work"
 	case SectionPersonal:
 		return "🏠 personal"
+	case SectionNone:
 	}
 	return "spaces"
 }
