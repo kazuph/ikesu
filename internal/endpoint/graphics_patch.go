@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
-	"image/draw"
 	"image/png"
 
 	"github.com/kazuph/ikesu/internal/kitty"
@@ -38,7 +37,13 @@ func canonicalGraphics(source kitty.Image) (kitty.Image, error) {
 			return kitty.Image{}, fmt.Errorf("PNG dimensions differ from image")
 		}
 		rgba := image.NewNRGBA(image.Rect(0, 0, source.Width, source.Height))
-		draw.Draw(rgba, rgba.Bounds(), decoded, decoded.Bounds().Min, draw.Src)
+		// Set preserves palette RGB values even when alpha is zero.
+		origin := decoded.Bounds().Min
+		for y := range rgba.Bounds().Dy() {
+			for x := range rgba.Bounds().Dx() {
+				rgba.Set(x, y, decoded.At(origin.X+x, origin.Y+y))
+			}
+		}
 		source.Format, source.Data = 32, rgba.Pix
 		return source, nil
 	}

@@ -323,6 +323,9 @@ func (a *Assets) runtimeIntact() bool {
 }
 
 func (a *Assets) trustedSource() (string, os.FileInfo, error) {
+	if a.nativeErr != nil {
+		return "", nil, a.nativeErr
+	}
 	target, info, err := trustedExecutable(a.Executable)
 	if err != nil {
 		return "", nil, err

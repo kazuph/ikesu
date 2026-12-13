@@ -134,8 +134,7 @@ func observeClaudeRoot(configRoot, cwd string, start time.Time) (string, bool) {
 	count := 0
 	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
-			// A projects directory can disappear while Claude rotates it.
-			return filepath.SkipDir
+			return nil //nolint:nilerr // WalkDir must visit entries returned alongside a ReadDir error.
 		}
 		if d.IsDir() || !strings.HasSuffix(d.Name(), ".jsonl") {
 			return nil

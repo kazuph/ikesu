@@ -11,7 +11,6 @@ import (
 	"flag"
 	"fmt"
 	"image"
-	"image/draw"
 	"image/png"
 	"io"
 	"os"
@@ -39,7 +38,13 @@ func rgba(data []byte, format, width, height int) ([]byte, error) {
 			return nil, fmt.Errorf("PNG dimensions changed")
 		}
 		out := image.NewNRGBA(image.Rect(0, 0, width, height))
-		draw.Draw(out, out.Bounds(), img, img.Bounds().Min, draw.Src)
+		// Set preserves palette RGB values even when alpha is zero.
+		origin := img.Bounds().Min
+		for y := range out.Bounds().Dy() {
+			for x := range out.Bounds().Dx() {
+				out.Set(x, y, img.At(origin.X+x, origin.Y+y))
+			}
+		}
 		return out.Pix, nil
 	}
 	if format == 32 && len(data) == width*height*4 {

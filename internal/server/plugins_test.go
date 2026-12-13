@@ -9,6 +9,7 @@ import (
 	"github.com/kazuph/ikesu/internal/teststate"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -162,12 +163,47 @@ func TestOverlaySocketCommandAndPaneAddressing(t *testing.T) {
 	}
 }
 
-func TestPluginErrorCodeRecognizesWrappedAPIError(t *testing.T) {
-	err := fmt.Errorf("plugin action: %w", &api.Error{Code: "plugin_disabled", Message: "disabled"})
-	if got := pluginErrorCode(err); got != "plugin_disabled" {
-		t.Fatalf("wrapped error code = %q", got)
+func TestPluginActionRequestPreservesWrappedAPIErrorCode(t *testing.T) {
+	teststate.Lock(t)
+	s := newTestServer(t, "plugin-errors")
+	root := t.TempDir()
+	store := &plugin.Store{ConfigRoot: t.TempDir(), StateRoot: t.TempDir(), Version: "0.1.0"}
+	const manifest = `id="error.test"
+name="Error Test"
+version="0.1.0"
+min_ikesu_version="0.1.0"
+platforms=["macos","linux"]
+[[actions]]
+id="run"
+title="Run"
+command=["/usr/bin/true"]
+`
+	if err := os.WriteFile(filepath.Join(root, "ikesu-plugin.toml"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
 	}
-	if got := pluginErrorCode(errors.New("plain failure")); got != "plugin_error" {
-		t.Fatalf("fallback error code = %q", got)
+	if _, err := store.Link(root, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "wrapped API error", err: fmt.Errorf("plugin action: %w", &api.Error{Code: "plugin_disabled", Message: "disabled"}), want: "plugin_disabled"},
+		{name: "plain failure", err: errors.New("plain failure"), want: "plugin_error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			started := false
+			s.plugins = &plugin.Engine{Store: store, StartCommand: func(plugin.Installed, []string, *exec.Cmd) error {
+				started = true
+				return tc.err
+			}}
+			response := s.pluginRequest(&api.Request{ID: "invoke", Method: "plugin.action.invoke",
+				Params: api.MarshalParams(map[string]string{"plugin_id": "error.test", "action_id": "run"}),
+			})
+			if !started || response.Err == nil || response.Err.Code != tc.want || response.Err.Message != tc.err.Error() {
+				t.Fatalf("action start reached=%t, response=%+v, want %s: %v", started, response.Err, tc.want, tc.err)
+			}
+		})
 	}
 }
