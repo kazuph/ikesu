@@ -24,8 +24,8 @@ type Bound struct {
 }
 
 // System describes an exploration. Init must return fresh values in the same
-// order on each call. Actions must return stable descriptors independent of
-// mutable state. Step must call production code and be deterministic on replay.
+// order on each call. Actions must return actions in the same order for the same
+// state. Step must call production code and be deterministic on replay.
 // Actions, Name, Pre and Inv must not mutate state. If Key is set, it must
 // encode the complete state without collisions.
 type System[S, A any] struct {
@@ -53,7 +53,7 @@ func Exhaust[S, A any](t testing.TB, b Bound, sys System[S, A]) {
 	var result Result
 	passed := false
 	defer func() {
-		if err := writeReceipt(b.Name, result, passed); err != nil {
+		if err := writeReceipt(t.Name(), b.Name, result, passed); err != nil {
 			t.Fatal(err)
 		}
 	}()
@@ -75,7 +75,7 @@ func Run[S, A any](b Bound, sys System[S, A]) (Result, error) {
 	}
 	type path struct {
 		initial int
-		actions []A
+		actions []int
 	}
 	seen := make(map[string]struct{})
 	var nextDepth []path
@@ -102,8 +102,13 @@ func Run[S, A any](b Bound, sys System[S, A]) (Result, error) {
 			return zero, fmt.Errorf("%s: Init returned %d states on replay, want %d", b.Name, len(states), len(initial))
 		}
 		state := states[p.initial]
-		for _, a := range p.actions {
-			state = sys.Step(state, a)
+		for _, index := range p.actions {
+			actions := sys.Actions(state)
+			if index >= len(actions) {
+				var zero S
+				return zero, fmt.Errorf("%s: action index %d unavailable on replay of %v", b.Name, index, p.actions)
+			}
+			state = sys.Step(state, actions[index])
 		}
 		return state, nil
 	}
@@ -120,8 +125,17 @@ func Run[S, A any](b Bound, sys System[S, A]) (Result, error) {
 			if err != nil {
 				return result, err
 			}
-			for _, action := range sys.Actions(state) {
+			for index := range sys.Actions(state) {
 				result.Transitions++
+				branch, err := replay(p)
+				if err != nil {
+					return result, err
+				}
+				actions := sys.Actions(branch)
+				if index >= len(actions) {
+					return result, fmt.Errorf("%s: action index %d unavailable on replay of %v", b.Name, index, p.actions)
+				}
+				action := actions[index]
 				name := sys.Name(action)
 				if name == "" {
 					return result, fmt.Errorf("%s: empty action name for %v", b.Name, action)
@@ -129,16 +143,12 @@ func Run[S, A any](b Bound, sys System[S, A]) (Result, error) {
 				if _, ok := result.PerAction[name]; !ok {
 					result.PerAction[name] = 0
 				}
-				branch, err := replay(p)
-				if err != nil {
-					return result, err
-				}
 				if sys.Pre != nil && !sys.Pre(branch, action) {
 					result.Assumed++
 					continue
 				}
 				result.PerAction[name]++
-				child := path{p.initial, append(slices.Clone(p.actions), action)}
+				child := path{p.initial, append(slices.Clone(p.actions), index)}
 				if err := visit(child, sys.Step(branch, action)); err != nil {
 					return result, err
 				}
