@@ -7,6 +7,8 @@ import (
 	"go/token"
 	"io"
 	"maps"
+	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -95,20 +97,25 @@ func (s *Scan) addDiagnostic(target, pkg, analyzer string, d diagnostic, finding
 	default:
 		return fmt.Errorf("%s %s: unexpected analyzer %q", target, pkg, analyzer)
 	}
-	src, pos, err := s.diagnosticSource(d.Posn)
-	if err != nil {
-		return err
-	}
-	if analyzer == "discardaudit" {
-		entry, ok := src.discards[pos]
-		if !ok {
-			return fmt.Errorf("%s: typed discard is absent from the syntax inventory", d.Posn)
+	decl := "(package)"
+	if analyzer == "checklocks" && d.Posn == "-" {
+		// Some lock-state diagnostics have token.NoPos and apply to the package.
+	} else {
+		src, pos, err := s.diagnosticSource(d.Posn, d.Message, analyzer == "nilaway")
+		if err != nil {
+			return err
 		}
-		// An ordinary file can occur in both the package and its test variant.
-		typed[[2]string{entry.Path, strconv.Itoa(int(pos))}] = entry
-		return nil
+		decl = src.declarationAt(pos)
+		if analyzer == "discardaudit" {
+			entry, ok := src.discards[pos]
+			if !ok {
+				return fmt.Errorf("%s: typed discard is absent from the syntax inventory", d.Posn)
+			}
+			// An ordinary file can occur in both the package and its test variant.
+			typed[[2]string{entry.Path, strconv.Itoa(int(pos))}] = entry
+			return nil
+		}
 	}
-	decl := src.declarationAt(pos)
 	msg := embeddedPosition.ReplaceAllString(d.Message, "<位置>")
 	msg = strings.Join(strings.Fields(variableLine.ReplaceAllString(msg, "<行>")), " ")
 	fingerprint, err := json.Marshal([4]string{analyzer, pkg, decl, msg})
@@ -127,7 +134,7 @@ func (s *Scan) addDiagnostic(target, pkg, analyzer string, d diagnostic, finding
 	return nil
 }
 
-func (s *Scan) diagnosticSource(position string) (*source, token.Pos, error) {
+func (s *Scan) diagnosticSource(position, message string, nilaway bool) (*source, token.Pos, error) {
 	match := vetPosition.FindStringSubmatch(position)
 	if match == nil {
 		return nil, 0, fmt.Errorf("invalid vet source position %q", position)
@@ -137,6 +144,11 @@ func (s *Scan) diagnosticSource(position string) (*source, token.Pos, error) {
 		return nil, 0, err
 	}
 	src := s.files[name]
+	if src == nil && nilaway && !filepath.IsAbs(match[1]) && path.Base(name) == name {
+		// Imported facts sometimes retain only the basename. NilAway's flow
+		// message carries the package-relative path for that same source line.
+		src = s.nilawaySource(name, match[2], message)
+	}
 	line, lineErr := strconv.Atoi(match[2])
 	column, columnErr := strconv.Atoi(match[3])
 	if src == nil || lineErr != nil || columnErr != nil || line < 1 || line > src.file.LineCount() || column < 1 {
@@ -151,4 +163,25 @@ func (s *Scan) diagnosticSource(position string) (*source, token.Pos, error) {
 		return nil, 0, fmt.Errorf("vet column is outside the source line: %s", position)
 	}
 	return src, start + token.Pos(column-1), nil
+}
+
+func (s *Scan) nilawaySource(basename, line, message string) *source {
+	var result *source
+	for _, location := range embeddedPosition.FindAllString(message, -1) {
+		index := strings.Index(location, ".go:")
+		filename := location[:index+3]
+		lineNumber, _, _ := strings.Cut(location[index+4:], ":")
+		if path.Base(filename) != basename || lineNumber != line {
+			continue
+		}
+		for name, candidate := range s.files {
+			if filename == name || strings.HasSuffix(name, "/"+filename) {
+				if result != nil && result != candidate {
+					return nil
+				}
+				result = candidate
+			}
+		}
+	}
+	return result
 }
