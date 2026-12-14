@@ -26,9 +26,11 @@ func TestOldGenerationMailAndJobAreNotQueuedForReplacement(t *testing.T) {
 		t.Fatal("pane was not recreated")
 	}
 	sup := runtime.NewSupervisor()
-	if _, err := sup.SpawnWith(id, t.TempDir(), 80, 20, nil, []string{"/bin/cat"}); err != nil {
+	spawned, err := sup.SpawnWith(id, t.TempDir(), 80, 20, nil, agentCatArgv(t, "codex"))
+	if err != nil {
 		t.Fatal(err)
 	}
+	waitForegroundAgent(t, spawned, "codex")
 	defer sup.Kill(id)
 	s := &Server{sup: sup, mailCh: make(chan mailWrite, 4), mailInFlight: map[int64]bool{}, jobInFlight: map[string]bool{}}
 	s.app = tui.NewApp(state, sup, io.Discard, t.TempDir())

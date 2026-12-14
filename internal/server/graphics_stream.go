@@ -83,8 +83,10 @@ func (s *Server) serveGraphicsStream(ctx context.Context, conn net.Conn, reader 
 			fail("frame requires data_length or file")
 			return
 		}
-		if *frame.DataLength > uint64(^uint(0)>>1) {
-			fail("frame data length exceeds addressable memory")
+		// Check the declared length before reading any body byte: a frame
+		// above the session inline budget can never be installed.
+		if *frame.DataLength > api.MaxGraphicsInlineBytes {
+			fail(fmt.Sprintf("frame data length exceeds %d bytes", api.MaxGraphicsInlineBytes))
 			return
 		}
 		data, err := frames.body(*frame.DataLength)

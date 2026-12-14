@@ -400,7 +400,11 @@ func (p *Pane) writeRecorded(chunk []byte) {
 			r.partial = r.partial[:0]
 		}
 		if state != ansi.NormalState {
-			r.partial = append(r.partial, chunk[:n]...)
+			// Same bound as the emulator's own pending sequence: the head
+			// is enough to restore the parser state after a handoff.
+			if room := vt.MaxPendingSequence - len(r.partial); room > 0 {
+				r.partial = append(r.partial, chunk[:min(n, room)]...)
+			}
 		} else {
 			r.partial = r.partial[:0]
 		}

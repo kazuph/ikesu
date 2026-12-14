@@ -44,6 +44,10 @@ func (m *machineClient) start(id string, supplied io.ReadWriteCloser) {
 	e.attempt++
 	attempt := e.attempt
 	e.connection = nil
+	if e.inputOrder == nil {
+		e.inputOrder = newInputOrder()
+	}
+	order := e.inputOrder
 	e.retry.started(time.Now())
 	if e.reason == "" {
 		e.status = "connecting"
@@ -98,7 +102,7 @@ func (m *machineClient) start(id string, supplied io.ReadWriteCloser) {
 				}
 			}
 		}
-		connection, err := connectEndpoint(stream, hidden, size, &settings, fileTransport, selection)
+		connection, err := connectEndpoint(stream, hidden, size, &settings, fileTransport, selection, order)
 		if err != nil {
 			m.post(ctx, endpointEvent{id: id, attempt: attempt, err: err})
 			return
@@ -428,7 +432,9 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 			return pumpDone, true
 		}
 
-		if event.id != m.active && message.RequestAck {
+		// requestPending or the upgrade replay above may have failed and
+		// retired this connection; there is nobody left to acknowledge.
+		if event.id != m.active && message.RequestAck && e.connection != nil {
 			regions := render.Compose(input)
 			regions.Frame = nil
 			_ = e.connection.enqueue(msg{Type: "rendered", Rendered: regions, FocusEpoch: e.epoch})
@@ -655,6 +661,10 @@ func (m *machineClient) failAt(id string, err error, now time.Time) {
 	if e.cancel != nil {
 		e.cancel()
 	}
+	// The retired transport may still have events queued, including its EOF.
+	// Retire its attempt so they cannot advance backoff again or replace the
+	// reason shown for this disconnect.
+	e.attempt++
 	e.connection = nil
 	if m.oyagoi != nil && m.oyagoi.Machine == id {
 		for target := range m.endpoints {

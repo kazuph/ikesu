@@ -174,6 +174,7 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	if len(os.Args) == 5 && os.Args[1] == "--session" && os.Args[3] == "server" && os.Args[4] == "--handoff-import" {
+		installHandoffImportFault(os.Getenv(handoffImportFaultEnv))
 		code, err := RunHandoffImport(os.Args[2], "test-importer")
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
