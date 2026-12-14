@@ -31,9 +31,13 @@ var leanClaims = []leanClaim{
 	{"panes_ids", "PanesIds", "Geometry"},
 	{"panes_inside", "PanesInside", "Geometry"},
 	{"panes_tile", "PanesTile", "Geometry"},
+	{"ratio_only_keeps_leaves", "RatioOnlyKeepsLeaves", "Functional"},
 	{"restore_wf", "RestoreWF", "Tree"},
+	{"rotate_inverse", "RotateInverse", "Functional"},
+	{"rotate_leaves", "RotateLeaves", "Functional"},
 	{"run_wf", "RunWF", "Operations"},
 	{"step_wf", "StepWF", "Operations"},
+	{"swap_involution", "SwapInvolution", "Functional"},
 	{"tileBool_iff", "TileBoolIff", "TileCheck"},
 	{"wfBool_iff", "WfBoolIff", "Tree"},
 }

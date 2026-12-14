@@ -18,7 +18,15 @@ func (l *Layout) GobDecode(data []byte) error {
 	if err := gob.NewDecoder(bytes.NewReader(data)).Decode(&value); err != nil {
 		return err
 	}
-	l.root, l.focus, l.order = value.Root, value.Focus, value.Order
+	// The payload comes from another process (display transport, live
+	// handoff, possibly an older version). Reject a structurally broken
+	// tree and leave the receiver untouched; repair ratios, focus and order
+	// so the adopted layout satisfies Validate.
+	decoded, err := decodeRepair(value.Root, value.Focus, value.Order)
+	if err != nil {
+		return err
+	}
+	*l = *decoded
 	return nil
 }
 

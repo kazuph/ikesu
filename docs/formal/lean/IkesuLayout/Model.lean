@@ -154,7 +154,7 @@ def insertAfter (target newPane : Nat) (order : List Nat) : List Nat :=
 
 def splitLayout (ops : RatioOps ρ) (l : Layout ρ) (target : Nat) (dir : Dir) (newPane : Nat)
     (ratio : ρ) (focus append : Bool) : Layout ρ × Bool :=
-  if l.root.leaves.contains target then
+  if l.root.leaves.contains target && !l.root.leaves.contains newPane then
     (⟨l.root.splitAt target dir newPane (ops.clamp ratio),
       if focus then newPane else l.focus,
       if append then l.order ++ [newPane] else insertAfter target newPane l.order⟩, true)
@@ -358,8 +358,6 @@ def step (ops : RatioOps ρ) (op : Op ρ) (l : Layout ρ) : Layout ρ :=
 
 def Op.Admissible (op : Op ρ) (l : Layout ρ) : Prop :=
   match op with
-  | .splitAt _ _ id _ _ | .splitImplicit _ id _ _ | .splitFocused _ id =>
-    id ∉ l.root.leaves
   | .removeLeaf _ => 2 ≤ l.root.leaves.length
   | _ => True
 
