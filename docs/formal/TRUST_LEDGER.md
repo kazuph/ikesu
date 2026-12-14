@@ -18,7 +18,7 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `8c48d127cccb39438dceaf7331cf66bfafa4660470e91a82922f264d9e69214e`。仮定の SHA-256 は `d391e11e8b3859e407d09b4b05674bb5414cd9455942b46ccfd441a31eaada08`。
+基盤全体の SHA-256 は `de9850672ebe7ffa5e202e167ebb769b783b46b24ce731812948181632b6b860`。仮定の SHA-256 は `d391e11e8b3859e407d09b4b05674bb5414cd9455942b46ccfd441a31eaada08`。
 
 - .github/workflows/ci.yml `6a8b7cee265c2e9f70f289af17708ddb7ab851ec203db6c56170bd362892446e`
 - .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
@@ -355,6 +355,7 @@ Go 1.27.5、スキーマ 2
 - third_party/vt/flat_cell.go
 - third_party/vt/flat_cell_test.go
 - third_party/vt/focus.go
+- third_party/vt/fuzz_emulator_test.go
 - third_party/vt/go.mod
 - third_party/vt/go.sum
 - third_party/vt/graphics.go
@@ -366,16 +367,19 @@ Go 1.27.5、スキーマ 2
 - third_party/vt/handoff_ring_test.go
 - third_party/vt/handoff_test.go
 - third_party/vt/hot_mode_flags_test.go
+- third_party/vt/image_cursor_bound_test.go
 - third_party/vt/key.go
 - third_party/vt/keyboard_state.go
 - third_party/vt/keyboard_state_test.go
 - third_party/vt/keyboard_test.go
 - third_party/vt/lazy_alt_screen_contract_test.go
 - third_party/vt/lazy_alt_screen_test.go
+- third_party/vt/margin_clamp_test.go
 - third_party/vt/mode.go
 - third_party/vt/mouse.go
 - third_party/vt/osc.go
 - third_party/vt/osc_test.go
+- third_party/vt/pending_sequence_cap_test.go
 - third_party/vt/pixel_geometry.go
 - third_party/vt/plain_row_predicate_test.go
 - third_party/vt/reflow.go
@@ -396,6 +400,7 @@ Go 1.27.5、スキーマ 2
 - third_party/vt/reflow_shape_test.go
 - third_party/vt/reflow_stream_reference_test.go
 - third_party/vt/reflow_stream_test.go
+- third_party/vt/repeat_bound_test.go
 - third_party/vt/runtime_ascii.go
 - third_party/vt/runtime_ascii_alias_legacy_test.go
 - third_party/vt/runtime_ascii_flat.go
@@ -634,9 +639,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 59 パッケージ（テスト構成を含む）、1784 ファイル。
+- linux/amd64 の解析対象は 59 パッケージ（テスト構成を含む）、1790 ファイル。
 
-- darwin/arm64 の解析対象は 59 パッケージ（テスト構成を含む）、1791 ファイル。
+- darwin/arm64 の解析対象は 59 パッケージ（テスト構成を含む）、1797 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -663,6 +668,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/guard | 32 | 171 | 27 | 33 | 171 | 26 | 30 |
 | github.com/kazuph/ikesu/internal/herdrimport | 0 | 6 | 0 | 0 | 6 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/input | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
+| github.com/kazuph/ikesu/internal/kitty | 1 | 2 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/latency | 4 | 2 | 3 | 3 | 2 | 3 | 3 |
 | github.com/kazuph/ikesu/internal/layout | 1 | 1 | 3 | 3 | 1 | 3 | 3 |
 | github.com/kazuph/ikesu/internal/machine | 10 | 2 | 5 | 5 | 2 | 5 | 5 |
@@ -670,7 +676,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/notify | 0 | 2 | 1 | 1 | 2 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/platform | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/plugin | 5 | 5 | 2 | 3 | 5 | 2 | 3 |
-| github.com/kazuph/ikesu/internal/render | 4 | 28 | 78 | 109 | 28 | 78 | 109 |
+| github.com/kazuph/ikesu/internal/render | 4 | 32 | 78 | 109 | 32 | 78 | 109 |
 | github.com/kazuph/ikesu/internal/runtime | 35 | 37 | 41 | 71 | 38 | 41 | 71 |
 | github.com/kazuph/ikesu/internal/sandbox | 3 | 6 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 13 | 23 | 3 | 13 | 23 |
@@ -689,7 +695,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 735 | 889 | 774 | 1091 | 899 | 773 | 1088 |
+| 合計 | 736 | 895 | 774 | 1091 | 905 | 773 | 1088 |
 
 ## 有界全数検査 (1 件)
 
@@ -699,7 +705,7 @@ Go 1.27.5、スキーマ 2
 
 - github.com/kazuph/ikesu/internal/layout（テスト 11 ファイル） `89c57e143b30aa24b24aa5a2bb9e9b7c870030c8a2fb521d8ff6e9cde83bd69b`
 
-- github.com/kazuph/ikesu/internal/render（テスト 144 ファイル） `f153b31125dbdfc556dd7afb123cefe1f6ccd944ed9acb8cd3a360cf3d9f428e`
+- github.com/kazuph/ikesu/internal/render（テスト 146 ファイル） `8e40ef5e2664bfb623b05c130bee254d4e1810d9be5c54c2c8b16f093afb73a8`
 
 - github.com/kazuph/ikesu/internal/tui（テスト 187 ファイル） `8fe4f6dfce3b8bfb616c2d544d5e919ef18ffdec7b66822febab92b4332a3f62`
 
