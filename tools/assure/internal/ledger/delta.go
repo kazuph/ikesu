@@ -135,6 +135,15 @@ func Compare(base, head Ledger, changedTCB []string) Changes {
 	for _, p := range head.Lean {
 		leanHead[p.Theorem] = p
 	}
+	leanBase := make(map[string]bool, len(base.Lean))
+	for _, old := range base.Lean {
+		leanBase[old.Theorem] = true
+	}
+	for _, p := range head.Lean {
+		if !leanBase[p.Theorem] {
+			c.Expansion = append(c.Expansion, "Lean 定理の追加: "+p.Theorem)
+		}
+	}
 	for _, old := range base.Lean {
 		next, ok := leanHead[old.Theorem]
 		switch {

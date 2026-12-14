@@ -14,7 +14,7 @@ import (
 	"github.com/kazuph/ikesu/internal/api"
 )
 
-func authorizeLegacy(c Config, root string, i Input, via string, errOut io.Writer, await Await, override *Verdict) bool {
+func authorizeLegacy(_ Config, root string, i Input, via string, errOut io.Writer, await Await, override *Verdict) bool {
 	if i.probes == nil {
 		i = withProbeMemo(i)
 	}
@@ -32,7 +32,7 @@ func authorizeLegacy(c Config, root string, i Input, via string, errOut io.Write
 	if !active {
 		return true
 	}
-	c = *m.Policy
+	c := *m.Policy
 	if !c.Active() {
 		return true
 	}
