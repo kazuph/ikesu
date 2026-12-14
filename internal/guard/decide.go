@@ -94,6 +94,7 @@ func decide(in decideInput) decideResult {
 		case grantTemporary, grantDay:
 			by := string(in.Grant)
 			r.Decision, r.Suppressed, r.AllowedBy = "allow", by, by
+		case grantNone:
 		}
 	}
 	// 6. L1 の既定 allow を記録して通す。
