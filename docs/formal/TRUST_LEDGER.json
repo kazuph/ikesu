@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "1fd6f9ac5c550eda73e49af6c41178485a71c465217fc53629cdf143c2bc886d",
+      "sha256": "3172443876102481719188b10eaefcef087618d1363db46bf287a42563db5d08",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -37369,7 +37369,7 @@
   ],
   "specs": {
     "github.com/kazuph/ikesu/internal/cli": {
-      "sha256": "319a360f79e7eeff3a67298f597498ef3ed73e32761540d159598ef2f42e59fb",
+      "sha256": "7d5b7abe19fac485e495df4c609b95581174e2c71f4035767953cd13d7ec8db7",
       "files": [
         "internal/cli/agent_explain_test.go",
         "internal/cli/agent_prompt_test.go",
