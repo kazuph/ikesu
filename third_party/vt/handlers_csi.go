@@ -424,9 +424,12 @@ func (e *Emulator) registerDefaultCsiHandlers() {
 			bottom = height
 		}
 
-		if top >= bottom {
+		if top >= bottom || top > height {
 			return false
 		}
+		// A bottom margin past the last row means the last row, so the
+		// scroll region always stays inside the screen buffer.
+		bottom = min(bottom, height)
 
 		// Rect is [x, y) which means y is exclusive. So the top margin
 		// is the top of the screen minus one.
@@ -457,9 +460,12 @@ func (e *Emulator) registerDefaultCsiHandlers() {
 				right = width
 			}
 
-			if left >= right {
+			if left >= right || left > width {
 				return false
 			}
+			// A right margin past the last column means the last column,
+			// so the region always stays inside the screen buffer.
+			right = min(right, width)
 
 			e.scr.setHorizontalMargins(left-1, right)
 
