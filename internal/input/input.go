@@ -19,8 +19,28 @@ const MouseFlushMs = 150
 // EndpointEscapeFlushMs is the observed standalone Escape wait in 0.2.55's client.
 const EndpointEscapeFlushMs = 150
 
+// PasteIdleMs is how long a bracketed paste may stall before it is treated
+// as complete. A lost CSI 201~ (a dropped connection or a terminal that
+// stalled mid-paste) otherwise turns every later key into paste text
+// forever. Five seconds is far longer than any gap inside one paste from a
+// local or remote terminal, and short enough that typing visibly recovers.
+const PasteIdleMs = 5000
+
+// MaxPasteBytes bounds one bracketed paste. The pane writer refuses a write
+// larger than this whole (runtime ptyInputLimit), so a larger paste could
+// never reach the pane; it is dropped up to its end marker instead of being
+// held in memory.
+const MaxPasteBytes = 8 << 20
+
 // sgrTailCap bounds how many bytes the orphaned-SGR-tail discards.
 const sgrTailCap = 32
+
+// maxPendingInput bounds one incomplete input sequence. The largest
+// legitimate one is an OSC 52 clipboard reply: the endpoint protocol caps
+// clipboard text at 1 MiB, which is about 1.4 MiB of base64. A sequence that
+// outgrows the bound is dropped through its terminator instead of being
+// buffered (and rescanned) without limit.
+const maxPendingInput = 4 << 20
 
 // Kind classifies decoded input events.
 type Kind int
@@ -69,7 +89,28 @@ type Framer struct {
 	// paste collects bracketed-paste payload bytes until CSI 201~.
 	paste    bool
 	pasteBuf []byte
+	// pasteDropped marks a paste that outgrew MaxPasteBytes; only the tail
+	// needed to find the end marker is kept.
+	pasteDropped bool
+
+	// scanned is how far the incomplete sequence at the head of buf was
+	// already scanned without finding its end, so each Push only scans the
+	// new bytes (linear instead of quadratic in the sequence length).
+	scanned int
+	// discard is the kind of an oversized sequence whose remaining bytes
+	// are dropped up to its terminator.
+	discard seqKind
 }
+
+// seqKind tells how an unbounded sequence ends.
+type seqKind int
+
+const (
+	seqOther  seqKind = iota
+	seqString         // OSC/DCS/SOS/PM/APC: BEL or ESC \
+	seqCSI            // parameter bytes then a final byte
+	seqSS3            // parameter bytes then a final byte
+)
 
 // PendingBytes returns incomplete input for a newly started framer.
 func (f *Framer) PendingBytes() []byte {
@@ -96,8 +137,13 @@ func (f *Framer) Push(b []byte) []Event {
 // FlushTimeout resolves buffered input after TimeoutMs of inactivity.
 func (f *Framer) FlushTimeout() []Event {
 	if f.paste {
-		return nil
+		// The paste stalled for PasteIdleMs: deliver what arrived and read
+		// keys again.
+		return f.endPaste(nil)
 	}
+	// An oversized sequence that stalled is over, like any other
+	// incomplete sequence at timeout.
+	f.discard = seqOther
 	if len(f.buf) == 0 {
 		return nil
 	}
@@ -119,6 +165,9 @@ func (f *Framer) FlushTimeout() []Event {
 
 // TimeoutMs selects the idle wait for the pending sequence.
 func (f *Framer) TimeoutMs() int {
+	if f.paste {
+		return PasteIdleMs
+	}
 	if f.escHeld {
 		return IdleFlushMs
 	}
@@ -133,7 +182,7 @@ func (f *Framer) TimeoutMs() int {
 
 // Pending reports whether buffered bytes await more input or a flush.
 func (f *Framer) Pending() bool {
-	return len(f.buf) > 0 || f.paste
+	return len(f.buf) > 0 || f.paste || f.discard != seqOther
 }
 
 // drain decodes as many complete events as possible from f.buf. At timeout
@@ -142,14 +191,27 @@ func (f *Framer) Pending() bool {
 func (f *Framer) drain(forced bool) []Event {
 	var out []Event
 	for len(f.buf) > 0 {
+		if f.discard != seqOther {
+			n, done := discardLen(f.buf, f.discard)
+			f.buf = f.buf[n:]
+			if !done {
+				break
+			}
+			f.discard = seqOther
+			continue
+		}
 		if f.paste {
 			n, done := f.collectPaste(f.buf)
 			f.buf = f.buf[n:]
 			if done {
-				out = append(out, Event{Kind: KindPaste, Text: string(f.pasteBuf)})
-				f.pasteBuf = f.pasteBuf[:0]
-				f.paste = false
+				out = f.endPaste(out)
 				continue
+			}
+			if len(f.pasteBuf) > MaxPasteBytes {
+				// Keep only what may hold the start of a split end marker.
+				keep := len("\x1b[201~") - 1
+				f.pasteBuf = append(f.pasteBuf[:0], f.pasteBuf[len(f.pasteBuf)-keep:]...)
+				f.pasteDropped = true
 			}
 			break
 		}
@@ -167,14 +229,23 @@ func (f *Framer) drain(forced bool) []Event {
 			continue
 		}
 
-		n, complete := seqLen(f.buf)
+		n, complete := seqLen(f.buf, f.scanned)
 		if !complete {
+			if len(f.buf) > maxPendingInput {
+				// Drop the oversized sequence; its tail must not become keys.
+				f.discard = pendingKind(f.buf)
+				f.buf = f.buf[:0]
+				f.scanned = 0
+				continue
+			}
 			if !forced || incompleteRune(f.buf) {
+				f.scanned = max(len(f.buf)-1, 0)
 				break
 			}
 			// At timeout, decode what we have; unknowns are dropped.
 			n = len(f.buf)
 		}
+		f.scanned = 0
 		raw := f.buf[:n]
 		// A minus is not an SGR parameter byte. The terminal decoder can
 		// stop at it; consume the complete report so its tail is never text.
@@ -189,6 +260,16 @@ func (f *Framer) drain(forced bool) []Event {
 		f.buf = f.buf[n2:]
 		out = append(out, f.convert(raw[:n2], ev))
 	}
+	return out
+}
+
+// endPaste leaves paste mode, appending the paste unless it was dropped.
+func (f *Framer) endPaste(out []Event) []Event {
+	if !f.pasteDropped {
+		out = append(out, Event{Kind: KindPaste, Text: string(f.pasteBuf)})
+	}
+	f.pasteBuf = f.pasteBuf[:0]
+	f.paste, f.pasteDropped = false, false
 	return out
 }
 
@@ -247,7 +328,9 @@ func isIncompleteSGRMouse(buf []byte) bool {
 	} else {
 		return false
 	}
-	if i >= len(buf) || buf[i] != '<' {
+	if i >= len(buf) || buf[i] != '<' || len(buf) > i+1+sgrTailCap {
+		// A mouse report is short; a longer run is not one, and checking
+		// only the head keeps this constant time per call.
 		return false
 	}
 	for i++; i < len(buf); i++ {
@@ -264,7 +347,9 @@ func isIncompleteSGRMouse(buf []byte) bool {
 
 // seqLen returns how many bytes the first input sequence occupies and
 // whether it is complete. Text (UTF-8 runs) counts as one rune-grapheme.
-func seqLen(b []byte) (int, bool) {
+// A non-zero from is where an earlier scan of the same head stopped: the
+// bytes before it hold no terminator, so the body scan resumes there.
+func seqLen(b []byte, from int) (int, bool) {
 	if len(b) == 0 {
 		return 0, false
 	}
@@ -273,15 +358,15 @@ func seqLen(b []byte) (int, bool) {
 		if len(b) == 1 {
 			return 0, false // could be a lone ESC or sequence prefix
 		}
-		return escSeqLen(b, 1)
+		return escSeqLen(b, 1, from)
 	case 0x9b: // C1 CSI
-		return csiLen(b, 1)
+		return csiLen(b, max(1, from))
 	case 0x9d: // C1 OSC
-		return strLen(b, 1)
+		return strLen(b, max(1, from))
 	case 0x90, 0x98, 0x9e, 0x9f: // DCS SOS PM APC
-		return strLen(b, 1)
+		return strLen(b, max(1, from))
 	case 0x8f: // C1 SS3
-		return ss3Len(b, 1)
+		return ss3Len(b, max(1, from))
 	default:
 		if b[0] < 0x80 {
 			return 1, true // ASCII control or printable
@@ -299,7 +384,7 @@ func seqLen(b []byte) (int, bool) {
 }
 
 // escSeqLen measures an ESC-introduced sequence. i points past the ESC.
-func escSeqLen(b []byte, i int) (int, bool) {
+func escSeqLen(b []byte, i, from int) (int, bool) {
 	if i >= len(b) {
 		return 0, false
 	}
@@ -314,13 +399,13 @@ func escSeqLen(b []byte, i int) (int, bool) {
 			}
 			return i + 5, true
 		}
-		return csiLen(b, i+1)
+		return csiLen(b, max(i+1, from))
 	case ']':
-		return strLen(b, i+1)
+		return strLen(b, max(i+1, from))
 	case 'P', '_', '^', 'X':
-		return strLen(b, i+1)
+		return strLen(b, max(i+1, from))
 	case 'O':
-		return ss3Len(b, i+1)
+		return ss3Len(b, max(i+1, from))
 	case 0x1b:
 		// ESC ESC <sequence> is a meta-prefixed key: terminals that send
 		// Option/Alt as ESC report Alt+Right as "\x1b\x1b[C". Measure the
@@ -332,7 +417,7 @@ func escSeqLen(b []byte, i int) (int, bool) {
 		if b[i+1] == 0x1b {
 			return i + 1, true
 		}
-		return escSeqLen(b, i+1)
+		return escSeqLen(b, i+1, from)
 	default:
 		if !utf8.FullRune(b[i:]) {
 			return 0, false
@@ -377,6 +462,74 @@ func strLen(b []byte, i int) (int, bool) {
 	return 0, false
 }
 
+// pendingKind classifies the incomplete sequence at the head of b.
+func pendingKind(b []byte) seqKind {
+	i := 0
+	for i < len(b) && b[i] == 0x1b {
+		i++
+	}
+	if i >= len(b) {
+		return seqOther
+	}
+	c := b[i]
+	if i == 0 {
+		switch c {
+		case 0x9b:
+			return seqCSI
+		case 0x9d, 0x90, 0x98, 0x9e, 0x9f:
+			return seqString
+		case 0x8f:
+			return seqSS3
+		}
+		return seqOther
+	}
+	switch c {
+	case '[':
+		return seqCSI
+	case ']', 'P', '_', '^', 'X':
+		return seqString
+	case 'O':
+		return seqSS3
+	}
+	return seqOther
+}
+
+// discardLen measures the rest of a dropped sequence of the given kind,
+// ending the same way strLen, csiLen and ss3Len do.
+func discardLen(b []byte, kind seqKind) (int, bool) {
+	for i, c := range b {
+		switch kind {
+		case seqString:
+			if c == 0x07 {
+				return i + 1, true
+			}
+			if c == 0x1b {
+				if i+1 >= len(b) {
+					return i, false // keep the ESC until its next byte
+				}
+				if b[i+1] == '\\' {
+					return i + 2, true
+				}
+				return i + 1, true
+			}
+		case seqCSI, seqSS3:
+			lo := byte(0x20)
+			if kind == seqSS3 {
+				lo = 0x30
+			}
+			if c >= 0x40 && c <= 0x7e {
+				return i + 1, true
+			}
+			if c < lo || c > 0x3f {
+				return i, true
+			}
+		default:
+			return 0, true
+		}
+	}
+	return len(b), false
+}
+
 // ss3Len scans an SS3 sequence: optional params then a final byte.
 func ss3Len(b []byte, i int) (int, bool) {
 	for ; i < len(b); i++ {
@@ -411,7 +564,7 @@ func (f *Framer) convert(raw []byte, ev uv.Event) Event {
 	case uv.MouseMotionEvent:
 		return Event{Kind: KindMouseMotion, Raw: append([]byte(nil), raw...), Mouse: uv.Mouse(e)}
 	case uv.PasteStartEvent:
-		f.paste = true
+		f.paste, f.pasteDropped = true, false
 		f.pasteBuf = f.pasteBuf[:0]
 		return Event{Kind: KindUnknown, Raw: append([]byte(nil), raw...)}
 	case uv.PasteEndEvent:

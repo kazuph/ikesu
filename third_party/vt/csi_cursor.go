@@ -10,7 +10,9 @@ import (
 func (e *Emulator) nextTab(n int) {
 	x, y := e.scr.CursorPosition()
 	scroll := e.scr.ScrollRegion()
-	for range n {
+	// Every move that changes x advances at least one column, so the width
+	// bounds the useful repeats of a pane-supplied count.
+	for range min(n, e.Width()) {
 		ts := e.tabstops.Next(x)
 		if ts < x {
 			break
@@ -39,7 +41,7 @@ func (e *Emulator) prevTab(n int) {
 		leftmargin = scroll.Min.X
 	}
 
-	for range n {
+	for range min(n, e.Width()) {
 		ts := e.tabstops.Prev(x)
 		if ts > x {
 			break
@@ -101,6 +103,14 @@ func (e *Emulator) carriageReturn() {
 func (e *Emulator) repeatPreviousCharacter(n int) {
 	if e.lastChar == 0 {
 		return
+	}
+	// Past one screenful of cells the repeats only scroll the same character
+	// through the screen again, and the cursor column repeats every width
+	// characters. Keeping the count's remainder modulo the width preserves
+	// where the cursor ends while one pane-supplied count (up to 2^31) can
+	// no longer hold the pane for minutes.
+	if cells := e.Width() * e.Height(); n > cells {
+		n = cells + (n-cells)%e.Width()
 	}
 	for range n {
 		e.handlePrint(e.lastChar)

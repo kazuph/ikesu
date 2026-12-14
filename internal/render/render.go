@@ -854,7 +854,7 @@ func drawCopyStatus(f *Frame, x, y, w int, hint string, endpoint bool) {
 
 func clipGrid(g [][]uv.Cell, w, h int) [][]uv.Cell {
 	if len(g) > h {
-		g = g[:h]
+		g = g[:max(h, 0)]
 	}
 	for _, row := range g {
 		if len(row) > w {
