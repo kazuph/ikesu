@@ -98,11 +98,10 @@ jobs:
         # image does not ship.
         run: |
           sudo apt-get update && sudo apt-get install -y zsh && test -x /bin/zsh
-          # Debian's global zshrc runs compinit, which stops an interactive
-          # shell to ask about group-writable function directories.
-          insecure=$(zsh -fc 'autoload -U compaudit; compaudit' 2>/dev/null || true)
-          if [ -n "$insecure" ]; then sudo chown root:root $insecure && sudo chmod go-w $insecure; fi
-          test -z "$(zsh -fc 'autoload -U compaudit; compaudit' 2>/dev/null || true)"
+          # Debian's global zshrc runs compinit in every interactive shell; in
+          # a guarded test shell its "mv -f .zcompdump" is itself cancelled.
+          # A developer's zsh has no global compinit, so skip it here too.
+          echo 'skip_global_compinit=1' | sudo tee -a /etc/zsh/zshenv
       - name: guard tests
         # Some tests start an interactive login zsh (zsh -lic), which needs a
         # controlling terminal; script(1) gives the run one.
