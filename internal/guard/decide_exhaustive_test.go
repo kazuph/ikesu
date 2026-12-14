@@ -130,6 +130,8 @@ func walkDecide(t *testing.T, in decideInput, answer string, asked map[decideNee
 		for _, f := range facts {
 			next(func(in *decideInput) { in.Written = f })
 		}
+	case needNone:
+		t.Fatal("a finished result is a leaf, not a question")
 	default:
 		t.Fatalf("unknown need %d", r.Need)
 	}
