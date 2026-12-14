@@ -314,7 +314,7 @@ func TestGuardGenerationRollbackAfterRealHandoffFailure(t *testing.T) {
 		s.rpc(api.MethodDecisionList, api.DecisionListParams{Status: "pending"}, &pending)
 		return len(pending.Decisions) == 1
 	})
-	if out, err := s.cli("decision", "answer", pending.Decisions[0].DecisionID, "approve"); err != nil {
+	if out, err := s.cliTTY("decision", "answer", pending.Decisions[0].DecisionID, "approve"); err != nil {
 		t.Fatal(out, err)
 	}
 	select {

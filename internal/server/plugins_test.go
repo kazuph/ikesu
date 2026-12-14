@@ -149,6 +149,11 @@ func TestOverlaySocketCommandAndPaneAddressing(t *testing.T) {
 	if refused.Err == nil || refused.Err.Code != "unsupported" {
 		t.Fatal(refused)
 	}
+	// pane.adjust_layout is not an API method (neither herdr's schema nor
+	// ikesu defines it): it must be unknown, not an overlay refusal.
+	if unknown := apiReq(t, dir, "pane.adjust_layout", map[string]any{"pane_id": opened.Pane.PaneID}); unknown.Err == nil || unknown.Err.Code != api.ErrUnknownMethod {
+		t.Fatal(unknown)
+	}
 	var during api.PaneListResult
 	apiOK(t, dir, "pane.list", map[string]any{}, &during)
 	if len(during.Panes) != len(before.Panes)+1 {

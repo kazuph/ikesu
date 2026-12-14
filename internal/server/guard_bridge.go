@@ -168,6 +168,22 @@ func withoutSpaceOptions(d api.Decision) api.Decision {
 	return d
 }
 
+// guardDayAllowOffered は、command_guard の判断待ちに「1日許可」を出してよいか（BUG-5、2026-12-14）。
+// 1日許可は Origin.Cwd の下の木の全部に効くので、選択肢と範囲は作る側に決めさせない。
+//   - 本物の guard の入口（binding のある判断待ち）でなければ出さない。生の decision.create は、
+//     選択肢と Origin.Cwd を自由に書けるため。
+//   - Origin.Cwd が広すぎる範囲（/・HOME・その上など。guard.DayScopeAllowed）なら出さない。
+func guardDayAllowOffered(p api.DecisionCreateParams, binding guardExecutionBinding) bool {
+	if binding.Owner <= 1 || binding.ProcessStart == "" || p.Origin == nil {
+		return false
+	}
+	return guard.DayScopeAllowed(p.Origin.Cwd)
+}
+
+func withoutDayAllow(options []api.DecisionOption) []api.DecisionOption {
+	return slices.DeleteFunc(slices.Clone(options), func(o api.DecisionOption) bool { return o.ID == "day_allow" })
+}
+
 func (s *Server) guardDecisionForPeer(d api.Decision, peer int) api.Decision {
 	if d.Kind == "command_guard" && d.Status == "pending" && slices.ContainsFunc(d.Options, isSpaceOption) && !s.guardBridgeMatches(peer) {
 		return withoutSpaceOptions(d)

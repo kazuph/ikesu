@@ -19,6 +19,7 @@ import (
 
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/dispatch"
+	"github.com/kazuph/ikesu/internal/platform"
 )
 
 // `ikesu run` (background + pane jobs), `ikesu run list|cancel`, `ikesu log`
@@ -319,6 +320,10 @@ func (r *runner) runListCLI(args []string) int {
 		fmt.Fprintln(r.errOut(), "usage: ikesu run list")
 		return 0
 	}
+	if len(args) > 0 {
+		fmt.Fprintf(r.errOut(), "unknown option: %s\nusage: ikesu run list\n", args[0])
+		return 2
+	}
 	store, err := dispatch.OpenReadOnly(dispatch.DBPath(r.o.Session))
 	if err != nil {
 		fmt.Fprintf(r.errOut(), "ikesu: cannot open store: %v\n", err)
@@ -366,6 +371,16 @@ func (r *runner) logCLI(args []string) int {
 		case "help", "--help", "-h":
 			printLogHelp(r)
 			return 0
+		case "rooms", "-f":
+			// herdr's CLI defines `log rooms` and `log -f`; ikesu does not
+			// implement them. Say so instead of treating `rooms` as a job id
+			// ("job not found") or `-f` as an unknown filter option.
+			hint := "use `ikesu msg rooms` for rooms with activity"
+			if args[0] == "-f" {
+				hint = "use `ikesu log` (one-shot timeline) or `ikesu log <job_id>`"
+			}
+			fmt.Fprintf(r.errOut(), "ikesu log %s is not implemented; %s\n", args[0], hint)
+			return 2
 		}
 		if !strings.HasPrefix(args[0], "-") {
 			return r.logJobCLI(args)
@@ -429,14 +444,25 @@ func (r *runner) logJobCLI(args []string) int {
 		logPath = matches[0]
 		fmt.Fprintf(r.out(), "%s (pane job)\n", jobID)
 	}
-	data, err := os.ReadFile(logPath)
+	// Logs are unbounded: read only the tail (or stream the whole log for
+	// --tail 0) instead of loading the file.
+	if tail == 0 {
+		f, err := os.Open(logPath)
+		if err != nil {
+			fmt.Fprintf(r.errOut(), "ikesu: cannot read log: %v\n", err)
+			return 1
+		}
+		defer f.Close()
+		if err := dispatch.CopyLogTrimmed(r.out(), f); err != nil {
+			fmt.Fprintf(r.errOut(), "ikesu: cannot read log: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	lines, err := dispatch.TailLogLines(logPath, tail, dispatch.LogTailMaxBytes)
 	if err != nil {
 		fmt.Fprintf(r.errOut(), "ikesu: cannot read log: %v\n", err)
 		return 1
-	}
-	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
-	if tail > 0 && len(lines) > tail {
-		lines = lines[len(lines)-tail:]
 	}
 	for _, l := range lines {
 		fmt.Fprintln(r.out(), l)
@@ -518,7 +544,8 @@ func (r *runner) paneRunWrapper(args []string) int {
 	defer log.Close()
 	if store, err := dispatch.Open(dispatch.DBPath(r.o.Session)); err == nil {
 		if job, e := store.CommandRow(jobID); e == nil && job != nil {
-			_ = store.MarkCommandRunning(jobID, int64(os.Getpid()))
+			identity, _ := platform.ProcessIdentity(os.Getpid())
+			_ = store.MarkCommandRunningIdentity(jobID, int64(os.Getpid()), identity)
 		}
 		store.Close()
 	}
@@ -650,26 +677,4 @@ func runCmdExitCode(cmd *exec.Cmd) int {
 		return 1
 	}
 	return 0
-}
-
-// A stopped server cannot confirm disappearance, so only a proven ID queues.
-func (r *runner) notifyPaneJob(caller, body string) {
-	params := api.MsgSendParams{Room: dispatch.JobsRoom, FromAgent: dispatch.RunShellActor, To: caller, Body: body}
-	if _, err := r.request("cli:pane-run:notify", api.MethodMsgSend, params); err == nil {
-		return
-	}
-	store, err := dispatch.Open(dispatch.DBPath(r.o.Session))
-	if err != nil {
-		fmt.Fprintln(r.errOut(), err)
-		return
-	}
-	defer store.Close()
-	if !dispatch.IsGlobalPaneID(caller) {
-		_ = store.InsertFailedMessage(dispatch.JobsRoom, "", dispatch.RunShellActor, caller, body, "job notification has no immutable caller pane", nil)
-		return
-	}
-	_, err = store.InsertMessage(dispatch.JobsRoom, "", dispatch.RunShellActor, caller, body, nil, false)
-	if err != nil {
-		fmt.Fprintln(r.errOut(), err)
-	}
 }

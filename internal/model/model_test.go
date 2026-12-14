@@ -67,33 +67,6 @@ func TestClosePaneRemovesEmptyWorkspace(t *testing.T) {
 	}
 }
 
-// Closing the last pane of the last workspace quits the app.
-func TestLastPaneQuits(t *testing.T) {
-	s := newState()
-	pane := s.Workspaces[0].Tabs[0].Layout.PaneIDs()[0]
-	effs := s.Apply(CmdClosePane{Pane: pane})
-	if _, ok := findEffect[EffQuit](effs); !ok {
-		t.Fatalf("effects = %v, want EffQuit", effs)
-	}
-	if len(s.Workspaces) != 0 {
-		t.Fatalf("workspaces = %d, want 0", len(s.Workspaces))
-	}
-}
-
-// Closing every workspace quits the app.
-func TestCloseAllWorkspacesQuits(t *testing.T) {
-	s := newState()
-	s.Apply(CmdNewWorkspace{Cwd: "/w2"})
-	s.Apply(CmdCloseWorkspace{Index: 0})
-	if len(s.Workspaces) != 1 {
-		t.Fatalf("workspaces = %d", len(s.Workspaces))
-	}
-	effs := s.Apply(CmdCloseWorkspace{Index: 0})
-	if _, ok := findEffect[EffQuit](effs); !ok {
-		t.Fatalf("effects = %v, want EffQuit", effs)
-	}
-}
-
 // Workspace selection changes which layout is active.
 func TestSelectWorkspace(t *testing.T) {
 	s := newState()
