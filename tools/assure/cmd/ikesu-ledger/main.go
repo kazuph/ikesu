@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/kazuph/ikesu/tools/assure/internal/coverage"
 	"github.com/kazuph/ikesu/tools/assure/internal/ledger"
 )
 
@@ -32,7 +33,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: ikesu-ledger generate|check|delta|spec-packages|tcb|lean-source|lean-inputs [options]")
+		return errors.New("usage: ikesu-ledger generate|check|coverage|delta|spec-packages|tcb|lean-source|lean-inputs [options]")
 	}
 	var opts options
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
@@ -80,6 +81,8 @@ func run(args []string) error {
 			}
 		}
 		return nil
+	case "coverage":
+		return checkCoverage(opts, fsys)
 	case "tcb":
 		paths, err := changedTrustedPaths(opts, fsys)
 		if err != nil {
@@ -225,4 +228,41 @@ func writeSummary(w io.Writer, summary string) error {
 	}
 	_, err = fmt.Fprintln(f, summary)
 	return errors.Join(err, f.Close())
+}
+
+// checkCoverage validates docs/formal/COVERAGE.json against the repository.
+// With --lean-audit, Lean evidence must name a theorem the audit printed.
+func checkCoverage(opts options, root *os.Root) error {
+	data, err := root.ReadFile(coverage.Path)
+	if err != nil {
+		return err
+	}
+	l, err := coverage.Parse(data)
+	if err != nil {
+		return err
+	}
+	repo := coverage.Repo{FS: root.FS()}
+	if opts.leanAudit != "" {
+		audit, err := os.ReadFile(opts.leanAudit)
+		if err != nil {
+			return err
+		}
+		repo.LeanTheorems = map[string]bool{}
+		for _, line := range strings.Split(string(audit), "\n") {
+			name, _, ok := strings.Cut(line, "\t")
+			if ok && name != "source-sha256" {
+				repo.LeanTheorems[name] = true
+			}
+		}
+	}
+	if err := coverage.Check(l, repo); err != nil {
+		return err
+	}
+	counts := map[coverage.Class]int{}
+	for _, e := range l.Entries {
+		counts[e.Class]++
+	}
+	fmt.Printf("coverage: %d entries (proven %d, bounded %d, tested %d, unverified %d), %d exclusions\n",
+		len(l.Entries), counts[coverage.Proven], counts[coverage.Bounded], counts[coverage.Tested], counts[coverage.Unverified], len(l.Exclusions))
+	return nil
 }

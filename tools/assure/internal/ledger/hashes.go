@@ -134,5 +134,8 @@ func TrustedPaths(fsys fs.FS) ([]string, error) {
 	}
 	return append(dirs, "tools/assure/", ".github/workflows/", "internal/assure/", "internal/teststate/",
 		".golangci.yml", "scripts/assure.sh", "scripts/test-go.py", "go.mod", "go.sum",
-		"docs/formal/APPROVERS", "docs/formal/ASSUMPTIONS.md"), nil
+		"docs/formal/APPROVERS", "docs/formal/ASSUMPTIONS.md", "docs/formal/COVERAGE.json",
+		// TLA+ models and the script that judges their results: weakening a
+		// model or the judge must need the same approval as weakening a check.
+		"scripts/tlc.sh", "docs/formal/relay-slots/"), nil
 }

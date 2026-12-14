@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/kazuph/ikesu/tools/assure/internal/coverage"
 	"github.com/kazuph/ikesu/tools/assure/internal/ledger"
 )
 
@@ -134,6 +136,11 @@ func delta(opts options, root *os.Root) error {
 		return err
 	}
 	changes := ledger.Compare(previous, next, paths)
+	regressions, err := coverageRegressions(opts, base, root)
+	if err != nil {
+		return err
+	}
+	changes.Expansion = append(changes.Expansion, regressions...)
 	if err := writeSummary(os.Stdout, changes.Summary()); err != nil {
 		return err
 	}
@@ -214,4 +221,38 @@ func approvedBy(identities, data []byte, line string) (string, uint64, error) {
 		}
 	}
 	return "", 0, nil
+}
+
+// coverageRegressions compares docs/formal/COVERAGE.json between the base and
+// the audited tree. A removed entry, a weaker class, dropped evidence or a
+// dropped CI run configuration widens what is trusted without a check, so
+// each one needs the owner's approval like any other expansion.
+func coverageRegressions(opts options, base string, root *os.Root) ([]string, error) {
+	listed, err := git(opts.root, "ls-tree", base, "--", coverage.Path)
+	if err != nil {
+		return nil, err
+	}
+	if len(listed) == 0 {
+		return nil, nil // the base predates the coverage ledger
+	}
+	before, err := git(opts.root, "show", base+":"+coverage.Path)
+	if err != nil {
+		return nil, err
+	}
+	previous, err := coverage.Parse(before)
+	if err != nil {
+		return nil, fmt.Errorf("base %w", err)
+	}
+	if _, err := root.Stat(coverage.Path); errors.Is(err, fs.ErrNotExist) {
+		return []string{"検証区分の削除: " + coverage.Path}, nil // a deleted ledger is itself the regression
+	}
+	current, err := root.ReadFile(coverage.Path)
+	if err != nil {
+		return nil, err
+	}
+	next, err := coverage.Parse(current)
+	if err != nil {
+		return nil, fmt.Errorf("head %w", err)
+	}
+	return coverage.Regressions(previous, next), nil
 }

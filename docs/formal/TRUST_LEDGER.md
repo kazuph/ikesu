@@ -18,9 +18,9 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `1fd6f9ac5c550eda73e49af6c41178485a71c465217fc53629cdf143c2bc886d`。仮定の SHA-256 は `d391e11e8b3859e407d09b4b05674bb5414cd9455942b46ccfd441a31eaada08`。
+基盤全体の SHA-256 は `beb1543ccc82f4c3d723a47e96fc88560f6d4d75397f3038693e46d6cf630ed7`。仮定の SHA-256 は `d391e11e8b3859e407d09b4b05674bb5414cd9455942b46ccfd441a31eaada08`。
 
-- .github/workflows/ci.yml `6a8b7cee265c2e9f70f289af17708ddb7ab851ec203db6c56170bd362892446e`
+- .github/workflows/ci.yml `4ee121ebf609aeac4f72533314a541cf7142c52aa662948c32f9c71432c13c3f`
 - .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
 - docs/formal/APPROVERS `bb63c8509d794f4ff8f88b3fc2832b8ecea415ad3bb51d1f4f61e74f96ff6fdb`
 - docs/formal/lean/Audit.lean `f64f877493d67b988b9d37e8f35d81f0544f0c07174bc512251fbedb9a901949`
@@ -43,7 +43,7 @@ Go 1.27.5、スキーマ 2
 - docs/formal/lean/lean-toolchain `7dc000621e0046d1aada809e2b7177e64454645cf4c741e9daaf79c99ec2e7a2`
 - go.mod `d4b54270f338bfd779015d12a7e46bbef7458c52e8b9f649e78c639492173b02`
 - go.sum `d7df7ee2753ddf6b148b3d2bcabf1332fb58d7fbf51799fc2805006339c2edf7`
-- scripts/assure.sh `6848517f97b8c9f29f7d958f3ebf17eb7e44159932e115e0e3155ff28ca3c511`
+- scripts/assure.sh `e99d66d8b936d02aa66fb00f3f27acfa3a14f64ee2e8829cb9f1fd807a589748`
 - scripts/test-go.py `62de7ac0ee77a71bb85dd6c6ae050ba801c88a1edc47c2d81ae27c7878989bdf`
 - tools/assure/go.mod `251ff8c717a725160e85716cb428102597d179049114d05d0d3e23ad3d38b825`
 - tools/assure/go.sum `08717fa3d648dbf05ce81bd0fe6e307b4555056689bf9e136221d5bd46146061`
@@ -464,6 +464,8 @@ Go 1.27.5、スキーマ 2
 - tools/assure/go.mod
 - tools/assure/go.sum
 - tools/assure/internal/audit/comments.go
+- tools/assure/internal/coverage/coverage.go
+- tools/assure/internal/coverage/coverage_test.go
 - tools/assure/internal/ledger/delta.go
 - tools/assure/internal/ledger/hashes.go
 - tools/assure/internal/ledger/lean.go
