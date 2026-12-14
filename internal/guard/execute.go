@@ -284,6 +284,7 @@ func authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 			}
 			in.Written = factOf(writeGrants(root, v, r.Write, errOut))
 			continue
+		case needNone:
 		}
 		break
 	}
