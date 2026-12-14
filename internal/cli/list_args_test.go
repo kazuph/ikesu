@@ -20,7 +20,6 @@ func TestListCommandsRejectUnknownOptions(t *testing.T) {
 		{"tab", "list", "--json"},
 	}
 	for _, args := range cases {
-		args := args
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
