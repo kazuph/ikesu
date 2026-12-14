@@ -106,14 +106,21 @@ func delta(opts options, root *os.Root) error {
 		if err != nil {
 			return err
 		}
-		next = scan.Ledger
-		// Read only the declared schema from the audited tree's generated file.
-		// Regenerate all evidence against that tree's source and vet data.
-		var schema struct{ Schema int }
-		if err := json.Unmarshal(current, &schema); err != nil {
-			return fmt.Errorf("head trust ledger schema: %w", err)
+		// Read the declared schema and the Lean receipt metadata without
+		// executing the PR's Lean sources. Source hashes and analyzer
+		// evidence are independently regenerated.
+		var declared struct {
+			Schema int
+			Lean   []ledger.LeanProof
 		}
-		next.Schema = schema.Schema
+		if err := json.Unmarshal(current, &declared); err != nil {
+			return fmt.Errorf("head trust ledger: %w", err)
+		}
+		if err := scan.AddDeclaredLean(declared.Lean); err != nil {
+			return err
+		}
+		next = scan.Ledger
+		next.Schema = declared.Schema
 	} else {
 		if opts.comments != "" {
 			return errors.New("comment approvals require independently generated head evidence")
