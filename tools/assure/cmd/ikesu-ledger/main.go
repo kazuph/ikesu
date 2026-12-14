@@ -19,8 +19,8 @@ const ledgerPath = "docs/formal/TRUST_LEDGER.json"
 const markdownPath = "docs/formal/TRUST_LEDGER.md"
 
 type options struct {
-	root, base, head, approvalHead, repo, pr, comments, receipt, testJSON string
-	vet                                                                   []string
+	root, base, head, approvalHead, repo, pr, comments, receipt, testJSON, leanAudit string
+	vet                                                                              []string
 }
 
 func main() {
@@ -32,7 +32,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: ikesu-ledger generate|check|delta|spec-packages|tcb [options]")
+		return errors.New("usage: ikesu-ledger generate|check|delta|spec-packages|tcb|lean-source|lean-inputs [options]")
 	}
 	var opts options
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
@@ -45,6 +45,7 @@ func run(args []string) error {
 	flags.StringVar(&opts.comments, "approval-comments", "", "all PR comment pages from the GitHub API")
 	flags.StringVar(&opts.receipt, "proof-receipt", "", "JSON Lines from proof.Exhaust")
 	flags.StringVar(&opts.testJSON, "test-json", "", "go test -json output")
+	flags.StringVar(&opts.leanAudit, "lean-audit", "", "output from Lean Audit.lean")
 	flags.Func("vet-json", "[target=]file (repeat once per target)", func(value string) error {
 		opts.vet = append(opts.vet, value)
 		return nil
@@ -66,6 +67,19 @@ func run(args []string) error {
 	}
 	defer fsys.Close()
 	switch args[0] {
+	case "lean-source", "lean-inputs":
+		digest, err := ledger.LeanSourceInventory(fsys.FS())
+		if err != nil {
+			return err
+		}
+		if args[0] == "lean-source" {
+			fmt.Println(digest.SHA256)
+		} else {
+			for _, name := range digest.Files {
+				fmt.Println(name)
+			}
+		}
+		return nil
 	case "tcb":
 		paths, err := changedTrustedPaths(opts, fsys)
 		if err != nil {
@@ -90,6 +104,18 @@ func run(args []string) error {
 		s, err := inventory(opts, fsys)
 		if err != nil {
 			return err
+		}
+		if len(s.Ledger.Lean) > 0 || opts.leanAudit != "" {
+			if opts.leanAudit == "" {
+				return errors.New("Lean proof inventory requires --lean-audit")
+			}
+			records, err := os.Open(opts.leanAudit)
+			if err != nil {
+				return err
+			}
+			if err := errors.Join(s.AddLeanAudit(records), records.Close()); err != nil {
+				return err
+			}
 		}
 		if args[0] == "check" && (len(s.Ledger.Checks) > 0 || opts.receipt != "" || opts.testJSON != "") {
 			if err := proofCheck(opts, s); err != nil {
@@ -117,7 +143,8 @@ func run(args []string) error {
 			}
 		}
 		if differences == nil {
-			fmt.Printf("%s: %d 件の例外、%d 件の有界全数検査\n", args[0], len(s.Ledger.EscapeHatches), len(s.Ledger.Checks))
+			fmt.Printf("%s: %d 件の例外、%d 件の有界全数検査、%d 件の Lean 定理\n",
+				args[0], len(s.Ledger.EscapeHatches), len(s.Ledger.Checks), len(s.Ledger.Lean))
 		}
 		return differences
 	default:

@@ -1,0 +1,12 @@
+name = "ikesu-layout"
+defaultTargets = ["IkesuLayout"]
+
+[leanOptions]
+warningAsError = true
+
+[[lean_lib]]
+name = "IkesuLayout"
+
+[[lean_exe]]
+name = "ikesu-layout-oracle"
+root = "Oracle"

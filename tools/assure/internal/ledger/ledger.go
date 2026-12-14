@@ -70,28 +70,30 @@ type TCB struct {
 	Gates      map[string]string `json:"gates"`
 }
 
-// LeanProof reserves the fields for a future Lean verification job.
+// LeanProof identifies an audited theorem and fingerprints its proof and proposition.
 type LeanProof struct {
-	Theorem    string   `json:"theorem"`
-	Axioms     []string `json:"axioms"`
-	Toolchain  string   `json:"toolchain"`
-	FileSHA256 string   `json:"file_sha256"`
+	Theorem         string   `json:"theorem"`
+	Axioms          []string `json:"axioms"`
+	Toolchain       string   `json:"toolchain"`
+	FileSHA256      string   `json:"file_sha256"`
+	StatementSHA256 string   `json:"statement_sha256"`
 }
 
 type Ledger struct {
-	Schema          int                            `json:"schema"`
-	Promise         string                         `json:"promise"`
-	Scope           string                         `json:"scope"`
-	TCB             TCB                            `json:"tcb"`
-	EscapeHatches   []Entry                        `json:"escape_hatches"`
-	Checklocks      []Lock                         `json:"checklocks"`
-	DiscardedErrors map[string][]Entry             `json:"discarded_errors"`
-	Ratchet         map[string][]Finding           `json:"ratchet"`
-	VetCoverage     map[string]map[string][]string `json:"vet_coverage"`
-	Checks          []Bound                        `json:"checks"`
-	Lean            []LeanProof                    `json:"lean"`
-	Specs           map[string]Digest              `json:"specs"`
-	Assumptions     string                         `json:"assumptions"`
+	Schema                      int                            `json:"schema"`
+	Promise                     string                         `json:"promise"`
+	Scope                       string                         `json:"scope"`
+	TCB                         TCB                            `json:"tcb"`
+	EscapeHatches               []Entry                        `json:"escape_hatches"`
+	Checklocks                  []Lock                         `json:"checklocks"`
+	DiscardedErrors             map[string][]Entry             `json:"discarded_errors"`
+	Ratchet                     map[string][]Finding           `json:"ratchet"`
+	VetCoverage                 map[string]map[string][]string `json:"vet_coverage"`
+	Checks                      []Bound                        `json:"checks"`
+	LeanDifferentialTransitions uint64                         `json:"lean_differential_transitions,omitempty"`
+	Lean                        []LeanProof                    `json:"lean"`
+	Specs                       map[string]Digest              `json:"specs"`
+	Assumptions                 string                         `json:"assumptions"`
 }
 
 type Scan struct {
@@ -112,6 +114,9 @@ func packagePath(module, filename string) string {
 func (s *Scan) PackageDirectories() []string {
 	var dirs []string
 	for pkg := range s.Ledger.Specs {
+		if pkg == leanSpec {
+			continue
+		}
 		dirs = append(dirs, "./"+strings.TrimPrefix(pkg, s.module+"/"))
 	}
 	slices.Sort(dirs)

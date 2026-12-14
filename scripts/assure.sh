@@ -30,6 +30,52 @@ vet_targets() {
     done
 }
 
+lean_gate() {
+    local snapshot="$temp/lean-snapshot" project input original copied after
+    project="$snapshot/docs/formal/lean"
+    original=$("$ledger" lean-source --root "$root")
+    "$ledger" lean-inputs --root "$root" > "$temp/lean-inputs"
+    while IFS= read -r input; do
+        mkdir -p -- "$snapshot/${input%/*}"
+        cp -- "$root/$input" "$snapshot/$input"
+    done < "$temp/lean-inputs"
+    mkdir -- "$project/.lake"
+    chmod -R a-w "$snapshot"
+    chmod u+w "$project/.lake"
+    copied=$("$ledger" lean-source --root "$snapshot")
+    if [[ $original != "$copied" || -w $project || -w $project/Audit.lean ]]; then
+        echo 'Lean audit requires an unchanged, read-only source snapshot' >&2
+        return 1
+    fi
+    echo 'Lean source restrictions passed (read-only snapshot)'
+    printf 'source-sha256\t%s\n' "$copied" > "$temp/lean-audit.tsv"
+    (
+        cd -- "$project"
+        unset LEAN_PATH LEAN_SRC_PATH
+        toolchain=$(<lean-toolchain)
+        version=$(lake env lean --version)
+        if [[ $version != "Lean (version ${toolchain##*:v},"* ]]; then
+            printf 'Unexpected Lean version: %s (wanted %s)\n' "$version" "$toolchain" >&2
+            exit 1
+        fi
+        printf '%s\n' "$version"
+        lake build
+        lake build ikesu-layout-oracle
+        lake env lean -DwarningAsError=true Audit.lean | tee -a "$temp/lean-audit.tsv"
+    )
+    after=$("$ledger" lean-source --root "$snapshot")
+    if [[ $after != "$copied" || $original != "$("$ledger" lean-source --root "$root")" ]]; then
+        echo 'Lean inputs changed during the audit' >&2
+        return 1
+    fi
+    cd -- "$root"
+}
+
+check_lean_diff() {
+    grep -Eq '"Action":"pass",.*"Test":"TestLeanLayoutDifferential"' "$1"
+    grep -Fq 'Lean layout matched:' "$1"
+}
+
 premerge() (
     local pr=$1 repo identity base head merge links run old_attempt attempt initial completed temp i
     cd -- "$root"
@@ -129,18 +175,34 @@ if [[ ${1:-} == vet ]]; then
 fi
 
 mode=${1:-check}
-if [[ $# -gt 1 || ( $mode != check && $mode != generate ) ]]; then
-    echo 'usage: assure.sh [check|generate]' >&2
+if [[ $# -gt 1 || ( $mode != check && $mode != generate && $mode != lean ) ]]; then
+    echo 'usage: assure.sh [check|generate|lean]' >&2
     exit 2
 fi
 temp=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/ikesu-assure.XXXXXX")
-trap 'rm -rf -- "$temp"' EXIT
+cleanup() {
+    if [[ -d "$temp/lean-snapshot" ]]; then
+        chmod -R u+w "$temp/lean-snapshot"
+    fi
+    rm -rf -- "$temp"
+}
+trap cleanup EXIT
 ledger="$temp/ikesu-ledger"
 
 cd -- "$root/tools/assure"
+go build -o "$ledger" ./cmd/ikesu-ledger
+lean_gate
+export IKESU_LEAN_REQUIRED=1
+export IKESU_LEAN_ORACLE="$temp/lean-snapshot/docs/formal/lean/.lake/build/bin/ikesu-layout-oracle"
+if [[ $mode == lean ]]; then
+    go test -json -tags ikesu_contracts -count=1 -run '^TestLeanLayout' ./internal/layout |
+        tee "$temp/lean-diff.jsonl"
+    check_lean_diff "$temp/lean-diff.jsonl"
+    exit
+fi
+cd -- "$root/tools/assure"
 go test -json ./... | tee "$temp/tools-tests.json"
 go build -o "$temp/ikesu-vet" ./cmd/ikesu-vet
-go build -o "$ledger" ./cmd/ikesu-ledger
 vet_targets "$temp/ikesu-vet" "$root" "$temp"
 
 vet_args=(--vet-json "linux/amd64=$temp/linux.json" --vet-json "darwin/arm64=$temp/darwin.json")
@@ -152,9 +214,10 @@ while IFS= read -r directory; do
     ASSURE_PROOF_RECEIPT="$temp/proof.jsonl" ASSURE_PROOF_PACKAGE="$module/${directory#./}" \
         go test -json -tags ikesu_contracts -count=1 "$directory" | tee -a "$temp/spec-tests.json"
 done <"$temp/spec-packages"
+check_lean_diff "$temp/spec-tests.json"
 if [[ $mode == generate ]]; then
-    "$ledger" generate "${vet_args[@]}"
+    "$ledger" generate "${vet_args[@]}" --lean-audit "$temp/lean-audit.tsv"
 fi
-"$ledger" check "${vet_args[@]}" --proof-receipt "$temp/proof.jsonl" --test-json "$temp/spec-tests.json"
+"$ledger" check "${vet_args[@]}" --lean-audit "$temp/lean-audit.tsv" --proof-receipt "$temp/proof.jsonl" --test-json "$temp/spec-tests.json"
 go test -json -race -count=1 ./internal/assure/...
 go test -json -tags ikesu_contracts -count=1 ./internal/assure/...

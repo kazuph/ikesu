@@ -1,6 +1,10 @@
 package layout
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/kazuph/ikesu/internal/assure/contract"
+)
 
 // This file holds the layout operations beyond basic split/close: implicit
 // append splits, geometric neighbours, swaps, rotation, equalization,
@@ -29,6 +33,9 @@ func (l *Layout) LastLeaf() int {
 // SplitImplicit splits the last leaf in traversal order and appends the new
 // pane to the tail of the logical order.
 func (l *Layout) SplitImplicit(dir Direction, newPane int, ratio float64, focus bool) bool {
+	if contract.On {
+		contract.Requires(newPane >= 0 && !l.HasPane(newPane), "split requires a fresh nonnegative pane ID")
+	}
 	last := l.LastLeaf()
 	if last < 0 {
 		return false
