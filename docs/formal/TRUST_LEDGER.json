@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "8c48d127cccb39438dceaf7331cf66bfafa4660470e91a82922f264d9e69214e",
+      "sha256": "de9850672ebe7ffa5e202e167ebb769b783b46b24ce731812948181632b6b860",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -312,6 +312,7 @@
         "third_party/vt/flat_cell.go",
         "third_party/vt/flat_cell_test.go",
         "third_party/vt/focus.go",
+        "third_party/vt/fuzz_emulator_test.go",
         "third_party/vt/go.mod",
         "third_party/vt/go.sum",
         "third_party/vt/graphics.go",
@@ -323,16 +324,19 @@
         "third_party/vt/handoff_ring_test.go",
         "third_party/vt/handoff_test.go",
         "third_party/vt/hot_mode_flags_test.go",
+        "third_party/vt/image_cursor_bound_test.go",
         "third_party/vt/key.go",
         "third_party/vt/keyboard_state.go",
         "third_party/vt/keyboard_state_test.go",
         "third_party/vt/keyboard_test.go",
         "third_party/vt/lazy_alt_screen_contract_test.go",
         "third_party/vt/lazy_alt_screen_test.go",
+        "third_party/vt/margin_clamp_test.go",
         "third_party/vt/mode.go",
         "third_party/vt/mouse.go",
         "third_party/vt/osc.go",
         "third_party/vt/osc_test.go",
+        "third_party/vt/pending_sequence_cap_test.go",
         "third_party/vt/pixel_geometry.go",
         "third_party/vt/plain_row_predicate_test.go",
         "third_party/vt/reflow.go",
@@ -353,6 +357,7 @@
         "third_party/vt/reflow_shape_test.go",
         "third_party/vt/reflow_stream_reference_test.go",
         "third_party/vt/reflow_stream_test.go",
+        "third_party/vt/repeat_bound_test.go",
         "third_party/vt/runtime_ascii.go",
         "third_party/vt/runtime_ascii_alias_legacy_test.go",
         "third_party/vt/runtime_ascii_flat.go",
@@ -3284,6 +3289,13 @@
         "decl": "TestZshRuntimeExitTrapJudged",
         "ordinal": 1,
         "text": "os.WriteFile(filepath.Join(guardedDir, \"listed\"), data, 0600)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/kitty/bounds_test.go",
+        "decl": "TestCompressedImageIsBounded",
+        "ordinal": 1,
+        "text": "zw.Close()"
       },
       {
         "kind": "discarded-error",
@@ -9547,6 +9559,20 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/kitty/bounds_test.go",
+        "decl": "TestCompressedImageIsBounded",
+        "ordinal": 4,
+        "text": "result 2 of zlib.NewWriterLevel(\u0026compressed, zlib.BestSpeed)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/kitty/bounds_test.go",
+        "decl": "TestCompressedImageIsBounded",
+        "ordinal": 6,
+        "text": "result 2 of zw.Write(make([]byte, 8\u003c\u003c20))"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/latency/trace.go",
         "decl": "Trace.run",
         "ordinal": 2,
@@ -9743,6 +9769,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/render/frame_bounds_test.go",
+        "decl": "TestFrameSetKeepsWideCellsWhole",
+        "ordinal": 2,
+        "text": "result 2 of emu.Write((\u0026Encoder{}).Frame(f, 0, 0, false))"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/render/graphics_reuse_test.go",
         "decl": "TestGraphicsReuseRemovesOnlyObsoletePlacements",
         "ordinal": 5,
@@ -9894,6 +9927,27 @@
         "decl": "tokenStyle",
         "ordinal": 1,
         "text": "result 2 of strconv.ParseUint(hex, 16, 32)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/render/width_agreement_test.go",
+        "decl": "TestFrameTextMatchesHostCells",
+        "ordinal": 2,
+        "text": "result 2 of host.Write((\u0026Encoder{}).Frame(f, 0, 0, false))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/render/width_agreement_test.go",
+        "decl": "TestTextControlCharactersNeverReachTheHost",
+        "ordinal": 2,
+        "text": "result 2 of host.Write(out)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/render/width_agreement_test.go",
+        "decl": "TestWidthAgreesWithEmulator",
+        "ordinal": 2,
+        "text": "result 2 of e.WriteString(s)"
       },
       {
         "kind": "discarded-result",
@@ -15835,6 +15889,20 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/kitty/bounds_test.go",
+        "decl": "TestCompressedImageIsBounded",
+        "ordinal": 4,
+        "text": "result 2 of zlib.NewWriterLevel(\u0026compressed, zlib.BestSpeed)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/kitty/bounds_test.go",
+        "decl": "TestCompressedImageIsBounded",
+        "ordinal": 6,
+        "text": "result 2 of zw.Write(make([]byte, 8\u003c\u003c20))"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/latency/trace.go",
         "decl": "Trace.run",
         "ordinal": 2,
@@ -16031,6 +16099,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/render/frame_bounds_test.go",
+        "decl": "TestFrameSetKeepsWideCellsWhole",
+        "ordinal": 2,
+        "text": "result 2 of emu.Write((\u0026Encoder{}).Frame(f, 0, 0, false))"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/render/graphics_reuse_test.go",
         "decl": "TestGraphicsReuseRemovesOnlyObsoletePlacements",
         "ordinal": 5,
@@ -16182,6 +16257,27 @@
         "decl": "tokenStyle",
         "ordinal": 1,
         "text": "result 2 of strconv.ParseUint(hex, 16, 32)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/render/width_agreement_test.go",
+        "decl": "TestFrameTextMatchesHostCells",
+        "ordinal": 2,
+        "text": "result 2 of host.Write((\u0026Encoder{}).Frame(f, 0, 0, false))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/render/width_agreement_test.go",
+        "decl": "TestTextControlCharactersNeverReachTheHost",
+        "ordinal": 2,
+        "text": "result 2 of host.Write(out)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/render/width_agreement_test.go",
+        "decl": "TestWidthAgreesWithEmulator",
+        "ordinal": 2,
+        "text": "result 2 of e.WriteString(s)"
       },
       {
         "kind": "discarded-result",
@@ -23299,8 +23395,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/input",
         "function": "TestBracketedPaste",
-        "fingerprint": "537df0e40ff84089",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Push()` in position 0 - \u003c位置\u003e: result 0 of `Push()` sliced into via the assignment(s): - `f.Push(...)` to `evs` at \u003c位置\u003e",
+        "fingerprint": "2ad95075f46a242c",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Push()` in position 0 - \u003c位置\u003e: result 0 of `Push()` sliced into via the assignment(s): - `f.Push(...)` to `evs` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -29493,8 +29589,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/input",
         "function": "TestBracketedPaste",
-        "fingerprint": "537df0e40ff84089",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Push()` in position 0 - \u003c位置\u003e: result 0 of `Push()` sliced into via the assignment(s): - `f.Push(...)` to `evs` at \u003c位置\u003e",
+        "fingerprint": "2ad95075f46a242c",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Push()` in position 0 - \u003c位置\u003e: result 0 of `Push()` sliced into via the assignment(s): - `f.Push(...)` to `evs` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -31984,7 +32080,8 @@
       "github.com/kazuph/ikesu/internal/copybuf": [
         "internal/copybuf/copybuf.go",
         "internal/copybuf/copybuf_test.go",
-        "internal/copybuf/main_test.go"
+        "internal/copybuf/main_test.go",
+        "internal/copybuf/motion_bounds_test.go"
       ],
       "github.com/kazuph/ikesu/internal/detect": [
         "internal/detect/activity.go",
@@ -32276,12 +32373,15 @@
         "internal/input/input_test.go",
         "internal/input/main_test.go",
         "internal/input/mouse_negative_test.go",
+        "internal/input/paste_bound_test.go",
+        "internal/input/pending_bound_test.go",
         "internal/input/pending_bytes_test.go",
         "internal/input/stream_test.go",
         "internal/input/string_utf8_test.go",
         "internal/input/timing_test.go"
       ],
       "github.com/kazuph/ikesu/internal/kitty": [
+        "internal/kitty/bounds_test.go",
         "internal/kitty/diacritics.go",
         "internal/kitty/media.go",
         "internal/kitty/media_test.go",
@@ -32459,6 +32559,7 @@
         "internal/render/features_blue_test.go",
         "internal/render/features_ime_test.go",
         "internal/render/frame.go",
+        "internal/render/frame_bounds_test.go",
         "internal/render/graphics.go",
         "internal/render/graphics_clip_test.go",
         "internal/render/graphics_native.go",
@@ -32628,6 +32729,7 @@
         "internal/render/theme_custom.go",
         "internal/render/theme_custom_test.go",
         "internal/render/viewport.go",
+        "internal/render/width_agreement_test.go",
         "internal/render/window_title.go",
         "internal/render/window_title_parity_test.go",
         "internal/render/window_title_safety_test.go",
@@ -33894,7 +33996,8 @@
       "github.com/kazuph/ikesu/internal/copybuf": [
         "internal/copybuf/copybuf.go",
         "internal/copybuf/copybuf_test.go",
-        "internal/copybuf/main_test.go"
+        "internal/copybuf/main_test.go",
+        "internal/copybuf/motion_bounds_test.go"
       ],
       "github.com/kazuph/ikesu/internal/detect": [
         "internal/detect/activity.go",
@@ -34181,12 +34284,15 @@
         "internal/input/input_test.go",
         "internal/input/main_test.go",
         "internal/input/mouse_negative_test.go",
+        "internal/input/paste_bound_test.go",
+        "internal/input/pending_bound_test.go",
         "internal/input/pending_bytes_test.go",
         "internal/input/stream_test.go",
         "internal/input/string_utf8_test.go",
         "internal/input/timing_test.go"
       ],
       "github.com/kazuph/ikesu/internal/kitty": [
+        "internal/kitty/bounds_test.go",
         "internal/kitty/diacritics.go",
         "internal/kitty/media.go",
         "internal/kitty/media_test.go",
@@ -34363,6 +34469,7 @@
         "internal/render/features_blue_test.go",
         "internal/render/features_ime_test.go",
         "internal/render/frame.go",
+        "internal/render/frame_bounds_test.go",
         "internal/render/graphics.go",
         "internal/render/graphics_clip_test.go",
         "internal/render/graphics_native.go",
@@ -34532,6 +34639,7 @@
         "internal/render/theme_custom.go",
         "internal/render/theme_custom_test.go",
         "internal/render/viewport.go",
+        "internal/render/width_agreement_test.go",
         "internal/render/window_title.go",
         "internal/render/window_title_parity_test.go",
         "internal/render/window_title_safety_test.go",
@@ -35634,7 +35742,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/render": {
-      "sha256": "f153b31125dbdfc556dd7afb123cefe1f6ccd944ed9acb8cd3a360cf3d9f428e",
+      "sha256": "8e40ef5e2664bfb623b05c130bee254d4e1810d9be5c54c2c8b16f093afb73a8",
       "files": [
         "internal/render/agent_priority_test.go",
         "internal/render/agent_ui_contract_test.go",
@@ -35662,6 +35770,7 @@
         "internal/render/endpoint_tab_boundaries_test.go",
         "internal/render/features_blue_test.go",
         "internal/render/features_ime_test.go",
+        "internal/render/frame_bounds_test.go",
         "internal/render/graphics_clip_test.go",
         "internal/render/graphics_native_test.go",
         "internal/render/graphics_overlay_test.go",
@@ -35773,6 +35882,7 @@
         "internal/render/tab_status_test.go",
         "internal/render/theme_contrast_test.go",
         "internal/render/theme_custom_test.go",
+        "internal/render/width_agreement_test.go",
         "internal/render/window_title_parity_test.go",
         "internal/render/window_title_safety_test.go",
         "internal/render/window_title_test.go",
