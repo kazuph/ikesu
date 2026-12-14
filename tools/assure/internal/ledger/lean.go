@@ -242,18 +242,42 @@ func (s *Scan) AddLeanAudit(receipt io.Reader) error {
 // The base audit deliberately does not execute any proposed Lean code. It
 // checks the recorded declaration against its own source hashes. The assure
 // job independently checks the recorded axiom lists against the kernel.
+//
+// Every theorem this auditor knows must be declared with the hashes it
+// regenerated. A declared theorem it does not know (one a later PR added to
+// the claim list) cannot be checked here: it is kept as declared, and Compare
+// lists it as an addition, so it merges only with the owner's approval. The
+// assure job checks every declared theorem against the Lean kernel with the
+// head's own claim list.
 func (s *Scan) AddDeclaredLean(declarations []LeanProof) error {
-	if len(declarations) != len(s.Ledger.Lean) {
-		return fmt.Errorf("Lean declaration count differs from source inventory")
+	byName := make(map[string]LeanProof, len(declarations))
+	for _, declared := range declarations {
+		if _, duplicate := byName[declared.Theorem]; duplicate {
+			return fmt.Errorf("duplicate Lean declaration: %s", declared.Theorem)
+		}
+		if !strings.HasPrefix(declared.Theorem, leanNamespace) || declared.Axioms == nil || !allowedLeanAxioms(declared.Axioms) {
+			return fmt.Errorf("invalid Lean declaration: %q", declared.Theorem)
+		}
+		byName[declared.Theorem] = declared
 	}
+	known := make(map[string]bool, len(s.Ledger.Lean))
 	for i, actual := range s.Ledger.Lean {
-		declared := declarations[i]
-		if declared.Theorem != actual.Theorem || declared.Toolchain != actual.Toolchain ||
-			declared.FileSHA256 != actual.FileSHA256 || declared.StatementSHA256 != actual.StatementSHA256 ||
-			declared.Axioms == nil || !allowedLeanAxioms(declared.Axioms) {
+		declared, ok := byName[actual.Theorem]
+		if !ok || declared.Toolchain != actual.Toolchain ||
+			declared.FileSHA256 != actual.FileSHA256 || declared.StatementSHA256 != actual.StatementSHA256 {
 			return fmt.Errorf("Lean declarations do not match source inventory at %s", actual.Theorem)
 		}
 		s.Ledger.Lean[i].Axioms = declared.Axioms
+		known[actual.Theorem] = true
+	}
+	for _, declared := range declarations {
+		if known[declared.Theorem] {
+			continue
+		}
+		if len(s.Ledger.Lean) > 0 && declared.Toolchain != s.Ledger.Lean[0].Toolchain {
+			return fmt.Errorf("Lean declaration %s uses another toolchain", declared.Theorem)
+		}
+		s.Ledger.Lean = append(s.Ledger.Lean, declared)
 	}
 	return nil
 }
