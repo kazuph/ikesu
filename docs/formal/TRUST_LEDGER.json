@@ -3096,17 +3096,59 @@
       },
       {
         "kind": "discarded-error",
+        "path": "internal/guard/decide_legacy_test.go",
+        "decl": "authorizeLegacy",
+        "ordinal": 1,
+        "text": "recordAsk(root, i, m, stopped, via, approvalCommand(i), OutcomeBlocked, nil, time.Now(), e.Error(), errOut)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/guard/decide_legacy_test.go",
+        "decl": "authorizeLegacy",
+        "ordinal": 2,
+        "text": "recordAsk(root, i, m, v, via, approvalCommand(i), OutcomeL1Allow, nil, time.Now(), \"\", errOut)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/guard/decide_legacy_test.go",
+        "decl": "authorizeLegacy",
+        "ordinal": 3,
+        "text": "recordAsk(root, i, m, v, via, approvalCommand(i), OutcomeBlocked, nil, time.Now(), \"\", errOut)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/guard/decide_legacy_test.go",
+        "decl": "authorizeLegacy",
+        "ordinal": 4,
+        "text": "recordAsk(root, i, m, v, via, approvalCommand(i), OutcomeDenied, nil, time.Now(), \"\", errOut)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/guard/decide_legacy_test.go",
+        "decl": "authorizeLegacy",
+        "ordinal": 5,
+        "text": "recordAsk(root, i, m, v, via, approvalCommand(i), outcome, d, askStarted, strings.Join(detail, \" \"), errOut)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/guard/decide_test.go",
+        "decl": "runEquivScenario",
+        "ordinal": 1,
+        "text": "os.Remove(p)"
+      },
+      {
+        "kind": "discarded-error",
         "path": "internal/guard/execute.go",
         "decl": "authorize",
         "ordinal": 1,
-        "text": "recordAsk(root, i, m, stopped, via, approvalCommand(i), OutcomeBlocked, nil, time.Now(), e.Error(), errOut)"
+        "text": "recordAsk(root, i, m, v, via, approvalCommand(i), outcome, d, askStarted, strings.Join(detail, \" \"), errOut)"
       },
       {
         "kind": "discarded-error",
         "path": "internal/guard/execute.go",
         "decl": "authorize",
         "ordinal": 2,
-        "text": "recordAsk(root, i, m, v, via, approvalCommand(i), OutcomeL1Allow, nil, time.Now(), \"\", errOut)"
+        "text": "recordAsk(root, i, m, stopped, via, approvalCommand(i), OutcomeBlocked, nil, time.Now(), markerErr.Error(), errOut)"
       },
       {
         "kind": "discarded-error",
@@ -3127,7 +3169,7 @@
         "path": "internal/guard/execute.go",
         "decl": "authorize",
         "ordinal": 5,
-        "text": "recordAsk(root, i, m, v, via, approvalCommand(i), outcome, d, askStarted, strings.Join(detail, \" \"), errOut)"
+        "text": "recordAsk(root, i, m, v, via, approvalCommand(i), OutcomeL1Allow, nil, time.Now(), \"\", errOut)"
       },
       {
         "kind": "discarded-error",
@@ -23306,6 +23348,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/guard",
+        "function": "authorize",
+        "fingerprint": "e68809f81e51331a",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `awaitErr` called `Error()` (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/guard",
         "function": "executable",
         "fingerprint": "720e73e1f3a880cb",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `IsDir()` via the assignment(s): - `os.Stat(p)` to `st` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
@@ -29500,6 +29550,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/guard",
+        "function": "authorize",
+        "fingerprint": "e68809f81e51331a",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `awaitErr` called `Error()` (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/guard",
         "function": "executable",
         "fingerprint": "720e73e1f3a880cb",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `IsDir()` via the assignment(s): - `os.Stat(p)` to `st` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
@@ -32206,6 +32264,7 @@
         "internal/guard/approved_invocation.go",
         "internal/guard/approved_invocation_test.go",
         "internal/guard/approved_process_darwin.go",
+        "internal/guard/approver_tier_test.go",
         "internal/guard/asks.go",
         "internal/guard/asks_test.go",
         "internal/guard/assets.go",
@@ -32225,6 +32284,12 @@
         "internal/guard/coverage_test.go",
         "internal/guard/danger_line_reason_test.go",
         "internal/guard/day_record_test.go",
+        "internal/guard/day_scope.go",
+        "internal/guard/day_scope_test.go",
+        "internal/guard/decide.go",
+        "internal/guard/decide_exhaustive_test.go",
+        "internal/guard/decide_legacy_test.go",
+        "internal/guard/decide_test.go",
         "internal/guard/decision_log.go",
         "internal/guard/decision_log_test.go",
         "internal/guard/direnv_env.go",
@@ -32255,7 +32320,9 @@
         "internal/guard/impact_stat_darwin.go",
         "internal/guard/impact_test.go",
         "internal/guard/integration_exec_test.go",
+        "internal/guard/job.go",
         "internal/guard/job_notice_test.go",
+        "internal/guard/job_test.go",
         "internal/guard/line.go",
         "internal/guard/line_claim_test.go",
         "internal/guard/line_test.go",
@@ -32264,6 +32331,8 @@
         "internal/guard/marker_boundary_test.go",
         "internal/guard/move.go",
         "internal/guard/move_test.go",
+        "internal/guard/outside_handoff.go",
+        "internal/guard/outside_handoff_test.go",
         "internal/guard/owner_cache_test.go",
         "internal/guard/param_panic_test.go",
         "internal/guard/path_rejection_test.go",
@@ -34132,6 +34201,7 @@
         "internal/guard/approved_invocation.go",
         "internal/guard/approved_invocation_test.go",
         "internal/guard/approved_process_linux.go",
+        "internal/guard/approver_tier_test.go",
         "internal/guard/asks.go",
         "internal/guard/asks_test.go",
         "internal/guard/assets.go",
@@ -34151,6 +34221,12 @@
         "internal/guard/coverage_test.go",
         "internal/guard/danger_line_reason_test.go",
         "internal/guard/day_record_test.go",
+        "internal/guard/day_scope.go",
+        "internal/guard/day_scope_test.go",
+        "internal/guard/decide.go",
+        "internal/guard/decide_exhaustive_test.go",
+        "internal/guard/decide_legacy_test.go",
+        "internal/guard/decide_test.go",
         "internal/guard/decision_log.go",
         "internal/guard/decision_log_test.go",
         "internal/guard/direnv_env.go",
@@ -34181,7 +34257,9 @@
         "internal/guard/impact_stat_linux.go",
         "internal/guard/impact_test.go",
         "internal/guard/integration_exec_test.go",
+        "internal/guard/job.go",
         "internal/guard/job_notice_test.go",
+        "internal/guard/job_test.go",
         "internal/guard/line.go",
         "internal/guard/line_claim_test.go",
         "internal/guard/line_test.go",
@@ -34190,6 +34268,8 @@
         "internal/guard/marker_boundary_test.go",
         "internal/guard/move.go",
         "internal/guard/move_test.go",
+        "internal/guard/outside_handoff.go",
+        "internal/guard/outside_handoff_test.go",
         "internal/guard/owner_cache_test.go",
         "internal/guard/param_panic_test.go",
         "internal/guard/path_rejection_test.go",
