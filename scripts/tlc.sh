@@ -59,7 +59,10 @@ check_one() {
   cp "$dir"/*.tla "$cfg" "$work/"
   start=$(date +%s)
   set +e
-  out="$(cd "$work" && java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "$workers" \
+  mkdir "$work/tmp"
+  # Each run gets its own java.io.tmpdir: TLC unpacks its standard modules
+  # there, and parallel runs sharing one directory can read a half-written one.
+  out="$(cd "$work" && java -XX:+UseParallelGC -Djava.io.tmpdir="$work/tmp" -cp "$jar" tlc2.TLC -workers "$workers" \
     -metadir "$work/states" -config "$(basename "$cfg")" "$(basename "$spec")" 2>&1)"
   set -e
   rm -rf "$work"
