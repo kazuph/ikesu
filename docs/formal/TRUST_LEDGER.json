@@ -1615,14 +1615,28 @@
         "path": "internal/bridge/android/pairing.go",
         "decl": "ListenPairControl",
         "ordinal": 4,
-        "text": "ln.Close()"
+        "text": "conn.Close()"
       },
       {
         "kind": "discarded-error",
         "path": "internal/bridge/android/pairing.go",
         "decl": "ListenPairControl",
         "ordinal": 5,
+        "text": "ln.Close()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/bridge/android/pairing.go",
+        "decl": "ListenPairControl",
+        "ordinal": 6,
         "text": "os.Remove(sockPath)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/bridge/android/pairing.go",
+        "decl": "ListenPairControl",
+        "ordinal": 7,
+        "text": "c.Close()"
       },
       {
         "kind": "discarded-error",
@@ -1714,6 +1728,48 @@
         "decl": "RelayClient.pingLoop",
         "ordinal": 1,
         "text": "ws.CloseNow()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/bridge/android/relay_client_test.go",
+        "decl": "TestSlowMessageDoesNotStallOtherConnectionsOrPongs",
+        "ordinal": 1,
+        "text": "ws.CloseRead(context.Background())"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/bridge/android/robustness_test.go",
+        "decl": "TestPairControlInvalidPermissionGetsExactlyOneReply",
+        "ordinal": 1,
+        "text": "b.SetReadDeadline(time.Now().Add(3 * time.Second))"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/bridge/android/robustness_test.go",
+        "decl": "TestPairControlInvalidPermissionGetsExactlyOneReply",
+        "ordinal": 2,
+        "text": "b.Close()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/bridge/android/robustness_test.go",
+        "decl": "TestPairControlStopClosesIdleClientConnections",
+        "ordinal": 1,
+        "text": "os.RemoveAll(dir)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/bridge/android/robustness_test.go",
+        "decl": "TestPairControlStopClosesIdleClientConnections",
+        "ordinal": 2,
+        "text": "c.SetReadDeadline(time.Now().Add(3 * time.Second))"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/bridge/android/robustness_test.go",
+        "decl": "TestPairControlStopClosesIdleClientConnections",
+        "ordinal": 3,
+        "text": "c.Close()"
       },
       {
         "kind": "discarded-error",
@@ -6894,7 +6950,7 @@
         "kind": "discarded-result",
         "path": "internal/bridge/android/hub.go",
         "decl": "session.handleMediaFetch",
-        "ordinal": 4,
+        "ordinal": 5,
         "text": "result 2 of hasher.Write(slice)"
       },
       {
@@ -7120,6 +7176,13 @@
         "decl": "relayE2E.dialApp",
         "ordinal": 1,
         "text": "result 2 of DecodeB64u(dev.Device, 16)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/bridge/android/robustness_test.go",
+        "decl": "TestPairControlInvalidPermissionGetsExactlyOneReply",
+        "ordinal": 2,
+        "text": "result 2 of b.Write([]byte(`{\"op\":\"pair_start\",\"name\":\"pc\",\"permissions\":[\"bogus\"]}` + \"\\n\" + `{\"op\":\"pair_cancel\"}` + \"\\n\"))"
       },
       {
         "kind": "discarded-result",
@@ -13231,7 +13294,7 @@
         "kind": "discarded-result",
         "path": "internal/bridge/android/hub.go",
         "decl": "session.handleMediaFetch",
-        "ordinal": 4,
+        "ordinal": 5,
         "text": "result 2 of hasher.Write(slice)"
       },
       {
@@ -13457,6 +13520,13 @@
         "decl": "relayE2E.dialApp",
         "ordinal": 1,
         "text": "result 2 of DecodeB64u(dev.Device, 16)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/bridge/android/robustness_test.go",
+        "decl": "TestPairControlInvalidPermissionGetsExactlyOneReply",
+        "ordinal": 2,
+        "text": "result 2 of b.Write([]byte(`{\"op\":\"pair_start\",\"name\":\"pc\",\"permissions\":[\"bogus\"]}` + \"\\n\" + `{\"op\":\"pair_cancel\"}` + \"\\n\"))"
       },
       {
         "kind": "discarded-result",
@@ -19351,7 +19421,7 @@
         "function": "MobileHub",
         "fingerprint": "689add385161f2b5",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 13
+        "count": 14
       },
       {
         "analyzer": "checklocks",
@@ -19381,9 +19451,17 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/bridge/android",
         "function": "RelayClient",
+        "fingerprint": "91a2a7802006dfab",
+        "message": "may require checklocks annotation for allowMu, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/bridge/android",
+        "function": "RelayClient",
         "fingerprint": "c8d19b705f9646fa",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 7
+        "count": 5
       },
       {
         "analyzer": "checklocks",
@@ -19392,6 +19470,14 @@
         "fingerprint": "194b2296679881f9",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
         "count": 2
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/bridge/android",
+        "function": "logSink",
+        "fingerprint": "83a4bc6cdf47fca9",
+        "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -19412,9 +19498,17 @@
       {
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/bridge/android",
-        "function": "session",
-        "fingerprint": "2b47cef2a0c04e81",
-        "message": "may require checklocks annotation for mu, used with lock held 95% of the time",
+        "function": "relayInbox",
+        "fingerprint": "45c8792b362f8727",
+        "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/bridge/android",
+        "function": "relayInbox",
+        "fingerprint": "7509453be55797a9",
+        "message": "may require checklocks annotation for mu, used with lock held 91% of the time",
         "count": 1
       },
       {
@@ -19424,6 +19518,14 @@
         "fingerprint": "371881db2898aa6f",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
         "count": 19
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/bridge/android",
+        "function": "session",
+        "fingerprint": "af3c1f5ca132d643",
+        "message": "may require checklocks annotation for mu, used with lock held 90% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -25545,7 +25647,7 @@
         "function": "MobileHub",
         "fingerprint": "689add385161f2b5",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 13
+        "count": 14
       },
       {
         "analyzer": "checklocks",
@@ -25575,9 +25677,17 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/bridge/android",
         "function": "RelayClient",
+        "fingerprint": "91a2a7802006dfab",
+        "message": "may require checklocks annotation for allowMu, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/bridge/android",
+        "function": "RelayClient",
         "fingerprint": "c8d19b705f9646fa",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 7
+        "count": 5
       },
       {
         "analyzer": "checklocks",
@@ -25586,6 +25696,14 @@
         "fingerprint": "194b2296679881f9",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
         "count": 2
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/bridge/android",
+        "function": "logSink",
+        "fingerprint": "83a4bc6cdf47fca9",
+        "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -25606,9 +25724,17 @@
       {
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/bridge/android",
-        "function": "session",
-        "fingerprint": "2b47cef2a0c04e81",
-        "message": "may require checklocks annotation for mu, used with lock held 95% of the time",
+        "function": "relayInbox",
+        "fingerprint": "45c8792b362f8727",
+        "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/bridge/android",
+        "function": "relayInbox",
+        "fingerprint": "7509453be55797a9",
+        "message": "may require checklocks annotation for mu, used with lock held 91% of the time",
         "count": 1
       },
       {
@@ -25618,6 +25744,14 @@
         "fingerprint": "371881db2898aa6f",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
         "count": 19
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/bridge/android",
+        "function": "session",
+        "fingerprint": "af3c1f5ca132d643",
+        "message": "may require checklocks annotation for mu, used with lock held 90% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -31800,11 +31934,14 @@
         "internal/bridge/android/registry.go",
         "internal/bridge/android/registry_resolved_test.go",
         "internal/bridge/android/relay.go",
+        "internal/bridge/android/relay_client_test.go",
         "internal/bridge/android/relay_e2e_test.go",
+        "internal/bridge/android/robustness_test.go",
         "internal/bridge/android/runtime.go",
         "internal/bridge/android/runtime_absence_test.go",
         "internal/bridge/android/screen.go",
-        "internal/bridge/android/screen_test.go"
+        "internal/bridge/android/screen_test.go",
+        "internal/bridge/android/session_order_test.go"
       ],
       "github.com/kazuph/ikesu/internal/bridge/core": [
         "internal/bridge/core/attachments.go",
@@ -33739,11 +33876,14 @@
         "internal/bridge/android/registry.go",
         "internal/bridge/android/registry_resolved_test.go",
         "internal/bridge/android/relay.go",
+        "internal/bridge/android/relay_client_test.go",
         "internal/bridge/android/relay_e2e_test.go",
+        "internal/bridge/android/robustness_test.go",
         "internal/bridge/android/runtime.go",
         "internal/bridge/android/runtime_absence_test.go",
         "internal/bridge/android/screen.go",
-        "internal/bridge/android/screen_test.go"
+        "internal/bridge/android/screen_test.go",
+        "internal/bridge/android/session_order_test.go"
       ],
       "github.com/kazuph/ikesu/internal/bridge/core": [
         "internal/bridge/core/attachments.go",
