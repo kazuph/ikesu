@@ -98,7 +98,9 @@ jobs:
         # image does not ship.
         run: sudo apt-get update && sudo apt-get install -y zsh && test -x /bin/zsh
       - name: guard tests
-        run: go test -count=1 -timeout 20m ./internal/guard
+        # Some tests start an interactive login zsh (zsh -lic), which needs a
+        # controlling terminal; script(1) gives the run one.
+        run: script -qec "go test -count=1 -timeout 20m ./internal/guard" /dev/null
 
   third-party:
     # third_party/{ansi,ultraviolet,vt} are separate modules, so ./... in the
