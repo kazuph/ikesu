@@ -18,7 +18,7 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `1fd6f9ac5c550eda73e49af6c41178485a71c465217fc53629cdf143c2bc886d`。仮定の SHA-256 は `d391e11e8b3859e407d09b4b05674bb5414cd9455942b46ccfd441a31eaada08`。
+基盤全体の SHA-256 は `3172443876102481719188b10eaefcef087618d1363db46bf287a42563db5d08`。仮定の SHA-256 は `d391e11e8b3859e407d09b4b05674bb5414cd9455942b46ccfd441a31eaada08`。
 
 - .github/workflows/ci.yml `6a8b7cee265c2e9f70f289af17708ddb7ab851ec203db6c56170bd362892446e`
 - .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
@@ -724,7 +724,7 @@ Go 1.27.5、スキーマ 2
 
 - lean-layout-operations (internal/layout/lean_diff_spec_test.go) Go and Lean agree after each reachable bounded transition。深さ 4、遷移 2846、除外 0、定義域 map[initial:New(1) operations:one concrete input per admissible operation per state]、有効遷移 map[0:178 1:178 10:178 11:178 12:176 13:178 14:178 15:178 2:178 3:178 4:178 5:178 6:178 7:178 8:178 9:178]。
 
-- github.com/kazuph/ikesu/internal/cli（テスト 40 ファイル） `319a360f79e7eeff3a67298f597498ef3ed73e32761540d159598ef2f42e59fb`
+- github.com/kazuph/ikesu/internal/cli（テスト 40 ファイル） `7d5b7abe19fac485e495df4c609b95581174e2c71f4035767953cd13d7ec8db7`
 
 - github.com/kazuph/ikesu/internal/layout（テスト 11 ファイル） `89c57e143b30aa24b24aa5a2bb9e9b7c870030c8a2fb521d8ff6e9cde83bd69b`
 
