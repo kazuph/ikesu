@@ -450,10 +450,11 @@ func lineApprovalClaims(i Input) []api.GuardExecutionClaim {
 }
 
 // decisionOptions は確認の選択肢。L3 には1日許可を出さない（サーバーは選択肢に無い id を拒否するので、
-// サーバー側の1日許可の書き込みも起きない）。
+// サーバー側の1日許可の書き込みも起きない）。スペースの12時間・24時間の許可を出すときも、
+// 役目の重なる1日許可は出さない（2026-12-14 ユーザー指示）。
 func decisionOptions(v Verdict, classes ...string) []api.DecisionOption {
 	options := []api.DecisionOption{{ID: "approve", Label: "承認", Role: "approve"}}
-	if v.Tier != TierL3 {
+	if v.Tier != TierL3 && len(classes) == 0 {
 		options = append(options, api.DecisionOption{ID: "day_allow", Label: "1日許可", Role: "approve"})
 	}
 	if len(classes) > 0 {

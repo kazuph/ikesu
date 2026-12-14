@@ -142,13 +142,12 @@ func TestGuardSpaceGrantAuthorization(t *testing.T) {
 		}
 	}
 	spaceOpts := []string{"approve", api.GuardSpace12h, api.GuardSpace24h, "reject"}
-	l2SpaceOpts := []string{"approve", "day_allow", api.GuardSpace12h, api.GuardSpace24h, "reject"}
 	plainOpts := []string{"approve", "reject"}
 	fire(i, rm, false, spaceOpts)
 	fire(i, rm+"; "+mv, false, spaceOpts)
 	fire(i, rm+"; aws s3 ls", false, spaceOpts)
 	fire(i, "source ./opaque.sh", false, spaceOpts)
-	fire(i, l2, false, l2SpaceOpts)
+	fire(i, l2, false, spaceOpts)
 	fire(i, "trap : DEBUG", false, plainOpts)
 	i.SpaceIdentity.Match = false
 	fire(i, rm, false, plainOpts)
