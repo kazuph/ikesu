@@ -639,9 +639,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 59 パッケージ（テスト構成を含む）、1812 ファイル。
+- linux/amd64 の解析対象は 59 パッケージ（テスト構成を含む）、1815 ファイル。
 
-- darwin/arm64 の解析対象は 59 パッケージ（テスト構成を含む）、1819 ファイル。
+- darwin/arm64 の解析対象は 59 パッケージ（テスト構成を含む）、1822 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -650,7 +650,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/cmd/ikesu | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/agentview | 0 | 4 | 0 | 0 | 4 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/assure/guarded | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
-| github.com/kazuph/ikesu/internal/bridge/android | 37 | 59 | 18 | 80 | 59 | 18 | 80 |
+| github.com/kazuph/ikesu/internal/bridge/android | 45 | 60 | 22 | 83 | 60 | 22 | 83 |
 | github.com/kazuph/ikesu/internal/bridge/core | 34 | 8 | 2 | 9 | 8 | 2 | 9 |
 | github.com/kazuph/ikesu/internal/bridge/macdialog | 11 | 3 | 16 | 27 | 3 | 16 | 27 |
 | github.com/kazuph/ikesu/internal/bridge/slack | 36 | 17 | 14 | 27 | 17 | 14 | 27 |
@@ -695,7 +695,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 742 | 895 | 775 | 1092 | 905 | 774 | 1089 |
+| 合計 | 750 | 896 | 779 | 1095 | 906 | 778 | 1092 |
 
 ## 有界全数検査 (1 件)
 
