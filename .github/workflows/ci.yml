@@ -96,7 +96,13 @@ jobs:
       - name: install zsh
         # The guard's shell runtime tests start /bin/zsh, which the runner
         # image does not ship.
-        run: sudo apt-get update && sudo apt-get install -y zsh && test -x /bin/zsh
+        run: |
+          sudo apt-get update && sudo apt-get install -y zsh && test -x /bin/zsh
+          # Debian's global zshrc runs compinit, which stops an interactive
+          # shell to ask about group-writable function directories.
+          insecure=$(zsh -fc 'autoload -U compaudit; compaudit' 2>/dev/null || true)
+          if [ -n "$insecure" ]; then sudo chown root:root $insecure && sudo chmod go-w $insecure; fi
+          test -z "$(zsh -fc 'autoload -U compaudit; compaudit' 2>/dev/null || true)"
       - name: guard tests
         # Some tests start an interactive login zsh (zsh -lic), which needs a
         # controlling terminal; script(1) gives the run one.
