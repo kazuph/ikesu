@@ -118,7 +118,14 @@ func PublicFromSeed(seed []byte) (ed25519.PublicKey, error) {
 	if len(seed) != ed25519.SeedSize {
 		return nil, errors.New("approver key has the wrong size")
 	}
-	return ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey), nil
+	private := ed25519.NewKeyFromSeed(seed)
+	defer clear(private)
+	return publicOf(private), nil
+}
+
+// publicOf は秘密鍵の後半（公開鍵）の写し。ed25519 の秘密鍵は seed と公開鍵をこの順に並べたもの。
+func publicOf(private ed25519.PrivateKey) ed25519.PublicKey {
+	return append(ed25519.PublicKey(nil), private[ed25519.SeedSize:]...)
 }
 
 func (c Claim) validate() error {
@@ -147,7 +154,7 @@ func Sign(seed []byte, c Claim) (string, error) {
 	private := ed25519.NewKeyFromSeed(seed)
 	defer clear(private)
 	sig := ed25519.Sign(private, append([]byte(signContext), body...))
-	out, err := json.Marshal(envelope{Claim: body, Key: private.Public().(ed25519.PublicKey), Sig: sig})
+	out, err := json.Marshal(envelope{Claim: body, Key: publicOf(private), Sig: sig})
 	if err != nil {
 		return "", err
 	}
