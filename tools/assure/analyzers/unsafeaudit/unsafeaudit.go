@@ -11,7 +11,7 @@ import (
 
 var Analyzer = &analysis.Analyzer{
 	Name: "unsafeaudit",
-	Doc:  "require SAFETY comments and report cgo and go:linkname",
+	Doc:  "require SAFETY comments for unsafe, go:linkname and cgo directives, and report cgo imports",
 	Run:  run,
 }
 
@@ -30,8 +30,17 @@ func run(pass *analysis.Pass) (any, error) {
 		}
 		for _, group := range file.Comments {
 			for _, comment := range group.List {
-				if strings.HasPrefix(comment.Text, "//go:linkname ") || strings.HasPrefix(comment.Text, "//go:linkname\t") {
-					pass.Reportf(comment.Pos(), "go:linkname directive")
+				linkname := strings.HasPrefix(comment.Text, "//go:linkname ") || strings.HasPrefix(comment.Text, "//go:linkname\t")
+				// go:linkname and the cgo directives reach outside the Go
+				// type system. They are allowed only with a SAFETY: reason in
+				// the comment block above; the trust ledger records each one,
+				// so adding one is an expansion the owner approves.
+				if (linkname || strings.HasPrefix(comment.Text, "//go:cgo_")) && comments.Reason(comment.Pos(), comment.End(), "SAFETY:") == "" {
+					if linkname {
+						pass.Reportf(comment.Pos(), "go:linkname requires a SAFETY: comment")
+					} else {
+						pass.Reportf(comment.Pos(), "cgo directive requires a SAFETY: comment")
+					}
 				}
 			}
 		}

@@ -523,7 +523,7 @@ func discardLen(b []byte, kind seqKind) (int, bool) {
 			if c < lo || c > 0x3f {
 				return i, true
 			}
-		default:
+		case seqOther:
 			return 0, true
 		}
 	}
