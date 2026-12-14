@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -146,6 +147,48 @@ func TestLeanAuditRejectsMissingWrongAndUnapprovedRecords(t *testing.T) {
 	} {
 		if err := s.AddLeanAudit(strings.NewReader(wrong)); err == nil {
 			t.Fatalf("audit accepted %q", wrong)
+		}
+	}
+}
+
+// A theorem the base auditor does not know is kept for the owner's approval;
+// the theorems it knows still have to match the regenerated hashes.
+func TestDeclaredLeanUnknownToTheBaseNeedsApproval(t *testing.T) {
+	known := LeanProof{Theorem: "IkesuLayout.new_wf", Axioms: []string{}, Toolchain: "lean4", FileSHA256: "f", StatementSHA256: "s"}
+	added := LeanProof{Theorem: "IkesuLayout.rotate_leaves", Axioms: []string{"propext"}, Toolchain: "lean4", FileSHA256: "g", StatementSHA256: "t"}
+	inventory := func() *Scan { return &Scan{Ledger: Ledger{Lean: []LeanProof{known}}} }
+	s := inventory()
+	declaredKnown := known
+	declaredKnown.Axioms = []string{"propext"}
+	if err := s.AddDeclaredLean([]LeanProof{added, declaredKnown}); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Ledger.Lean) != 2 || s.Ledger.Lean[0].Axioms[0] != "propext" || s.Ledger.Lean[1].Theorem != added.Theorem {
+		t.Fatalf("declared Lean not bound: %+v", s.Ledger.Lean)
+	}
+	changes := Compare(Ledger{Lean: []LeanProof{known}}, s.Ledger, nil)
+	if !slices.Contains(changes.Expansion, "Lean 定理の追加: IkesuLayout.rotate_leaves") {
+		t.Fatalf("addition is not an expansion: %v", changes.Expansion)
+	}
+	wrongHash := known
+	wrongHash.FileSHA256 = "other"
+	otherToolchain := added
+	otherToolchain.Toolchain = "lean5"
+	badAxiom := added
+	badAxiom.Axioms = []string{"sorryAx"}
+	outside := added
+	outside.Theorem = "Other.rotate_leaves"
+	for name, declared := range map[string][]LeanProof{
+		"known missing":   {added},
+		"known changed":   {wrongHash, added},
+		"duplicate":       {known, added, added},
+		"other toolchain": {known, otherToolchain},
+		"bad axiom":       {known, badAxiom},
+		"outside":         {known, outside},
+		"nil axioms":      {{Theorem: known.Theorem, Toolchain: "lean4", FileSHA256: "f", StatementSHA256: "s"}},
+	} {
+		if err := inventory().AddDeclaredLean(declared); err == nil {
+			t.Fatalf("%s: accepted %+v", name, declared)
 		}
 	}
 }
