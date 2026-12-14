@@ -28,16 +28,21 @@ func spaceAsks(i Input, v Verdict) []spaceAsk {
 	return []spaceAsk{makeSpaceAsk(i, v, grantKey{v.TempKey, v.DayKey})}
 }
 
+// spaceClasses は、確認でスペース許可を出せる class。L3 の行（L3 の ask を1つでも含む行）には
+// 出さない（L3 は毎回聞く。2026-12-14 店長の決定）。
 func spaceClasses(i Input, v Verdict, m Marker) []string {
 	identity := i.SpaceIdentity
 	if m.OutsidePane || identity == nil || !identity.Match ||
-		identity.WorkspaceID == "" || identity.WorkspaceGeneration == "" {
+		identity.WorkspaceID == "" || identity.WorkspaceGeneration == "" || !offersGrants(v.Tier) {
 		return nil
 	}
 	var classes []string
 	for _, ask := range spaceAsks(i, v) {
 		if ask.tier == TierL1 {
 			continue
+		}
+		if ask.tier == TierL3 {
+			return nil
 		}
 		class := ask.class
 		if class == "" {
@@ -54,8 +59,10 @@ func spaceClasses(i Input, v Verdict, m Marker) []string {
 	return classes
 }
 
+// matchSpaceGrants は、行の ask を全部覆うスペース許可。L3 の行・L3 の ask は、許可があっても
+// 覆わない（L3 は毎回聞く。この変更の前に記録した許可も L3 には効かせない）。
 func matchSpaceGrants(root string, i Input, v Verdict, classes []string, now time.Time) []api.GuardSpaceGrant {
-	if len(classes) == 0 {
+	if len(classes) == 0 || !offersGrants(v.Tier) {
 		return nil
 	}
 	var grants []api.GuardSpaceGrant
@@ -63,6 +70,9 @@ func matchSpaceGrants(root string, i Input, v Verdict, classes []string, now tim
 	for _, ask := range spaceAsks(i, v) {
 		if ask.tier == TierL1 {
 			continue
+		}
+		if ask.tier == TierL3 {
+			return nil
 		}
 		class := ask.class
 		if class == "" {
