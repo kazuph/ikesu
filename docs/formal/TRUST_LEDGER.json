@@ -32041,6 +32041,7 @@
         "internal/config/config_test.go",
         "internal/config/decisions.go",
         "internal/config/decisions_test.go",
+        "internal/config/decode_fuzz_test.go",
         "internal/config/default.go",
         "internal/config/default_transparent_test.go",
         "internal/config/edit.go",
@@ -32053,6 +32054,7 @@
         "internal/config/pane_keys.go",
         "internal/config/plugin_keys.go",
         "internal/config/plugin_keys_test.go",
+        "internal/config/read_file.go",
         "internal/config/reload.go",
         "internal/config/reload_test.go",
         "internal/config/remote_test.go",
@@ -32060,6 +32062,8 @@
         "internal/config/rename_test.go",
         "internal/config/runaway.go",
         "internal/config/runaway_test.go",
+        "internal/config/save_lock.go",
+        "internal/config/save_lock_test.go",
         "internal/config/scrollbar.go",
         "internal/config/scrollbar_test.go",
         "internal/config/settings_test.go",
@@ -32067,6 +32071,7 @@
         "internal/config/sidebar_test.go",
         "internal/config/sidebar_tokens.go",
         "internal/config/sidebar_tokens_test.go",
+        "internal/config/size_limit_test.go",
         "internal/config/stage2_bindings_test.go",
         "internal/config/stage2_chord_bench_test.go",
         "internal/config/stage2_chord_test.go",
@@ -32424,6 +32429,7 @@
         "internal/machine/approval_stream.go",
         "internal/machine/approval_test.go",
         "internal/machine/catalog.go",
+        "internal/machine/catalog_corrupt_test.go",
         "internal/machine/catalog_ensure_test.go",
         "internal/machine/catalog_test.go",
         "internal/machine/managed_ssh.go",
@@ -32502,6 +32508,8 @@
         "internal/platform/procstart_darwin_test.go"
       ],
       "github.com/kazuph/ikesu/internal/plugin": [
+        "internal/plugin/action_output.go",
+        "internal/plugin/action_output_test.go",
         "internal/plugin/actions.go",
         "internal/plugin/actions_test.go",
         "internal/plugin/bin_path.go",
@@ -32511,6 +32519,7 @@
         "internal/plugin/config_path_test.go",
         "internal/plugin/install.go",
         "internal/plugin/install_test.go",
+        "internal/plugin/isolation_test.go",
         "internal/plugin/links.go",
         "internal/plugin/links_test.go",
         "internal/plugin/main_test.go",
@@ -33478,7 +33487,8 @@
       "github.com/kazuph/ikesu/internal/weblink": [
         "internal/weblink/open.go",
         "internal/weblink/span.go",
-        "internal/weblink/url.go"
+        "internal/weblink/url.go",
+        "internal/weblink/url_test.go"
       ],
       "github.com/kazuph/ikesu/internal/worktree": [
         "internal/worktree/git.go",
@@ -33486,6 +33496,7 @@
         "internal/worktree/main_test.go",
         "internal/worktree/prune.go",
         "internal/worktree/prune_test.go",
+        "internal/worktree/remove_nested_test.go",
         "internal/worktree/source.go"
       ],
       "github.com/kazuph/ikesu/tests/e2e": [
@@ -33957,6 +33968,7 @@
         "internal/config/config_test.go",
         "internal/config/decisions.go",
         "internal/config/decisions_test.go",
+        "internal/config/decode_fuzz_test.go",
         "internal/config/default.go",
         "internal/config/default_transparent_test.go",
         "internal/config/edit.go",
@@ -33969,6 +33981,7 @@
         "internal/config/pane_keys.go",
         "internal/config/plugin_keys.go",
         "internal/config/plugin_keys_test.go",
+        "internal/config/read_file.go",
         "internal/config/reload.go",
         "internal/config/reload_test.go",
         "internal/config/remote_test.go",
@@ -33976,6 +33989,8 @@
         "internal/config/rename_test.go",
         "internal/config/runaway.go",
         "internal/config/runaway_test.go",
+        "internal/config/save_lock.go",
+        "internal/config/save_lock_test.go",
         "internal/config/scrollbar.go",
         "internal/config/scrollbar_test.go",
         "internal/config/settings_test.go",
@@ -33983,6 +33998,7 @@
         "internal/config/sidebar_test.go",
         "internal/config/sidebar_tokens.go",
         "internal/config/sidebar_tokens_test.go",
+        "internal/config/size_limit_test.go",
         "internal/config/stage2_bindings_test.go",
         "internal/config/stage2_chord_bench_test.go",
         "internal/config/stage2_chord_test.go",
@@ -34335,6 +34351,7 @@
         "internal/machine/approval_stream.go",
         "internal/machine/approval_test.go",
         "internal/machine/catalog.go",
+        "internal/machine/catalog_corrupt_test.go",
         "internal/machine/catalog_ensure_test.go",
         "internal/machine/catalog_test.go",
         "internal/machine/managed_ssh.go",
@@ -34412,6 +34429,8 @@
         "internal/platform/procstart_linux_test.go"
       ],
       "github.com/kazuph/ikesu/internal/plugin": [
+        "internal/plugin/action_output.go",
+        "internal/plugin/action_output_test.go",
         "internal/plugin/actions.go",
         "internal/plugin/actions_test.go",
         "internal/plugin/bin_path.go",
@@ -34421,6 +34440,7 @@
         "internal/plugin/config_path_test.go",
         "internal/plugin/install.go",
         "internal/plugin/install_test.go",
+        "internal/plugin/isolation_test.go",
         "internal/plugin/links.go",
         "internal/plugin/links_test.go",
         "internal/plugin/main_test.go",
@@ -35388,7 +35408,8 @@
       "github.com/kazuph/ikesu/internal/weblink": [
         "internal/weblink/open.go",
         "internal/weblink/span.go",
-        "internal/weblink/url.go"
+        "internal/weblink/url.go",
+        "internal/weblink/url_test.go"
       ],
       "github.com/kazuph/ikesu/internal/worktree": [
         "internal/worktree/git.go",
@@ -35396,6 +35417,7 @@
         "internal/worktree/main_test.go",
         "internal/worktree/prune.go",
         "internal/worktree/prune_test.go",
+        "internal/worktree/remove_nested_test.go",
         "internal/worktree/source.go"
       ],
       "github.com/kazuph/ikesu/tests/e2e": [
