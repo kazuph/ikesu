@@ -206,6 +206,15 @@ func RemoveContext(ctx context.Context, cwd, path string, force bool) error {
 	if !found {
 		return fmt.Errorf("path is not a registered linked worktree")
 	}
+	// A checkout can hold other registered worktrees in ignored paths; git
+	// would delete them (and their uncommitted files) with the parent, even
+	// without --force. Refuse regardless of force, as prune does.
+	target := canonicalPath(path)
+	for _, w := range items {
+		if other := canonicalPath(w.Path); other != target && strings.HasPrefix(other, target+string(filepath.Separator)) {
+			return fmt.Errorf("cannot remove a worktree that contains another worktree: %s", w.Path)
+		}
+	}
 	args := []string{"worktree", "remove"}
 	if force {
 		args = append(args, "--force")

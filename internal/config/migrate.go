@@ -55,11 +55,22 @@ func PlanMigrateOptions(path string, preserveV1 bool) (MigratePlan, error) {
 
 // ApplyMigrate upgrades the config atomically, optionally pinning v1 defaults.
 func ApplyMigrate(path string, preserveV1 bool) (MigratePlan, error) {
-	plan, values, err := prepareMigrate(path, preserveV1)
-	if err != nil || plan.AlreadyCurrent {
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
+		// Nothing to migrate; do not create the config directory for a lock.
+		plan, _, err := prepareMigrate(path, preserveV1)
 		return plan, err
 	}
-	return plan, writeConfigValues(path, values)
+	var plan MigratePlan
+	err := withSaveLock(path, func() error {
+		var values map[string]any
+		var err error
+		plan, values, err = prepareMigrate(path, preserveV1)
+		if err != nil || plan.AlreadyCurrent {
+			return err
+		}
+		return writeConfigValues(path, values)
+	})
+	return plan, err
 }
 
 func prepareMigrate(path string, preserveV1 bool) (MigratePlan, map[string]any, error) {
@@ -68,7 +79,7 @@ func prepareMigrate(path string, preserveV1 bool) (MigratePlan, map[string]any, 
 	if err != nil {
 		return plan, nil, err
 	}
-	data, err := os.ReadFile(target)
+	data, err := readConfigFile(target)
 	if os.IsNotExist(err) {
 		plan.AlreadyCurrent = true
 		return plan, nil, nil
