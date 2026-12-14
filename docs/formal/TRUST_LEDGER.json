@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "e41ddd3176eb0cda36c6141a7396ff21120f4771f900e31fbf5080ef630a61a6",
+      "sha256": "8c48d127cccb39438dceaf7331cf66bfafa4660470e91a82922f264d9e69214e",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -20,6 +20,7 @@
         "docs/formal/lean/IkesuLayout.lean",
         "docs/formal/lean/IkesuLayout/Float.lean",
         "docs/formal/lean/IkesuLayout/Model.lean",
+        "docs/formal/lean/IkesuLayout/Proofs/Functional.lean",
         "docs/formal/lean/IkesuLayout/Proofs/Geometry.lean",
         "docs/formal/lean/IkesuLayout/Proofs/Operations.lean",
         "docs/formal/lean/IkesuLayout/Proofs/Presets.lean",
@@ -432,19 +433,20 @@
       ".github/workflows/ci.yml": "6a8b7cee265c2e9f70f289af17708ddb7ab851ec203db6c56170bd362892446e",
       ".golangci.yml": "8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0",
       "docs/formal/APPROVERS": "bb63c8509d794f4ff8f88b3fc2832b8ecea415ad3bb51d1f4f61e74f96ff6fdb",
-      "docs/formal/lean/Audit.lean": "bbf70801d4d6b7bfa6c92a491e6532f095e3a8f519fa6f85b0aee2f066035d9f",
-      "docs/formal/lean/IkesuLayout.lean": "c50e1002241cd4f9c101b8c41873442acf54e89e1be6b9cb42ae1dbb670eca63",
+      "docs/formal/lean/Audit.lean": "f64f877493d67b988b9d37e8f35d81f0544f0c07174bc512251fbedb9a901949",
+      "docs/formal/lean/IkesuLayout.lean": "9f0a209d249a66d8e6f047a209ffaad1b98f7c7b7d2bfd41be13cc6f7fd77128",
       "docs/formal/lean/IkesuLayout/Float.lean": "0c60afd4daaa7a9e1cd0662cfcd446a92542e061f5dc9ab9345c4c659ed75116",
-      "docs/formal/lean/IkesuLayout/Model.lean": "6ebd8baa6441e038a65682ea855254024298151ba76ccaf762e95b20a0b9653d",
+      "docs/formal/lean/IkesuLayout/Model.lean": "2d24eaee2a478fd1012aa6b65982311b97898b5f049717e2e3b0a83bc3b9e98c",
+      "docs/formal/lean/IkesuLayout/Proofs/Functional.lean": "b795c11c7cd89323ff5f5363f9cc35dbc025227115436278702e00f04d5e6997",
       "docs/formal/lean/IkesuLayout/Proofs/Geometry.lean": "50430f6303541b7dc64157e7a63de2d688e33cc623b35a9b5479f847ed0ebbaf",
-      "docs/formal/lean/IkesuLayout/Proofs/Operations.lean": "a6959bf8e083725f17d4c689fc08683bdeb3e35ebfb1e03ed2b428b57751f540",
+      "docs/formal/lean/IkesuLayout/Proofs/Operations.lean": "33ff0c0391a7912d84910bf61dce9738598f46a9a9b8f2d618cc0e6f6aafbafa",
       "docs/formal/lean/IkesuLayout/Proofs/Presets.lean": "e14f478f585942f2035bcbf427cc824687ca39a7a2890a356275eaf1a2f0c83a",
       "docs/formal/lean/IkesuLayout/Proofs/Remove.lean": "df145dd607086a2e9cbf60f93af3eb7451015904e8e6491fc3bd56c417a1160f",
       "docs/formal/lean/IkesuLayout/Proofs/Reorder.lean": "a374e862e483e9932c640ea76114ab3c54bf795972c58a488522bf3ee72c6bb8",
-      "docs/formal/lean/IkesuLayout/Proofs/Split.lean": "53279abc6454c91ac8cdc2199a921367e0074090b8495ee61043aeebfb6315b0",
+      "docs/formal/lean/IkesuLayout/Proofs/Split.lean": "92e837f8d874c4f0a48e8634582503214972d8f0d71c05d87e8db54edc25c3c9",
       "docs/formal/lean/IkesuLayout/Proofs/TileCheck.lean": "f55d078191f5cc61da0a106b292aaca4c994c0350633ed6073ac344d80eb48c9",
       "docs/formal/lean/IkesuLayout/Proofs/Tree.lean": "0761af9791da420e1cd73771b38c0e288e29312f2ea463188dcdcc8652816376",
-      "docs/formal/lean/IkesuLayout/Spec.lean": "c74c8e692780d3b1cdddc75c7bb061c381614f4841cbd2fd1f9bcb7f8e2bd5f6",
+      "docs/formal/lean/IkesuLayout/Spec.lean": "ca03993002ebfbd57817aa78cdc0344c74997c0be28608b070aa0c52a08a0719",
       "docs/formal/lean/Oracle.lean": "d4eb9e2addf56b0cb73966f01822321de2a475a79d3426d9a42fe8269e6c9fe7",
       "docs/formal/lean/lake-manifest.json": "70c397c033252df0bcf3b5a5adda696b31621ac168f655a4343d1dd46e1d9ebf",
       "docs/formal/lean/lakefile.toml": "b0705275ecab5fbc53f2527f28c1cf3ee3bb3f42bb5b76d7069957fa8a1b63d6",
@@ -3310,6 +3312,13 @@
         "decl": "Trace.Close",
         "ordinal": 1,
         "text": "t.close.Close()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/layout/validate_test.go",
+        "decl": "TestSplitRefusesUsedOrNegativeID",
+        "ordinal": 1,
+        "text": "recover()"
       },
       {
         "kind": "discarded-error",
@@ -9552,6 +9561,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/layout/validate_test.go",
+        "decl": "FuzzLayoutGobDecode",
+        "ordinal": 1,
+        "text": "result 2 of l.GobEncode()"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/machine/catalog_test.go",
         "decl": "TestCatalogValidationAndAmbiguity",
         "ordinal": 3,
@@ -11733,6 +11749,27 @@
         "decl": "rolloutFile",
         "ordinal": 1,
         "text": "result 2 of json.Marshal(map[string]any{\"type\": \"session_meta\", \"payload\": map[string]string{\"id\": id, \"cwd\": cwd, \"timestamp\": ts.Format(time.RFC3339Nano)}})"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/session/validate_fuzz_test.go",
+        "decl": "FuzzValidateYieldsRestorableLayouts",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(file)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/session/validate_fuzz_test.go",
+        "decl": "FuzzValidateYieldsRestorableLayouts",
+        "ordinal": 2,
+        "text": "result 2 of json.Marshal(file)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/session/validate_fuzz_test.go",
+        "decl": "normalize",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(f)"
       },
       {
         "kind": "discarded-result",
@@ -15812,6 +15849,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/layout/validate_test.go",
+        "decl": "FuzzLayoutGobDecode",
+        "ordinal": 1,
+        "text": "result 2 of l.GobEncode()"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/machine/catalog_test.go",
         "decl": "TestCatalogValidationAndAmbiguity",
         "ordinal": 3,
@@ -18007,6 +18051,27 @@
         "decl": "rolloutFile",
         "ordinal": 1,
         "text": "result 2 of json.Marshal(map[string]any{\"type\": \"session_meta\", \"payload\": map[string]string{\"id\": id, \"cwd\": cwd, \"timestamp\": ts.Format(time.RFC3339Nano)}})"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/session/validate_fuzz_test.go",
+        "decl": "FuzzValidateYieldsRestorableLayouts",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(file)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/session/validate_fuzz_test.go",
+        "decl": "FuzzValidateYieldsRestorableLayouts",
+        "ordinal": 2,
+        "text": "result 2 of json.Marshal(file)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/session/validate_fuzz_test.go",
+        "decl": "normalize",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(f)"
       },
       {
         "kind": "discarded-result",
@@ -23252,6 +23317,14 @@
         "function": "TestTraceStartupEnvironmentAndExistingBytes",
         "fingerprint": "b7787609765b14ac",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `New()` in position 0 - \u003c位置\u003e: result 0 of `New()` returned from `Open()` in position 0 via the assignment(s): - `New(f)` to `t` at \u003c位置\u003e - \u003c位置\u003e: result 0 of `Open()` accessed field `bytes` via the assignment(s): - `Open(...)` to `trace` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 3 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/layout",
+        "function": "TestCloneTreeSharesNothing",
+        "fingerprint": "46f0ef64f7d1b00f",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `cloneNode()` in position 0 - \u003c位置\u003e: result 0 of `cloneNode()` returned from `CloneTree()` in position 0 - \u003c位置\u003e: result 0 of `CloneTree()` accessed field `Second` via the assignment(s): - `CloneTree(...)` to `c` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -29443,6 +29516,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/layout",
+        "function": "TestCloneTreeSharesNothing",
+        "fingerprint": "46f0ef64f7d1b00f",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `cloneNode()` in position 0 - \u003c位置\u003e: result 0 of `cloneNode()` returned from `CloneTree()` in position 0 - \u003c位置\u003e: result 0 of `CloneTree()` accessed field `Second` via the assignment(s): - `CloneTree(...)` to `c` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/layout",
         "function": "TestSPECRotateRectPermutationAndCloseReflow",
         "fingerprint": "7919d346c4880b81",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `out` returned from `Panes()` in position 0 - \u003c位置\u003e: result 0 of `Panes()` sliced into via the assignment(s): - `l.Panes(...)` to `before` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 5 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -32222,6 +32303,7 @@
         "internal/latency/trace_test.go"
       ],
       "github.com/kazuph/ikesu/internal/layout": [
+        "internal/layout/area_test.go",
         "internal/layout/layout.go",
         "internal/layout/layout_test.go",
         "internal/layout/lean_diff_spec_test.go",
@@ -32233,6 +32315,8 @@
         "internal/layout/round_spec_test.go",
         "internal/layout/spec_contract_test.go",
         "internal/layout/split_contract_test.go",
+        "internal/layout/validate.go",
+        "internal/layout/validate_test.go",
         "internal/layout/wire.go"
       ],
       "github.com/kazuph/ikesu/internal/machine": [
@@ -32974,7 +33058,8 @@
         "internal/session/resume_command.go",
         "internal/session/resume_command_test.go",
         "internal/session/session.go",
-        "internal/session/session_test.go"
+        "internal/session/session_test.go",
+        "internal/session/validate_fuzz_test.go"
       ],
       "github.com/kazuph/ikesu/internal/sidebarplugin": [
         "internal/sidebarplugin/metadata.go",
@@ -34123,6 +34208,7 @@
         "internal/latency/trace_test.go"
       ],
       "github.com/kazuph/ikesu/internal/layout": [
+        "internal/layout/area_test.go",
         "internal/layout/layout.go",
         "internal/layout/layout_test.go",
         "internal/layout/lean_diff_spec_test.go",
@@ -34134,6 +34220,8 @@
         "internal/layout/round_spec_test.go",
         "internal/layout/spec_contract_test.go",
         "internal/layout/split_contract_test.go",
+        "internal/layout/validate.go",
+        "internal/layout/validate_test.go",
         "internal/layout/wire.go"
       ],
       "github.com/kazuph/ikesu/internal/machine": [
@@ -34874,7 +34962,8 @@
         "internal/session/resume_command.go",
         "internal/session/resume_command_test.go",
         "internal/session/session.go",
-        "internal/session/session_test.go"
+        "internal/session/session_test.go",
+        "internal/session/validate_fuzz_test.go"
       ],
       "github.com/kazuph/ikesu/internal/sidebarplugin": [
         "internal/sidebarplugin/metadata.go",
@@ -35335,7 +35424,7 @@
         "propext"
       ],
       "toolchain": "leanprover/lean4:v4.29.1",
-      "file_sha256": "a6959bf8e083725f17d4c689fc08683bdeb3e35ebfb1e03ed2b428b57751f540",
+      "file_sha256": "33ff0c0391a7912d84910bf61dce9738598f46a9a9b8f2d618cc0e6f6aafbafa",
       "statement_sha256": "070d44bbdd1305e83560debdb96d343c19da45a7c53a1217a22e1504a6ca9cd1"
     },
     {
@@ -35390,6 +35479,15 @@
       "statement_sha256": "1fd7db8a35a250fcba2bcd95ed08cac36c813e034c98a705004f9c922f9c0be4"
     },
     {
+      "theorem": "IkesuLayout.ratio_only_keeps_leaves",
+      "axioms": [
+        "propext"
+      ],
+      "toolchain": "leanprover/lean4:v4.29.1",
+      "file_sha256": "b795c11c7cd89323ff5f5363f9cc35dbc025227115436278702e00f04d5e6997",
+      "statement_sha256": "0d6a25005329662a031163b235967f378cdaf8c6b0b89fad2ed788e23b9185f2"
+    },
+    {
       "theorem": "IkesuLayout.restore_wf",
       "axioms": [
         "Quot.sound",
@@ -35400,6 +35498,28 @@
       "statement_sha256": "51f0e316a18f10a14aacd1635d80c5fa3602d98efab26976ccbd154bda33c857"
     },
     {
+      "theorem": "IkesuLayout.rotate_inverse",
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "toolchain": "leanprover/lean4:v4.29.1",
+      "file_sha256": "b795c11c7cd89323ff5f5363f9cc35dbc025227115436278702e00f04d5e6997",
+      "statement_sha256": "c9ff9d440b6cc8058f5dffec72e2bf2281ad23c27b16b7df78fae40808a72fc6"
+    },
+    {
+      "theorem": "IkesuLayout.rotate_leaves",
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "toolchain": "leanprover/lean4:v4.29.1",
+      "file_sha256": "b795c11c7cd89323ff5f5363f9cc35dbc025227115436278702e00f04d5e6997",
+      "statement_sha256": "29312834a0bfd131b98364b8d8c7406aa4c686006041e4e0a79dc6c937615dc8"
+    },
+    {
       "theorem": "IkesuLayout.run_wf",
       "axioms": [
         "Classical.choice",
@@ -35407,7 +35527,7 @@
         "propext"
       ],
       "toolchain": "leanprover/lean4:v4.29.1",
-      "file_sha256": "a6959bf8e083725f17d4c689fc08683bdeb3e35ebfb1e03ed2b428b57751f540",
+      "file_sha256": "33ff0c0391a7912d84910bf61dce9738598f46a9a9b8f2d618cc0e6f6aafbafa",
       "statement_sha256": "920b39932ee7684445c0958daf6deea2c96e076664748906bce5030e56efeee1"
     },
     {
@@ -35418,8 +35538,19 @@
         "propext"
       ],
       "toolchain": "leanprover/lean4:v4.29.1",
-      "file_sha256": "a6959bf8e083725f17d4c689fc08683bdeb3e35ebfb1e03ed2b428b57751f540",
+      "file_sha256": "33ff0c0391a7912d84910bf61dce9738598f46a9a9b8f2d618cc0e6f6aafbafa",
       "statement_sha256": "2ce06340daa5735fb9ae32a7eaeb1887229b179f091b0dcb8a4f97baf9852dae"
+    },
+    {
+      "theorem": "IkesuLayout.swap_involution",
+      "axioms": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "toolchain": "leanprover/lean4:v4.29.1",
+      "file_sha256": "b795c11c7cd89323ff5f5363f9cc35dbc025227115436278702e00f04d5e6997",
+      "statement_sha256": "642bafd1c22a6e40feff8f02fcb817afdeb01efd446e878a3b60208077314165"
     },
     {
       "theorem": "IkesuLayout.tileBool_iff",
@@ -35487,8 +35618,9 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/layout": {
-      "sha256": "7c6d737b76e7041ce6677e0de6234d9e9d7609e4f78ce0615e1486db18437923",
+      "sha256": "89c57e143b30aa24b24aa5a2bb9e9b7c870030c8a2fb521d8ff6e9cde83bd69b",
       "files": [
+        "internal/layout/area_test.go",
         "internal/layout/layout_test.go",
         "internal/layout/lean_diff_spec_test.go",
         "internal/layout/lean_diff_test.go",
@@ -35497,7 +35629,8 @@
         "internal/layout/property_test.go",
         "internal/layout/round_spec_test.go",
         "internal/layout/spec_contract_test.go",
-        "internal/layout/split_contract_test.go"
+        "internal/layout/split_contract_test.go",
+        "internal/layout/validate_test.go"
       ]
     },
     "github.com/kazuph/ikesu/internal/render": {
@@ -35842,12 +35975,13 @@
       ]
     },
     "lean:layout": {
-      "sha256": "0a5f2fae8acd68114b14454b5d148e6349cbca4fed91bcdd9c0a8e44bd7c31a1",
+      "sha256": "2a046d6cffdb12d87eb332658a67204cfb757a5eed63ab0666ed8bf60e1dce7c",
       "files": [
         "docs/formal/lean/Audit.lean",
         "docs/formal/lean/IkesuLayout.lean",
         "docs/formal/lean/IkesuLayout/Float.lean",
         "docs/formal/lean/IkesuLayout/Model.lean",
+        "docs/formal/lean/IkesuLayout/Proofs/Functional.lean",
         "docs/formal/lean/IkesuLayout/Proofs/Geometry.lean",
         "docs/formal/lean/IkesuLayout/Proofs/Operations.lean",
         "docs/formal/lean/IkesuLayout/Proofs/Presets.lean",
