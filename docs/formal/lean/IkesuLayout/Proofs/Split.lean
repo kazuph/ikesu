@@ -55,11 +55,18 @@ private theorem insertAfter_perm (target fresh : Nat) (ids : List Nat) :
     · exact (ih.cons id).trans (List.Perm.swap _ _ _)
 
 theorem split_wf (ops : RatioOps ρ) {l : Layout ρ} (hw : WF l) (target : Nat) (dir : Dir)
-    (fresh : Nat) (ratio : ρ) (focus append : Bool) (hfresh : fresh ∉ l.root.leaves) :
+    (fresh : Nat) (ratio : ρ) (focus append : Bool) :
     WF (splitLayout ops l target dir fresh ratio focus append).1 := by
   unfold splitLayout
   split
-  next hm =>
+  next hc =>
+    simp only [Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hc
+    have hm : l.root.leaves.contains target = true := hc.1
+    have hfresh : fresh ∉ l.root.leaves := by
+      intro h
+      have h2 := hc.2
+      rw [List.contains_iff_mem.mpr h] at h2
+      exact Bool.noConfusion h2
     have hroot := splitIds_perm target fresh l.root.leaves hw.nodup
       (List.contains_iff_mem.mp hm)
     rw [← leaves_splitAt l.root target dir fresh (ops.clamp ratio)] at hroot
