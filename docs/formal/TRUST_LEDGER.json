@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "beb1543ccc82f4c3d723a47e96fc88560f6d4d75397f3038693e46d6cf630ed7",
+      "sha256": "2f75d27f0af00529bf8a859acf50d611b40327b005db10481f68a3412ed6c083",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -437,7 +437,7 @@
       ]
     },
     "file_hashes": {
-      ".github/workflows/ci.yml": "4ee121ebf609aeac4f72533314a541cf7142c52aa662948c32f9c71432c13c3f",
+      ".github/workflows/ci.yml": "1ed60cbb52165df7596d1bbdd6dd6dd895e8cb442178b94e12848c94d869811d",
       ".golangci.yml": "8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0",
       "docs/formal/APPROVERS": "bb63c8509d794f4ff8f88b3fc2832b8ecea415ad3bb51d1f4f61e74f96ff6fdb",
       "docs/formal/lean/Audit.lean": "f64f877493d67b988b9d37e8f35d81f0544f0c07174bc512251fbedb9a901949",
@@ -37371,7 +37371,7 @@
   ],
   "specs": {
     "github.com/kazuph/ikesu/internal/cli": {
-      "sha256": "319a360f79e7eeff3a67298f597498ef3ed73e32761540d159598ef2f42e59fb",
+      "sha256": "7d5b7abe19fac485e495df4c609b95581174e2c71f4035767953cd13d7ec8db7",
       "files": [
         "internal/cli/agent_explain_test.go",
         "internal/cli/agent_prompt_test.go",
