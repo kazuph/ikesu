@@ -18,9 +18,9 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `9b214f724a7e88520da3315ea52f97d6951435072f0bf9fe53504483397004de`。仮定の SHA-256 は `1d3fd99325eaa99adad99ea4d72f8729e95e735702df37a1205809bd4263d43f`。
+基盤全体の SHA-256 は `48a2a862c6f48f59cab18466200ca69908dc002c5e758da5edec9b1c8e5fd37a`。仮定の SHA-256 は `a9e80240165b9ba71a3cfdb0c025b98bc2ee879c766aa52b89f211727f6f0699`。
 
-- .github/workflows/ci.yml `2db5cdb5fab1dead7de7f79374901b94441130e68359eddaff0a97585a97b9f7`
+- .github/workflows/ci.yml `03735dc9553e44955fb44d30ac9ac0587d34efeafd15b702d7d01d7fd279eb97`
 - .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
 - docs/formal/lean/Audit.lean `f64f877493d67b988b9d37e8f35d81f0544f0c07174bc512251fbedb9a901949`
 - docs/formal/lean/IkesuLayout.lean `9f0a209d249a66d8e6f047a209ffaad1b98f7c7b7d2bfd41be13cc6f7fd77128`
@@ -42,7 +42,7 @@ Go 1.27.5、スキーマ 2
 - docs/formal/lean/lean-toolchain `7dc000621e0046d1aada809e2b7177e64454645cf4c741e9daaf79c99ec2e7a2`
 - go.mod `d4b54270f338bfd779015d12a7e46bbef7458c52e8b9f649e78c639492173b02`
 - go.sum `d7df7ee2753ddf6b148b3d2bcabf1332fb58d7fbf51799fc2805006339c2edf7`
-- scripts/assure.sh `050ae2935e96c3373941db8ef6a0233a0c54e28a2cfdd7f8ed0c5f85e0aee056`
+- scripts/assure.sh `39c25466dfa656feb08d888863823f976aa5d2925c7d93ce1c434b0fea97ee07`
 - scripts/test-go.py `62de7ac0ee77a71bb85dd6c6ae050ba801c88a1edc47c2d81ae27c7878989bdf`
 - tools/assure/go.mod `251ff8c717a725160e85716cb428102597d179049114d05d0d3e23ad3d38b825`
 - tools/assure/go.sum `08717fa3d648dbf05ce81bd0fe6e307b4555056689bf9e136221d5bd46146061`
