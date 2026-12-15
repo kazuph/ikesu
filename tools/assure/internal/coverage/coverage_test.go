@@ -130,3 +130,26 @@ func TestRegressions(t *testing.T) {
 		t.Fatalf("upgrade reported as regression: %v", r)
 	}
 }
+
+// Moving a covered package into the exclusions, or dropping a property an
+// entry promised, shrinks what is verified.
+func TestRegressionsExclusionsAndProperties(t *testing.T) {
+	base := goodLedger()
+	base.Entries[0].Properties = []string{"WF", "focus is a leaf"}
+	head := goodLedger()
+	head.Entries[0].Properties = []string{"WF"}
+	head.Entries[0].Packages = []string{"internal/layout"}
+	head.Exclusions = append(head.Exclusions, Exclusion{Package: "internal/api", Reason: "not interesting"})
+	got := strings.Join(Regressions(base, head), "\n")
+	for _, want := range []string{"性質の削除: L1 focus is a leaf", "除外への移動: internal/api"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in\n%s", want, got)
+		}
+	}
+	// A new package listed as excluded was never covered: not a regression.
+	head = goodLedger()
+	head.Exclusions = append(head.Exclusions, Exclusion{Package: "internal/fresh", Reason: "new wiring"})
+	if r := Regressions(goodLedger(), head); len(r) != 0 {
+		t.Fatalf("new exclusion reported as regression: %v", r)
+	}
+}

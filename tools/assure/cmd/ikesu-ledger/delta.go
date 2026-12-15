@@ -145,6 +145,14 @@ func delta(opts options, root *os.Root) error {
 		return err
 	}
 	changes.Weakening = append(changes.Weakening, config...)
+	leanWeak, leanRecorded, err := ledger.LeanSpecChanges(func(name string) ([]byte, error) {
+		return baseFile(opts.root, base, name)
+	}, root.ReadFile)
+	if err != nil {
+		return err
+	}
+	changes.Weakening = append(changes.Weakening, leanWeak...)
+	changes.Recorded = append(changes.Recorded, leanRecorded...)
 	if err := writeSummary(os.Stdout, changes.Summary()); err != nil {
 		return err
 	}
@@ -155,9 +163,12 @@ func delta(opts options, root *os.Root) error {
 }
 
 // coverageRegressions compares docs/formal/COVERAGE.json between the base and
-// the audited tree. A removed entry, a weaker class, dropped evidence or a
-// dropped CI run configuration weakens what is verified, so each one fails
-// the audit.
+// the audited tree and checks the audited ledger against the audited tree.
+// A removed entry, a weaker class, dropped evidence, properties or CI run
+// configurations, a covered package moved to the exclusions, and evidence
+// or entry points the ledger names that no longer exist all weaken what is
+// verified, so each one fails the audit. The static check reads the tree
+// only; it runs no code of the PR.
 func coverageRegressions(opts options, base string, root *os.Root) ([]string, error) {
 	listed, err := git(opts.root, "ls-tree", base, "--", coverage.Path)
 	if err != nil {
@@ -185,5 +196,16 @@ func coverageRegressions(opts options, base string, root *os.Root) ([]string, er
 	if err != nil {
 		return nil, fmt.Errorf("head %w", err)
 	}
-	return coverage.Regressions(previous, next), nil
+	regressions := coverage.Regressions(previous, next)
+	if err := coverage.Check(next, coverage.Repo{FS: root.FS()}); err != nil {
+		var joined interface{ Unwrap() []error }
+		problems := []error{err}
+		if errors.As(err, &joined) {
+			problems = joined.Unwrap()
+		}
+		for _, problem := range problems {
+			regressions = append(regressions, "網羅の記録の検査失敗: "+problem.Error())
+		}
+	}
+	return regressions, nil
 }
