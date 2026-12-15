@@ -94,10 +94,20 @@ jobs:
         shell: bash
         run: |
           "$GITHUB_WORKSPACE/base/scripts/assure.sh" vet "$RUNNER_TEMP/ikesu-vet" "$GITHUB_WORKSPACE/merged" "$RUNNER_TEMP"
+      - name: Compare the independently generated trust ledger
+        if: steps.bootstrap.outputs.skip != 'true'
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/ikesu-ledger" delta --root "$GITHUB_WORKSPACE/merged" \
+            --base "$ASSURE_BASE" --head "$ASSURE_MERGE" \
+            --vet-json "linux/amd64=$RUNNER_TEMP/linux.json" --vet-json "darwin/arm64=$RUNNER_TEMP/darwin.json"
       - name: The PR checker still passes every test of the base checker
         # A PR may make the checker stricter or teach it new things, never
         # weaker: the base's tests and test data are laid over the PR's
         # checker and must all pass.
+        # This is the only step that runs PR code, so it must stay last:
+        # the PR's tests could overwrite the base-built binaries in
+        # RUNNER_TEMP or the base checkout, and no later step may trust them.
         if: steps.bootstrap.outputs.skip != 'true'
         shell: bash
         run: |
@@ -113,10 +123,3 @@ jobs:
             tar -xf - -C "$work/tools/assure"
           (cd "$work/tools/assure" && go vet ./... && go test -count=1 ./...)
           echo 'the PR checker passes the base checker tests' | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Compare the independently generated trust ledger
-        if: steps.bootstrap.outputs.skip != 'true'
-        shell: bash
-        run: |
-          "$RUNNER_TEMP/ikesu-ledger" delta --root "$GITHUB_WORKSPACE/merged" \
-            --base "$ASSURE_BASE" --head "$ASSURE_MERGE" \
-            --vet-json "linux/amd64=$RUNNER_TEMP/linux.json" --vet-json "darwin/arm64=$RUNNER_TEMP/darwin.json"
