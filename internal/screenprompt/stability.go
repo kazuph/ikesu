@@ -136,7 +136,7 @@ func mergeCommandRows(lines []string, columns int, claude bool) []string {
 			command = append(command, content)
 		} else {
 			flush()
-			if claude && strings.HasPrefix(trim, "Ask · ") {
+			if claude && (strings.HasPrefix(trim, "Ask · ") || strings.HasPrefix(trim, "Ask  ")) {
 				ask = true
 			} else if solidRule(line) || numbered.MatchString(line) {
 				ask = false

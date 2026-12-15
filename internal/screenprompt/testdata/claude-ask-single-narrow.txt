@@ -1,0 +1,11 @@
+─────────────────────────────────────────────────
+  Ask · Color
+
+  どの色にしますか？
+  ❯ 1. Red
+       赤を選ぶ
+    2. Blue
+       青を選ぶ
+    3. Type something else
+
+  enter to select · esc to cancel
