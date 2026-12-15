@@ -81,7 +81,7 @@ func TestDecisionGuardInvisibleCLIApproveAndReject(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if raw, err := s.cli("decision", "answer", d.DecisionID, choice); err != nil {
+			if raw, err := s.cliTTY("decision", "answer", d.DecisionID, choice); err != nil {
 				t.Fatal(raw, err)
 			}
 			select {

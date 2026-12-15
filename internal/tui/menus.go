@@ -100,6 +100,10 @@ func (a *App) openRenamePaneDialog(pid int) {
 			Input: name, InputCursor: len([]rune(name)), InputEdit: true,
 		},
 		run: func(a *App) {
+			if err := model.ValidatePaneLabel(name); err != nil {
+				a.ShowToast("rename failed", err.Error(), "error", pid)
+				return
+			}
 			_ = a.exec(model.CmdRenamePane{Pane: model.PaneID(pid), Label: name})
 		},
 	}

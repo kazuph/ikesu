@@ -26,11 +26,11 @@ func TestPendingMailSlowPTYDoesNotBlockApp(t *testing.T) {
 	if err := syscall.Mkfifo(gate, 0600); err != nil {
 		t.Fatal(err)
 	}
-	p, err := s.sup.SpawnWith(1, dir, 80, 24, nil, []string{"/bin/sh", "-c", fmt.Sprintf("stty raw -echo; printf READY; read line < %q; exec cat > %q", gate, capture)})
+	p, err := s.sup.SpawnWith(1, dir, 80, 24, nil, []string{agentLink(t, "codex", "/bin/sh"), "-c", fmt.Sprintf("stty raw -echo; printf READY; read line < %q; exec %q > %q", gate, agentLink(t, "codex", "/bin/cat"), capture)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	p2, err := s.sup.SpawnWith(2, dir, 80, 24, nil, []string{"/bin/sh", "-c", fmt.Sprintf("stty raw -echo; printf READY; exec cat > %q", other)})
+	p2, err := s.sup.SpawnWith(2, dir, 80, 24, nil, []string{agentLink(t, "codex", "/bin/sh"), "-c", fmt.Sprintf("stty raw -echo; printf READY; exec %q > %q", agentLink(t, "codex", "/bin/cat"), other)})
 	if err != nil {
 		t.Fatal(err)
 	}

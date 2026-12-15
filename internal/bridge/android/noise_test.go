@@ -121,14 +121,22 @@ func TestNoiseIKInteropWithNodeBridgePeer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The Node bridge and its test/noise-interop-peer.mjs were removed in
+	// v0.4.242 (#299); a checkout may still hold an untracked node_modules
+	// from before. Require both, or skip: Go↔Kotlin interop is covered by
+	// apps/android NoiseInteropTest with testdata/peer.go.
+	ready := func(dir string) bool {
+		_, errModules := os.Stat(filepath.Join(dir, "node_modules", "noise-handshake"))
+		_, errPeer := os.Stat(filepath.Join(dir, "test", "noise-interop-peer.mjs"))
+		return errModules == nil && errPeer == nil
+	}
 	bridgeDir := filepath.Clean(filepath.Join(wd, "..", "..", "..", "apps", "android", "bridge"))
-	if _, err := os.Stat(filepath.Join(bridgeDir, "node_modules", "noise-handshake")); err != nil {
+	if !ready(bridgeDir) {
 		alt := filepath.Clean(filepath.Join(wd, "..", "..", "..", "..", "..", "..", "apps", "android", "bridge"))
-		if _, err2 := os.Stat(filepath.Join(alt, "node_modules", "noise-handshake")); err2 == nil {
-			bridgeDir = alt
-		} else {
-			t.Skip("bridge node_modules not installed in workspace")
+		if !ready(alt) {
+			t.Skip("Node bridge peer (node_modules + test/noise-interop-peer.mjs) not present")
 		}
+		bridgeDir = alt
 	}
 
 	// 1. Go Initiator <-> Node noise-handshake Responder (noise-interop-peer.mjs).

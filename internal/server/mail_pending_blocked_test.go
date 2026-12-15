@@ -21,8 +21,8 @@ func TestPendingMailAndJobWaitWhileBlocked(t *testing.T) {
 	s.mailInFlight = map[int64]bool{}
 	s.jobInFlight = map[string]bool{}
 	capture := filepath.Join(t.TempDir(), "pty")
-	script := fmt.Sprintf("stty raw -echo; printf READY; exec cat > %q", capture)
-	p, err := s.sup.SpawnWith(1, t.TempDir(), 80, 24, nil, []string{"/bin/sh", "-c", script})
+	script := fmt.Sprintf("stty raw -echo; printf READY; exec %q > %q", agentLink(t, "codex", "/bin/cat"), capture)
+	p, err := s.sup.SpawnWith(1, t.TempDir(), 80, 24, nil, []string{agentLink(t, "codex", "/bin/sh"), "-c", script})
 	if err != nil {
 		t.Fatal(err)
 	}
