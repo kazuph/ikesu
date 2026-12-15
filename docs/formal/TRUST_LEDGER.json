@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "a0b97e15aad7f49b93b34b5e640cf09145f135ae905e6b0738da5cd42e9549d9",
+      "sha256": "4ae6d24ec6b4ae2c55ce462720e959c5e80accc461e7a7b0553f0ef52026876f",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -418,6 +418,12 @@
         "tools/assure/cmd/ikesu-ledger/config_test.go",
         "tools/assure/cmd/ikesu-ledger/delta.go",
         "tools/assure/cmd/ikesu-ledger/delta_test.go",
+        "tools/assure/cmd/ikesu-ledger/delta_weakening_test.go",
+        "tools/assure/cmd/ikesu-ledger/fixture_test.go",
+        "tools/assure/cmd/ikesu-ledger/gates.go",
+        "tools/assure/cmd/ikesu-ledger/gates_test.go",
+        "tools/assure/cmd/ikesu-ledger/lint.go",
+        "tools/assure/cmd/ikesu-ledger/lint_test.go",
         "tools/assure/cmd/ikesu-ledger/main.go",
         "tools/assure/cmd/ikesu-vet/main.go",
         "tools/assure/go.mod",
@@ -426,9 +432,12 @@
         "tools/assure/internal/coverage/coverage.go",
         "tools/assure/internal/coverage/coverage_test.go",
         "tools/assure/internal/ledger/delta.go",
+        "tools/assure/internal/ledger/delta_test.go",
         "tools/assure/internal/ledger/hashes.go",
         "tools/assure/internal/ledger/lean.go",
         "tools/assure/internal/ledger/lean_test.go",
+        "tools/assure/internal/ledger/leanspec.go",
+        "tools/assure/internal/ledger/leanspec_test.go",
         "tools/assure/internal/ledger/ledger.go",
         "tools/assure/internal/ledger/ledger_test.go",
         "tools/assure/internal/ledger/markdown.go",
@@ -38075,5 +38084,5 @@
       ]
     }
   },
-  "assumptions": "fd38c2b653cf46918bdef0652aabde4706bc420dadd96c5e0808bf93ebda7f0c"
+  "assumptions": "e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140"
 }
