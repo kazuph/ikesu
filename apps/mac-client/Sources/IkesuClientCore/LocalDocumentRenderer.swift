@@ -275,6 +275,11 @@ public enum LocalDocumentRenderer {
           border: 2px solid transparent;
           background: #0b0d13;
         }
+        /* A portrait video gets portrait thumbnails instead of a crop. */
+        .thumb-btn.tall .thumb-img {
+          width: 68px;
+          height: 120px;
+        }
         .thumb-btn.active .thumb-img {
           border-color: #3b82f6;
           box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.35);
@@ -471,6 +476,11 @@ public enum LocalDocumentRenderer {
                 btn.className = 'thumb-btn';
                 var img = document.createElement('img');
                 img.className = 'thumb-img';
+                img.addEventListener('load', function() {
+                  if (img.naturalHeight <= img.naturalWidth) return;
+                  btn.classList.add('tall');
+                  if (btn.classList.contains('active')) revealThumb(btn);
+                });
                 img.src = item.dataUrl;
                 var label = document.createElement('div');
                 label.className = 'thumb-time';
