@@ -1,37 +1,54 @@
 name: Assure delta
 
-# pull_request_target runs this file as it is on the base branch, so a PR
-# cannot edit the audit that judges it. The PR tree is only read and
-# type-checked by tools built from the base; the token is read-only and no
-# secrets are used. No step may run PR code here: this job runs in the
-# default branch's context of a public repository, where PR code could reach
-# the Actions runtime and caches the release workflows restore. Checks that
-# run PR code (the checker against the base tests) live in ci.yml.
+# workflow_run runs this file as it is on the default branch after CI
+# finishes for a pull request, so a PR cannot edit the audit that judges it.
+# GitHub blocks pull_request_target on public repositories by default; this
+# trigger needs no policy exception. The PR tree is only read and
+# type-checked by tools built from the base. No step may run PR code here:
+# this job holds a token that can write commit statuses, and it runs in the
+# default branch's context, where PR code could reach the Actions runtime
+# and caches the release workflows restore. Checks that run PR code (the
+# checker against the base tests) live in ci.yml.
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
 
 permissions:
   contents: read
+  statuses: write
 
 jobs:
   assure-delta:
+    if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      ASSURE_BASE: ${{ github.event.pull_request.base.sha }}
+      ASSURE_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+      ASSURE_BASE: ${{ github.event.workflow_run.pull_requests[0].base.sha }}
+      ASSURE_HEAD: ${{ github.event.workflow_run.head_sha }}
       # Verified below: parent 1 is the base and parent 2 the PR head.
-      ASSURE_MERGE_REF: refs/pull/${{ github.event.pull_request.number }}/merge
-      ASSURE_HEAD: ${{ github.event.pull_request.head.sha }}
-      ASSURE_PR: ${{ github.event.pull_request.number }}
+      ASSURE_MERGE_REF: refs/pull/${{ github.event.workflow_run.pull_requests[0].number }}/merge
       GOTOOLCHAIN: local
       GOWORK: 'off'
       GOFLAGS: -mod=readonly
       CGO_ENABLED: '0'
     steps:
+      - name: Identify the pull request and mark the audit pending
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULLS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # Exactly one same-repository PR whose head is the audited commit.
+          jq -e --arg head "$ASSURE_HEAD" 'length == 1 and .[0].head.sha == $head' <<<"$PULLS" >/dev/null
+          [[ $ASSURE_PR =~ ^[1-9][0-9]*$ && $ASSURE_BASE =~ ^[0-9a-f]{40}$ && $ASSURE_HEAD =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$ASSURE_HEAD" -f state=pending -f context=assure-delta \
+            -f target_url="$RUN_URL" -f description='auditing the PR merge tree' >/dev/null
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ env.ASSURE_BASE }}
           path: base
           fetch-depth: 0
           persist-credentials: false
@@ -104,3 +121,15 @@ jobs:
           "$RUNNER_TEMP/ikesu-ledger" delta --root "$GITHUB_WORKSPACE/merged" \
             --base "$ASSURE_BASE" --head "$ASSURE_MERGE" \
             --vet-json "linux/amd64=$RUNNER_TEMP/linux.json" --vet-json "darwin/arm64=$RUNNER_TEMP/darwin.json"
+      - name: Report the audit result on the PR head
+        if: always() && env.ASSURE_HEAD != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_STATUS: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          state=failure
+          [[ $JOB_STATUS == success ]] && state=success
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$ASSURE_HEAD" -f state="$state" -f context=assure-delta \
+            -f target_url="$RUN_URL" -f description="assure-delta $JOB_STATUS" >/dev/null
