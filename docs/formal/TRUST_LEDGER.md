@@ -662,9 +662,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 60 パッケージ（テスト構成を含む）、1870 ファイル。
+- linux/amd64 の解析対象は 60 パッケージ（テスト構成を含む）、1872 ファイル。
 
-- darwin/arm64 の解析対象は 60 パッケージ（テスト構成を含む）、1878 ファイル。
+- darwin/arm64 の解析対象は 60 パッケージ（テスト構成を含む）、1880 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -732,7 +732,7 @@ Go 1.27.5、スキーマ 2
 
 - github.com/kazuph/ikesu/internal/render（テスト 146 ファイル） `8e40ef5e2664bfb623b05c130bee254d4e1810d9be5c54c2c8b16f093afb73a8`
 
-- github.com/kazuph/ikesu/internal/tui（テスト 188 ファイル） `77ae16ffd46cc4c855dee3e23c4111b8b1c4a46510b48d52b3c240f33973fcca`
+- github.com/kazuph/ikesu/internal/tui（テスト 189 ファイル） `92b3aac5de2ef75bc38e5ce9017abafb21d543ee6535be49062ee01c918238f4`
 
 ## Lean 4 の定理 (15 件)
 

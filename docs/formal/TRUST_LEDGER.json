@@ -34675,6 +34675,7 @@
         "internal/server/restore_test.go",
         "internal/server/runaway.go",
         "internal/server/runaway_test.go",
+        "internal/server/screen_agent_kind_test.go",
         "internal/server/screen_agy_answer.go",
         "internal/server/screen_agy_test.go",
         "internal/server/screen_agy_transcript.go",
@@ -34813,6 +34814,7 @@
         "internal/tui/agy_foreground_test.go",
         "internal/tui/android_pair.go",
         "internal/tui/android_pair_test.go",
+        "internal/tui/claude_tall_ask_test.go",
         "internal/tui/claude_team.go",
         "internal/tui/claude_team_test.go",
         "internal/tui/client_config.go",
@@ -36667,6 +36669,7 @@
         "internal/server/restore_test.go",
         "internal/server/runaway.go",
         "internal/server/runaway_test.go",
+        "internal/server/screen_agent_kind_test.go",
         "internal/server/screen_agy_answer.go",
         "internal/server/screen_agy_test.go",
         "internal/server/screen_agy_transcript.go",
@@ -36805,6 +36808,7 @@
         "internal/tui/agy_foreground_test.go",
         "internal/tui/android_pair.go",
         "internal/tui/android_pair_test.go",
+        "internal/tui/claude_tall_ask_test.go",
         "internal/tui/claude_team.go",
         "internal/tui/claude_team_test.go",
         "internal/tui/client_config.go",
@@ -37583,7 +37587,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/tui": {
-      "sha256": "77ae16ffd46cc4c855dee3e23c4111b8b1c4a46510b48d52b3c240f33973fcca",
+      "sha256": "92b3aac5de2ef75bc38e5ce9017abafb21d543ee6535be49062ee01c918238f4",
       "files": [
         "internal/tui/agent_ui_dialog_test.go",
         "internal/tui/agent_ui_load_test.go",
@@ -37592,6 +37596,7 @@
         "internal/tui/agent_view_test.go",
         "internal/tui/agy_foreground_test.go",
         "internal/tui/android_pair_test.go",
+        "internal/tui/claude_tall_ask_test.go",
         "internal/tui/claude_team_test.go",
         "internal/tui/clipboard_parity_test.go",
         "internal/tui/closed_spaces_test.go",
