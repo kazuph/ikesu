@@ -38,10 +38,10 @@ workerd をローカルで動かして、28 件の試験を流します（`@clou
 4. PC で bridge に中継を設定します。`https://` を `wss://` に変え、1と同じ鍵を渡します。
 
    ```sh
-   node apps/android/bridge/main.mjs relay-setup --url wss://ikesu-relay.<サブドメイン>.workers.dev --key <1の値>
+   ikesu bridge android relay-setup --url wss://ikesu-relay.<サブドメイン>.workers.dev --key <1の値>
    ```
 
-5. スマホを登録します。`node apps/android/bridge/main.mjs pair --name <PC の名前>` の QR をアプリで読みます（`apps/android/README.md`）。
+5. スマホを登録します。`ikesu bridge android pair --name <PC の名前>` の QR をアプリで読みます（`apps/android/README.md`）。
 
 ## デプロイ（コマンドで）
 
@@ -54,7 +54,7 @@ workerd をローカルで動かして、28 件の試験を流します（`@clou
    npx wrangler secret put RELAY_KEY
    ```
 
-   同じ値を bridge の relay.json にも入れます（`main.mjs relay-setup`）。アプリには入れません。アプリは端末ごとの入場タグだけを持ちます。
+   同じ値を bridge の relay.json にも入れます（`ikesu bridge android relay-setup`）。アプリには入れません。アプリは端末ごとの入場タグだけを持ちます。
 4. `npx wrangler deploy`
 5. 出た `https://ikesu-relay.<サブドメイン>.workers.dev` を、`wss://` にして QR の `relay` に使います。
 

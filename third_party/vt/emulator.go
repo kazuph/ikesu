@@ -97,8 +97,33 @@ func (e *Emulator) KbdExplicit() bool { return len(e.keyboard.Stack) > 0 || e.ke
 
 var _ Terminal = (*Emulator)(nil)
 
+// parserDataSize bounds the payload of one OSC/DCS/APC string. 4 MiB covers
+// the largest legitimate payloads (OSC 52 clipboard writes; kitty graphics
+// sends at most 4096 bytes per chunk).
+const parserDataSize = 4 << 20
+
+// MaxPendingSequence bounds the bytes kept for a sequence that has not ended
+// yet. The parser never dispatches more than parserDataSize bytes of data, so
+// a longer unterminated sequence keeps only its head: replaying that head
+// (handoff) puts a new parser in the same string state with the same
+// retained data. The margin covers the introducer and parameters.
+const MaxPendingSequence = parserDataSize + 64<<10
+
+// appendPendingSequence appends b to an unterminated sequence, stopping at
+// MaxPendingSequence bytes.
+func appendPendingSequence(partial, b []byte) []byte {
+	room := MaxPendingSequence - len(partial)
+	if room <= 0 {
+		return partial
+	}
+	return append(partial, b[:min(room, len(b))]...)
+}
+
 // NewEmulator creates a new virtual terminal emulator.
 func NewEmulator(w, h int) *Emulator {
+	// A screen has at least one cell: every cursor clamp and row lookup
+	// assumes a non-empty buffer, and a pane may briefly report zero rows.
+	w, h = max(w, 1), max(h, 1)
 	t := new(Emulator)
 	t.scrs[0] = *NewScreen(w, h)
 	t.scr = &t.scrs[0]
@@ -106,7 +131,7 @@ func NewEmulator(w, h int) *Emulator {
 	t.scrs[1].cb = &t.cb
 	t.parser = ansi.NewParser()
 	t.parser.SetParamsSize(parser.MaxParamsSize)
-	t.parser.SetDataSize(1024 * 1024 * 4) // 4MB data buffer
+	t.parser.SetDataSize(parserDataSize)
 	t.setParserHandler()
 	t.pr, t.pipe = io.Pipe()
 	t.pw = t.pipe
@@ -225,6 +250,7 @@ func (e *Emulator) CursorPosition() uv.Position {
 
 // Resize resizes the terminal.
 func (e *Emulator) Resize(width int, height int) {
+	width, height = max(width, 1), max(height, 1)
 	if e.Width() == width && e.Height() == height {
 		if e.isModeSet(ansi.ModeInBandResize) {
 			e.reportResize()
@@ -346,7 +372,7 @@ func (e *Emulator) Write(p []byte) (n int, err error) {
 		if !continuing {
 			e.partial = e.partial[:0]
 		}
-		e.partial = append(e.partial, p[start:]...)
+		e.partial = appendPendingSequence(e.partial, p[start:])
 	} else {
 		e.partial = e.partial[:0]
 	}

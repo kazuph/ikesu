@@ -188,6 +188,9 @@ func checkLayoutInvariants(l *Layout, area Rect) error {
 }
 
 func checkLayoutState(l *Layout) error {
+	if err := l.Validate(); err != nil {
+		return err
+	}
 	seen := make(map[*Node]bool)
 	var walk func(*Node) error
 	walk = func(n *Node) error {

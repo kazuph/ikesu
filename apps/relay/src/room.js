@@ -10,6 +10,11 @@ const DATA = 0x02;
 const CLOSE = 0x03;
 const ALLOW = 0x04;
 const MAX_ALLOW = 4095;
+// bridge がいない間に、アプリ接続ごとに持っておく DATA の上限。
+// アプリは開いた直後に Noise IK の1通目（32+48+16 = 96バイト、中身は空）を1通だけ送り、
+// bridge の返事を待つ。上限はその数倍にとどめ、接続の attachment（2,048バイトまで）に16進で収める。
+const MAX_HELD = 4;
+const MAX_HELD_BYTES = 512;
 
 const hex = (u) => Array.from(u, (b) => b.toString(16).padStart(2, "0")).join("");
 const unhex = (h) => Uint8Array.from(h.match(/../g), (x) => parseInt(x, 16));
@@ -60,8 +65,17 @@ export class Room extends DurableObject {
       this.ctx.acceptWebSocket(server, ["bridge"]);
       server.serializeAttachment({ role: 0 });
       // bridge 不在の間に待っていたアプリ（初めての bridge のとき）へ open を出す。
+      // 待っている間に持っていた DATA は、OPEN の直後に届いた順で渡す（BUG-R1）。
       if (!olds.length) {
-        for (const a of this.liveApps()) server.send(this.openFrame(a.deserializeAttachment()).buffer);
+        for (const a of this.liveApps()) {
+          const att = a.deserializeAttachment();
+          server.send(this.openFrame(att).buffer);
+          if (att.held?.length) {
+            for (const h of att.held) server.send(this.dataFrame(att.id, unhex(h)).buffer);
+            const { held, ...rest } = att;
+            a.serializeAttachment(rest);
+          }
+        }
       }
       return new Response(null, { status: 101, webSocket: client });
     }
@@ -109,6 +123,14 @@ export class Room extends DurableObject {
   // それを数えると、切ったはずの接続が枠を埋め続け、つなぎ直しが 429 で断られる。
   liveApps() {
     return this.ctx.getWebSockets("app").filter((w) => !w.deserializeAttachment()?.dropped);
+  }
+
+  dataFrame(idHex, body) {
+    const out = new Uint8Array(17 + body.byteLength);
+    out[0] = DATA;
+    out.set(unhex(idHex), 1);
+    out.set(body, 17);
+    return out;
   }
 
   openFrame(att) {
@@ -182,12 +204,16 @@ export class Room extends DurableObject {
     if (message.byteLength > MAX_MSG) return this.dropApp(ws, 1009, "message too big", true);
     if (this.overRate(ws, message.byteLength)) return this.dropApp(ws, 1008, "rate limit", true);
     const b = this.bridge();
-    if (!b) return;
-    const out = new Uint8Array(17 + message.byteLength);
-    out[0] = DATA;
-    out.set(unhex(att.id), 1);
-    out.set(new Uint8Array(message), 17);
-    b.send(out.buffer);
+    if (!b) {
+      // bridge が来るまで持つ（BUG-R1）。捨てると、アプリは握手の1通目を送り終えたまま
+      // 返事を待ち続ける。上限を超えたら切る。持てない分を黙って捨てない。
+      const held = att.held ?? [];
+      const bytes = held.reduce((n, h) => n + h.length / 2, 0) + message.byteLength;
+      if (held.length >= MAX_HELD || bytes > MAX_HELD_BYTES) return this.dropApp(ws, 1008, "too much data before bridge", true);
+      ws.serializeAttachment({ ...att, held: [...held, hex(new Uint8Array(message))] });
+      return;
+    }
+    b.send(this.dataFrame(att.id, new Uint8Array(message)).buffer);
   }
 
   async fromBridge(ws, message) {

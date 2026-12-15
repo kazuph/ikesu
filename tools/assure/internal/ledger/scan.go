@@ -108,6 +108,16 @@ func ReadSources(root string, fsys fs.FS) (*Scan, error) {
 				}
 				return s.scanGo(name)
 			}
+			if !entry.IsDir() && (strings.HasSuffix(name, ".s") || strings.HasSuffix(name, ".S")) {
+				// Assembly bypasses the Go type system and every analyzer;
+				// each file is an escape hatch, recorded with its digest so
+				// any change to it is a reviewed expansion.
+				data, err := fs.ReadFile(fsys, name)
+				if err != nil {
+					return err
+				}
+				s.Ledger.EscapeHatches = append(s.Ledger.EscapeHatches, Entry{Kind: "assembly", Path: name, Text: sha(data)})
+			}
 			return nil
 		})
 		if err != nil {
@@ -315,7 +325,8 @@ func generatedMarker(file *ast.File) bool {
 func escapeComment(c *ast.Comment) (string, string) {
 	text := audit.Text(c)
 	switch {
-	case strings.HasPrefix(c.Text, "//nolint"):
+	case strings.HasPrefix(strings.TrimLeft(c.Text, "/ \t"), "nolint"):
+		// golangci-lint also honors "// nolint" with a space.
 		return "nolint", text
 	case strings.Contains(text, "#nosec"), strings.HasPrefix(text, "nosec"):
 		return "nosec", text
@@ -323,6 +334,8 @@ func escapeComment(c *ast.Comment) (string, string) {
 		return "lint-ignore", text
 	case strings.HasPrefix(c.Text, "//go:linkname ") || strings.HasPrefix(c.Text, "//go:linkname\t"):
 		return "linkname", text
+	case strings.HasPrefix(c.Text, "//go:cgo_"):
+		return "cgo-directive", text
 	case strings.HasPrefix(c.Text, "//exhaustive:") && strings.Fields(text)[0] != "exhaustive:enforce":
 		return "exhaustive-ignore", text
 	}

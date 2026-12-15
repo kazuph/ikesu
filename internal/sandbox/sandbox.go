@@ -36,11 +36,21 @@ var ErrUnsupported = errors.New("この環境では箱（sandbox）を作れま�
 // 無ければ cwd）、git worktree の .git と共有の .git、一時フォルダ、go build のキャッシュ
 // （箱の中でもビルドと試験を走らせるため）。一時フォルダとキャッシュは環境変数（TMPDIR・
 // XDG_CACHE_HOME）では広げられないよう、決まった場所だけにする。
+//
+// 作業ツリーのフォルダは、箱の外を広く書かせないよう次のときだけ入れる（fail closed。2026-12-14）。
+//   - "/"・HOME・HOME の上のフォルダ（/Users など）は、git の作業ツリーであっても入れない。
+//   - git の作業ツリーの外の cwd は、HOME より下のフォルダのときだけ入れる。それ以外（/ や /opt の
+//     下など）では作業ツリーのフォルダを入れない（一時フォルダとキャッシュだけ）。
 func DefaultWrite(cwd string) []string {
-	tree := Worktree(cwd)
-	out := append([]string{tree}, GitDirs(tree)...)
+	tree, inGit := worktreeRoot(cwd)
+	home, homeErr := os.UserHomeDir()
+	var out []string
+	if treeWritable(tree, inGit, home, homeErr == nil) {
+		out = append(out, tree)
+		out = append(out, GitDirs(tree)...)
+	}
 	out = append(out, tempDirs()...)
-	if home, err := os.UserHomeDir(); err == nil {
+	if homeErr == nil {
 		// HOME は箱を呼ぶ側が決められる。symlink を含まない、自分のフォルダのときだけ使う
 		// （/tmp の中に作った symlink で外へ向けられないように）。
 		cache := filepath.Clean(goBuildCache(home))
@@ -153,25 +163,79 @@ func tempDirs() []string {
 	if runtime.GOOS == "darwin" {
 		// 実際の場所が /private/var/folders の下の、自分のフォルダのときだけ（.. や symlink で外へ
 		// 向けられないように）。
-		if real, ok := ownDir(os.Getenv("TMPDIR")); ok && strings.HasPrefix(real, "/private/var/folders/") {
+		if real, ok := ownDir(os.Getenv("TMPDIR")); ok && darwinUserTemp(real) {
 			out = append(out, real)
 		}
 	}
 	return out
 }
 
+// darwinUserTemp は、p が macOS のユーザーごとの一時フォルダそのもの
+// （/private/var/folders/<2文字>/<名前>/T）か。その下の任意のフォルダへ TMPDIR を向けても、
+// 書ける場所を一時フォルダの外（同じ T の下の別の作業フォルダなど）へ移せないようにする。
+func darwinUserTemp(p string) bool {
+	rel, ok := strings.CutPrefix(p, "/private/var/folders/")
+	if !ok {
+		return false
+	}
+	parts := strings.Split(rel, "/")
+	return len(parts) == 3 && parts[0] != "" && parts[1] != "" && parts[2] == "T"
+}
+
 // Worktree は cwd を含む git の作業ツリーの一番上（.git がある場所）。無ければ cwd。
 func Worktree(cwd string) string {
+	tree, _ := worktreeRoot(cwd)
+	return tree
+}
+
+// worktreeRoot は cwd を含む git の作業ツリーの一番上と、見つかったか。無ければ cwd と false。
+func worktreeRoot(cwd string) (string, bool) {
 	for dir := filepath.Clean(cwd); ; {
 		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
-			return dir
+			return dir, true
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return filepath.Clean(cwd)
+			return filepath.Clean(cwd), false
 		}
 		dir = parent
 	}
+}
+
+// treeWritable は、作業ツリーのフォルダ（tree）を書ける場所に入れてよいか。HOME が分からない
+// ときは、HOME の上かどうかを判断できないので入れない（fail closed）。
+func treeWritable(tree string, inGit bool, home string, homeKnown bool) bool {
+	t := resolvedPath(tree)
+	if t == "/" || !homeKnown || home == "" {
+		return false
+	}
+	h := resolvedPath(home)
+	if h == "/" || t == h || isUnder(h, t) {
+		// HOME そのもの、または HOME を含むフォルダ（/Users など）。
+		return false
+	}
+	if inGit {
+		return true
+	}
+	return isUnder(t, h)
+}
+
+// resolvedPath は p の実際の場所（symlink をたどる。たどれなければ Clean したもの）。
+func resolvedPath(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		abs = filepath.Clean(p)
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		return real
+	}
+	return abs
+}
+
+// isUnder は、p が dir より真に下か（同じ場所は含まない）。
+func isUnder(p, dir string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, "../") && !filepath.IsAbs(rel)
 }
 
 // MissingWrite は、書き込んでよいフォルダのうち、無いもの（指定の誤りを知らせるため）。

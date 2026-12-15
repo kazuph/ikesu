@@ -102,7 +102,7 @@ premerge() (
     run_state() {
         gh api "repos/$repo/actions/runs/$run" |
             jq -r --arg head "$head" --arg base "$base" --argjson pr "$pr" --argjson run "$run" '
-                select(.id == $run and .event == "pull_request" and .head_sha == $head and
+                select(.id == $run and .event == "pull_request_target" and .head_sha == $head and
                     (.path | split("@")[0]) == ".github/workflows/assure-delta.yml") |
                 (.pull_requests // []) as $prs |
                 select(($prs | length) == 0 or any($prs[]; .number == $pr and .base.sha == $base and .head.sha == $head)) |
@@ -120,6 +120,8 @@ premerge() (
     initial=$(run_state)
     local run_head status conclusion
     read -r run_head old_attempt status conclusion <<<"$initial"
+    # A pull_request_target run reports the PR head as head_sha; the identity
+    # artifact below binds it to this PR's base and merge tree.
     if [[ $run_head != "$head" || ! $old_attempt =~ ^[0-9]+$ || $status != completed ]]; then
         echo 'Expected a finished assure-delta run for this PR, base and head. If the base or merge tree changed, wait for a new PR run.' >&2
         return 1
@@ -160,6 +162,16 @@ premerge() (
         return 1
     fi
     printf 'assure-delta passed: PR #%s head=%s merge=%s run=%s attempt=%s\n' "$pr" "$head" "$merge" "$run" "$attempt"
+    # The audit judges declarations; the other checks judge results (Lean
+    # proofs, tests, TLA+, lint). Every check on this head must be green.
+    failing=$(gh pr checks "$pr" --repo "$repo" --json name,bucket \
+        --jq '[.[] | select(.bucket != "pass" and .bucket != "skipping") | .name] | join(", ")')
+    if [[ -n $failing ]]; then
+        echo "Checks not green on this head: $failing" >&2
+        return 1
+    fi
+    # Merge only the audited head, so a push after the audit cannot slip in.
+    gh pr merge "$pr" --repo "$repo" --merge --match-head-commit "$head"
 )
 
 if [[ ${1:-} == premerge ]]; then
@@ -219,5 +231,7 @@ if [[ $mode == generate ]]; then
     "$ledger" generate "${vet_args[@]}" --lean-audit "$temp/lean-audit.tsv"
 fi
 "$ledger" check "${vet_args[@]}" --lean-audit "$temp/lean-audit.tsv" --proof-receipt "$temp/proof.jsonl" --test-json "$temp/spec-tests.json"
+# The coverage ledger accepts a lean evidence only if Audit.lean printed it.
+"$ledger" coverage --root "$root" --lean-audit "$temp/lean-audit.tsv"
 go test -json -race -count=1 ./internal/assure/...
 go test -json -tags ikesu_contracts -count=1 ./internal/assure/...

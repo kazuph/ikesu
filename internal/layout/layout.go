@@ -34,6 +34,14 @@ func (r Rect) Contains(x, y int) bool {
 	return x >= r.X && x < r.X+r.W && y >= r.Y && y < r.Y+r.H
 }
 
+// clampSize treats a negative width or height as zero. Callers compute areas
+// with max(0, …), so a negative size is a caller bug; clamping keeps it from
+// turning into negative pane sizes.
+func (r Rect) clampSize() Rect {
+	r.W, r.H = max(0, r.W), max(0, r.H)
+	return r
+}
+
 // NavDir is a cardinal direction used by FocusDir.
 type NavDir int
 
@@ -151,15 +159,14 @@ func (l *Layout) SplitFocused(dir Direction, newPane int) {
 
 // SplitAt splits an arbitrary pane in direction dir at ratio, puts newPane
 // as the second child, and optionally moves focus to it. Returns false if
-// pane does not exist.
+// pane does not exist or newPane is negative or already a pane.
 func (l *Layout) SplitAt(pane int, dir Direction, newPane int, ratio float64, focus bool) bool {
 	if contract.On {
 		contract.Requires(newPane >= 0 && !l.HasPane(newPane), "split requires a fresh nonnegative pane ID")
 	}
-	if !containsID(collectIDs(l.root), pane) {
+	if !l.splitTree(pane, dir, newPane, ratio) {
 		return false
 	}
-	l.root = splitAt(l.root, pane, dir, newPane, ratio)
 	at := indexOf(l.order, pane)
 	if at < 0 {
 		l.order = append(l.order, newPane)
@@ -228,7 +235,7 @@ func (l *Layout) Cycle(next bool) {
 // The fractional remainder goes to the second child.
 func (l *Layout) Panes(area Rect) []PaneRect {
 	var out []PaneRect
-	collectPanes(l.root, area, l.focus, &out)
+	collectPanes(l.root, area.clampSize(), l.focus, &out)
 	return out
 }
 
@@ -301,7 +308,7 @@ type SplitBorder struct {
 // Splits lists all split borders in the layout for the given area.
 func (l *Layout) Splits(area Rect) []SplitBorder {
 	var out []SplitBorder
-	collectSplits(l.root, area, nil, &out)
+	collectSplits(l.root, area.clampSize(), nil, &out)
 	return out
 }
 

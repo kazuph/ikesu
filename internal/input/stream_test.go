@@ -10,8 +10,10 @@ func TestPasteWaitsForSplitTerminator(t *testing.T) {
 	var f Framer
 	f.Push([]byte("\x1b[200~first\n"))
 	for _, chunk := range []string{"second\n", "\x1b", "[20", "1"} {
-		if events := f.FlushTimeout(); len(events) != 0 {
-			t.Fatalf("idle emitted partial paste: %+v", events)
+		// Callers flush only after TimeoutMs; inside a paste that is the
+		// long paste idle, so the short gaps between fragments never end it.
+		if ms := f.TimeoutMs(); ms != PasteIdleMs {
+			t.Fatalf("idle wait inside a paste = %dms, want %dms", ms, PasteIdleMs)
 		}
 		if events := f.Push([]byte(chunk)); len(events) != 0 {
 			t.Fatalf("fragment emitted input: %+v", events)

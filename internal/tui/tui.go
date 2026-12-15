@@ -328,6 +328,7 @@ type App struct {
 	sessions                                 map[int]*AgentRecord                     // persisted agent-session record per pane (SPEC G3)
 	fossils                                  map[int]*fossilWatch                     // last live-activity fingerprint per pane (15s expiry)
 	visibleIdle                              map[int]time.Time                        // pane → when explicit visible-idle detection started
+	foregroundAgents                         map[int]string                           // pane → last observed live foreground agent
 	jobSource                                func() ([]dispatch.Job, map[string]bool) // jobs + live-runner ids; server only
 	jobDots                                  map[int][]render.JobDot                  // workspace index → dots (SPEC G2)
 	workspaceTokenSource                     func(int) map[string]string

@@ -8,7 +8,7 @@ import (
 // LoadReloaded keeps the previous UI table when a UI item cannot be decoded.
 // Startup decoding still uses defaults; live reload must not discard active UI settings.
 func LoadReloaded(current Config) (Config, error) {
-	data, err := os.ReadFile(Path())
+	data, err := readConfigFile(Path())
 	if os.IsNotExist(err) {
 		c := Config{}
 		c.syncGuardDefaults()

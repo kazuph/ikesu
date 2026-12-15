@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -42,6 +43,14 @@ func TestGuardSpaceGrantAcrossHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	rm := "rm " + victim
+	// L3 は毎回聞く（2026-12-14 店長の決定）ので、スペース許可は L2 の行で確かめる。guard line は
+	// 判定だけで実行しないが、実行されても害の無い宛先（.invalid）にする。
+	l2 := "curl -X POST https://example.invalid/space-grant-e2e"
+	gh := "gh api -X POST repos/example/example/issues"
+	script := filepath.Join(dir, "post.sh")
+	if err := os.WriteFile(script, []byte("curl -X POST https://example.invalid/space-grant-script\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	send := func(pane, line string) {
 		s.rpc(api.MethodPaneSendInput, api.PaneSendInputParams{PaneID: pane, Text: line, Keys: []string{"Enter"}}, nil)
 	}
@@ -57,18 +66,25 @@ func TestGuardSpaceGrantAcrossHandoff(t *testing.T) {
 	answer := func(d api.Decision, option string) {
 		t.Helper()
 		if api.GuardSpaceDuration(option) == 0 {
-			s.rpc(api.MethodDecisionAnswer, api.DecisionAnswerParams{DecisionID: d.DecisionID, OptionID: &option}, nil)
+			if out, err := s.cliTTY("decision", "answer", d.DecisionID, option); err != nil {
+				t.Fatalf("answer %s: %v %s", option, err, out)
+			}
 			return
 		}
 		s.send("\x02a")
 		s.waitFor("space grant choices on the approval screen", 3*time.Second, func(text string) bool {
 			return strings.Contains(text, "12時間任せる") && strings.Contains(text, "24時間任せる")
 		})
-		key := "2"
-		if option == api.GuardSpace24h {
-			key = "3"
+		// 承認画面の並びは 承認・（1日許可）・12時間・24時間・却下。一覧の d からはスペース許可が
+		// 抜かれているが、1日許可は残る。
+		key := 2
+		if slices.ContainsFunc(d.Options, func(o api.DecisionOption) bool { return o.ID == "day_allow" }) {
+			key++
 		}
-		s.send(key + "\r")
+		if option == api.GuardSpace24h {
+			key++
+		}
+		s.send(strconv.Itoa(key) + "\r")
 	}
 	check := func(command, name string) string {
 		t.Helper()
@@ -89,20 +105,37 @@ func TestGuardSpaceGrantAcrossHandoff(t *testing.T) {
 		return out.Grants
 	}
 
-	firstStatus := check(rm, "first")
+	// L3 の rm には、grant class（rm）があってもスペース許可を出さず、承認と却下だけ。人の窓口から
+	// space_24h を送っても許可は作られない。
+	l3Status := check(rm, "l3")
+	l3 := pending()
+	if l3.GuardSpace != nil || !slices.Equal(optionIDs(l3.Options), []string{"approve", "reject"}) {
+		t.Fatalf("L3 rm was offered a grant: %+v", l3)
+	}
+	if out, err := s.cliTTY("decision", "answer", l3.DecisionID, api.GuardSpace24h); err == nil {
+		t.Fatalf("space grant accepted on an L3 decision: %s", out)
+	}
+	if got := list(); len(got) != 0 {
+		t.Fatalf("L3 decision yielded a grant: %+v", got)
+	}
+	answer(l3, "reject")
+	waitStatus(l3Status, "1")
+
+	firstStatus := check(l2, "first")
 	first := pending()
-	if first.GuardSpace == nil || !slices.Equal(first.GuardSpace.Classes, []string{"rm"}) || len(first.Options) != 2 {
-		t.Fatalf("missing authenticated rm options: %+v", first)
+	if first.GuardSpace == nil || !slices.Equal(first.GuardSpace.Classes, []string{"http-write"}) ||
+		slices.ContainsFunc(first.Options, func(o api.DecisionOption) bool { return api.GuardSpaceDuration(o.ID) > 0 }) {
+		t.Fatalf("missing authenticated http-write options: %+v", first)
 	}
 	assertSpaceAnswerRejectedFromJobAndOrphan(t, s, first.DecisionID)
 	answer(first, api.GuardSpace24h)
 	waitStatus(firstStatus, "0")
 	grants := list()
-	if len(grants) != 1 || grants[0].Class != "rm" || time.Until(grants[0].Expires) < 24*time.Hour-time.Minute ||
+	if len(grants) != 1 || grants[0].Class != "http-write" || time.Until(grants[0].Expires) < 24*time.Hour-time.Minute ||
 		time.Until(grants[0].Expires) > 24*time.Hour {
 		t.Fatalf("24-hour grant: %+v", grants)
 	}
-	if out, err := s.cli("guard", "grants"); err != nil || !strings.Contains(out, grants[0].WorkspaceID) || !strings.Contains(out, "\trm\t") {
+	if out, err := s.cli("guard", "grants"); err != nil || !strings.Contains(out, grants[0].WorkspaceID) || !strings.Contains(out, "\thttp-write\t") {
 		t.Fatalf("list: %v %s", err, out)
 	}
 	st, err := os.Stat(filepath.Join(root, api.GuardGrantsFilename))
@@ -116,20 +149,28 @@ func TestGuardSpaceGrantAcrossHandoff(t *testing.T) {
 		t.Fatalf("grant changed during handoff: %+v", got)
 	}
 	report("claude")
-	waitStatus(check(rm, "auto"), "0")
+	waitStatus(check(l2, "auto"), "0")
 	asks, err := guard.ReadAsks(guard.AsksPath(root), 0)
 	if err != nil || !slices.ContainsFunc(asks, func(r guard.AskRecord) bool {
 		return r.Outcome == guard.OutcomeSpaceGrant && r.SpaceGrantHours == 24 && len(r.SpaceGrants) == 1
 	}) || !slices.ContainsFunc(asks, func(r guard.AskRecord) bool {
-		return r.Outcome == guard.OutcomeSpaceGrantAllow && r.Agent == "claude" && r.Impact != ""
+		return r.Outcome == guard.OutcomeSpaceGrantAllow && r.Agent == "claude" && r.RequestReason != ""
 	}) {
 		t.Fatalf("grant records: %+v %v", asks, err)
 	}
-
-	delegate := check("timeout 5 /bin/echo ok", "delegate")
+	// L2 の許可は、同じ行に L3 の ask があれば通さない（L3 は毎回聞く）。
+	mixed := check(l2+"; "+rm, "mixed")
 	d := pending()
-	if d.GuardSpace == nil || !slices.Equal(d.GuardSpace.Classes, []string{"delegate"}) {
-		t.Fatalf("rm grant leaked into delegate, or inner echo did not qualify: %+v", d)
+	if d.GuardSpace != nil || !slices.Equal(optionIDs(d.Options), []string{"approve", "reject"}) {
+		t.Fatalf("a line with an L3 ask was offered a grant: %+v", d)
+	}
+	answer(d, "reject")
+	waitStatus(mixed, "1")
+
+	delegate := check(gh, "delegate")
+	d = pending()
+	if d.GuardSpace == nil || !slices.Equal(d.GuardSpace.Classes, []string{"gh-write"}) {
+		t.Fatalf("http-write grant leaked into gh-write, or gh did not qualify: %+v", d)
 	}
 	answer(d, api.GuardSpace12h)
 	waitStatus(delegate, "0")
@@ -142,17 +183,21 @@ func TestGuardSpaceGrantAcrossHandoff(t *testing.T) {
 		answer(d, "reject")
 		waitStatus(status, "1")
 	}
-	if out, err := s.cli("guard", "grants", "--revoke", grants[0].WorkspaceID, "rm"); err != nil || len(list()) != 1 || list()[0].Class != "delegate" {
+	if out, err := s.cli("guard", "grants", "--revoke", grants[0].WorkspaceID, "http-write"); err != nil || len(list()) != 1 || list()[0].Class != "gh-write" {
 		t.Fatalf("class revoke: %v %s", err, out)
 	}
-	changed := check(rm, "changed")
+	// 承認画面に出したスクリプトの中身が返事の前に変わったら、スペース許可の返事でも止め、許可を残さない。
+	changed := check("bash "+script, "changed")
 	d = pending()
-	if err := os.WriteFile(victim, []byte("changed since the prompt"), 0600); err != nil {
+	if d.GuardSpace == nil || !slices.Equal(d.GuardSpace.Classes, []string{"http-write"}) {
+		t.Fatalf("script line was not offered an http-write grant: %+v", d)
+	}
+	if err := os.WriteFile(script, []byte("curl -X POST https://example.invalid/changed-since-the-prompt\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	answer(d, api.GuardSpace12h)
 	waitStatus(changed, "1")
-	if got := list(); len(got) != 1 || got[0].Class != "delegate" {
+	if got := list(); len(got) != 1 || got[0].Class != "gh-write" {
 		t.Fatalf("the changed target kept its grant: %+v", got)
 	}
 	var moved api.WorkspaceCreatedResult
@@ -163,16 +208,26 @@ func TestGuardSpaceGrantAcrossHandoff(t *testing.T) {
 	s.rpc(api.MethodPaneMove, api.PaneMoveParams{PaneID: movedPane,
 		Destination: api.PaneMoveDestination{Type: "new_tab", WorkspaceID: &destination},
 	}, nil)
-	send(movedPane, fmt.Sprintf("AI_GUARD_REQUEST_REASON=隔離した移動後の許可を確認する %q guard line -- %q", binPath, "timeout 5 /bin/echo ok"))
+	// 上で承認した gh api の行には一時許可（180秒。鍵は gh:api:場所）も書かれるので、別の
+	// サブコマンドの gh-write の行で確かめる。
+	send(movedPane, fmt.Sprintf("AI_GUARD_REQUEST_REASON=隔離した移動後の許可を確認する %q guard line -- %q", binPath, "gh issue create -R example/example --title x --body y"))
 	d = pending()
 	if d.Origin == nil || d.Origin.PaneID != movedPane {
-		t.Fatalf("the pre-move delegate grant should not cover the moved pane: %+v", d)
+		t.Fatalf("the pre-move gh-write grant should not cover the moved pane: %+v", d)
 	}
 	answer(d, "reject")
 	if out, err := s.cli("guard", "grants", "--revoke-all"); err != nil || len(list()) != 0 {
 		t.Fatalf("revoke all: %v %s", err, out)
 	}
 
+}
+
+func optionIDs(options []api.DecisionOption) []string {
+	var ids []string
+	for _, o := range options {
+		ids = append(ids, o.ID)
+	}
+	return ids
 }
 
 func waitForSpaceGrantState(t *testing.T, what string, ready func() bool) {
@@ -205,8 +260,9 @@ func TestGuardSpaceGrantRejectsPaneAnswersAndRawCreation(t *testing.T) {
 	var created api.DecisionResult
 	s.rpc(api.MethodDecisionCreate, api.DecisionCreateParams{Kind: "command_guard", Title: "試験用",
 		Origin: &api.DecisionOrigin{PaneID: "p1"}, GuardGrantClasses: []string{"rm"}, Options: options}, &created)
-	if created.Decision.GuardSpace != nil || len(created.Decision.Options) != 2 {
-		t.Fatalf("raw decision.create attached trusted grant metadata: %+v", created)
+	// 生の create は、space 許可も1日許可（Origin.Cwd の下の全部に効く）も選択肢に残さない（BUG-5）。
+	if created.Decision.GuardSpace != nil || len(created.Decision.Options) != 1 || created.Decision.Options[0].ID != "approve" {
+		t.Fatalf("raw decision.create attached trusted grant metadata or day_allow: %+v", created)
 	}
 	id := created.Decision.DecisionID
 	result := filepath.Join(t.TempDir(), "answers")
@@ -222,7 +278,7 @@ func TestGuardSpaceGrantRejectsPaneAnswersAndRawCreation(t *testing.T) {
 	if out, err := s.cli("decision", "answer", id, api.GuardSpace24h); err == nil || !strings.Contains(out, "permission_denied") {
 		t.Fatalf("raw decision granted by outside client: %v %s", err, out)
 	}
-	if out, err := s.cli("decision", "answer", id, "approve"); err != nil {
+	if out, err := s.cliTTY("decision", "answer", id, "approve"); err != nil {
 		t.Fatalf("outside approval denied: %v %s", err, out)
 	}
 	var grants api.GuardGrantsResult
@@ -312,11 +368,18 @@ func TestGuardSpaceGrantRealBridgeRegistration(t *testing.T) {
 	// Keep the guard's pane out of the focused display so the bridge receives it.
 	s.rpc(api.MethodWorkspaceCreate, api.WorkspaceCreateParams{Focus: true}, nil)
 	s.rpc(api.MethodPaneReportAgent, api.PaneReportAgentParams{PaneID: "p1", Source: "bridge-grant-e2e", Agent: "codex", State: "idle"}, nil)
-	sendGuardLine := func() {
-		line := "timeout 5 /bin/echo guard-fixture"
+	// A day permit is never offered for HOME itself (the test shell starts
+	// there), so run the guarded lines from a project directory below it.
+	s.rpc(api.MethodPaneSendInput, api.PaneSendInputParams{PaneID: "p1", Text: "mkdir -p guard-project && cd guard-project", Keys: []string{"Enter"}}, nil)
+	// L3 は毎回聞く（2026-12-14 店長の決定）ので、スペース許可を出す行は L2 の行（実行されても
+	// 害の無い .invalid への POST。guard line は判定だけで実行しない）。l3Line は L3 の行。
+	const l2Line = "curl -X POST https://example.invalid/guard-fixture"
+	const l3Line = "timeout 5 /bin/echo guard-fixture"
+	sendLine := func(line string) {
 		s.rpc(api.MethodPaneSendInput, api.PaneSendInputParams{PaneID: "p1", Text: fmt.Sprintf(
 			"AI_GUARD_REQUEST_REASON=隔離した試験用の操作を確認する %q guard line -- %q", binPath, line), Keys: []string{"Enter"}}, nil)
 	}
+	sendGuardLine := func() { sendLine(l2Line) }
 	sendGuardLine()
 	var unregistered core.DialogSpec
 	waitForSpaceGrantState(t, "unregistered bridge prompt", func() bool {
@@ -356,15 +419,48 @@ func TestGuardSpaceGrantRealBridgeRegistration(t *testing.T) {
 		t.Fatalf("registered bridge was lost on handoff: %v %s", err, out)
 	}
 
-	for _, opt := range []string{"approve", "day_allow", api.GuardSpace24h} {
+	// l3Line is an L3 guard-boundary command: the guard offers only approve
+	// and reject there, no day permit and no space grant (L3 always asks,
+	// 2026-12-14). (Before 2026-12-14 a raw decision.create could add
+	// day_allow; the bridge's relay of option IDs is the same for every
+	// approve option.)
+	seen := map[string]bool{}
+	var before api.DecisionListResult
+	s.rpc(api.MethodDecisionList, api.DecisionListParams{}, &before)
+	for _, d := range before.Decisions {
+		seen[d.DecisionID] = true
+	}
+	sendLine(l3Line)
+	var offered api.Decision
+	waitForSpaceGrantState(t, "guard decision for the day-permit check", func() bool {
+		var list api.DecisionListResult
+		s.rpc(api.MethodDecisionList, api.DecisionListParams{}, &list)
+		for _, d := range list.Decisions {
+			if d.Kind == "command_guard" && !seen[d.DecisionID] {
+				offered = d
+				return true
+			}
+		}
+		return false
+	})
+	if slices.ContainsFunc(offered.Options, func(o api.DecisionOption) bool { return o.ID == "day_allow" }) || offered.GuardSpace != nil {
+		t.Fatalf("day_allow or a space grant offered on an L3 guard line: %+v", offered)
+	}
+	if offered.Status == "pending" {
+		reject := "reject"
+		s.rpc(api.MethodDecisionAnswer, api.DecisionAnswerParams{DecisionID: offered.DecisionID, OptionID: &reject}, nil)
+	}
+	for _, opt := range []string{"approve", api.GuardSpace24h} {
 		if err := os.WriteFile(choice, []byte(opt), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if opt != api.GuardSpace24h {
+		if opt == "approve" {
 			s.rpc(api.MethodDecisionCreate, api.DecisionCreateParams{Kind: "command_guard", Title: "bridge fixture",
 				Options: []api.DecisionOption{{ID: opt, Label: opt, Role: "approve"}},
 			}, nil)
 		} else {
+			// The server offers day_allow and space grants only on decisions
+			// that came through the guard itself, never on a raw create.
 			sendGuardLine()
 		}
 		waitForSpaceGrantState(t, "bridge answer "+opt, func() bool {

@@ -56,7 +56,9 @@ func startFaultJobScriptCompletion(t *testing.T, script func(string) string, com
 	s := start(t)
 	s.waitFor("shell", 15*time.Second, func(text string) bool { return strings.Contains(text, "❯") })
 	sink := filepath.Join(t.TempDir(), "received")
-	s.send(fmt.Sprintf("stty -echo; cat >> %q\r", sink))
+	// Job notices are typed only into a live agent foreground: run the reader
+	// under an agent name so the server identifies it as the recipient.
+	s.send(fmt.Sprintf("stty -echo; %q >> %q\r", agentNamedCat(t), sink))
 	s.waitFor("real notice reader", 5*time.Second, func(string) bool { _, err := os.Stat(sink); return err == nil })
 	s.rpc(api.MethodPaneReportAgent, api.PaneReportAgentParams{PaneID: "p1", Source: "fault-job", Agent: "codex", State: "idle"}, nil)
 	fifo := filepath.Join(t.TempDir(), "release")
@@ -141,6 +143,17 @@ func TestCancelReapedLeaderWithSurvivingChild(t *testing.T) {
 			t.Log("leader reaped, child survived TERM and retained pipe, then KILL completed cancellation with nil exit and one real PTY notice")
 		})
 	}
+}
+
+// agentNamedCat returns /bin/cat under the name of an agent, so a pane running
+// it has an identified agent foreground that echoes typed notices once.
+func agentNamedCat(t *testing.T) string {
+	t.Helper()
+	link := filepath.Join(t.TempDir(), "codex")
+	if err := os.Symlink("/bin/cat", link); err != nil {
+		t.Fatal(err)
+	}
+	return link
 }
 
 func (j *faultJob) notices() int {

@@ -85,7 +85,7 @@ func TestGuardMarkerRoutingAfterRealHandoff(t *testing.T) {
 		if _, e = os.Stat(target); e != nil {
 			t.Fatal("old shell executed before approval", e)
 		}
-		if out, e := s.cli("decision", "answer", pending.Decisions[0].DecisionID, choice); e != nil {
+		if out, e := s.cliTTY("decision", "answer", pending.Decisions[0].DecisionID, choice); e != nil {
 			t.Fatal(e, out)
 		}
 		if choice == "reject" {
@@ -169,13 +169,13 @@ func TestGuardMarkerRoutingAfterRealHandoff(t *testing.T) {
 						t.Fatal("L3 ask offered day_allow", d.Options)
 					}
 				}
-				if out, e := s.cli("decision", "answer", d.DecisionID, "day_allow"); e == nil {
+				if out, e := s.cliTTY("decision", "answer", d.DecisionID, "day_allow"); e == nil {
 					t.Fatal("day_allow was accepted for an L3 ask", out)
 				}
 				choice = "approve"
 			}
 			if choice != "timeout" {
-				if out, e := s.cli("decision", "answer", d.DecisionID, choice); e != nil {
+				if out, e := s.cliTTY("decision", "answer", d.DecisionID, choice); e != nil {
 					t.Fatal(e, out)
 				}
 			}

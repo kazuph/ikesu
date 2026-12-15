@@ -37,3 +37,16 @@ func (e *Emulator) fullReset() {
 	e.grapheme = e.grapheme[:0]
 	e.lastChar = 0
 }
+
+// ResetAfterFault returns the emulator to its power-on state after a write
+// failed half way: the parser, any pending sequence or cluster, both screens,
+// modes and the cursor are reset, keeping the size, scrollback and the
+// registered handlers. Callers use it when a Write panicked so that later
+// output starts from a consistent state.
+func (e *Emulator) ResetAfterFault() {
+	e.parser.Reset()
+	e.setParserHandler()
+	e.partial = e.partial[:0]
+	e.fullReset()
+	e.scr = &e.scrs[0]
+}

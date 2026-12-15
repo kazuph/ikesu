@@ -4,20 +4,12 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/kazuph/ikesu/internal/model"
 )
 
 // parsePaneID accepts "p3", "%3", "p_3", or "3" and returns the int id.
-func parsePaneID(s string) (int, bool) {
-	v := strings.TrimSpace(s)
-	v = strings.TrimPrefix(v, "%")
-	v = strings.TrimPrefix(v, "p_")
-	v = strings.TrimPrefix(v, "p")
-	n, err := strconv.Atoi(v)
-	if err != nil || n <= 0 {
-		return 0, false
-	}
-	return n, true
-}
+func parsePaneID(s string) (int, bool) { return model.ParsePaneRef(s) }
 
 // parseWorkspaceID accepts "s3" (herdr-style), "w3", or "3".
 func parseWorkspaceID(s string) (int, bool) {
