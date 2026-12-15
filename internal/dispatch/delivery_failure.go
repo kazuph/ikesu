@@ -53,6 +53,13 @@ func (s *Store) MigrateJobRecipients() error {
 	return nil
 }
 
+// PendingMessages returns every queued message of every room.
+func (s *Store) PendingMessages() ([]Message, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pendingLocked(`1=1`)
+}
+
 func (s *Store) PendingJobMessages() ([]Message, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
