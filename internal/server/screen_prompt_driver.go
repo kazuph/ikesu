@@ -75,10 +75,7 @@ func (s *Server) screenPromptPaneActive(pid int) bool {
 	if p == nil || p.Snapshot().Dead {
 		return false
 	}
-	agent := p.Snapshot().AgentID
-	if reported, _, ok := s.app.Reported(pid); ok && reported != "" {
-		agent = reported
-	}
+	agent := s.screenAgentKind(pid, p.Snapshot().AgentID)
 	return (agent == "claude" || agent == "codex" || agent == "devin" || agent == "agy") && s.app.PaneAgentStatusKey(pid) == "blocked"
 }
 

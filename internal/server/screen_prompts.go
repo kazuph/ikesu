@@ -72,10 +72,21 @@ func (s *Server) screenPromptAgent(pid int, sn runtime.Snapshot) string {
 	if sn.ForegroundAgent == "agy" {
 		return "agy"
 	}
-	if reported, _, ok := s.app.Reported(pid); ok && reported != "" {
-		return reported
+	return s.screenAgentKind(pid, sn.AgentID)
+}
+
+// screenAgentKind is the agent whose screen rules apply to pane pid. A
+// reported name replaces the detected agent only when it is itself an agent
+// kind with screen rules; a child's own label ("sol-moss2", "Astra") is not,
+// and must not hide a Codex or Claude question on its screen.
+func (s *Server) screenAgentKind(pid int, detected string) string {
+	if reported, _, ok := s.app.Reported(pid); ok {
+		switch reported {
+		case "claude", "codex", "devin", "agy":
+			return reported
+		}
 	}
-	return sn.AgentID
+	return detected
 }
 
 func (s *Server) readScreenPrompt(pid int) *screenprompt.Prompt {

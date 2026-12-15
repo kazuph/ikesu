@@ -270,6 +270,16 @@ func (a *App) detectPane(pid int, visible bool, now time.Time) {
 			d = expanded
 		}
 	}
+	if agentID == "claude" && d.State != detect.Blocked && strings.Contains(strings.ToLower(in.Screen), "to submit") {
+		// A tall Ask (a narrow pane, a long question) pushes its "Ask · header"
+		// line above the visible rows, and a narrow pane soft-wraps its footer.
+		// Judge again with the unwrapped rows, including those just above.
+		if lines := p.DetectionLines(); claudeAskFooter(lines) {
+			if expanded := detect.Detect("claude", detect.Input{Screen: strings.Join(lines, "\n"), OSCTitle: sn.OSCTitle, OSCProgress: sn.OSCProgress, ProgramStatus: in.ProgramStatus}); expanded.State == detect.Blocked && expanded.RuleID == "live_blocked_form" {
+				d = expanded
+			}
+		}
+	}
 	d = a.claudeTeamIdle(pid, p, sn, in, d)
 	d = a.applyFossilExpiry(pid, agentID, in.Screen, d, now)
 	a.observeBlocker(pid, agentID, d, now)
@@ -846,4 +856,17 @@ func (a *App) expireCopied(now time.Time) {
 		a.copied = ""
 		a.dirty = true
 	}
+}
+
+// claudeAskFooter reports whether the last screen line is Claude Code's Ask
+// submit footer ("↑/↓ to navigate · Enter to submit · … · Esc to cancel").
+func claudeAskFooter(lines []string) bool {
+	for i := len(lines) - 1; i >= 0; i-- {
+		last := strings.ToLower(strings.TrimSpace(lines[i]))
+		if last == "" {
+			continue
+		}
+		return strings.Contains(last, "to navigate") && strings.Contains(last, "enter to submit") && strings.HasSuffix(last, "esc to cancel")
+	}
+	return false
 }
