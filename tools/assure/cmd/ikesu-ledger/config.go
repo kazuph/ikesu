@@ -95,7 +95,7 @@ func configWeakening(repo, base string, root *os.Root) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(weak, lintWeakening(before, after)...), nil
+	return append(weak, lintWeakening(yamlItems(before), yamlItems(after))...), nil
 }
 
 var jobLine = regexp.MustCompile(`^  ([A-Za-z0-9_-]+):\s*(#.*)?$`)

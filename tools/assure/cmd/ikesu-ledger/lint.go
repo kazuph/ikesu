@@ -159,6 +159,11 @@ func relaxingSetting(path string) bool {
 	return false
 }
 
+// yamlItems returns the configuration text that lintWeakening parses and
+// compares as YAML structure (the configuration was once compared as
+// flattened lines; the name and signature are kept for the base tests).
+func yamlItems(data []byte) []string { return []string{string(data)} }
+
 // lintWeakening compares two golangci-lint v2 configurations as YAML
 // structure. Weakening: a removed enable, a changed default, an added
 // disable (any style), an exclusion (path, preset, generated mode or rule)
@@ -166,12 +171,12 @@ func relaxingSetting(path string) bool {
 // changed run or issues setting, an added negated or relaxing linter
 // setting and a removed or changed setting that tightened a linter. Adding
 // linters or checks and removing exclusions stay allowed.
-func lintWeakening(before, after []byte) []string {
-	base, err := yamlMap(before)
+func lintWeakening(before, after []string) []string {
+	base, err := yamlMap([]byte(strings.Join(before, "\n")))
 	if err != nil {
 		return []string{"base の lint 設定を読めない: " + err.Error()}
 	}
-	head, err := yamlMap(after)
+	head, err := yamlMap([]byte(strings.Join(after, "\n")))
 	if err != nil {
 		return []string{"lint 設定を読めない: " + err.Error()}
 	}
@@ -228,13 +233,13 @@ func lintWeakening(before, after []byte) []string {
 		return "standard"
 	}
 	if defaults(baseLinters) != defaults(headLinters) {
-		weaken("lint の default の変更: %s → %s", defaults(baseLinters), defaults(headLinters))
+		weaken("lint の default の変更: linters.default: %s", defaults(baseLinters))
 	}
 	for _, linter := range added(scalars(headLinters["enable"]), scalars(baseLinters["enable"])) {
-		weaken("lint の有効化の削除: linters.enable: %s", linter)
+		weaken("lint の有効化の削除: linters.enable[]: %s", linter)
 	}
 	for _, linter := range added(scalars(baseLinters["disable"]), scalars(headLinters["disable"])) {
-		weaken("lint の無効化の追加: linters.disable: %s", linter)
+		weaken("lint の除外の追加: linters.disable[]: %s", linter)
 	}
 
 	baseEx, headEx := child(baseLinters, "exclusions"), child(headLinters, "exclusions")
@@ -295,7 +300,7 @@ func lintWeakening(before, after []byte) []string {
 	settingLeaves("", baseLinters["settings"], &beforeLeaves)
 	settingLeaves("", headLinters["settings"], &afterLeaves)
 	for _, leaf := range added(afterLeaves, beforeLeaves) {
-		path, item, isItem := strings.Cut(leaf, "[]: ")
+		path, item, isItem := settingPath(leaf)
 		if isItem && (relaxingSetting(path) || strings.HasPrefix(item, "-")) {
 			continue // removing an exclusion or an opt-out tightens
 		}
@@ -306,14 +311,28 @@ func lintWeakening(before, after []byte) []string {
 		if !allActive && !slices.Contains(active, linter) {
 			continue
 		}
-		path, item, isItem := strings.Cut(leaf, "[]: ")
+		path, item, isItem := settingPath(leaf)
 		last := path[strings.LastIndex(path, ".")+1:]
 		if isItem && (last == "checks" || last == "enable") && !strings.HasPrefix(item, "-") {
 			continue // more checks
 		}
-		weaken("lint の設定の追加: linters.settings.%s", leaf)
+		if relaxingSetting(path) {
+			weaken("lint の除外の追加: linters.settings.%s", leaf)
+		} else {
+			weaken("lint の設定の追加: linters.settings.%s", leaf)
+		}
 	}
 	return weak
+}
+
+// settingPath splits a settings leaf into its key path and its value,
+// reporting whether the value is a list item.
+func settingPath(leaf string) (path, value string, item bool) {
+	if path, value, item = strings.Cut(leaf, "[]: "); item {
+		return path, value, true
+	}
+	path, value, _ = strings.Cut(leaf, ": ")
+	return path, value, false
 }
 
 func mergeKeys(a, b map[string]any) map[string]any {
