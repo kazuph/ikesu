@@ -252,3 +252,25 @@ func TestClaudeQuestionCacheSkipsProjectWalkBetweenFullReads(t *testing.T) {
 		t.Fatal("a fresh cache must walk (and fail on the unreadable directory)")
 	}
 }
+
+// One AskUserQuestion call whose questions arrived as a string must not make
+// the whole transcript unreadable; later questions are still found
+// (2026-12-15: one such row made every read fail for 7.7s on a 456MB file).
+func TestClaudeQuestionSkipsMalformedCall(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "projects", "project")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	id := "12345678-1234-1234-1234-123456789abd"
+	rows := `{"timestamp":"2026-12-15T02:00:00Z","sessionId":"` + id + `","message":{"content":[{"type":"tool_use","name":"AskUserQuestion","id":"bad","input":{"questions":"[{\"question\":\"broken\"}]"}}]}}` + "\n" +
+		`{"timestamp":"2026-12-15T02:00:01Z","sessionId":"` + id + `","message":{"content":[{"type":"tool_result","tool_use_id":"bad"}]}}` + "\n" +
+		`{"timestamp":"2026-12-15T02:18:34Z","sessionId":"` + id + `","message":{"content":[{"type":"tool_use","name":"AskUserQuestion","id":"q","input":{"questions":[{"header":"接続","question":"拡張をつなげる？","options":[{"label":"つないだ"}]}]}}]}}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, id+".jsonl"), []byte(rows), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := new(ClaudeQuestionCache).ReadAll(root, id)
+	if !ok || len(got) != 1 || got[0].Question != "拡張をつなげる？" || got[0].Answered {
+		t.Fatalf("questions after a malformed call: %+v %v", got, ok)
+	}
+}

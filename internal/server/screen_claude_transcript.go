@@ -163,11 +163,7 @@ func (s *Server) claudeTranscriptPrompt(pid int, p *screenprompt.Prompt) (string
 	if pane == nil || p == nil || p.Params.Kind != "agent_prompt" || p.MCPServer != "" || p.CodexQuestion || pane.Snapshot().Dead {
 		return "", api.DecisionCreateParams{}, false, false, false
 	}
-	snapshot := pane.Snapshot()
-	agent := snapshot.AgentID
-	if reported, _, ok := s.app.Reported(pid); ok && reported != "" {
-		agent = reported
-	}
+	agent := s.screenAgentKind(pid, pane.Snapshot().AgentID)
 	return readClaudeTranscript(pane, p, agent, nil)
 }
 
@@ -289,10 +285,7 @@ func (s *Server) pollClaudeTranscript(pid int, p *screenprompt.Prompt) (string, 
 	if pane == nil || pane.Snapshot().Dead {
 		return "", api.DecisionCreateParams{}, false, false, false, false
 	}
-	agent := pane.Snapshot().AgentID
-	if reported, _, ok := s.app.Reported(pid); ok && reported != "" {
-		agent = reported
-	}
+	agent := s.screenAgentKind(pid, pane.Snapshot().AgentID)
 	if agent != "claude" || foregroundAgent(pane) != "claude" {
 		return "", api.DecisionCreateParams{}, false, false, false, false
 	}
@@ -335,10 +328,7 @@ func (s *Server) isClaudeQuestion(pid int, p *screenprompt.Prompt) bool {
 	if pane == nil || p == nil || p.Params.Kind != "agent_prompt" || p.MCPServer != "" || p.CodexQuestion {
 		return false
 	}
-	agent := pane.Snapshot().AgentID
-	if reported, _, ok := s.app.Reported(pid); ok && reported != "" {
-		agent = reported
-	}
+	agent := s.screenAgentKind(pid, pane.Snapshot().AgentID)
 	return agent == "claude" && foregroundAgent(pane) == "claude"
 }
 
