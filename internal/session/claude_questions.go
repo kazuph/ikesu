@@ -245,7 +245,10 @@ func (cache *ClaudeQuestionCache) readAll(root, sessionID string) ([]ClaudeQuest
 				Questions []question `json:"questions"`
 			}
 			if json.Unmarshal(b.Input, &input) != nil {
-				return nil, false
+				// One malformed call (questions sent as a string, say) is not a
+				// question Claude can show; skip it instead of making the whole
+				// transcript unreadable for every later question.
+				continue
 			}
 			qs := make([]ClaudeQuestion, 0, len(input.Questions))
 			for index, q := range input.Questions {
