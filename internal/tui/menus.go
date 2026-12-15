@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -12,6 +13,7 @@ import (
 	"github.com/kazuph/ikesu/internal/layout"
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/render"
+	"github.com/kazuph/ikesu/internal/runtime"
 )
 
 // openPaneMenu shows the per-pane right-click menu at (x, y). Layout ops
@@ -131,6 +133,7 @@ func (a *App) agentPane(agent string) {
 		env[k] = v
 	}
 	argv = append([]string(nil), argv...)
+	typed := runtime.AgentTypedIntoShell(agent, argv)
 	launch := func() {
 		wi, _ := a.st.FindPane(target)
 		if wi < 0 {
@@ -138,6 +141,20 @@ func (a *App) agentPane(agent string) {
 			return
 		}
 		a.lastSpawnError = nil
+		split := model.CmdSplitPane{
+			Workspace: wi, Pane: target, Dir: layout.Vertical,
+			Ratio: 0.5, Focus: true, Cwd: cwd, Env: env,
+		}
+		if typed {
+			// The pane runs the user's shell; the command must still exist,
+			// as it must for an agent started as the pane's process.
+			if _, _, err := a.sup.ResolveCommand(argv, cwd); err != nil {
+				a.worktreeError(err)
+				return
+			}
+		} else {
+			split.Argv, split.AgentCommand = append([]string{}, argv...), true
+		}
 		// The focus can be elsewhere when the login PATH arrives late, so a
 		// failed start closes the pane this split created, not the focused one.
 		before := map[int]bool{}
@@ -146,10 +163,7 @@ func (a *App) agentPane(agent string) {
 				before[id] = true
 			}
 		}
-		failed, err := a.execCollectingSpawns(model.CmdSplitPane{
-			Workspace: wi, Pane: target, Dir: layout.Vertical,
-			Ratio: 0.5, Focus: true, Cwd: cwd, Env: env, Argv: append([]string{}, argv...), AgentCommand: true,
-		})
+		failed, err := a.execCollectingSpawns(split)
 		if err != nil {
 			a.worktreeError(err)
 			return
@@ -172,6 +186,13 @@ func (a *App) agentPane(agent string) {
 			a.worktreeError(fmt.Errorf("agent pane was not created"))
 			return
 		}
+		if typed {
+			// The shell, not ikesu, runs agy: foreground detection names the
+			// pane agy while agy runs and a shell again after it exits, so no
+			// agent is reported for the pane here.
+			a.typeAgentIntoShell(pid, argv)
+			return
+		}
 		if p := a.sup.Get(pid); p != nil {
 			p.SetAgent(agent)
 		}
@@ -189,6 +210,32 @@ func (a *App) agentPane(agent string) {
 				return
 			}
 			launch()
+		})
+	}()
+}
+
+// typeAgentIntoShell types argv into the shell of the new pane pid once the
+// shell reads a command. When that fails, the pane is closed and the error
+// shown as for an agent that could not start, unless someone typed into the
+// pane meanwhile: then the pane is theirs and only the error is shown.
+func (a *App) typeAgentIntoShell(pid int, argv []string) {
+	p := a.sup.Get(pid)
+	if p == nil {
+		a.worktreeError(fmt.Errorf("agent pane was not created"))
+		return
+	}
+	line := runtime.ShellCommandLine(argv)
+	sequence := p.ManualInputSequence()
+	go func() {
+		err := p.TypeShellCommand(context.Background(), sequence, line)
+		if err == nil {
+			return
+		}
+		a.Do(func() {
+			if a.sup.Get(pid) == p && p.ManualInputSequence() == sequence {
+				_ = a.exec(model.CmdClosePane{Pane: model.PaneID(pid)})
+			}
+			a.worktreeError(fmt.Errorf("agent %s could not start in the shell: %w", argv[0], err))
 		})
 	}()
 }
