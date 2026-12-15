@@ -295,6 +295,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        // The video viewer puts the video and its scene strip in full screen together.
+        config.preferences.isElementFullscreenEnabled = true
         let ucc = config.userContentController
         ucc.add(WeakScriptMessageHandler(self), name: Self.selectionHandlerName)
         ucc.addUserScript(WKUserScript(
