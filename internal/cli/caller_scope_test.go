@@ -28,6 +28,8 @@ func TestHelpIncludesTargetingGuidance(t *testing.T) {
 		"## Desktop App (Ikesu.app)",
 		"Ikesu.app",
 		"yunomi",
+		"Open Files in Default App",
+		"Cmd+Shift+Click",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("top-level help missing %q", want)
