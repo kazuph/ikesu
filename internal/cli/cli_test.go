@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -92,7 +93,13 @@ type fakeServer struct {
 
 func newFakeServer(t *testing.T, reply api.Response) *fakeServer {
 	t.Helper()
-	dir := t.TempDir()
+	// Unix socket paths are limited to ~104 bytes; t.TempDir under the
+	// default macOS TMPDIR plus a long test name exceeds it.
+	dir, err := os.MkdirTemp("/tmp", "ikesu-cli-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	sock := filepath.Join(dir, "ikesu.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {

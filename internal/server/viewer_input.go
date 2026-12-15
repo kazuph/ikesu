@@ -7,15 +7,21 @@ import (
 
 func (s *Server) viewerInput(c *clientConn, m clientMsg) {
 	defer benchstage.Span("server.input")()
-	if m.EndPrefix {
-		s.app.Do(func() {
-			if c.viewer != nil {
-				c.viewer.EndPrefix(s.app)
-			}
-		})
+	data, err := decode64(m.Data)
+	if err != nil {
+		data = nil
 	}
-	if data, err := decode64(m.Data); err == nil && len(data) > 0 {
-		s.app.Do(func() {
+	receipts := endpoint.Allows(c.available, endpoint.InputReceiptGeneration, s.endpointPeer.Methods, "input_receipt")
+	// One app-loop step admits and applies the key, so a key from another
+	// connection of the same client cannot slip in between.
+	s.app.Do(func() {
+		if !s.admitOrderedInput(c, m.InputSequence) {
+			return
+		}
+		if m.EndPrefix && c.viewer != nil {
+			c.viewer.EndPrefix(s.app)
+		}
+		if len(data) > 0 {
 			s.mu.Lock()
 			s.client = c
 			s.lastUse++
@@ -26,9 +32,45 @@ func (s *Server) viewerInput(c *clientConn, m clientMsg) {
 			} else {
 				c.viewer.InputWithSidebarPanel(s.app, data, m.SidebarJobs)
 			}
-		})
+		}
+		if receipts {
+			c.viewer.RecordInput(s.app, m.InputSequence)
+		}
+	})
+}
+
+// inputOrderLimit bounds remembered display clients; beyond it only clients
+// with a live connection are kept.
+const inputOrderLimit = 256
+
+// admitOrderedInput runs on the app loop. A client with InputOrderMethod
+// numbers its keys across reconnects; a key numbered at or below the last
+// one processed for that client comes from a retired connection and is
+// dropped, so its keys reach the panes at most once and in order
+// (docs/formal/endpoint-supervisor, InputsInOrder).
+func (s *Server) admitOrderedInput(c *clientConn, sequence uint64) bool {
+	if c.inputClient == "" || sequence == 0 {
+		return true
 	}
-	if endpoint.Allows(c.available, endpoint.InputReceiptGeneration, s.endpointPeer.Methods, "input_receipt") {
-		s.app.Do(func() { c.viewer.RecordInput(s.app, m.InputSequence) })
+	if last, ok := s.inputOrder[c.inputClient]; ok && sequence <= last {
+		return false
 	}
+	if s.inputOrder == nil {
+		s.inputOrder = map[string]uint64{}
+	}
+	if _, known := s.inputOrder[c.inputClient]; !known && len(s.inputOrder) >= inputOrderLimit {
+		live := map[string]bool{}
+		s.mu.Lock()
+		for other := range s.clients {
+			live[other.inputClient] = true
+		}
+		s.mu.Unlock()
+		for client := range s.inputOrder {
+			if !live[client] {
+				delete(s.inputOrder, client)
+			}
+		}
+	}
+	s.inputOrder[c.inputClient] = sequence
+	return true
 }

@@ -189,6 +189,9 @@ func (s *AppState) Apply(cmd Command) (effects []Effect) {
 	case CmdCloseTab:
 		return s.closeTab(c.Workspace, c.Tab)
 	case CmdRenamePane:
+		if ValidatePaneLabel(c.Label) != nil {
+			return nil // a label in pane id form is never stored
+		}
 		if s.PaneLabels == nil {
 			s.PaneLabels = map[PaneID]string{}
 		}

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"github.com/kazuph/ikesu/internal/guard"
 	"io"
-	"math"
 	"net"
 	"os"
 	"slices"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
+	"github.com/kazuph/ikesu/internal/approver"
 	"github.com/kazuph/ikesu/internal/dispatch"
 )
 
@@ -253,6 +253,9 @@ func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientCon
 		if p.Kind == "command_guard" && p.GuardSpace == nil {
 			p.Options = withoutSpaceOptions(api.Decision{Options: p.Options}).Options
 		}
+		if p.Kind == "command_guard" && !guardDayAllowOffered(p, binding) {
+			p.Options = withoutDayAllow(p.Options)
+		}
 		d, err := store.CreateDecision(p, time.Now())
 		if err != nil {
 			return decisionFailure(req.ID, err)
@@ -286,8 +289,32 @@ func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientCon
 			return decisionFailure(req.ID, err)
 		}
 		if before.Kind == "command_guard" {
-			if !s.guardAnswerOutside(req.PeerPID) {
-				return api.Failure(req.ID, "permission_denied", "command guard decisions require an authenticated client outside all panes")
+			s.mu.Lock()
+			fromDisplay := display != nil && s.clients[display]
+			s.mu.Unlock()
+			// 承認は人の窓口からだけ受ける（BUG-2。guardAnswerHuman に理由と限界を書いた）。
+			approves := guardAnswerApproves(before, p)
+			// ほかのマシンの登録済みブリッジが署名した承認は、署名・期限・宛先・選択肢が確かめられた
+			// ときだけ、端末が無くても人の窓口と見なす（guard_approver.go）。ペイン・job の中からは、
+			// 署名があっても受けない。確かめられない署名つきの承認は断り、承認でない回答は今までの
+			// 決まりで受ける。
+			var claim approver.Claim
+			signed := false
+			if p.Signed != "" {
+				var signErr error
+				claim, signErr = s.guardSignedAnswer(before, p, time.Now())
+				if signErr != nil && approves {
+					return api.Failure(req.ID, "permission_denied", "signed approval refused: "+signErr.Error())
+				}
+				signed = signErr == nil
+			}
+			if err := s.guardAnswerHuman(req.PeerPID, fromDisplay, approves && !signed); err != nil {
+				return api.Failure(req.ID, err.Code, err.Message)
+			}
+			if signed {
+				if err := s.useSignedNonce(claim, time.Now()); err != nil && approves {
+					return api.Failure(req.ID, "permission_denied", "signed approval refused: "+err.Error())
+				}
 			}
 			wantsSpace := p.OptionID != nil && api.GuardSpaceDuration(*p.OptionID) > 0 ||
 				slices.ContainsFunc(p.OptionIDs, func(option string) bool { return api.GuardSpaceDuration(option) > 0 })
@@ -412,15 +439,16 @@ func (s *Server) serveDecisionWait(ctx context.Context, conn net.Conn, req *api.
 		_ = api.WriteResponse(conn, api.Failure(req.ID, api.ErrInvalidRequest, err.Error()))
 		return
 	}
-	if p.TimeoutMS != nil && *p.TimeoutMS > uint64(math.MaxInt64/int64(time.Millisecond)) {
-		_ = api.WriteResponse(conn, api.Failure(req.ID, api.ErrInvalidRequest, "timeout_ms is too large"))
+	wait, ok := timeoutMS(p.TimeoutMS, 0)
+	if !ok {
+		_ = api.WriteResponse(conn, api.Failure(req.ID, api.ErrInvalidRequest, timeoutMSTooLarge))
 		return
 	}
 	done := make(chan struct{})
 	go func() { _, _ = io.Copy(io.Discard, conn); close(done) }()
 	var timeout <-chan time.Time
 	if p.TimeoutMS != nil {
-		timer := time.NewTimer(time.Duration(*p.TimeoutMS) * time.Millisecond)
+		timer := time.NewTimer(wait)
 		defer timer.Stop()
 		timeout = timer.C
 	}
