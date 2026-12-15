@@ -203,6 +203,46 @@ jobs:
       - name: TLC model checking (docs/formal)
         run: scripts/tlc.sh
 
+  assure-checker:
+    # A PR may make the checker stricter or teach it new things, never
+    # weaker: the base's tests and test data are laid over the PR's checker
+    # and must all pass. This runs PR code, so it lives here (pull_request,
+    # no secrets, PR-scoped caches) and never in assure-delta.yml.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      ASSURE_BASE: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: The PR checker still passes every test of the base checker
+        shell: bash
+        run: |
+          if git diff --quiet "$ASSURE_BASE" HEAD -- tools/assure; then
+            echo 'checker unchanged' | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # The rule binds from the first base that carries it. The PR that
+          # introduces it replaced the approval API the older tests use.
+          if ! git show "$ASSURE_BASE:.github/workflows/ci.yml" | grep -q '^  assure-checker:$'; then
+            echo 'bootstrap: the base does not carry this rule yet' | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          base="$RUNNER_TEMP/base"
+          git worktree add --detach "$base" "$ASSURE_BASE"
+          (cd "$base/tools/assure" &&
+            find . -type f \( -name '*_test.go' -o -path '*/testdata/*' \) -print0 | tar --null -cf - -T -) |
+            tar -xf - -C tools/assure
+          (cd tools/assure && go vet ./... && go test -count=1 ./...)
+          echo 'the PR checker passes the base checker tests' | tee -a "$GITHUB_STEP_SUMMARY"
+
   assure:
     name: ${{ matrix.check }}
     runs-on: ${{ matrix.runner }}

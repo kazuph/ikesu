@@ -42,11 +42,12 @@ func f() { //nolint:unused
 	//exhaustive:ignore
 	_ = g()
 }
+func h() {} // nolint:unused
 `)
 	if err := s.scanGo(file); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.Ledger.EscapeHatches; len(got) != 2 || got[0].Kind != "nolint" || got[1].Kind != "exhaustive-ignore" {
+	if got := s.Ledger.EscapeHatches; len(got) != 3 || got[0].Kind != "nolint" || got[1].Kind != "exhaustive-ignore" || got[2].Kind != "nolint" {
 		t.Fatalf("escape hatches = %+v", got)
 	}
 	if got := s.Ledger.Checklocks; len(got) != 2 || got[0].Type != "state" || got[0].Field != "a" || got[1].Field != "b" {

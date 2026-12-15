@@ -325,7 +325,8 @@ func generatedMarker(file *ast.File) bool {
 func escapeComment(c *ast.Comment) (string, string) {
 	text := audit.Text(c)
 	switch {
-	case strings.HasPrefix(c.Text, "//nolint"):
+	case strings.HasPrefix(strings.TrimLeft(c.Text, "/ \t"), "nolint"):
+		// golangci-lint also honors "// nolint" with a space.
 		return "nolint", text
 	case strings.Contains(text, "#nosec"), strings.HasPrefix(text, "nosec"):
 		return "nosec", text
