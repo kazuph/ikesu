@@ -28,6 +28,7 @@ func lineCommands(i Input, line string) ([]Input, error) {
 	}
 	i.GuardRoot = guardDirectory(i)
 	i.lineAssigned, i.lineClobbered = lineAssignments(i, tree)
+	i.awsEnvUncertain = i.awsEnvUncertain || lineMayChangeAWSEnv(i, tree)
 	originalCwd := i.Cwd
 	cdCall := (*syntax.CallExpr)(nil)
 	if newCwd, call, ok := literalCdChain(i, tree); ok && !i.CwdUncertain {
@@ -424,6 +425,8 @@ func unwrapCommand(i Input) (Input, error) {
 			if !direnvEnvKnown(envDir) {
 				return i, prefixError("direnv exec")
 			}
+			// .envrc の変数は i.Env に入らない。aws のプロファイルを確かめられない。
+			i.awsEnvUncertain = true
 			if info.IsDir() {
 				if len(args) < 3 {
 					return i, nil

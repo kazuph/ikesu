@@ -10167,6 +10167,13 @@
       {
         "kind": "discarded-result",
         "path": "internal/guard/tier_table_test.go",
+        "decl": "TestAWSSpaceProfileTier",
+        "ordinal": 4,
+        "text": "result 3 of lineVerdict(tc.c, i, tc.line)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/tier_table_test.go",
         "decl": "TestTierTableVerifiedBashPane",
         "ordinal": 4,
         "text": "result 3 of lineVerdict(Config{}, i, tc.line)"
@@ -16913,6 +16920,13 @@
         "decl": "TestZshQuietStopReasonReachesStdout",
         "ordinal": 2,
         "text": "result 2 of os.ReadFile(filepath.Join(root, \"piped\"))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/tier_table_test.go",
+        "decl": "TestAWSSpaceProfileTier",
+        "ordinal": 4,
+        "text": "result 3 of lineVerdict(tc.c, i, tc.line)"
       },
       {
         "kind": "discarded-result",
