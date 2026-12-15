@@ -68,10 +68,13 @@ enum BrowserVideoScenes {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: dir) }
-        // Select before scaling. Only selected frames reach the JPEG encoder.
+        // Compare frames in RGB. ffmpeg's scene score on YUV video looks at
+        // brightness only, so a cut between two colors of the same brightness
+        // (red to green, say) scored 0 and the scene was lost. A small RGB copy
+        // keeps the color and costs less than comparing full-size frames.
         let (status, log) = VideoSceneExtractor.runFFmpeg(binary, args: [
             "-hide_banner", "-nostats", "-nostdin", "-hwaccel", "videotoolbox", "-i", url.path,
-            "-an", "-sn", "-vf", "select='eq(n,0)+gt(scene,0.01)',metadata=print:key=lavfi.scene_score,scale=200:-1",
+            "-an", "-sn", "-vf", VideoSceneExtractor.sceneFilter(select: "eq(n,0)+gt(scene,0.01)", extra: "metadata=print:key=lavfi.scene_score"),
             "-fps_mode", "vfr", "-q:v", "4", dir.appendingPathComponent("%08d.jpg").path
         ], registerProcess: { _ in })
         guard status == 0 else { return [] }

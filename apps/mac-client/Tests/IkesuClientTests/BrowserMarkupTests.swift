@@ -205,4 +205,25 @@ final class BrowserMarkupTests: XCTestCase {
         XCTAssertEqual(BrowserVideoScenes.candidates(both).map(\.value), [1, 3])
         XCTAssertTrue(BrowserVideoScenes.candidates(both + "pts_time:12").isEmpty)
     }
+
+    /// Red and green have nearly the same brightness. Comparing brightness
+    /// alone scored the red-to-green cut 0 and dropped the green scene.
+    func testVideoScenesCatchCutsBetweenColorsOfTheSameBrightness() throws {
+        guard let ffmpeg = VideoSceneExtractor.findFFmpegPath() else {
+            throw XCTSkip("ffmpeg is not installed")
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ikesu-scene-color-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let video = dir.appendingPathComponent("colors.mp4")
+        var args = ["-hide_banner", "-nostdin", "-y"]
+        for color in ["0xFE0000", "0x018001", "0x0000FF", "0xFFFF00"] {
+            args += ["-f", "lavfi", "-i", "color=c=\(color):s=160x90:r=10:d=2"]
+        }
+        args += ["-filter_complex", "concat=n=4:v=1:a=0", "-pix_fmt", "yuv420p", video.path]
+        let (status, _) = VideoSceneExtractor.runFFmpeg(ffmpeg, args: args, registerProcess: { _ in })
+        XCTAssertEqual(status, 0)
+        XCTAssertEqual(BrowserVideoScenes.extract(video).map(\.time), [0, 2, 4, 6])
+        XCTAssertEqual(VideoSceneExtractor.extract(videoURL: video) { _ in }.map(\.time), [0, 2, 4, 6])
+    }
 }
