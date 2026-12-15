@@ -3,7 +3,10 @@ name: Assure delta
 # pull_request_target runs this file as it is on the base branch, so a PR
 # cannot edit the audit that judges it. The PR tree is only read and
 # type-checked by tools built from the base; the token is read-only and no
-# secrets are used.
+# secrets are used. No step may run PR code here: this job runs in the
+# default branch's context of a public repository, where PR code could reach
+# the Actions runtime and caches the release workflows restore. Checks that
+# run PR code (the checker against the base tests) live in ci.yml.
 on:
   pull_request_target:
     types: [opened, synchronize, reopened]
@@ -101,25 +104,3 @@ jobs:
           "$RUNNER_TEMP/ikesu-ledger" delta --root "$GITHUB_WORKSPACE/merged" \
             --base "$ASSURE_BASE" --head "$ASSURE_MERGE" \
             --vet-json "linux/amd64=$RUNNER_TEMP/linux.json" --vet-json "darwin/arm64=$RUNNER_TEMP/darwin.json"
-      - name: The PR checker still passes every test of the base checker
-        # A PR may make the checker stricter or teach it new things, never
-        # weaker: the base's tests and test data are laid over the PR's
-        # checker and must all pass.
-        # This is the only step that runs PR code, so it must stay last:
-        # the PR's tests could overwrite the base-built binaries in
-        # RUNNER_TEMP or the base checkout, and no later step may trust them.
-        if: steps.bootstrap.outputs.skip != 'true'
-        shell: bash
-        run: |
-          merged="$GITHUB_WORKSPACE/merged"
-          if git -C "$merged" diff --quiet "$ASSURE_BASE" "$ASSURE_MERGE" -- tools/assure; then
-            echo 'checker unchanged' | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          work="$RUNNER_TEMP/checker"
-          git -C "$merged" worktree add --detach "$work" "$ASSURE_MERGE"
-          (cd "$GITHUB_WORKSPACE/base/tools/assure" &&
-            find . -type f \( -name '*_test.go' -o -path '*/testdata/*' \) -print0 | tar --null -cf - -T -) |
-            tar -xf - -C "$work/tools/assure"
-          (cd "$work/tools/assure" && go vet ./... && go test -count=1 ./...)
-          echo 'the PR checker passes the base checker tests' | tee -a "$GITHUB_STEP_SUMMARY"
