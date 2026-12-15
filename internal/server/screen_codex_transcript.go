@@ -497,7 +497,8 @@ func (s *Server) waitCodexBinding(pid int, w *screenPromptWatch) bool {
 	}
 	if w.codexResult == nil {
 		pane := s.sup.Get(pid)
-		if pane == nil || foregroundAgent(pane) != "codex" {
+		// readCodexBinding identifies the process again with fresh scans.
+		if pane == nil || observedForegroundAgent(pane) != "codex" {
 			return false
 		}
 		prompt := *w.prompt

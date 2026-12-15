@@ -15,7 +15,7 @@ func (s *Server) agentExplain(id, target string) api.Response {
 	if p == nil {
 		return s.paneNotFound(id, target)
 	}
-	p.PollProcess()
+	// pollRequestProcesses observed the process before the loop ran this.
 	sn := p.Snapshot()
 	agent := sn.ScreenAgent()
 	if agent == "" {
