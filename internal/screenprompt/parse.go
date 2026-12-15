@@ -39,6 +39,10 @@ type Prompt struct {
 	// SpaceToggle is set when the footer says Space toggles a check (Claude
 	// Code's single multi-select question). Number keys are not relied on then.
 	SpaceToggle bool
+	// AskTabs is set for Claude Code 2.1.346+'s tab bar of several questions
+	// ("Ask  Color ✔   Size   Submit"). Question is then a guess from the ✔
+	// marks; the transcript gives the real index when it is readable.
+	AskTabs bool
 }
 
 // A narrow pane drops "↑/↓ to navigate" and may wrap the rest of the footer.
@@ -188,13 +192,9 @@ func ParseWithTextID(agent string, screen []string, textID string) *Prompt {
 		}
 		if agent == "claude" && askTabs == nil {
 			if names, done, rows := claudeAskTabs(lines[i:first]); rows > 0 {
-				askUserQuestion, header, askTabs = true, true, names
+				askUserQuestion, header, askTabs, p.AskTabs = true, true, names, true
 				p.Flow, p.Question, p.Total = strings.Join(names, "\x00"), claudeAskCurrent(done, lines[first:]), len(names)
-				label := "最終確認"
-				if p.Question >= 0 {
-					label = "質問 " + strconv.Itoa(p.Question+1) + "/" + strconv.Itoa(len(names)) + " " + names[p.Question]
-				}
-				p.Params.QuestionLabel, p.Params.Body = &label, &label
+				p.SetAskQuestion(p.Question)
 				i += rows - 1
 				continue
 			}
@@ -415,9 +415,36 @@ func ParseWithTextID(agent string, screen []string, textID string) *Prompt {
 	return p
 }
 
+// SetAskQuestion sets the question of a flow of several (-1 for the review
+// screen) and its label "質問 i/N header". The label is not part of Signature.
+func (p *Prompt) SetAskQuestion(question int) {
+	names := strings.Split(p.Flow, "\x00")
+	if p.Flow == "" || question >= len(names) {
+		return
+	}
+	p.Question = question
+	label := "最終確認"
+	if question >= 0 {
+		label = "質問 " + strconv.Itoa(question+1) + "/" + strconv.Itoa(len(names)) + " " + names[question]
+	}
+	if p.Params.Body == nil || p.Params.QuestionLabel != nil && *p.Params.Body == *p.Params.QuestionLabel {
+		p.Params.Body = &label
+	}
+	p.Params.QuestionLabel = &label
+}
+
+// FlowHeader is the tab header of the question shown in a flow of several.
+func (p *Prompt) FlowHeader() string {
+	names := strings.Split(p.Flow, "\x00")
+	if p.Flow == "" || p.Question < 0 || p.Question >= len(names) {
+		return ""
+	}
+	return names[p.Question]
+}
+
 // claudeAskTabs reads the tab bar of a Claude Code 2.1.346+ Ask with several
 // questions: "Ask  Color ✔   Size   Submit". A ✔ marks an answered question.
-// A narrow pane wraps the tabs onto the following rows. It returns the
+// A narrow pane wraps the tabs onto up to four following rows. It returns the
 // question headers, whether each is answered, and the rows the bar used.
 func claudeAskTabs(lines []string) ([]string, []bool, int) {
 	text, ok := strings.CutPrefix(strings.TrimSpace(lines[0]), "Ask  ")
@@ -426,7 +453,7 @@ func claudeAskTabs(lines []string) ([]string, []bool, int) {
 	}
 	rows := 1
 	for !strings.HasSuffix(text, "  Submit") && text != "Submit" {
-		if rows == len(lines) || rows > 3 || strings.TrimSpace(lines[rows]) == "" || !unicode.IsSpace([]rune(lines[rows])[0]) {
+		if rows == len(lines) || rows > 4 || strings.TrimSpace(lines[rows]) == "" || !unicode.IsSpace([]rune(lines[rows])[0]) {
 			return nil, nil, 0
 		}
 		text += "  " + strings.TrimSpace(lines[rows])

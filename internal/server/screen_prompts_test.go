@@ -29,6 +29,11 @@ func screenDialog(t *testing.T, name string) string {
 // no AI process or service is substituted. Real-agent acceptance is recorded separately.
 func screenTerminal(t *testing.T, name, agent string) (*Server, *runtime.Pane, string) {
 	t.Helper()
+	return screenTerminalSize(t, name, agent, 160, 60)
+}
+
+func screenTerminalSize(t *testing.T, name, agent string, cols, rows int) (*Server, *runtime.Pane, string) {
+	t.Helper()
 	s := newTestServer(t, "screen")
 	teststate.Setenv(t, "SHELL", "/bin/sh")
 	dir := t.TempDir()
@@ -38,7 +43,7 @@ func screenTerminal(t *testing.T, name, agent string) (*Server, *runtime.Pane, s
 	if err := os.WriteFile(output, []byte("\x1b[2J\x1b[H"+strings.ReplaceAll(picture, "\n", "\r\n")), 0600); err != nil {
 		t.Fatal(err)
 	}
-	p, err := s.sup.SpawnWith(1, dir, 160, 60, nil, []string{"/bin/sh", "-c", `stty raw -echo; cat "$1"; exec cat > "$2"`, "screen", output, input})
+	p, err := s.sup.SpawnWith(1, dir, cols, rows, nil, []string{"/bin/sh", "-c", `stty raw -echo; cat "$1"; exec cat > "$2"`, "screen", output, input})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -124,6 +124,12 @@ func (s *Server) readScreenPrompt(pid int) *screenprompt.Prompt {
 	if expanded != nil && expanded.MCPServer != "" {
 		return nil
 	}
+	if agent == "claude" && current != nil && !current.AskTabs && expanded != nil && expanded.AskTabs && sameClaudeAsk(current, expanded) {
+		// A tall question of several scrolled its tab bar above the visible
+		// rows. Keep the visible question and take the flow from the rows above.
+		current.Flow, current.Total, current.AskTabs = expanded.Flow, expanded.Total, true
+		current.SetAskQuestion(expanded.Question)
+	}
 	footer := strings.ToLower(strings.Join(visible, " "))
 	if expanded != nil && expanded.Params.Kind == "tool_permission" && (current != nil && current.Params.Kind == "tool_permission" || current == nil && strings.Contains(footer, "esc") && strings.Contains(footer, "cancel")) {
 		return expanded
@@ -225,13 +231,29 @@ func (h *screenPromptHub) scan(s *Server) {
 		}
 		if p != nil && p.Final {
 			s.submitScreenFlow(pid, p)
-			p = nil
+			// A review screen whose answers did not all go through ikesu (some
+			// were given in the pane, or the server was replaced mid-flow)
+			// becomes a decision instead of waiting unseen.
+			if !p.AskTabs || s.screenFlowSubmitting(pid, p) {
+				p = nil
+			}
 		}
 		transcriptScreen := p
 		if transcriptScreen == nil && w != nil && w.transcriptID != "" {
 			transcriptScreen = w.prompt
 		}
 		transcriptID, display, transcriptOK, transcriptPending, transcriptUnverified, transcriptResolved := s.pollClaudeTranscript(pid, transcriptScreen)
+		if p != nil && p.AskTabs {
+			// The transcript names the question on screen; the tab bar only lets
+			// the parser guess it.
+			identity := transcriptID
+			if !transcriptOK && w != nil && w.signature == p.Signature() {
+				identity = w.transcriptID
+			}
+			if index, ok := claudeIdentityIndex(identity); ok {
+				p.SetAskQuestion(index)
+			}
+		}
 		agyID, agyDisplay, agyOK, agyPending := s.pollAgyTranscript(pid, p)
 		if transcriptResolved {
 			if w != nil {

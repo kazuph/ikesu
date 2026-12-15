@@ -29,6 +29,10 @@ func TestClaudeAskTabsQuestions(t *testing.T) {
 		{"claude-ask-tabs-4q-wide-multi", "質問 2/4 Toppings", "Which toppings?", 1, 4, []string{"Nuts", "Honey", "Cream"}, true, 0},
 		// Checking a box already marks the tab ✔ before Next.
 		{"claude-ask-tabs-4q-narrow-multi-toggled", "質問 2/4 Toppings", "Which toppings?", 1, 4, []string{"Nuts", "Honey", "Cream"}, true, 2},
+		// Long headers wrap the tab bar onto 3 and 5 rows (35 and 26 columns).
+		{"claude-ask-tabs-3rows-q1", "質問 1/4 Architecture", "Is the architecture fine?", 0, 4, []string{"Yes", "No"}, false, 0},
+		{"claude-ask-tabs-3rows-q2", "質問 2/4 Integrations", "Are the integrations fine?", 1, 4, []string{"Yes", "No"}, false, 0},
+		{"claude-ask-tabs-5rows-q2", "質問 2/4 Integrations", "", 1, 4, []string{"Yes", "No"}, false, 0},
 		// The header scrolled into the rows above the visible screen.
 		{"claude-ask-tabs-scrolled-detection", "質問 1/2 Plan", "", 0, 2, []string{"Safe", "Fast"}, false, 0},
 	} {

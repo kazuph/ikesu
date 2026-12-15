@@ -1,0 +1,13 @@
+─────────────────────────────────────────────────
+  Ask  Plan ✔   Docs   Submit
+
+  Which docs should we update for this release?
+  ❯ 1. Short
+       Update only the essential docs (release
+       notes and changed behavior).
+    2. Long
+       Update all docs thoroughly, including
+       guides, reference, and examples.
+    3. Type something else
+ ↑ 7 more lines
+  enter to select · esc to cancel

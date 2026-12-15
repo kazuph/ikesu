@@ -69,6 +69,17 @@ func (s *Server) finishScreenFlowAnswer(pid int, w *screenPromptWatch, p *screen
 		s.scheduleScreenPrompts()
 	}
 }
+
+// screenFlowSubmitting reports that ikesu is delivering an answer of this flow
+// or has just pressed its Submit, so its review screen is not for the user.
+func (s *Server) screenFlowSubmitting(pid int, p *screenprompt.Prompt) bool {
+	f := s.screenPrompts.flows[pid]
+	if f == nil || f.name != p.Flow {
+		return false
+	}
+	return f.delivering || f.submitted && (f.submitAttempts < 2 || time.Since(f.submittedAt) < 2*time.Second)
+}
+
 func (s *Server) submitScreenFlow(pid int, p *screenprompt.Prompt) {
 	f := s.screenPrompts.flows[pid]
 	pane := s.sup.Get(pid)
