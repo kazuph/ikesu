@@ -6,7 +6,11 @@ import (
 	"net/netip"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"github.com/kazuph/ikesu/internal/api"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // 確認（ask）のティア。L1 は手元だけで済む・判定できないだけのもの、L2 は宛先が
@@ -26,6 +30,8 @@ const (
 	DestGitHub   = "github"
 	DestHTTP     = "http"
 	DestUnknown  = "unknown"
+	// DestAWSProfile は、aws_space_profiles に載せたプロファイルを使う aws（L2）。
+	DestAWSProfile = "aws-profile"
 )
 
 // ask の判定へティア・宛先・ティアを決めた規則名を付ける。
@@ -220,7 +226,21 @@ func loopbackURL(s string) bool {
 // --endpoint-url があり、値が全部ループバックの http(s) URL で、省略形（--endpoint など）が
 // 無いときだけ。環境変数 AWS_ENDPOINT_URL は見ない（サービス別の AWS_ENDPOINT_URL_<サービス> が
 // 優先され、AWS_IGNORE_CONFIGURED_ENDPOINT_URLS で無視もでき、行の中の unset・export も追えないため）。
-func awsAsk(i Input) Verdict {
+// エミュレーターでなく、aws_space_profiles に載せたプロファイルを使うと確かめられたときは L2
+// （awsSpaceProfile）。それ以外は L3。
+func awsAsk(c Config, i Input) Verdict {
+	v := awsEndpointAsk(i)
+	if v.effectiveTier() != TierL3 {
+		return v
+	}
+	if profile, ok := awsSpaceProfile(c, i); ok {
+		reason := "AWSコマンドには承認が必要です。プロファイル " + profile + " は aws_space_profiles に載っているため、12時間・24時間任せるを選べます。"
+		return askAt("aws", reason, TierL2, DestAWSProfile).withGrantClass(awsProfileClassPrefix + profile)
+	}
+	return v
+}
+
+func awsEndpointAsk(i Input) Verdict {
 	const reason = "AWSコマンドには承認が必要です。"
 	const flag = "--endpoint-url"
 	var endpoints []string
@@ -251,4 +271,141 @@ func awsAsk(i Input) Verdict {
 		}
 	}
 	return askAt("aws", reason, TierL1, DestEmulator)
+}
+
+// スペース許可の class は、プロファイルごとに分ける（あるプロファイルの許可で、別のプロファイルを通さない）。
+const awsProfileClassPrefix = "aws-profile."
+
+// awsProfileEnv は、プロファイルの定義の場所・使うプロファイル・使う鍵・宛先を変える環境変数。
+// どれかが空でない値で入っていれば、--profile の名前だけでは使う権限が決まらない（L3 のまま）。
+// HOME は ~/.aws/config・~/.aws/credentials の場所を決める。AWS_ENDPOINT_URL_<サービス> も見る。
+var awsProfileEnv = []string{
+	"AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE", "AWS_PROFILE", "AWS_DEFAULT_PROFILE",
+	"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_ENDPOINT_URL",
+}
+
+func awsProfileEnvName(name string) bool {
+	return slices.Contains(awsProfileEnv, name) || strings.HasPrefix(name, "AWS_ENDPOINT_URL_") || name == "HOME"
+}
+
+// awsSpaceProfile は、aws のコマンドが aws_space_profiles に載せたプロファイルを使うと確かめられたとき、
+// その名前を返す。次を全部満たすときだけ。決められないときは false（L3 のまま）。
+//   - そのコマンド自身の引数に --profile NAME か --profile=NAME がちょうど1つある。--profile の
+//     省略形（--prof など。aws は argparse の前置きの省略を受け付ける）は1つも無い。値は確定している。
+//   - NAME が aws_space_profiles のどれかと大文字小文字まで一致し、スペース許可の class に使える。
+//   - --endpoint-url もその省略形も無い。サブコマンド configure（プロファイルを書き換えられる）でない。
+//   - 引数・前置きの代入に未確定のものが無い。
+//   - プロファイルの定義の場所・使うプロファイル・鍵を変える環境変数（awsProfileEnv・HOME）が、
+//     コマンドの環境に空でない値で入っていない。行の中でそれを変えうる形（代入・export・source・eval・
+//     関数・cd など）も無い（awsEnvUncertain）。
+func awsSpaceProfile(c Config, i Input) (string, bool) {
+	if len(c.AWSSpaceProfiles) == 0 || i.Unresolved || i.UnresolvedArg || i.awsEnvUncertain {
+		return "", false
+	}
+	const flag = "--profile"
+	const endpoint = "--endpoint-url"
+	profile, found := "", false
+	args := i.Args
+	for n := 0; n < len(args); n++ {
+		name, value, joined := strings.Cut(args[n], "=")
+		if i.unknownValue(args[n]) || strings.EqualFold(args[n], "configure") {
+			return "", false
+		}
+		if strings.HasPrefix(name, "--") && (name != flag && strings.HasPrefix(flag, name) || strings.HasPrefix(endpoint, name)) {
+			return "", false
+		}
+		if name != flag {
+			continue
+		}
+		if found {
+			return "", false
+		}
+		if !joined {
+			if n+1 >= len(args) {
+				return "", false
+			}
+			n++
+			value = args[n]
+		}
+		if i.unknownValue(value) {
+			return "", false
+		}
+		profile, found = value, true
+	}
+	if !found || profile == "" || !slices.Contains(c.AWSSpaceProfiles, profile) || !api.GuardGrantClass(awsProfileClassPrefix+profile) {
+		return "", false
+	}
+	for name, value := range i.Env {
+		if value != "" && awsProfileEnvName(name) && name != "HOME" {
+			return "", false
+		}
+	}
+	return profile, true
+}
+
+// awsEnvChangingCommands は、今のシェルの変数・環境を変えうる組み込みと、中身を読まずに
+// コードを走らせる組み込み。cd・pushd・popd は zsh の chpwd などのフック（direnv など）で
+// 環境を変えうる。
+var awsEnvChangingCommands = map[string]bool{
+	"eval": true, "source": true, ".": true, "export": true, "declare": true, "typeset": true,
+	"local": true, "readonly": true, "integer": true, "float": true, "unset": true, "setenv": true,
+	"unsetenv": true, "read": true, "readarray": true, "mapfile": true, "vared": true, "getopts": true,
+	"printf": true, "print": true, "let": true, "zparseopts": true, "alias": true, "unalias": true,
+	"functions": true, "unfunction": true, "autoload": true, "enable": true, "emulate": true,
+	"trap": true, "cd": true, "pushd": true, "popd": true, "chdir": true,
+}
+
+// lineMayChangeAWSEnv は、行（またはスクリプト）の中に、aws が使うプロファイルの定義の場所・
+// 使うプロファイル・鍵（awsProfileEnvName）を変えうる形があるか。前置きの代入
+// （AWS_PROFILE=x aws ...）・文としての代入・export などの宣言・${X:=...}・算術・関数の定義と
+// 呼び出し・eval・source・cd などを、分からなければ変えうると見なす（fail closed）。
+// その行の aws だけを L2 にする判定（awsSpaceProfile）にだけ使う。
+func lineMayChangeAWSEnv(i Input, tree *syntax.File) bool {
+	found := false
+	syntax.Walk(tree, func(node syntax.Node) bool {
+		if found {
+			return false
+		}
+		switch n := node.(type) {
+		case *syntax.Assign:
+			if n.Name != nil && awsProfileEnvName(n.Name.Value) {
+				found = true
+			}
+		case *syntax.DeclClause:
+			for _, a := range n.Args {
+				if a.Name == nil && a.Value != nil {
+					// export "$X"=... のような、名前を実行時に決める形。オプションだけは見逃す。
+					if word, ok := claudeLiteral(a.Value); !ok || !strings.HasPrefix(word, "-") {
+						found = true
+					}
+				}
+			}
+		case *syntax.ParamExp:
+			if n.Exp != nil && n.Param != nil && (n.Exp.Op == syntax.AssignUnset || n.Exp.Op == syntax.AssignUnsetOrNull) && awsProfileEnvName(n.Param.Value) {
+				found = true
+			}
+		case *syntax.ArithmExp, *syntax.ArithmCmd, *syntax.LetClause, *syntax.FuncDecl, *syntax.CoprocClause:
+			found = true
+		case *syntax.CallExpr:
+			found = callMayChangeAWSEnv(i, n)
+		}
+		return !found
+	})
+	return found
+}
+
+func callMayChangeAWSEnv(i Input, call *syntax.CallExpr) bool {
+	words := call.Args
+	for len(words) > 0 {
+		name, ok := claudeLiteral(words[0])
+		if !ok {
+			return true
+		}
+		if name == "builtin" || name == "command" {
+			words = words[1:]
+			continue
+		}
+		return awsEnvChangingCommands[name] || i.shellFunctions[name]
+	}
+	return false
 }

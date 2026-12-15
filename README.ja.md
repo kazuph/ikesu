@@ -286,6 +286,8 @@ ikesu は Go の実行ファイル1つ（`cmd/ikesu`）です。同じファイ�
 
 `internal/guard` は、エージェントが実行するコマンドを、実行の前に確かめます。エージェントのシェルにつなぎ（生成した起動ファイル・PATH の差し込み・Claude Code のフック）、シェル・git・GitHub・SQL・HTTP のコマンドを実行せずに読んで、許可・拒否・人に聞くを決めます。人に聞くときは判断待ちになり、段階が付きます（L1 手元だけ、L2 知っている開発用の宛先、L3 本番・戻せない・知らない宛先）。L3 は毎回聞きます。選択肢は承認・却下だけで、1日許可やスペース許可では通しません。判定は監査の記録に残ります（`ikesu guard log`）。設定は `[guard]` です。
 
+`aws` のコマンドは、ふだんは L3 で聞きます。`aws_space_profiles = ["名前", ...]` に載せたプロファイルを使う `aws` だけは L2 になり、12時間・24時間任せる（スペース許可）を選べます。L2 になるのは、次を全部満たすときです。コマンド自身に `--profile 名前` か `--profile=名前` がちょうど1つあり、名前が大文字小文字まで一致する（`--prof` などの省略形は L3）。`--endpoint-url` が無い。`aws configure` でない。コマンドの環境と行の中で `AWS_CONFIG_FILE`・`AWS_SHARED_CREDENTIALS_FILE`・`AWS_PROFILE`・`AWS_DEFAULT_PROFILE`・`AWS_ACCESS_KEY_ID`・`AWS_SECRET_ACCESS_KEY`・`AWS_SESSION_TOKEN`・`AWS_ENDPOINT_URL*`・`HOME` を入れていない。許可はプロファイルごとで、別のプロファイルには効きません。名前は英小文字・数字・`-`・`_`・`.` だけにしてください（それ以外は L3 のまま）。**載せるのは、AI に12〜24時間聞かずに使わせてよい IAM の権限のプロファイル（読み取り専用のロールなど）だけにしてください。**
+
 ### プラグイン
 
 プラグインは `ikesu-plugin.toml`（ID・版・`decision.created` などのイベント・アクション）を置いたフォルダです。`ikesu plugin link <フォルダ>` か `ikesu plugin install <owner>/<repo>[/サブフォルダ]` で `~/.config/ikesu/plugins.json` に登録します。サーバーはイベントのたびに、`IKESU_PLUGIN_*`・`IKESU_SOCKET_PATH`・`IKESU_BIN_PATH` を渡してプラグインのコマンドを動かします。プラグインは CLI で ikesu とやり取りします。
