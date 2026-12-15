@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "29ee0a0fb7d431dc421b4a2126e66a87abfd8f0ec3c83429e1c53d08c7b35b93",
+      "sha256": "357846a72b7c8cc4cce28d7a484c142417e851f83cd998a7b67db77896870c58",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -422,6 +422,8 @@
         "tools/assure/go.mod",
         "tools/assure/go.sum",
         "tools/assure/internal/audit/comments.go",
+        "tools/assure/internal/coverage/coverage.go",
+        "tools/assure/internal/coverage/coverage_test.go",
         "tools/assure/internal/ledger/delta.go",
         "tools/assure/internal/ledger/hashes.go",
         "tools/assure/internal/ledger/lean.go",
@@ -436,7 +438,7 @@
       ]
     },
     "file_hashes": {
-      ".github/workflows/ci.yml": "6a8b7cee265c2e9f70f289af17708ddb7ab851ec203db6c56170bd362892446e",
+      ".github/workflows/ci.yml": "2db5cdb5fab1dead7de7f79374901b94441130e68359eddaff0a97585a97b9f7",
       ".golangci.yml": "8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0",
       "docs/formal/lean/Audit.lean": "f64f877493d67b988b9d37e8f35d81f0544f0c07174bc512251fbedb9a901949",
       "docs/formal/lean/IkesuLayout.lean": "9f0a209d249a66d8e6f047a209ffaad1b98f7c7b7d2bfd41be13cc6f7fd77128",
@@ -458,7 +460,7 @@
       "docs/formal/lean/lean-toolchain": "7dc000621e0046d1aada809e2b7177e64454645cf4c741e9daaf79c99ec2e7a2",
       "go.mod": "d4b54270f338bfd779015d12a7e46bbef7458c52e8b9f649e78c639492173b02",
       "go.sum": "d7df7ee2753ddf6b148b3d2bcabf1332fb58d7fbf51799fc2805006339c2edf7",
-      "scripts/assure.sh": "2a10f5e522ed249072c960525a5de54b757b3216737f82a25bd52f49f5970649",
+      "scripts/assure.sh": "050ae2935e96c3373941db8ef6a0233a0c54e28a2cfdd7f8ed0c5f85e0aee056",
       "scripts/test-go.py": "62de7ac0ee77a71bb85dd6c6ae050ba801c88a1edc47c2d81ae27c7878989bdf",
       "tools/assure/go.mod": "251ff8c717a725160e85716cb428102597d179049114d05d0d3e23ad3d38b825",
       "tools/assure/go.sum": "08717fa3d648dbf05ce81bd0fe6e307b4555056689bf9e136221d5bd46146061"
@@ -37797,5 +37799,5 @@
       ]
     }
   },
-  "assumptions": "92ae5aae4694d9b3b0376936a9522e31b83cba04e901fb7ca24a0ef21d97845b"
+  "assumptions": "1d3fd99325eaa99adad99ea4d72f8729e95e735702df37a1205809bd4263d43f"
 }
