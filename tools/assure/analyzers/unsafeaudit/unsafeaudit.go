@@ -33,8 +33,8 @@ func run(pass *analysis.Pass) (any, error) {
 				linkname := strings.HasPrefix(comment.Text, "//go:linkname ") || strings.HasPrefix(comment.Text, "//go:linkname\t")
 				// go:linkname and the cgo directives reach outside the Go
 				// type system. They are allowed only with a SAFETY: reason in
-				// the comment block above; the trust ledger records each one,
-				// so adding one is an expansion the owner approves.
+				// the comment block above; the trust ledger records each one
+				// and the delta audit lists every addition.
 				if (linkname || strings.HasPrefix(comment.Text, "//go:cgo_")) && comments.Reason(comment.Pos(), comment.End(), "SAFETY:") == "" {
 					if linkname {
 						pass.Reportf(comment.Pos(), "go:linkname requires a SAFETY: comment")

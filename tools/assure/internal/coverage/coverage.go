@@ -260,8 +260,7 @@ func Check(l Ledger, r Repo) error {
 }
 
 // Regressions lists entries that the head removed or moved to a weaker
-// class, or whose evidence the head dropped. Callers treat each as a change
-// that needs the owner's approval.
+// class, or whose evidence the head dropped. Callers fail the audit on each.
 func Regressions(base, head Ledger) []string {
 	byID := map[string]Entry{}
 	for _, e := range head.Entries {
