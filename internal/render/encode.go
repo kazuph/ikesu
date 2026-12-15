@@ -207,6 +207,12 @@ func (e *Encoder) emitCell(b *bytes.Buffer, c *uv.Cell) {
 	content := c.Content
 	if content == "" {
 		content = " "
+	} else if hasControl(content) || !utf8.ValidString(content) {
+		// Last line of defense: a cell is text, never a terminal sequence.
+		content = "\uFFFD"
+		if c.Width == 2 {
+			content += " "
+		}
 	}
 	b.WriteString(content)
 }

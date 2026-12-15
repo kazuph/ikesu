@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
@@ -10,7 +11,11 @@ import (
 	"github.com/kazuph/ikesu/internal/render"
 	"github.com/kazuph/ikesu/internal/teststate"
 	"io"
+	"net"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -206,4 +211,88 @@ func TestG2PaneMetadataTitlePreservesRealGitBranch(t *testing.T) {
 	apiOK(t, dir, "pane.report_metadata", map[string]any{"pane_id": panes.Panes[0].PaneID, "source": "expiry", "title": "Expiring", "ttl_ms": time.Second.Milliseconds()}, nil)
 	waitTitle("Expiring metadata-branch", "")
 	waitTitle("Task metadata-branch", "Expiring")
+}
+
+// pane.report_metadata emits pane_metadata_updated; events.subscribe must
+// accept the dotted name and stream the event (before this, the name was
+// rejected as an unknown subscription variant).
+func TestPaneMetadataUpdatedIsSubscribable(t *testing.T) {
+	teststate.Lock(t)
+	dir, done := startTestServer(t)
+	c := dialClient(t, dir)
+	defer c.conn.Close()
+	defer stopServer(t, dir, done)
+	pid := firstPaneID(t, dir)
+
+	conn, err := net.Dial("unix", api.APISocketPath(dir))
+	if err != nil {
+		t.Fatalf("dial api: %v", err)
+	}
+	defer conn.Close()
+	if err := api.WriteRequest(conn, api.Request{
+		ID:     "ev",
+		Method: api.MethodEventsSubscribe,
+		Params: api.MarshalParams(api.EventsSubscribeParams{
+			Subscriptions: []api.Subscription{{Type: "pane.metadata_updated"}},
+		}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rd := bufio.NewReader(conn)
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	line, err := rd.ReadBytes('\n')
+	if err != nil || !strings.Contains(string(line), "subscription_started") {
+		t.Fatalf("subscribe response = %s (%v)", line, err)
+	}
+	apiOK(t, dir, "pane.report_metadata", map[string]any{"pane_id": pid, "source": "metadata", "title": "T"}, nil)
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	line, err = rd.ReadBytes('\n')
+	if err != nil {
+		t.Fatalf("read event: %v", err)
+	}
+	var env api.EventEnvelope
+	if err := json.Unmarshal(line, &env); err != nil || env.Event != "pane_metadata_updated" {
+		t.Fatalf("event = %s (%v)", line, err)
+	}
+	var data struct {
+		PaneID string `json:"pane_id"`
+	}
+	if err := json.Unmarshal(env.Data, &data); err != nil || data.PaneID != pid {
+		t.Fatalf("event data = %s, want pane_id %s", env.Data, pid)
+	}
+}
+
+// Every literal event kind passed to emitEvent must be subscribable, except
+// pane_output_changed, which the herdr schema exposes only to events.wait
+// (EventMatch) and not to the Subscription variants.
+func TestEveryEmittedEventKindIsSubscribable(t *testing.T) {
+	waitOnly := map[string]bool{"pane_output_changed": true}
+	subscribable := map[string]bool{}
+	for dotted := range subscriptionKinds {
+		subscribable[dottedToKind(dotted)] = true
+	}
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	re := regexp.MustCompile(`emitEvent\("([a-z_]+)"`)
+	seen := 0
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range re.FindAllStringSubmatch(string(src), -1) {
+			seen++
+			if !subscribable[m[1]] && !waitOnly[m[1]] {
+				t.Errorf("%s emits %q but events.subscribe has no name for it", f, m[1])
+			}
+		}
+	}
+	if seen == 0 {
+		t.Fatal("no emitEvent calls found; the scan is broken")
+	}
 }

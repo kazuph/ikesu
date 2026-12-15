@@ -33,6 +33,7 @@ func (e *Emulator) ResizeWithReflowView(width, height int, continued func(int) R
 }
 
 func (e *Emulator) resizeWithReflowView(width, height int, continued func(int) ReflowRow, stableHistory bool) ReflowSnapshot {
+	width, height = max(width, 1), max(height, 1)
 	main := &e.scrs[0]
 	oldWidth := main.Width()
 	snapshot := main.reflowIndexed(width, height, continued, e.scr == main && e.atPhantom, stableHistory)

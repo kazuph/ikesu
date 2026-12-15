@@ -281,7 +281,7 @@ ikesu is one Go binary (`cmd/ikesu`). The same binary runs as the server, as a d
 
 ### Guard
 
-`internal/guard` checks the commands that agents run before they run. It hooks agent shells (generated startup files, PATH shims, a Claude Code hook), parses shell, git, GitHub, SQL and HTTP commands without running them, and allows, blocks, or asks. An ask becomes a decision with a tier: L1 local only, L2 a known development destination, L3 production, irreversible or unknown. Verdicts go to an audit log (`ikesu guard log`). Settings are under `[guard]`.
+`internal/guard` checks the commands that agents run before they run. It hooks agent shells (generated startup files, PATH shims, a Claude Code hook), parses shell, git, GitHub, SQL and HTTP commands without running them, and allows, blocks, or asks. An ask becomes a decision with a tier: L1 local only, L2 a known development destination, L3 production, irreversible or unknown. L3 always asks: its decision offers only approve and reject, and no day or space grant lets an L3 command through. Verdicts go to an audit log (`ikesu guard log`). Settings are under `[guard]`.
 
 ### Plugins
 

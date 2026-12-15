@@ -7,11 +7,11 @@ func TestUTF8StringSequenceLength(t *testing.T) {
 		for _, end := range []string{"\a", "\x1b\\"} {
 			stream := []byte(prefix + "本 ✳ 応答本文" + end)
 			for split := 1; split < len(stream); split++ {
-				if n, complete := seqLen(stream[:split]); n != 0 || complete {
+				if n, complete := seqLen(stream[:split], 0); n != 0 || complete {
 					t.Fatalf("prefix %q end %q split %d: n=%d complete=%v", prefix, end, split, n, complete)
 				}
 			}
-			if n, complete := seqLen(append(stream, 'x')); n != len(stream) || !complete {
+			if n, complete := seqLen(append(stream, 'x'), 0); n != len(stream) || !complete {
 				t.Fatalf("prefix %q end %q: n=%d complete=%v", prefix, end, n, complete)
 			}
 		}

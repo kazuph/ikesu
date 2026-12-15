@@ -33,6 +33,7 @@ type managedEndpoint struct {
 	approvalInput    map[string]time.Time
 	approvalPrefix   bool
 	processedInput   uint64
+	inputOrder       *inputOrder // numbering of keys across this endpoint's connections
 	selection        *paintedSelection
 
 	snapshotAttempt          uint64
@@ -607,9 +608,7 @@ func (m *machineClient) advanceRemoteProbe(id string, c *endpointConnection, now
 			return
 		}
 	}
+	// failAt retires the attempt, so the closed transport's queued EOF is ignored.
 	m.failAt(id, err, now)
-	e := m.endpoints[id]
-	// The retired transport may still have events queued, including its EOF.
-	e.attempt++
-	m.showMachineFailure(e, "")
+	m.showMachineFailure(m.endpoints[id], "")
 }

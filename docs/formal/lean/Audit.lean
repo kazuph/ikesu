@@ -15,7 +15,11 @@ private def claims : List (Name × Name) :=
    (`IkesuLayout.panes_tile, `IkesuLayout.Spec.PanesTile),
    (`IkesuLayout.focused_unique, `IkesuLayout.Spec.FocusedUnique),
    (`IkesuLayout.step_wf, `IkesuLayout.Spec.StepWF),
-   (`IkesuLayout.run_wf, `IkesuLayout.Spec.RunWF)]
+   (`IkesuLayout.run_wf, `IkesuLayout.Spec.RunWF),
+   (`IkesuLayout.rotate_leaves, `IkesuLayout.Spec.RotateLeaves),
+   (`IkesuLayout.rotate_inverse, `IkesuLayout.Spec.RotateInverse),
+   (`IkesuLayout.swap_involution, `IkesuLayout.Spec.SwapInvolution),
+   (`IkesuLayout.ratio_only_keeps_leaves, `IkesuLayout.Spec.RatioOnlyKeepsLeaves)]
 
 private def allowed : List Name := [`propext, `Classical.choice, `Quot.sound]
 
@@ -32,3 +36,14 @@ run_cmd do
         throwError "{proofName}: unexpected axiom {name}"
     let names := (axioms.map (·.toString)).qsort (· < ·)
     liftIO <| IO.println s!"{proofName}\t{specName}\t{String.intercalate "," names.toList}"
+
+-- Every proposition stated in IkesuLayout.Spec must be claimed above, so a
+-- new specification cannot be added without being proved and audited.
+run_cmd do
+  let env ← getEnv
+  let claimed := claims.map (·.2)
+  for (name, info) in env.constants.toList do
+    if (`IkesuLayout.Spec).isPrefixOf name then
+      if let .defnInfo d := info then
+        if d.type == .sort .zero && !claimed.contains name then
+          throwError "{name}: Spec proposition has no audited claim"

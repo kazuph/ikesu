@@ -267,7 +267,7 @@ func newRightMachineHarnessPeers(t *testing.T, setup func(string) string, peers 
 			stream = &legacyIdleStream{Conn: stream, omit: func(method string) bool { return method == endpoint.PruneScan || method == endpoint.PruneExec }}
 		}
 		stream.SetDeadline(time.Now().Add(10 * time.Second))
-		connection, err := connectEndpoint(stream, id != "local", m.size, m.settings, "", nil)
+		connection, err := connectEndpoint(stream, id != "local", m.size, m.settings, "", nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -20,6 +20,7 @@ const decisionHelp = `ikesu decision commands:
   ikesu decision ask --title <title> --option <id:label:role> [--option ...] [--option-desc <id:text>] [--kind ask|command_guard|tool_permission|agent_prompt] [--body <text>] [--attach <path>] [--allow-text] [--multi-select] [--timeout <ms>]
   ikesu decision watch [--all-machines]
   ikesu decision answer <id> [<option_id> ...] [--text <text>] [--responder <name>] [--machine <label-or-id>]
+  ikesu decision answer --signed <blob> [--responder <name>]
   ikesu decision list [--status pending|answered|expired|cancelled]
   ikesu decision get <id> [--machine <label-or-id>]
   ikesu decision spec <id> [--machine <label-or-id>] [--queue-remaining <n>]
@@ -87,6 +88,9 @@ func (r *runner) decisionCLI(args []string) int {
 	case "answer":
 		if handled, code := r.decisionMachineAnswer(args[1:]); handled {
 			return code
+		}
+		if len(args) >= 2 && args[1] == "--signed" {
+			return r.decisionAnswerSigned(args[1:])
 		}
 		if len(args) < 2 {
 			return usageErr(r, decisionHelp)

@@ -41,15 +41,41 @@ func TestUnicodeScalarWidthsAndGraphemeComparison(t *testing.T) {
 		value    string
 		expected int
 	}{
-		{"ascii", 5}, {"全角", 4}, {"e\u0301", 1}, {"👩\u200d💻", 4}, {"❤️", 1}, {"☕︎", 2}, {"┌──┐", 4},
+		// String measures grapheme clusters the way the terminal emulator
+		// does (see TestWidthAgreesWithEmulator), not unicode-width scalar
+		// sums: a ZWJ sequence is 2 cells (scalars: 4), VS16 emoji 2 (1).
+		{"ascii", 5}, {"全角", 4}, {"e\u0301", 1}, {"👩\u200d💻", 2}, {"❤️", 2}, {"┌──┐", 4},
 	} {
 		got := String(test.value)
-		t.Logf("%q unicode-width-0.2.2-scalar=%d ansi.StringWidth=%d", test.value, got, ansi.StringWidth(test.value))
+		t.Logf("%q cellwidth.String=%d ansi.StringWidth=%d", test.value, got, ansi.StringWidth(test.value))
 		if got != test.expected {
 			t.Fatalf("%q: %d != %d", test.value, got, test.expected)
 		}
 	}
 	if got := Cut("全角abc", 2, 5); got != "角a" {
 		t.Fatal(got)
+	}
+}
+
+// Cut keeps grapheme clusters whole: a combining mark never starts the
+// result without its base, and a ZWJ sequence is kept or dropped as one.
+func TestCutKeepsGraphemeClusters(t *testing.T) {
+	for _, c := range []struct {
+		text       string
+		start, end int
+		want       string
+	}{
+		{"éx", 1, 2, "x"},
+		{"éx", 0, 1, "é"},
+		{"👩‍💻Z", 0, 2, "👩‍💻"},
+		{"👩‍💻Z", 2, 3, "Z"},
+		{"👩‍💻Z", 1, 3, "Z"},
+		{"⚠️x", 0, 1, ""},
+		{"⚠️x", 0, 3, "⚠️x"},
+		{"がX", 2, 3, "X"},
+	} {
+		if got := Cut(c.text, c.start, c.end); got != c.want {
+			t.Fatalf("Cut(%q,%d,%d) = %q, want %q", c.text, c.start, c.end, got, c.want)
+		}
 	}
 }

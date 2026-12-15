@@ -646,13 +646,19 @@ func (s *Server) applySessionObservation(o sessionObservation) {
 }
 
 func (s *Server) codexSessionIDTaken(pid int, id string) bool {
+	return s.sessionIDTaken(pid, "codex", id)
+}
+
+// sessionIDTaken reports whether another pane already records the exact
+// session id of the same agent.
+func (s *Server) sessionIDTaken(pid int, agent, id string) bool {
 	for otherPID, other := range s.app.SessionRecords() {
-		if otherPID != pid && other.Agent == "codex" && other.Kind == "id" && other.Value == id {
+		if otherPID != pid && other.Agent == agent && other.Kind == "id" && other.Value == id {
 			return true
 		}
 	}
 	for otherPID, other := range s.ledgerEntries() {
-		if otherPID != pid && other.Agent == "codex" && other.SessionKind == "id" && other.SessionID == id {
+		if otherPID != pid && other.Agent == agent && other.SessionKind == "id" && other.SessionID == id {
 			return true
 		}
 	}

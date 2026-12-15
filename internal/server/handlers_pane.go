@@ -140,6 +140,9 @@ func (s *Server) paneRename(id string, p api.PaneRenameParams) api.Response {
 	if p.Label != nil {
 		label = *p.Label
 	}
+	if err := model.ValidatePaneLabel(label); err != nil {
+		return api.Failure(id, api.ErrInvalidRequest, err.Error())
+	}
 	_ = s.app.ExecCmd(model.CmdRenamePane{Pane: pid, Label: label})
 	info, _ := s.paneInfo(pid)
 	return api.Success(id, api.PaneInfoResult{Type: "pane_info", Pane: info})
@@ -318,7 +321,11 @@ func (s *Server) paneClose(id, ref string) api.Response {
 	if !ok {
 		return s.paneNotFound(id, ref)
 	}
-	_ = s.app.ExecCmd(model.CmdClosePane{Pane: pid})
+	// Closing the only pane replaces it with a home workspace like the
+	// screen does; when that cannot start, nothing is closed.
+	if err := s.app.ExecCmd(model.CmdClosePane{Pane: pid}); err != nil {
+		return spawnFailure(id, err)
+	}
 	return api.Success(id, api.OkResult{Type: "ok"})
 }
 
@@ -432,25 +439,6 @@ func (s *Server) paneReportAgent(id string, p api.PaneReportAgentParams) api.Res
 	if !ok {
 		return s.paneNotFound(id, p.PaneID)
 	}
-	if pane := s.app.Supervisor().Get(pid); pane != nil {
-		pane.SetAgent(p.Agent)
-	}
-	s.app.SetReportedSource(pid, p.Agent, p.State, p.Source)
-	if launch := s.agentLaunches[pid]; launch != nil {
-		pane := s.sup.Get(pid)
-		if pane != nil {
-			s.agentReadiness(pid, p.Agent, api.AgentStatus(p.State), pane.Snapshot().Dead)
-		}
-	}
-	if s.reportSources == nil {
-		s.reportSources = map[int]string{}
-	}
-	if p.Agent == "" && p.State == "" {
-		delete(s.reportSources, pid)
-	} else {
-		s.reportSources[pid] = p.Source
-	}
-
 	// Session refs from an explicit report are the most trusted source
 	// (SPEC G3). agent_session_id/agent_session_path carry the native
 	// structured ref; session_id is the shorthand for kind=id. An unsafe
@@ -471,13 +459,35 @@ func (s *Server) paneReportAgent(id string, p api.PaneReportAgentParams) api.Res
 		title = strings.TrimSpace(*p.Title)
 	}
 	safe := kind != "" && session.SafeSessionValue(kind, value)
-	if safe && p.Agent == "codex" && kind == "id" && s.codexSessionIDTaken(pid, value) {
+	// A rejected report applies nothing it carries: the duplicate check runs
+	// before the agent, state, source or session are touched, for every agent
+	// with an exact session id. Observed evidence the report contradicts is
+	// still withdrawn, so the conflicting session stays unsafe to restore.
+	if safe && p.Agent != "" && kind == "id" && s.sessionIDTaken(pid, p.Agent, value) {
 		if rec, ok := s.app.SessionRecord(pid); ok && rec.Value != value && !strings.HasPrefix(rec.Source, "report:") {
 			rec.Kind, rec.Value = "", ""
 			s.app.RecordSession(pid, rec)
 			s.ledgerDel(pid)
 		}
 		return api.Failure(id, "duplicate_session_id", "session ID is already recorded for another pane")
+	}
+	if pane := s.app.Supervisor().Get(pid); pane != nil {
+		pane.SetAgent(p.Agent)
+	}
+	s.app.SetReportedSource(pid, p.Agent, p.State, p.Source)
+	if launch := s.agentLaunches[pid]; launch != nil {
+		pane := s.sup.Get(pid)
+		if pane != nil {
+			s.agentReadiness(pid, p.Agent, api.AgentStatus(p.State), pane.Snapshot().Dead)
+		}
+	}
+	if s.reportSources == nil {
+		s.reportSources = map[int]string{}
+	}
+	if p.Agent == "" && p.State == "" {
+		delete(s.reportSources, pid)
+	} else {
+		s.reportSources[pid] = p.Source
 	}
 	switch {
 	case safe:
@@ -490,15 +500,32 @@ func (s *Server) paneReportAgent(id string, p api.PaneReportAgentParams) api.Res
 		}
 		s.app.RecordSession(pid, rec)
 		s.ledgerPut(pid, rec)
-	case p.Title != nil:
-		// Report without a usable session ref still carries the task
-		// title; keep any existing session value untouched.
-		rec, _ := s.app.SessionRecord(pid)
-		rec.Agent = p.Agent
-		rec.Title = title
+	default:
+		// Report without a usable session ref. The recorded session belongs
+		// to the agent that produced it: when a different agent now reports,
+		// that identity is dropped instead of being relabelled as the new
+		// agent's session. The same agent keeps its session untouched.
+		rec, ok := s.app.SessionRecord(pid)
+		switched := ok && p.Agent != "" && rec.Agent != "" && rec.Agent != p.Agent
+		if !switched && p.Title == nil {
+			break
+		}
+		hadSession := rec.Value != ""
+		if switched {
+			rec.Kind, rec.Value, rec.SessionStartSource = "", "", ""
+		}
+		if p.Agent != "" {
+			rec.Agent = p.Agent
+		}
+		if p.Title != nil {
+			rec.Title = title
+		}
 		s.app.RecordSession(pid, rec)
-		if rec.Value != "" {
+		switch {
+		case rec.Value != "":
 			s.ledgerPut(pid, rec)
+		case hadSession:
+			s.ledgerDel(pid)
 		}
 	}
 	return api.Success(id, api.OkResult{Type: "ok"})

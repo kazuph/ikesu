@@ -756,7 +756,8 @@ func danger(c Config, i Input) bool {
 	if has([]string{"git", "gh", "ikesu", "herdr"}, filepath.Base(i.Command)) {
 		return false
 	}
-	return hasDangerWord(c, i)
+	// npm pub のような略記は語として現れないので、公開レジストリへの公開もここで拾う。
+	return hasDangerWord(c, i) || registryPublish(i)
 }
 func temporaryKey(c Config, i Input) string {
 	cmd, a := filepath.Base(i.Command), i.Args

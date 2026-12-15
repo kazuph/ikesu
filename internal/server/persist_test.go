@@ -133,6 +133,39 @@ func TestCorruptSessionStartsFresh(t *testing.T) {
 	}
 }
 
+// BUG-5: a session.json of another version (or damaged) is not restored
+// and is kept as a timestamped backup instead of being overwritten by the
+// fresh state's first save.
+func TestUnusableSessionIsKeptAside(t *testing.T) {
+	teststate.Lock(t)
+	base, err := os.MkdirTemp("/tmp", "ikesutest-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(base) })
+	teststate.Setenv(t, "IKESU_STATE_DIR", base)
+	teststate.Setenv(t, "SHELL", "/bin/sh")
+	dir := api.SessionDir("future")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	future := `{"version":2,"workspaces":[{"id":1}]}`
+	if err := os.WriteFile(filepath.Join(dir, "session.json"), []byte(future), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir2, done := startServerAt(t, "future")
+	defer stopServer(t, dir2, done)
+
+	waitForSessionFile(t, dir) // the fresh state was saved
+	backups, err := filepath.Glob(filepath.Join(dir, "session.json.corrupt-*"))
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("backups = %v, want one", backups)
+	}
+	if got, err := os.ReadFile(backups[0]); err != nil || string(got) != future {
+		t.Fatalf("backup = %q, %v", got, err)
+	}
+}
+
 // A client attached to the client socket receives {"type":"restart"}
 // before the connection closes on server.restart (G3 restart).
 func TestRestartNotifiesClient(t *testing.T) {
