@@ -1,0 +1,14 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Fruit ✔   Toppings   Size   Time   Submit
+
+  Which toppings?
+  ❯ 1. [ ] Nuts
+           Nuts
+    2. [ ] Honey
+           Honey
+    3. [ ] Cream
+           Cream
+    4. [ ] Type something else
+       Next
+
+  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel

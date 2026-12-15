@@ -1,0 +1,34 @@
+❯ Use the AskUserQuestion tool right now with
+  two questions. Question 1 header "Plan": the
+  question text must be exactly this long
+  sentence: "We have several possible directions
+  for the next release, each with different
+  trade-offs in risk, schedule, testing effort,
+  documentation updates, and the amount of
+  coordination needed with other teams, so which
+  overall direction should we take for the
+  upcoming release cycle?", options Safe and
+  Fast. Question 2 header "Docs": which docs,
+  options Short and Long. Do nothing else.
+
+─────────────────────────────────────────────────
+  Ask  Plan   Docs   Submit
+
+  │ We have several possible directions for the
+  │ next release, each with different
+  │ trade-offs in risk, schedule, testing
+  │ effort, documentation updates, and the
+  │ amount of coordination needed with other
+  │ teams, so which overall direction should we
+  │ take for the upcoming release cycle?
+  ❯ 1. Safe
+       Lower risk: smaller scope, more testing,
+       fewer cross-team dependencies. Schedule
+       may be longer.
+    2. Fast
+       Quicker delivery: tighter scope and less
+       testing time. Higher risk and more
+       coordination needed.
+    3. Type something else
+ ↑ 7 more lines
+  enter to select · esc to cancel
