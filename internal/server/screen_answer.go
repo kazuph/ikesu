@@ -120,7 +120,8 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 	if d.ExpiresUnixMS != nil && w.prompt.Params.Origin != nil && w.prompt.Params.Origin.Tool != "" {
 		w.permissionDeadline = time.UnixMilli(*d.ExpiresUnixMS)
 	}
-	if w.freeTextAsk() && w.prompt.TextOpen {
+	// A question of several (Flow) has the same write-in: number keys would type into it.
+	if (w.freeTextAsk() || w.prompt.Flow != "") && w.prompt.TextOpen {
 		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "Claude Codeで入力中の回答を送信するか、Escで入力を閉じてください"}
 	}
 	if (w.prompt.CodexQuestion || w.prompt.AgyQuestion) && w.prompt.TextOpen && p.Text == nil {
