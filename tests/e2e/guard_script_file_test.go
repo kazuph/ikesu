@@ -81,7 +81,7 @@ func TestScriptFileDecisionWithRealSession(t *testing.T) {
 					}
 				}
 				if choice != "expired" {
-					if raw, e := s.cli("decision", "answer", d.DecisionID, choice); e != nil {
+					if raw, e := s.cliTTY("decision", "answer", d.DecisionID, choice); e != nil {
 						t.Fatal(raw, e)
 					}
 				}

@@ -38,6 +38,10 @@ func (r *runner) agentCLI(args []string) int {
 	rest := args[1:]
 	switch sub {
 	case "list":
+		if len(rest) > 0 {
+			fmt.Fprintf(r.errOut(), "unknown option: %s\n", rest[0])
+			return 2
+		}
 		return r.agentListCLI()
 	case "attach":
 		return r.agentAttachCLI(rest)

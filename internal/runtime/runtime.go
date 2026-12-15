@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -48,6 +49,7 @@ type CursorState struct {
 type Pane struct {
 	graphicsLayers         map[string]*graphicsLayer
 	graphics               *kitty.Store
+	emuFailed              bool // emulator reset failed after a panic; see writeOutputLocked
 	graphicsEnabled        bool
 	graphicsVersion        string
 	cellWidth, cellHeight  int
@@ -435,15 +437,7 @@ func (p *Pane) flushPTYBatch(chunk []byte) {
 		return
 	}
 	p.mu.Lock()
-	for _, e := range p.tap.observe(chunk) {
-		switch e[0] {
-		case "0", "2":
-			p.oscTitle = e[1]
-		case "9":
-			p.oscProgress = e[1]
-		}
-	}
-	p.writeRecorded(chunk)
+	p.writeOutputLocked(chunk)
 	benchstage.Output(p.ID, chunk)
 	clipboard := p.clipboard
 	p.clipboard = nil
@@ -453,6 +447,45 @@ func (p *Pane) flushPTYBatch(chunk []byte) {
 	p.markProcessOutput()
 	p.notifyChanged()
 	p.deliverClipboard(clipboard, false)
+}
+
+// writeOutputLocked is where a pane's output bytes enter the terminal
+// emulator. A panic there is a bug triggered by one pane's bytes; it must not
+// take down the server and every other pane. The pane's screen is reset and
+// the failure logged instead; if even the reset fails, the pane stops feeding
+// its emulator (its process keeps running). p.mu is held.
+func (p *Pane) writeOutputLocked(chunk []byte) {
+	if p.emuFailed {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "ikesu pane %d: terminal emulator panicked on pane output; resetting its screen: %v\n%s", p.ID, r, debug.Stack())
+			p.resetEmulatorAfterPanic()
+		}
+	}()
+	for _, e := range p.tap.observe(chunk) {
+		switch e[0] {
+		case "0", "2":
+			p.oscTitle = e[1]
+		case "9":
+			p.oscProgress = e[1]
+		}
+	}
+	p.writeRecorded(chunk)
+}
+
+func (p *Pane) resetEmulatorAfterPanic() {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "ikesu pane %d: terminal reset failed; the pane no longer updates its screen: %v\n", p.ID, r)
+			p.emuFailed = true
+		}
+	}()
+	p.tap = oscTap{}
+	p.read = nil
+	p.altScreen = false
+	p.emu.ResetAfterFault()
 }
 
 func (p *Pane) deliverClipboard(clipboard []string, transferred bool) {

@@ -241,28 +241,6 @@ func guardSpaceMetadata(p api.DecisionCreateParams, binding guardExecutionBindin
 	}
 }
 
-// The authenticated application peer has to be outside every pane. Missing
-// process credentials are indeterminate and cannot authorize a command.
-func (s *Server) guardAnswerOutside(peer int) bool {
-	chain, err := guardAncestry(peer)
-	if err != nil || s.sup == nil {
-		return false
-	}
-	ancestors := make(map[int]bool, len(chain))
-	for _, process := range chain {
-		ancestors[process.pid] = true
-	}
-	state := s.app.State()
-	for _, ws := range state.Workspaces {
-		for _, id := range state.WorkspacePaneIDs(ws) {
-			if pane := s.sup.Get(id); pane != nil && ancestors[pane.ShellPID()] {
-				return false
-			}
-		}
-	}
-	return true
-}
-
 func (s *Server) guardAnswerSpace(d api.Decision, answer api.DecisionAnswer, duration time.Duration) error {
 	if d.GuardSpace == nil || d.Origin == nil {
 		return &api.Error{Code: api.ErrInvalidRequest, Message: "space grant requires an authenticated guard decision"}

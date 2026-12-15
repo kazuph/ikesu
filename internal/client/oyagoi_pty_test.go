@@ -346,7 +346,7 @@ func TestOyagoiTwoViewersShareExplicitSelectionsActualPTY(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	connection, err := connectEndpoint(stream, false, second.size, second.settings, "", nil)
+	connection, err := connectEndpoint(stream, false, second.size, second.settings, "", nil, nil)
 	if err != nil {
 		stream.Close()
 		t.Fatal(err)
