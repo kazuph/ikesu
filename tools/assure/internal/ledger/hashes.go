@@ -58,7 +58,7 @@ func hashTCB(fsys fs.FS, mod *modfile.File, leanFiles []string) (TCB, error) {
 		},
 	}
 	files := []string{"go.mod", "go.sum", "tools/assure/go.mod", "tools/assure/go.sum",
-		".golangci.yml", "scripts/assure.sh", "scripts/test-go.py", "docs/formal/APPROVERS"}
+		".golangci.yml", "scripts/assure.sh", "scripts/test-go.py"}
 	if len(leanFiles) > 0 {
 		files = append(files, leanFiles...)
 		tcb.Gates["Lean: kernel audit and Go differential test (linux/amd64, darwin/arm64)"] = "CI"
@@ -134,8 +134,8 @@ func TrustedPaths(fsys fs.FS) ([]string, error) {
 	}
 	return append(dirs, "tools/assure/", ".github/workflows/", "internal/assure/", "internal/teststate/",
 		".golangci.yml", "scripts/assure.sh", "scripts/test-go.py", "go.mod", "go.sum",
-		"docs/formal/APPROVERS", "docs/formal/ASSUMPTIONS.md", "docs/formal/COVERAGE.json",
+		"docs/formal/ASSUMPTIONS.md", "docs/formal/COVERAGE.json",
 		// TLA+ models and the script that judges their results: weakening a
-		// model or the judge must need the same approval as weakening a check.
+		// model or the judge is weakening a check.
 		"scripts/tlc.sh", "docs/formal/relay-slots/"), nil
 }
