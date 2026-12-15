@@ -19,6 +19,9 @@ func TestTailAcceptsObservedStatusAndQuotaRows(t *testing.T) {
 		"status with tasks":    {"esc to cancel                  auto · Gemini 4 Neon · medium · 1 task(s) · /tasks", "Gemini 5h 2% (2h46m) · wk 5% (6d16h) │ Claude/GPT 5h 0% (<1m) · wk 50% (1d22h)"},
 		"blank rows":           {"", status, "", "quota: --", ""},
 		"status without mode":  {"esc to cancel                                       Gemini 4 Neon · high", "Gemini 5h 3% (2h36m) · wk 6% (6d16h) │ Claude/GPT 5h 0% (<1m) · wk 50% (1d22h)"},
+		// 2026-12-15, p17: no reset time after a percentage that has none to show.
+		"quota without reset times": {status, "Gemini 5h 77% (36m) · wk 35% (4d17h) │ Claude/GPT 5h 0% · wk 0%"},
+		"quota all without reset":   {status, "Gemini 5h 0% · wk 0% │ Claude/GPT 5h 0% · wk 0% │ Argon wk 0%"},
 	} {
 		if !Tail(rows) {
 			t.Errorf("%s: rejected %q", name, rows)
