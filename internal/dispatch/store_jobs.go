@@ -193,6 +193,34 @@ func (s *Store) MarkCommandRunning(id string, pid int64) error {
 		pid, nowTS(), id)
 }
 
+// MarkCommandRunningIdentity is MarkCommandRunning for a runner outside the
+// job supervisor (run --pane): it also records the runner's start identity,
+// so cancellation can prove a live pid is still that runner before signalling.
+func (s *Store) MarkCommandRunningIdentity(id string, pid int64, identity string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.execLocked(
+		`UPDATE dispatches SET status='running', runner_pid=?, runner_identity=?, started_at=?
+		 WHERE kind='command' AND external_id=? AND status='queued'`,
+		pid, identity, nowTS(), id)
+}
+
+// CommandRunnerIdentity returns the start identity recorded with the job's
+// runner pid ("" when none was recorded).
+func (s *Store) CommandRunnerIdentity(id string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.queryLocked(`SELECT COALESCE(runner_identity,'') FROM dispatches WHERE kind='command' AND external_id=? LIMIT 1`, id)
+	if err != nil {
+		return "", err
+	}
+	defer st.Close()
+	if st.Step() {
+		return st.ColumnText(0), st.Err()
+	}
+	return "", st.Err()
+}
+
 // MarkCommandFinished moves a running job to exited. Any other state
 // (cancelling, cancelled, exited) wins and the mark is a no-op.
 func (s *Store) MarkCommandFinished(id string, exitCode *int64) (bool, error) {
@@ -237,4 +265,24 @@ func immutableCaller(value string) string {
 		return value
 	}
 	return ""
+}
+
+// ActiveRunnerPIDs lists the process ids of jobs whose background runner
+// may still be alive (running or cancelling). Guard decisions use it to
+// recognise answers coming from inside a job.
+func (s *Store) ActiveRunnerPIDs() ([]int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.queryLocked(`SELECT DISTINCT runner_pid FROM dispatches
+		WHERE kind='command' AND status IN ('running','cancelling')
+			AND runner_pid IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer st.Close()
+	var pids []int
+	for st.Step() {
+		pids = append(pids, int(st.ColumnInt64(0)))
+	}
+	return pids, st.Err()
 }

@@ -4,6 +4,7 @@
 package e2e
 
 import (
+	"bytes"
 	"fmt"
 	"github.com/kazuph/ikesu/internal/teststate"
 	"io"
@@ -311,6 +312,30 @@ func (s *session) cli(args ...string) (string, error) {
 	cmd.Env = append(os.Environ(), "IKESU_STATE_DIR="+s.stateDir)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+// cliTTY runs the ikesu binary like cli, but on its own controlling terminal,
+// as a person typing in a terminal outside every pane would. The server accepts
+// approvals of command guard decisions from a CLI only when it has a terminal
+// (BUG-2), so tests that approve through the CLI use this.
+func (s *session) cliTTY(args ...string) (string, error) {
+	s.t.Helper()
+	cmd := exec.Command(binPath, append([]string{"--session", s.name}, args...)...)
+	cmd.Env = append(os.Environ(), "IKESU_STATE_DIR="+s.stateDir)
+	f, err := pty.Start(cmd)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	var out bytes.Buffer
+	copied := make(chan struct{})
+	go func() { _, _ = io.Copy(&out, f); close(copied) }()
+	err = cmd.Wait()
+	select {
+	case <-copied:
+	case <-time.After(2 * time.Second):
+	}
+	return strings.ReplaceAll(out.String(), "\r\n", "\n"), err
 }
 
 // click sends an SGR left press+release at 0-based x,y.

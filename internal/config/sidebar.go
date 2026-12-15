@@ -68,8 +68,12 @@ func SaveSidebarSetting(key, value string) error {
 
 func saveValues(section []string, values map[string]any) error {
 	p := Path()
+	return withSaveLock(p, func() error { return saveValuesLocked(p, section, values) })
+}
+
+func saveValuesLocked(p string, section []string, values map[string]any) error {
 	m := map[string]any{}
-	if b, err := os.ReadFile(p); err == nil {
+	if b, err := readConfigFile(p); err == nil {
 		if _, err = toml.Decode(string(b), &m); err != nil {
 			return err
 		}

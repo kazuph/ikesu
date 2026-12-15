@@ -175,6 +175,9 @@ type DecisionAnswerParams struct {
 	OptionIDs  []string `json:"option_ids,omitempty"`
 	Text       *string  `json:"text,omitempty"`
 	Responder  string   `json:"responder"`
+	// Signed は、ほかのマシンの登録済みブリッジが署名した承認（internal/approver）。command_guard の
+	// 判断待ちでは、署名が確かめられたときだけ、端末の無いプロセスからの承認を人の窓口と見なす。
+	Signed string `json:"signed,omitempty"`
 }
 type DecisionResult struct {
 	Type     string   `json:"type"`

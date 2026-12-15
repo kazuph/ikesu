@@ -2,6 +2,7 @@ package layout
 
 import (
 	"fmt"
+	"strconv"
 
 	"github.com/kazuph/ikesu/internal/assure/contract"
 )
@@ -51,8 +52,11 @@ func (l *Layout) SplitImplicit(dir Direction, newPane int, ratio float64, focus 
 }
 
 // splitTree wraps target's leaf with a new split without touching order.
+// It refuses a negative or already present newID in every build, so a
+// caller bug cannot create duplicate leaves (contract builds panic first).
 func (l *Layout) splitTree(target int, dir Direction, newID int, ratio float64) bool {
-	if !containsID(collectIDs(l.root), target) {
+	ids := collectIDs(l.root)
+	if !containsID(ids, target) || newID < 0 || containsID(ids, newID) {
 		return false
 	}
 	l.root = splitAt(l.root, target, dir, newID, ratio)
@@ -197,7 +201,9 @@ func assignLeaves(n *Node, ids []int, i *int) {
 }
 
 // Equalize resets every split ratio to firstLeaves/totalLeaves, keeping the
-// tree shape (SPEC G1: Equalize pane sizes).
+// tree shape (SPEC G1: Equalize pane sizes). Ratios stay clamped to
+// [0.1, 0.9], so a split whose sides differ by more than 9:1 is not exactly
+// proportional (for example a chain of 11 or more panes).
 func (l *Layout) Equalize() {
 	equalizeNode(l.root)
 }
@@ -251,7 +257,8 @@ func (l *Layout) removeLeaf(pane int, fixFocus bool) bool {
 
 // MoveToSide pulls pane out of the tree and re-wraps the root so pane sits
 // alone on the named side of the root split with share 1/N (N = pane count
-// after the move, which equals the count before it). The surviving panes
+// after the move, which equals the count before it), clamped to at least 0.1
+// like every ratio, so with more than 10 panes the share is 0.1. The surviving panes
 // keep their relative order and inner structure. The logical order is
 // re-saved as the post-restructure leaf order, and pane takes focus.
 func (l *Layout) MoveToSide(pane int, side NavDir) bool {
@@ -466,7 +473,9 @@ func fpNode(n *Node, sb *[]byte) {
 		*sb = append(*sb, fmt.Sprintf("L%d", n.Leaf)...)
 		return
 	}
-	*sb = append(*sb, fmt.Sprintf("(%v %.4f ", n.Direction, n.Ratio)...)
+	// The exact ratio, not a rounded one: change detection (layout_updated
+	// events, snapshot fingerprints) must see every ratio change.
+	*sb = append(*sb, fmt.Sprintf("(%v %s ", n.Direction, strconv.FormatFloat(n.Ratio, 'g', -1, 64))...)
 	fpNode(n.First, sb)
 	*sb = append(*sb, ' ')
 	fpNode(n.Second, sb)
