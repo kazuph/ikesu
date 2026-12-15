@@ -12132,6 +12132,13 @@
       {
         "kind": "discarded-result",
         "path": "internal/server/screen_claude_ask_tabs_test.go",
+        "decl": "TestClaudeAskTabsTranscriptCorrectsTheGuessedQuestion",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal([]any{\"session\", match.ToolID, match.Index})"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_ask_tabs_test.go",
         "decl": "TestScreenClaudeAskTabsFlow",
         "ordinal": 1,
         "text": "result 2 of os.ReadFile(input)"
@@ -12147,6 +12154,34 @@
         "kind": "discarded-result",
         "path": "internal/server/screen_claude_ask_tabs_test.go",
         "decl": "TestScreenClaudeAskTabsFlow",
+        "ordinal": 3,
+        "text": "result 2 of os.ReadFile(input)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_ask_tabs_test.go",
+        "decl": "TestScreenClaudeAskTabsReviewWithoutFlowIsADecision",
+        "ordinal": 2,
+        "text": "result 2 of os.ReadFile(input)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_ask_tabs_test.go",
+        "decl": "TestScreenClaudeAskTabsScrolledFirstQuestionKeepsFlow",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadFile(input)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_ask_tabs_test.go",
+        "decl": "TestScreenClaudeAskTabsScrolledFirstQuestionKeepsFlow",
+        "ordinal": 2,
+        "text": "result 2 of os.ReadFile(input)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_ask_tabs_test.go",
+        "decl": "TestScreenClaudeAskTabsScrolledFirstQuestionKeepsFlow",
         "ordinal": 3,
         "text": "result 2 of os.ReadFile(input)"
       },
@@ -18861,6 +18896,13 @@
       {
         "kind": "discarded-result",
         "path": "internal/server/screen_claude_ask_tabs_test.go",
+        "decl": "TestClaudeAskTabsTranscriptCorrectsTheGuessedQuestion",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal([]any{\"session\", match.ToolID, match.Index})"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_ask_tabs_test.go",
         "decl": "TestScreenClaudeAskTabsFlow",
         "ordinal": 1,
         "text": "result 2 of os.ReadFile(input)"
@@ -18876,6 +18918,34 @@
         "kind": "discarded-result",
         "path": "internal/server/screen_claude_ask_tabs_test.go",
         "decl": "TestScreenClaudeAskTabsFlow",
+        "ordinal": 3,
+        "text": "result 2 of os.ReadFile(input)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_ask_tabs_test.go",
+        "decl": "TestScreenClaudeAskTabsReviewWithoutFlowIsADecision",
+        "ordinal": 2,
+        "text": "result 2 of os.ReadFile(input)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_ask_tabs_test.go",
+        "decl": "TestScreenClaudeAskTabsScrolledFirstQuestionKeepsFlow",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadFile(input)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_ask_tabs_test.go",
+        "decl": "TestScreenClaudeAskTabsScrolledFirstQuestionKeepsFlow",
+        "ordinal": 2,
+        "text": "result 2 of os.ReadFile(input)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_ask_tabs_test.go",
+        "decl": "TestScreenClaudeAskTabsScrolledFirstQuestionKeepsFlow",
         "ordinal": 3,
         "text": "result 2 of os.ReadFile(input)"
       },
@@ -25953,14 +26023,6 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/screenprompt",
         "function": "ParseWithTextID",
-        "fingerprint": "5e766771eb3f2389",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `claudeAskTabs()` in position 0 - \u003c位置\u003e: result 0 of `claudeAskTabs()` sliced into via the assignment(s): - `claudeAskTabs(...)` to `names` at \u003c位置\u003e",
-        "count": 4
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/screenprompt",
-        "function": "ParseWithTextID",
         "fingerprint": "6d9f640da27b7ef3",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `out` returned from `unglue()` in position 0 - \u003c位置\u003e: result 0 of `unglue()` sliced into via the assignment(s): - `unglue(...)` to `lines` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 11 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
@@ -32283,14 +32345,6 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/screenprompt",
         "function": "ParseWithTextID",
-        "fingerprint": "5e766771eb3f2389",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `claudeAskTabs()` in position 0 - \u003c位置\u003e: result 0 of `claudeAskTabs()` sliced into via the assignment(s): - `claudeAskTabs(...)` to `names` at \u003c位置\u003e",
-        "count": 4
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/screenprompt",
-        "function": "ParseWithTextID",
         "fingerprint": "6d9f640da27b7ef3",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `out` returned from `unglue()` in position 0 - \u003c位置\u003e: result 0 of `unglue()` sliced into via the assignment(s): - `unglue(...)` to `lines` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 11 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
@@ -37803,7 +37857,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/tui": {
-      "sha256": "5f6ed00838f2a16db13070778207c99a651a42c122a2fed857669ef735dc5e5e",
+      "sha256": "7b734928c31bda307fc9784c8fab75b238354b13840d0963ac93d78e034e73aa",
       "files": [
         "internal/tui/agent_ui_dialog_test.go",
         "internal/tui/agent_ui_load_test.go",

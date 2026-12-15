@@ -705,8 +705,8 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/render | 4 | 32 | 78 | 109 | 32 | 78 | 109 |
 | github.com/kazuph/ikesu/internal/runtime | 38 | 41 | 43 | 74 | 42 | 43 | 74 |
 | github.com/kazuph/ikesu/internal/sandbox | 3 | 6 | 0 | 0 | 2 | 0 | 0 |
-| github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 14 | 29 | 3 | 14 | 29 |
-| github.com/kazuph/ikesu/internal/server | 208 | 248 | 80 | 145 | 249 | 80 | 145 |
+| github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 13 | 25 | 3 | 13 | 25 |
+| github.com/kazuph/ikesu/internal/server | 208 | 253 | 80 | 145 | 254 | 80 | 145 |
 | github.com/kazuph/ikesu/internal/session | 1 | 15 | 5 | 5 | 15 | 5 | 5 |
 | github.com/kazuph/ikesu/internal/sidebarplugin | 1 | 2 | 4 | 8 | 2 | 4 | 8 |
 | github.com/kazuph/ikesu/internal/snapshot | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
@@ -721,7 +721,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 806 | 950 | 791 | 1121 | 964 | 791 | 1123 |
+| 合計 | 806 | 955 | 790 | 1117 | 969 | 790 | 1119 |
 
 ## 有界全数検査 (1 件)
 
@@ -733,7 +733,7 @@ Go 1.27.5、スキーマ 2
 
 - github.com/kazuph/ikesu/internal/render（テスト 146 ファイル） `8e40ef5e2664bfb623b05c130bee254d4e1810d9be5c54c2c8b16f093afb73a8`
 
-- github.com/kazuph/ikesu/internal/tui（テスト 190 ファイル） `5f6ed00838f2a16db13070778207c99a651a42c122a2fed857669ef735dc5e5e`
+- github.com/kazuph/ikesu/internal/tui（テスト 190 ファイル） `7b734928c31bda307fc9784c8fab75b238354b13840d0963ac93d78e034e73aa`
 
 ## Lean 4 の定理 (15 件)
 
