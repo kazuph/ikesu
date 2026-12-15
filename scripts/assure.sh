@@ -93,20 +93,22 @@ premerge() (
         echo 'The open PR must have a current base, head and synthetic merge commit.' >&2
         return 1
     fi
-    links=$(gh pr checks "$pr" --repo "$repo" --json name,link --jq '.[] | select(.name == "assure-delta") | .link')
-    if [[ ! $links =~ /actions/runs/([0-9]+)/job/[0-9]+$ || $links == *$'\n'* ]]; then
-        echo 'Expected one assure-delta check on this PR.' >&2
+    # The audit runs on workflow_run and reports a commit status on the PR
+    # head whose target is its run. A status can be posted by anyone with
+    # write access, so the run itself and its identity artifact are checked.
+    links=$(gh api "repos/$repo/commits/$head/status" \
+        --jq '[.statuses[] | select(.context == "assure-delta")] | first | .target_url // empty')
+    if [[ ! $links =~ ^https://github\.com/$repo/actions/runs/([0-9]+)$ ]]; then
+        echo 'Expected an assure-delta status on this PR head.' >&2
         return 1
     fi
     run=${BASH_REMATCH[1]}
     run_state() {
         gh api "repos/$repo/actions/runs/$run" |
-            jq -r --arg head "$head" --arg base "$base" --argjson pr "$pr" --argjson run "$run" '
-                select(.id == $run and .event == "pull_request_target" and .head_sha == $head and
+            jq -r --argjson run "$run" '
+                select(.id == $run and .event == "workflow_run" and
                     (.path | split("@")[0]) == ".github/workflows/assure-delta.yml") |
-                (.pull_requests // []) as $prs |
-                select(($prs | length) == 0 or any($prs[]; .number == $pr and .base.sha == $base and .head.sha == $head)) |
-                [.head_sha, .run_attempt, .status, .conclusion] | @tsv'
+                [.run_attempt, .status, .conclusion] | @tsv'
     }
     run_identity_matches() {
         local checked_attempt=$1 directory="$temp/$1"
@@ -118,11 +120,11 @@ premerge() (
                 "$directory/assure-run-identity.json" >/dev/null
     }
     initial=$(run_state)
-    local run_head status conclusion
-    read -r run_head old_attempt status conclusion <<<"$initial"
-    # A pull_request_target run reports the PR head as head_sha; the identity
-    # artifact below binds it to this PR's base and merge tree.
-    if [[ $run_head != "$head" || ! $old_attempt =~ ^[0-9]+$ || $status != completed ]]; then
+    local status conclusion
+    read -r old_attempt status conclusion <<<"$initial"
+    # The identity artifact below binds the run to this PR's base, head and
+    # merge tree.
+    if [[ ! $old_attempt =~ ^[0-9]+$ || $status != completed ]]; then
         echo 'Expected a finished assure-delta run for this PR, base and head. If the base or merge tree changed, wait for a new PR run.' >&2
         return 1
     fi
@@ -140,8 +142,8 @@ premerge() (
     attempt=$old_attempt
     for ((i=0; i<30; i++)); do
         completed=$(run_state)
-        read -r run_head attempt status conclusion <<<"$completed"
-        [[ $run_head == "$head" && $attempt =~ ^[0-9]+$ ]] || return 1
+        read -r attempt status conclusion <<<"$completed"
+        [[ $attempt =~ ^[0-9]+$ ]] || return 1
         (( attempt > old_attempt )) && break
         sleep 1
     done
@@ -151,8 +153,8 @@ premerge() (
     fi
     gh run watch "$run" --repo "$repo" --exit-status
     completed=$(run_state)
-    read -r run_head attempt status conclusion <<<"$completed"
-    if [[ $run_head != "$head" || ! $attempt =~ ^[0-9]+$ || $status != completed || $conclusion != success ]] ||
+    read -r attempt status conclusion <<<"$completed"
+    if [[ ! $attempt =~ ^[0-9]+$ || $status != completed || $conclusion != success ]] ||
         (( attempt <= old_attempt )); then
         echo 'The new assure-delta attempt did not succeed.' >&2
         return 1
