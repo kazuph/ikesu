@@ -39,9 +39,19 @@ type Prompt struct {
 	// SpaceToggle is set when the footer says Space toggles a check (Claude
 	// Code's single multi-select question). Number keys are not relied on then.
 	SpaceToggle bool
+	// AskTabs is set for Claude Code 2.1.346+'s tab bar of several questions
+	// ("Ask  Color ✔   Size   Submit"). Question is then a guess from the ✔
+	// marks; the transcript gives the real index when it is readable.
+	AskTabs bool
 }
 
-var claudeEditorFooter = regexp.MustCompile(`(?i)↑/↓\s+to\s+navigate\s*·\s*enter\s+to\s+submit\s*·\s*(?:ctrl\+g\s+to\s+edit\s+in\s+vim\s*·\s*)?esc\s+to\s+cancel\s*$`)
+// A narrow pane drops "↑/↓ to navigate" and may wrap the rest of the footer.
+var claudeEditorFooter = regexp.MustCompile(`(?i)(?:↑/↓\s+to\s+navigate\s*·\s*)?enter\s+to\s+submit\s*·\s*(?:ctrl\+g\s+to\s+edit\s+in\s+vim\s*·\s*)?esc\s+to\s+cancel\s*$`)
+
+// Claude Code marks rows hidden above a tall question with "↑ 7 more lines",
+// and can leave that row behind after the question gets shorter.
+var moreLines = regexp.MustCompile(`^\s*[↑↓]\s*\d+\s+more\s+lines?\s*$`)
+var askTabGap = regexp.MustCompile(`\s{2,}`)
 
 var numberedQuestionLabel = regexp.MustCompile(`^Question [0-9]+/[0-9]+$`)
 var numbered = regexp.MustCompile(`^\s*([❯›>]?)\s*(\d+)[.)]\s+(.*)$`)
@@ -172,12 +182,22 @@ func ParseWithTextID(agent string, screen []string, textID string) *Prompt {
 	var title []string
 	// 枠の上端（横線）か、質問の見出し（☐ や ← Submit の行）が見えていれば、質問は先頭から画面にある。
 	header := start > 0
-	for _, line := range lines[start:first] {
-		physical := line
-		line = strings.TrimSpace(line)
+	var askTabs []string
+	for i := start; i < first; i++ {
+		physical := lines[i]
+		line := strings.TrimSpace(physical)
 		if line == "" {
 			title = append(title, "")
 			continue
+		}
+		if agent == "claude" && askTabs == nil {
+			if names, done, rows := claudeAskTabs(lines[i:first]); rows > 0 {
+				askUserQuestion, header, askTabs, p.AskTabs = true, true, names, true
+				p.Flow, p.Question, p.Total = strings.Join(names, "\x00"), claudeAskCurrent(done, lines[first:]), len(names)
+				p.SetAskQuestion(p.Question)
+				i += rows - 1
+				continue
+			}
 		}
 		if (strings.Contains(line, "←") && strings.Contains(line, "Submit")) || ((strings.Contains(line, "☐ ") || strings.Contains(line, "☒ ") || strings.Contains(line, "☑ ")) && strings.Contains(line, "✔ Submit")) {
 			askUserQuestion = true
@@ -240,7 +260,7 @@ func ParseWithTextID(agent string, screen []string, textID string) *Prompt {
 	}
 	// In the single Ask editor the last selected row contains private text
 	// instead of "Type something". Never turn it into another option.
-	if AskHeader(p.Params) != "" && claudeEditorFooter.MatchString(strings.Join(lines[first:], "\n")) {
+	if (AskHeader(p.Params) != "" || askTabs != nil) && claudeEditorFooter.MatchString(strings.Join(lines[first:], "\n")) {
 		for i := len(lines) - 1; i > first; i-- {
 			m := numbered.FindStringSubmatch(lines[i])
 			if m == nil {
@@ -258,7 +278,7 @@ func ParseWithTextID(agent string, screen []string, textID string) *Prompt {
 	seen := map[string]bool{}
 	for index, line := range lines[first:] {
 		trim := strings.TrimSpace(line)
-		if strings.HasPrefix(trim, "Notes: press") {
+		if strings.HasPrefix(trim, "Notes: press") || moreLines.MatchString(trim) {
 			lastOption = -1
 			continue
 		}
@@ -274,6 +294,10 @@ func ParseWithTextID(agent string, screen []string, textID string) *Prompt {
 				p.Params.MultiSelect = true
 				p.Checked[id] = checked[1] != " "
 				label = checked[2]
+			}
+			if askTabs != nil {
+				// A question opened again from its tab marks the earlier answer.
+				label = strings.TrimSuffix(label, " ✔")
 			}
 			free := p.CodexQuestion && strings.HasPrefix(strings.ToLower(label), "none of the above") || id == textID || id == chatID || strings.HasPrefix(strings.ToLower(label), "type something") || strings.HasPrefix(strings.ToLower(label), "chat about this")
 			lastOption = -1
@@ -389,6 +413,105 @@ func ParseWithTextID(agent string, screen []string, textID string) *Prompt {
 	}
 	presentQuestion(p)
 	return p
+}
+
+// SetAskQuestion sets the question of a flow of several (-1 for the review
+// screen) and its label "質問 i/N header". The label is not part of Signature.
+func (p *Prompt) SetAskQuestion(question int) {
+	names := strings.Split(p.Flow, "\x00")
+	if p.Flow == "" || question >= len(names) {
+		return
+	}
+	p.Question = question
+	label := "最終確認"
+	if question >= 0 {
+		label = "質問 " + strconv.Itoa(question+1) + "/" + strconv.Itoa(len(names)) + " " + names[question]
+	}
+	if p.Params.Body == nil || p.Params.QuestionLabel != nil && *p.Params.Body == *p.Params.QuestionLabel {
+		p.Params.Body = &label
+	}
+	p.Params.QuestionLabel = &label
+}
+
+// FlowHeader is the tab header of the question shown in a flow of several.
+func (p *Prompt) FlowHeader() string {
+	names := strings.Split(p.Flow, "\x00")
+	if p.Flow == "" || p.Question < 0 || p.Question >= len(names) {
+		return ""
+	}
+	return names[p.Question]
+}
+
+// claudeAskTabs reads the tab bar of a Claude Code 2.1.346+ Ask with several
+// questions: "Ask  Color ✔   Size   Submit". A ✔ marks an answered question.
+// A narrow pane wraps the tabs onto up to four following rows. It returns the
+// question headers, whether each is answered, and the rows the bar used.
+func claudeAskTabs(lines []string) ([]string, []bool, int) {
+	text, ok := strings.CutPrefix(strings.TrimSpace(lines[0]), "Ask  ")
+	if !ok {
+		return nil, nil, 0
+	}
+	rows := 1
+	for !strings.HasSuffix(text, "  Submit") && text != "Submit" {
+		if rows == len(lines) || rows > 4 || strings.TrimSpace(lines[rows]) == "" || !unicode.IsSpace([]rune(lines[rows])[0]) {
+			return nil, nil, 0
+		}
+		text += "  " + strings.TrimSpace(lines[rows])
+		rows++
+	}
+	tabs := askTabGap.Split(strings.TrimSpace(text), -1)
+	var names []string
+	var done []bool
+	for _, tab := range tabs[:len(tabs)-1] {
+		name, answered := strings.CutSuffix(tab, " ✔")
+		if name == "" || name == "Submit" {
+			return nil, nil, 0
+		}
+		names, done = append(names, name), append(done, answered)
+	}
+	if len(names) == 0 {
+		return nil, nil, 0
+	}
+	return names, done, rows
+}
+
+// claudeAskCurrent finds the question an Ask tab bar is showing. The bar
+// marks the current tab only by reverse video, which the screen text loses.
+// Answering moves to the first unanswered question; a question showing an
+// answer (an option marked ✔, or a checked box) is the answered one just
+// before it. The review screen (Submit answers / Cancel) is -1.
+func claudeAskCurrent(done []bool, rows []string) int {
+	shown, review := false, true
+	for _, row := range rows {
+		m := numbered.FindStringSubmatch(row)
+		if m == nil {
+			continue
+		}
+		label := strings.TrimSpace(m[3])
+		if c := checkbox.FindStringSubmatch(label); c != nil {
+			shown = shown || c[1] != " "
+			label = c[2]
+		}
+		shown = shown || strings.HasSuffix(label, " ✔")
+		review = review && (label == "Submit answers" || label == "Cancel")
+	}
+	if review {
+		return -1
+	}
+	next := len(done)
+	for i, answered := range done {
+		if !answered {
+			next = i
+			break
+		}
+	}
+	if shown {
+		next--
+	}
+	if next >= len(done) {
+		return -1
+	}
+	return max(next, 0)
 }
 
 func solidRule(s string) bool {

@@ -49,7 +49,13 @@ func matchClaudeQuestionShown(p *screenprompt.Prompt, q session.ClaudeQuestion, 
 	if header := screenprompt.AskHeader(p.Params); header != "" && header != strings.TrimSpace(q.Header) {
 		return false
 	}
-	if p.Total > 0 && (p.Question != q.Index || p.Total <= q.Index) {
+	if p.AskTabs {
+		// The tab bar names every question, but which tab is current is only
+		// a guess: match the question's own tab header instead of the guess.
+		if names := strings.Split(p.Flow, "\x00"); q.Index < 0 || q.Index >= len(names) || !sameTabHeader(names[q.Index], q.Header) {
+			return false
+		}
+	} else if p.Total > 0 && (p.Question != q.Index || p.Total <= q.Index) {
 		return false
 	}
 	// A truncated question carries the notice at its head. When the screen showed only the tail,
@@ -85,6 +91,38 @@ func matchClaudeQuestionShown(p *screenprompt.Prompt, q session.ClaudeQuestion, 
 	return true
 }
 
+func sameTabHeader(shown, header string) bool {
+	header = strings.TrimSpace(header)
+	cut, short := strings.CutSuffix(shown, "…")
+	return shown == header || short && cut != "" && strings.HasPrefix(header, cut)
+}
+
+// claudeScreenHeader is the header of the Claude question on screen: the
+// "Ask · header" of a single question or the tab of a question of several.
+func claudeScreenHeader(p *screenprompt.Prompt, params api.DecisionCreateParams) string {
+	if header := screenprompt.AskHeader(params); header != "" {
+		return header
+	}
+	if p == nil {
+		return ""
+	}
+	return p.FlowHeader()
+}
+
+// claudeIdentityIndex reads the question index of a transcript identity
+// [session, tool call, index].
+func claudeIdentityIndex(identity string) (int, bool) {
+	var parts []json.RawMessage
+	if json.Unmarshal([]byte(identity), &parts) != nil || len(parts) != 3 {
+		return 0, false
+	}
+	var index int
+	if json.Unmarshal(parts[2], &index) != nil {
+		return 0, false
+	}
+	return index, true
+}
+
 // containsShown reports whether text shown on screen comes from whole.
 // Claude Code 2.1.340 cuts a long question short with "…" (the rest is
 // hidden), so each piece it shows must be in whole, in order.
@@ -108,7 +146,7 @@ func containsShown(whole, shown string) bool {
 }
 
 func matchesClaudeDisplay(previous, current *screenprompt.Prompt, display api.DecisionCreateParams) bool {
-	q := session.ClaudeQuestion{Header: screenprompt.AskHeader(display), Question: display.Title, Multi: display.MultiSelect, Index: current.Question}
+	q := session.ClaudeQuestion{Header: claudeScreenHeader(current, display), Question: display.Title, Multi: display.MultiSelect, Index: current.Question}
 	for _, option := range display.Options {
 		description := ""
 		if option.Description != nil {
@@ -248,15 +286,24 @@ func readClaudeTranscriptQuestions(pane *runtime.Pane, p *screenprompt.Prompt, a
 		// No question matched: absent when the transcript has none unanswered.
 		return "", api.DecisionCreateParams{}, false, unverified, resolvedMatch, !unverified && !resolvedMatch && cache.LastReadHadNoPending()
 	}
-	params := claudeQuestionPresentation(p.Params, *match)
+	identity, _ := json.Marshal([]any{id, match.ToolID, match.Index})
+	return string(identity), claudeTranscriptParams(p, *match), true, false, false, false
+}
+
+// claudeTranscriptParams presents the screen question with the transcript's
+// full text. A question of several takes its "質問 i/N" label from the
+// transcript's index, not from the tab bar's guess.
+func claudeTranscriptParams(p *screenprompt.Prompt, match session.ClaudeQuestion) api.DecisionCreateParams {
+	shown := *p
+	shown.SetAskQuestion(match.Index)
+	params := claudeQuestionPresentation(shown.Params, match)
 	params.Options = append([]api.DecisionOption(nil), p.Params.Options...)
 	for i := range params.Options {
 		params.Options[i].Label = match.Options[i].Label
 		description := match.Options[i].Description
 		params.Options[i].Description = &description
 	}
-	identity, _ := json.Marshal([]any{id, match.ToolID, match.Index})
-	return string(identity), params, true, false, false, false
+	return params
 }
 
 type claudeTranscriptResult struct {
@@ -278,7 +325,8 @@ type claudeTranscriptScan struct {
 // Transcript discovery and reading can be slow on large histories, so the app
 // loop only consumes completed scans and never waits for filesystem I/O.
 func (s *Server) pollClaudeTranscript(pid int, p *screenprompt.Prompt) (string, api.DecisionCreateParams, bool, bool, bool, bool) {
-	if p == nil || p.Params.Kind != "agent_prompt" || p.MCPServer != "" || p.CodexQuestion {
+	// The review screen of several questions (Final) is not in the transcript.
+	if p == nil || p.Params.Kind != "agent_prompt" || p.MCPServer != "" || p.CodexQuestion || p.Final {
 		return "", api.DecisionCreateParams{}, false, false, false, false
 	}
 	pane := s.sup.Get(pid)
@@ -286,7 +334,8 @@ func (s *Server) pollClaudeTranscript(pid int, p *screenprompt.Prompt) (string, 
 		return "", api.DecisionCreateParams{}, false, false, false, false
 	}
 	agent := s.screenAgentKind(pid, pane.Snapshot().AgentID)
-	if agent != "claude" || foregroundAgent(pane) != "claude" {
+	// The background read below identifies the process again with fresh scans.
+	if agent != "claude" || observedForegroundAgent(pane) != "claude" {
 		return "", api.DecisionCreateParams{}, false, false, false, false
 	}
 	if s.screenPrompts.transcripts == nil {
@@ -325,11 +374,11 @@ func (s *Server) pollClaudeTranscript(pid int, p *screenprompt.Prompt) (string, 
 // Only a foreground Claude question is delayed; other prompt types retain their timing.
 func (s *Server) isClaudeQuestion(pid int, p *screenprompt.Prompt) bool {
 	pane := s.sup.Get(pid)
-	if pane == nil || p == nil || p.Params.Kind != "agent_prompt" || p.MCPServer != "" || p.CodexQuestion {
+	if pane == nil || p == nil || p.Params.Kind != "agent_prompt" || p.MCPServer != "" || p.CodexQuestion || p.Final {
 		return false
 	}
 	agent := s.screenAgentKind(pid, pane.Snapshot().AgentID)
-	return agent == "claude" && foregroundAgent(pane) == "claude"
+	return agent == "claude" && observedForegroundAgent(pane) == "claude"
 }
 
 func (s *Server) waitClaudeQuestion(pid int, w *screenPromptWatch, matched, pending, unverified bool) bool {
@@ -380,7 +429,7 @@ func (s *Server) waitClaudeQuestion(pid int, w *screenPromptWatch, matched, pend
 					if params.Body != nil && strings.HasPrefix(*params.Body, params.Title) {
 						full = *params.Body
 					}
-					q := session.ClaudeQuestion{Header: screenprompt.AskHeader(params), Question: full, Multi: params.MultiSelect, Index: expanded.Question}
+					q := session.ClaudeQuestion{Header: claudeScreenHeader(expanded, params), Question: full, Multi: params.MultiSelect, Index: expanded.Question}
 					for _, option := range params.Options {
 						description := ""
 						if option.Description != nil {
@@ -398,4 +447,22 @@ func (s *Server) waitClaudeQuestion(pid int, w *screenPromptWatch, matched, pend
 		}
 	}
 	return false
+}
+
+// sameClaudeAsk reports that the visible question (its head may be cut off)
+// is the question parsed from the rows above: the same choices, and the
+// visible text is part of the fuller one.
+func sameClaudeAsk(visible, fuller *screenprompt.Prompt) bool {
+	if visible.ChoiceSignature() != fuller.ChoiceSignature() {
+		return false
+	}
+	text := func(p *screenprompt.Prompt) string {
+		value := p.Params.Title
+		if p.Params.Body != nil && (p.Params.QuestionLabel == nil || *p.Params.Body != *p.Params.QuestionLabel) {
+			value += *p.Params.Body
+		}
+		return compactQuestion(strings.ReplaceAll(value, screenprompt.TruncatedNotice, ""))
+	}
+	shown := text(visible)
+	return shown != "" && strings.Contains(text(fuller), shown)
 }

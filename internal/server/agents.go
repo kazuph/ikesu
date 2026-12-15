@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -23,9 +24,10 @@ func (s *Server) agentInfoAt(pid, wsIdx, tabIdx int) api.AgentInfo {
 	ws := st.Workspaces[wsIdx]
 	tab := ws.Tabs[tabIdx]
 
+	// Explicit reads observe processes before entering the loop
+	// (pollRequestProcesses); here the published observation is used.
 	var sn runtime.Snapshot
 	if p := s.sup.Get(pid); p != nil {
-		p.PollProcess()
 		sn = p.Snapshot()
 	}
 	agent := sn.AgentID
@@ -175,15 +177,26 @@ func (s *Server) agentSend(id string, p api.AgentSendParams) api.Response {
 	return api.Success(id, api.OkResult{Type: "ok"})
 }
 
-// agentStart opens a pane running argv directly (a real agent process,
-// not a shell wrapper), in the requested workspace/tab or a split.
-func (s *Server) agentStart(req *api.Request, p api.AgentStartParams) api.Response {
+// typedAgentStart is an agent start whose command is still to be typed into
+// the new pane's shell (runtime.AgentTypedIntoShell), off the app loop.
+type typedAgentStart struct {
+	pid      int
+	pane     *runtime.Pane
+	argv     []string
+	sequence uint64
+}
+
+// agentStart opens a pane in the requested workspace/tab or a split. It
+// runs argv directly (a real agent process, not a shell wrapper), except an
+// agent typed into the user's shell: then the pane runs the shell and the
+// returned typedAgentStart must be finished with finishTypedAgentStart.
+func (s *Server) agentStart(req *api.Request, p api.AgentStartParams) (api.Response, *typedAgentStart) {
 	id := req.ID
 	if len(p.Argv) == 0 {
-		return api.Failure(id, api.ErrInvalidRequest, "argv must not be empty")
+		return api.Failure(id, api.ErrInvalidRequest, "argv must not be empty"), nil
 	}
 	if err := model.ValidatePaneLabel(p.Name); err != nil {
-		return api.Failure(id, api.ErrInvalidRequest, err.Error())
+		return api.Failure(id, api.ErrInvalidRequest, err.Error()), nil
 	}
 	st := s.app.State()
 	var wsIdx int
@@ -193,12 +206,12 @@ func (s *Server) agentStart(req *api.Request, p api.AgentStartParams) api.Respon
 	if hasExplicitWS {
 		wsIdx = s.findWorkspace(*p.WorkspaceID)
 		if wsIdx < 0 {
-			return s.wsNotFound(id, *p.WorkspaceID)
+			return s.wsNotFound(id, *p.WorkspaceID), nil
 		}
 	} else if !hasSplitTab {
 		_, wi, ti, scopeErr := s.callerScope(req)
 		if scopeErr != nil {
-			return api.Failure(id, scopeErr.Code, scopeErr.Message)
+			return api.Failure(id, scopeErr.Code, scopeErr.Message), nil
 		}
 		wsIdx = wi
 		defaultTab = ti
@@ -206,7 +219,7 @@ func (s *Server) agentStart(req *api.Request, p api.AgentStartParams) api.Respon
 	if hasSplitTab {
 		wi, ti := s.findTab(*p.TabID)
 		if wi < 0 {
-			return s.tabNotFound(id, *p.TabID)
+			return s.tabNotFound(id, *p.TabID), nil
 		}
 		if !hasExplicitWS {
 			wsIdx = wi
@@ -221,9 +234,16 @@ func (s *Server) agentStart(req *api.Request, p api.AgentStartParams) api.Respon
 		cwd = st.Workspaces[wsIdx].Cwd
 	}
 	if _, _, err := s.sup.ResolveCommand(p.Argv, cwd); err != nil {
-		return api.Failure(id, api.ErrInvalidRequest, err.Error())
+		return api.Failure(id, api.ErrInvalidRequest, err.Error()), nil
 	}
 	env := p.Env
+	// agy runs from the user's shell (runtime.AgentTypedIntoShell): the pane
+	// starts the shell, and the command is typed once the shell reads one.
+	typed := runtime.AgentTypedIntoShell("", p.Argv)
+	argv, agentCommand := p.Argv, true
+	if typed {
+		argv, agentCommand = nil, false
+	}
 	var pid, tabIdx int
 	if p.Split != nil && *p.Split != "" {
 		var dir layout.Direction
@@ -234,7 +254,7 @@ func (s *Server) agentStart(req *api.Request, p api.AgentStartParams) api.Respon
 			dir = layout.Horizontal
 		default:
 			return api.Failure(id, api.ErrInvalidRequest,
-				fmt.Sprintf("invalid split direction %q", *p.Split))
+				fmt.Sprintf("invalid split direction %q", *p.Split)), nil
 		}
 		if hasSplitTab {
 			wi, ti := s.findTab(*p.TabID)
@@ -249,32 +269,33 @@ func (s *Server) agentStart(req *api.Request, p api.AgentStartParams) api.Respon
 		// logical order (SPEC G1).
 		if err := s.app.ExecCmdStarted(model.CmdSplitImplicit{
 			Workspace: wsIdx, Tab: tabIdx, Dir: dir,
-			Ratio: 0.5, Focus: p.Focus, Cwd: cwd, Env: env, Argv: p.Argv, AgentCommand: true,
+			Ratio: 0.5, Focus: p.Focus, Cwd: cwd, Env: env, Argv: argv, AgentCommand: agentCommand,
 		}); err != nil {
-			return agentStartFailure(id, err)
+			return agentStartFailure(id, err), nil
 		}
 		pids := ws.Tabs[tabIdx].Layout.PaneIDs()
 		if len(pids) == 0 {
-			return api.Failure(id, api.ErrInvalidRequest, "split failed")
+			return api.Failure(id, api.ErrInvalidRequest, "split failed"), nil
 		}
 		pid = pids[len(pids)-1]
 	} else {
 		if p.TabID != nil && *p.TabID != "" {
 			return api.Failure(id, api.ErrInvalidRequest,
-				"--tab requires --split (a tab holds panes; a new pane without --split opens a new tab)")
+				"--tab requires --split (a tab holds panes; a new pane without --split opens a new tab)"), nil
 		}
 		if err := s.app.ExecCmdStarted(model.CmdNewTab{
-			Workspace: wsIdx, Cwd: cwd, Env: env, NoFocus: !p.Focus, Argv: p.Argv, AgentCommand: true,
+			Workspace: wsIdx, Cwd: cwd, Env: env, NoFocus: !p.Focus, Argv: argv, AgentCommand: agentCommand,
 		}); err != nil {
-			return agentStartFailure(id, err)
+			return agentStartFailure(id, err), nil
 		}
 		ws := st.Workspaces[wsIdx]
 		tabIdx = len(ws.Tabs) - 1
 		pid = ws.Tabs[tabIdx].Layout.Focused()
 	}
-	if s.sup.Get(pid) == nil {
+	pane := s.sup.Get(pid)
+	if pane == nil {
 		_ = s.app.ExecCmd(model.CmdClosePane{Pane: model.PaneID(pid)})
-		return api.Failure(id, api.ErrInvalidRequest, "agent process could not start")
+		return api.Failure(id, api.ErrInvalidRequest, "agent process could not start"), nil
 	}
 	if p.Name != "" {
 		_ = s.app.ExecCmd(model.CmdRenamePane{Pane: model.PaneID(pid), Label: p.Name})
@@ -283,10 +304,76 @@ func (s *Server) agentStart(req *api.Request, p api.AgentStartParams) api.Respon
 		s.agentLaunches = map[int]*agentLaunch{}
 	}
 	s.agentLaunches[pid] = &agentLaunch{started: time.Now()}
-	return api.Success(id, api.AgentStartedResult{
+	// The reply reports the program just started; observe it once.
+	pane.PollProcess()
+	resp := api.Success(id, api.AgentStartedResult{
 		Type: "agent_started", Argv: append([]string(nil), p.Argv...),
 		Agent: s.agentInfoAt(pid, wsIdx, tabIdx),
 	})
+	if !typed {
+		return resp, nil
+	}
+	return resp, &typedAgentStart{pid: pid, pane: pane, argv: append([]string(nil), p.Argv...), sequence: pane.ManualInputSequence()}
+}
+
+// typedAgentIdentifyLimit bounds the wait, after agy was typed, for the
+// pane's foreground detection to name it, so the result reports the agent as
+// it did when agy was the pane's own process. A slower start is not an
+// error: the result then carries launch_pending.
+const typedAgentIdentifyLimit = 3 * time.Second
+
+// waitAgentIdentified returns once foreground detection names an agent in
+// the pane, the pane exits, ctx ends, or typedAgentIdentifyLimit passes.
+func waitAgentIdentified(ctx context.Context, pane *runtime.Pane) {
+	limit := time.NewTimer(typedAgentIdentifyLimit)
+	defer limit.Stop()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		pane.PollProcess()
+		if pane.Snapshot().AgentID != "" {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-pane.Exited():
+			return
+		case <-limit.C:
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// finishTypedAgentStart types the agent command into the pane's shell once
+// the shell reads one, off the app loop. A failure closes the pane and fails
+// the request like an agent that could not start, unless someone typed into
+// the pane meanwhile: then the pane is theirs and stays open.
+func (s *Server) finishTypedAgentStart(ctx context.Context, id string, t *typedAgentStart, started api.Response) api.Response {
+	if err := t.pane.TypeShellCommand(ctx, t.sequence, runtime.ShellCommandLine(t.argv)); err != nil {
+		// A canceled request still closes the shell pane it opened.
+		s.app.DoContext(context.WithoutCancel(ctx), func() {
+			if s.sup.Get(t.pid) == t.pane && t.pane.ManualInputSequence() == t.sequence {
+				_ = s.app.ExecCmd(model.CmdClosePane{Pane: model.PaneID(t.pid)})
+			}
+		})
+		return api.Failure(id, api.ErrInvalidRequest, "agent process could not start: "+err.Error())
+	}
+	waitAgentIdentified(ctx, t.pane)
+	resp := started
+	s.app.DoContext(ctx, func() {
+		if s.sup.Get(t.pid) != t.pane {
+			return
+		}
+		if wi, ti := s.app.State().FindPane(t.pid); wi >= 0 {
+			resp = api.Success(id, api.AgentStartedResult{
+				Type: "agent_started", Argv: append([]string(nil), t.argv...),
+				Agent: s.agentInfoAt(t.pid, wi, ti),
+			})
+		}
+	})
+	return resp
 }
 
 // agentStartFailure answers an agent start whose pane did not start; the

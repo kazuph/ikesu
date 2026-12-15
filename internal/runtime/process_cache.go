@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kazuph/ikesu/internal/platform"
@@ -20,6 +21,21 @@ type foregroundCache struct {
 	key    foregroundCacheKey
 	readAt time.Time
 	job    platform.ForegroundJob
+	// observed publishes the latest scanned job for readers that must not
+	// wait behind a scan in progress (the app loop).
+	observed atomic.Pointer[platform.ForegroundJob]
+}
+
+// ObservedForegroundJob returns the job of the latest completed foreground
+// scan. It makes no system call and never waits for a scan in progress, so
+// the app loop can call it on every screen-prompt scan. The value can lag a
+// process change by one scan; callers use it only to decide whether to start
+// work that verifies the process again off the loop.
+func (p *Pane) ObservedForegroundJob() platform.ForegroundJob {
+	if job := p.processCache.observed.Load(); job != nil {
+		return *job
+	}
+	return platform.ForegroundJob{}
 }
 
 func (p *Pane) cachedForegroundJob() platform.ForegroundJob {
@@ -46,6 +62,8 @@ func (p *Pane) cachedForegroundScan() (platform.ForegroundJob, string, uint64) {
 	if key != c.key || now.Sub(c.readAt) >= foregroundJobCacheLifetime {
 		c.job = platform.ForegroundJobOf(p.ptyFD)
 		c.key, c.readAt = key, now
+		job := c.job
+		c.observed.Store(&job)
 	}
 	cwd := key.leaderCwd
 	if c.job.ProcessGroupID != key.groupID {

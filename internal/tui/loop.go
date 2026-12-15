@@ -15,6 +15,7 @@ import (
 	"github.com/kazuph/ikesu/internal/status"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -270,10 +271,11 @@ func (a *App) detectPane(pid int, visible bool, now time.Time) {
 			d = expanded
 		}
 	}
-	if agentID == "claude" && d.State != detect.Blocked && strings.Contains(strings.ToLower(in.Screen), "to submit") {
+	if agentID == "claude" && d.State != detect.Blocked && strings.Contains(strings.ReplaceAll(strings.ToLower(in.Screen), "\n", ""), "to cancel") {
 		// A tall Ask (a narrow pane, a long question) pushes its "Ask · header"
-		// line above the visible rows, and a narrow pane soft-wraps its footer.
-		// Judge again with the unwrapped rows, including those just above.
+		// line or its "Ask  Color   Size   Submit" tab bar above the visible
+		// rows, and a narrow pane wraps its footer (even inside a word). Judge
+		// again with the unwrapped rows, including those just above.
 		if lines := p.DetectionLines(); claudeAskFooter(lines) {
 			if expanded := detect.Detect("claude", detect.Input{Screen: strings.Join(lines, "\n"), OSCTitle: sn.OSCTitle, OSCProgress: sn.OSCProgress, ProgramStatus: in.ProgramStatus}); expanded.State == detect.Blocked && expanded.RuleID == "live_blocked_form" {
 				d = expanded
@@ -858,15 +860,47 @@ func (a *App) expireCopied(now time.Time) {
 	}
 }
 
-// claudeAskFooter reports whether the last screen line is Claude Code's Ask
-// submit footer ("↑/↓ to navigate · Enter to submit · … · Esc to cancel").
+// claudeAskFooter reports whether the screen ends with Claude Code's Ask
+// footer: "↑/↓ to navigate · enter to submit · … · esc to cancel" while
+// writing an answer, or "… enter to select · esc to cancel" (also "enter to
+// confirm", "space to toggle") on a question of several. A narrow pane drops
+// the leading hints (below about 31 columns only "esc to cancel" is left) and
+// can wrap the rest, and Claude can leave a stale "↑ N more lines" row under
+// the footer.
 func claudeAskFooter(lines []string) bool {
-	for i := len(lines) - 1; i >= 0; i-- {
-		last := strings.ToLower(strings.TrimSpace(lines[i]))
-		if last == "" {
+	var rows []string
+	for i := len(lines) - 1; i >= 0 && len(rows) < 2; i-- {
+		row := strings.ToLower(strings.TrimSpace(lines[i]))
+		if row == "" || len(rows) == 0 && claudeMoreLines.MatchString(row) {
 			continue
 		}
-		return strings.Contains(last, "to navigate") && strings.Contains(last, "enter to submit") && strings.HasSuffix(last, "esc to cancel")
+		rows = append([]string{row}, rows...)
+	}
+	if len(rows) == 0 {
+		return false
+	}
+	// The wrap can fall anywhere ("… · esc" / "to cancel", "… to edit in" /
+	// "vim · esc to cancel"): read the last row alone and joined to the row
+	// above it.
+	candidates := []string{rows[len(rows)-1]}
+	if len(rows) == 2 {
+		candidates = append(candidates, rows[0]+" "+rows[1])
+	}
+	for _, footer := range candidates {
+		if !strings.HasSuffix(footer, "esc to cancel") {
+			continue
+		}
+		if footer == "esc to cancel" {
+			// Below about 31 columns the Ask footer is only this.
+			return true
+		}
+		for _, action := range []string{"enter to submit", "enter to select", "enter to confirm", "space to toggle"} {
+			if strings.Contains(footer, action) {
+				return true
+			}
+		}
 	}
 	return false
 }
+
+var claudeMoreLines = regexp.MustCompile(`^[↑↓]\s*\d+\s+more\s+lines?$`)

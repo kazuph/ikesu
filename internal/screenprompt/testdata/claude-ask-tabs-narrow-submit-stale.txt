@@ -1,0 +1,12 @@
+─────────────────────────────────────────────────
+  Ask  Plan ✔   Docs ✔   Submit
+
+  Plan:  Safe
+  Docs:  Short
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  enter to select · esc to cancel
+
+ ↑ 7 more lines

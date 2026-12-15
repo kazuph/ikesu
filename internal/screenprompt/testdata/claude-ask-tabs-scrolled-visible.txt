@@ -1,0 +1,14 @@
+  │ amount of coordination needed with other
+  │ teams, so which overall direction should we
+  │ take for the upcoming release cycle?
+  ❯ 1. Safe
+       Lower risk: smaller scope, more testing,
+       fewer cross-team dependencies. Schedule
+       may be longer.
+    2. Fast
+       Quicker delivery: tighter scope and less
+       testing time. Higher risk and more
+       coordination needed.
+    3. Type something else
+ ↑ 7 more lines
+  enter to select · esc to cancel
