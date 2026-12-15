@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/benchstage"
 	"github.com/kazuph/ikesu/internal/cellwidth"
@@ -192,29 +193,27 @@ func (m *machineClient) paint() error {
 			text = prefix + strings.Repeat(" ", prefixWidth-cellwidth.String(prefix)) + ellipsis
 		}
 		for text != "" {
-			r, size := utf8.DecodeRuneInString(text)
-			width := cellwidth.Scalar(r)
+			// Advance by grapheme clusters with the width Frame.Set (and the
+			// host) gives them, so a VS16 emoji is not overwritten by the
+			// next character.
+			cluster, width := ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
+			if cluster == "" {
+				cluster, width = text[:1], 0
+			}
+			text = text[len(cluster):]
+			cluster, width = render.SafeCluster(cluster, width)
 			if width == 0 {
-				text = text[size:]
 				continue
 			}
 			if x+width > end {
 				break
 			}
-			for size < len(text) {
-				next, n := utf8.DecodeRuneInString(text[size:])
-				if cellwidth.Scalar(next) != 0 {
-					break
-				}
-				size += n
-			}
 			if cell := f.Cell(x, y); cell != nil && (runawayDialog.id == "" ||
 				!composed.DialogRect.Contains(x, y) && !composed.DialogRect.Contains(x+width-1, y)) {
 				style := cell.Style
 				style.Fg = f.Palette.Text
-				f.Set(x, y, text[:size], style)
+				f.Set(x, y, cluster, style)
 			}
-			text = text[size:]
 			x += width
 		}
 	}
@@ -242,6 +241,9 @@ func (m *machineClient) paint() error {
 	if !composed.Frame.RetainGraphics {
 		retired, err = m.frames.ObserveNativeImages(nativePanes)
 		if err != nil {
+			// This frame was composed but is not encoded; repaint all of
+			// the next one so the host never keeps a stale screen.
+			m.frames.Reset()
 			return err
 		}
 	}

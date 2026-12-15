@@ -9,6 +9,7 @@ import (
 	"github.com/kazuph/ikesu/internal/childenv"
 	"io"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -57,7 +58,7 @@ func (r *runner) decisionMachineCommand(command string, args []string) (bool, in
 			i++
 		} else {
 			clean = append(clean, args[i])
-			if args[i] == "--text" || args[i] == "--responder" || args[i] == "--channel" || args[i] == "--state" {
+			if args[i] == "--text" || args[i] == "--responder" || args[i] == "--channel" || args[i] == "--state" || args[i] == "--signed" {
 				if i+1 >= len(args) {
 					return true, usageErr(r, "missing option value")
 				}
@@ -79,7 +80,14 @@ func (r *runner) decisionMachineCommand(command string, args []string) (bool, in
 		fmt.Fprintln(r.errOut(), err)
 		return true, 1
 	}
-	cmd := childenv.Command("ssh", machine.ForwardArgs(p, r.remoteMachineBinary(), append([]string{"decision", command}, clean...))...)
+	forward := append([]string{"decision", command}, clean...)
+	if command == "answer" && !slices.Contains(clean, "--signed") {
+		// 登録済みブリッジが人の承認を届けるときは、approver の鍵で署名して送る（guard_approver.go）。
+		if signed := r.signedRelayArgs(p, clean); signed != nil {
+			forward = signed
+		}
+	}
+	cmd := childenv.Command("ssh", machine.ForwardArgs(p, r.remoteMachineBinary(), forward)...)
 	cmd.Stdout, cmd.Stderr = r.out(), r.errOut()
 	if err := cmd.Run(); err != nil {
 		var e *exec.ExitError

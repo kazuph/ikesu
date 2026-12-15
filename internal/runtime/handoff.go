@@ -330,16 +330,42 @@ func (s *Supervisor) TakePendingInputs() map[int][]byte {
 	return out
 }
 
+// PendingInputs copies every accepted byte not yet written, per pane,
+// without ending this server's input. A handoff sends the copy first and
+// calls TakePendingInputs only once the next server has it.
+func (s *Supervisor) PendingInputs() map[int][]byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[int][]byte{}
+	for id, p := range s.panes {
+		if b := p.writer.pending(); len(b) > 0 {
+			out[id] = b
+		}
+	}
+	return out
+}
+
 // RestorePendingInputs writes input carried from the previous server ahead
 // of anything this server has accepted since.
 func (s *Supervisor) RestorePendingInputs(inputs map[int][]byte) {
+	s.RestorePendingInputsDone(inputs)
+}
+
+// RestorePendingInputsDone is RestorePendingInputs that also reports, per
+// pane, when the carried bytes were written (nil) or why they were not. A
+// pane missing here has no entry: its carried bytes are never written.
+func (s *Supervisor) RestorePendingInputsDone(inputs map[int][]byte) map[int]<-chan error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	dones := make(map[int]<-chan error, len(inputs))
 	for id, b := range inputs {
 		if p := s.panes[id]; p != nil {
-			p.writer.prepend(b)
+			done := make(chan error, 1)
+			p.writer.prepend(b, done)
+			dones[id] = done
 		}
 	}
+	return dones
 }
 
 // MailInputTimes captures admitted keys after the terminal snapshot.
