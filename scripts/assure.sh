@@ -102,7 +102,7 @@ premerge() (
     run_state() {
         gh api "repos/$repo/actions/runs/$run" |
             jq -r --arg head "$head" --arg base "$base" --argjson pr "$pr" --argjson run "$run" '
-                select(.id == $run and .event == "pull_request" and .head_sha == $head and
+                select(.id == $run and .event == "pull_request_target" and .head_sha == $base and
                     (.path | split("@")[0]) == ".github/workflows/assure-delta.yml") |
                 (.pull_requests // []) as $prs |
                 select(($prs | length) == 0 or any($prs[]; .number == $pr and .base.sha == $base and .head.sha == $head)) |
@@ -120,7 +120,9 @@ premerge() (
     initial=$(run_state)
     local run_head status conclusion
     read -r run_head old_attempt status conclusion <<<"$initial"
-    if [[ $run_head != "$head" || ! $old_attempt =~ ^[0-9]+$ || $status != completed ]]; then
+    # A pull_request_target run belongs to the base commit; the identity
+    # artifact below binds it to this PR's head and merge tree.
+    if [[ $run_head != "$base" || ! $old_attempt =~ ^[0-9]+$ || $status != completed ]]; then
         echo 'Expected a finished assure-delta run for this PR, base and head. If the base or merge tree changed, wait for a new PR run.' >&2
         return 1
     fi
@@ -139,7 +141,7 @@ premerge() (
     for ((i=0; i<30; i++)); do
         completed=$(run_state)
         read -r run_head attempt status conclusion <<<"$completed"
-        [[ $run_head == "$head" && $attempt =~ ^[0-9]+$ ]] || return 1
+        [[ $run_head == "$base" && $attempt =~ ^[0-9]+$ ]] || return 1
         (( attempt > old_attempt )) && break
         sleep 1
     done
@@ -150,7 +152,7 @@ premerge() (
     gh run watch "$run" --repo "$repo" --exit-status
     completed=$(run_state)
     read -r run_head attempt status conclusion <<<"$completed"
-    if [[ $run_head != "$head" || ! $attempt =~ ^[0-9]+$ || $status != completed || $conclusion != success ]] ||
+    if [[ $run_head != "$base" || ! $attempt =~ ^[0-9]+$ || $status != completed || $conclusion != success ]] ||
         (( attempt <= old_attempt )); then
         echo 'The new assure-delta attempt did not succeed.' >&2
         return 1

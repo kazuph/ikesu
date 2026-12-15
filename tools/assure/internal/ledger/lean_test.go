@@ -123,9 +123,9 @@ func TestAllLeanInputsChangeTrustInventory(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		delta := Compare(Ledger{Specs: map[string]Digest{leanSpec: base}}, Ledger{Specs: map[string]Digest{leanSpec: head}}, nil)
-		if head.SHA256 == base.SHA256 || len(delta.Expansion) == 0 {
-			t.Errorf("change to %s did not expand trust", file)
+		delta := Compare(Ledger{Specs: map[string]Digest{leanSpec: base}}, Ledger{Specs: map[string]Digest{leanSpec: head}}, nil, never)
+		if head.SHA256 == base.SHA256 || len(delta.Recorded) == 0 {
+			t.Errorf("change to %s was not recorded", file)
 		}
 	}
 }
@@ -151,9 +151,10 @@ func TestLeanAuditRejectsMissingWrongAndUnapprovedRecords(t *testing.T) {
 	}
 }
 
-// A theorem the base auditor does not know is kept for the owner's approval;
+// A theorem the base auditor does not know is kept and recorded (the assure
+// job proves it against the kernel);
 // the theorems it knows still have to match the regenerated hashes.
-func TestDeclaredLeanUnknownToTheBaseNeedsApproval(t *testing.T) {
+func TestDeclaredLeanUnknownToTheBaseIsRecorded(t *testing.T) {
 	known := LeanProof{Theorem: "IkesuLayout.new_wf", Axioms: []string{}, Toolchain: "lean4", FileSHA256: "f", StatementSHA256: "s"}
 	added := LeanProof{Theorem: "IkesuLayout.rotate_leaves", Axioms: []string{"propext"}, Toolchain: "lean4", FileSHA256: "g", StatementSHA256: "t"}
 	inventory := func() *Scan { return &Scan{Ledger: Ledger{Lean: []LeanProof{known}}} }
@@ -166,9 +167,17 @@ func TestDeclaredLeanUnknownToTheBaseNeedsApproval(t *testing.T) {
 	if len(s.Ledger.Lean) != 2 || s.Ledger.Lean[0].Axioms[0] != "propext" || s.Ledger.Lean[1].Theorem != added.Theorem {
 		t.Fatalf("declared Lean not bound: %+v", s.Ledger.Lean)
 	}
-	changes := Compare(Ledger{Lean: []LeanProof{known}}, s.Ledger, nil)
-	if !slices.Contains(changes.Expansion, "Lean 定理の追加: IkesuLayout.rotate_leaves") {
-		t.Fatalf("addition is not an expansion: %v", changes.Expansion)
+	changes := Compare(Ledger{Lean: []LeanProof{known}}, s.Ledger, nil, never)
+	if !slices.Contains(changes.Recorded, "Lean 定理の追加: IkesuLayout.rotate_leaves") || len(changes.Weakening) != 0 {
+		t.Fatalf("an added theorem is recorded, not a weakening: %+v", changes)
+	}
+	restated := s.Ledger
+	restated.Lean = []LeanProof{{Theorem: known.Theorem, Axioms: []string{}, StatementSHA256: "other"}}
+	if got := Compare(Ledger{Lean: []LeanProof{known}}, restated, nil, never); len(got.Weakening) != 1 || !strings.Contains(got.Weakening[0], "命題の変更") {
+		t.Fatalf("a restated theorem weakens the proofs: %+v", got)
+	}
+	if got := Compare(Ledger{Lean: []LeanProof{known}}, Ledger{}, nil, never); len(got.Weakening) != 1 || !strings.Contains(got.Weakening[0], "削除") {
+		t.Fatalf("a removed theorem weakens the proofs: %+v", got)
 	}
 	wrongHash := known
 	wrongHash.FileSHA256 = "other"
