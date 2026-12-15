@@ -344,12 +344,6 @@ func (s *Server) dispatchOnLoop(req *api.Request) api.Response {
 			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
 		}
 		return s.agentSend(req.ID, p)
-	case api.MethodAgentStart:
-		var p api.AgentStartParams
-		if err := req.DecodeParams(&p); err != nil {
-			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
-		}
-		return s.agentStart(req, p)
 	case api.MethodAgentRename:
 		var p api.AgentRenameParams
 		if err := req.DecodeParams(&p); err != nil {
@@ -522,9 +516,10 @@ func (s *Server) paneInfo(pid int) (api.PaneInfo, bool) {
 	tab := ws.Tabs[tabIdx]
 	wsID := fmtWorkspaceID(ws.ID)
 
+	// Explicit reads observe processes before entering the loop
+	// (pollRequestProcesses); here the published observation is used.
 	var sn runtime.Snapshot
 	if p := s.app.Supervisor().Get(pid); p != nil {
-		p.PollProcess()
 		sn = p.Snapshot()
 	}
 	agent := s.screenPromptAgent(pid, sn)

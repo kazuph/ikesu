@@ -1,0 +1,13 @@
+─────────────────────────────────────────────────
+  Ask  Fruit ✔   Toppings ✔   Size ✔   Time ✔
+   Submit
+
+  Fruit:     Apple
+  Toppings:  Nuts, Cream
+  Size:      Small
+  Time:      Evening
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  enter to select · esc to cancel

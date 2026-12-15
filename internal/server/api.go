@@ -295,7 +295,12 @@ func (s *Server) dispatchContext(ctx context.Context, req *api.Request) (respons
 			}
 		}
 		var resp api.Response
-		s.app.DoContext(ctx, func() { resp = s.agentStart(req, p) })
+		var typed *typedAgentStart
+		s.app.DoContext(ctx, func() { resp, typed = s.agentStart(req, p) })
+		if typed != nil {
+			// Typing waits for the shell, so it runs here, not on the loop.
+			return s.finishTypedAgentStart(ctx, req.ID, typed, resp)
+		}
 		return resp
 	case api.MethodServerLiveHandoff:
 		return s.liveHandoff(ctx, req)
@@ -336,6 +341,7 @@ func (s *Server) dispatchContext(ctx context.Context, req *api.Request) (respons
 	case api.MethodWorktreeList, api.MethodWorktreeCreate, api.MethodWorktreeOpen, api.MethodWorktreeRemove:
 		return s.worktreeRequest(req)
 	default:
+		s.pollRequestProcesses(ctx, req)
 		var resp api.Response
 		s.app.DoContext(ctx, func() {
 			resp = s.dispatchOnLoop(req)

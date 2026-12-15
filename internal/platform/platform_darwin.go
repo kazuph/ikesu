@@ -167,6 +167,11 @@ func groupPids(pgid int) []int {
 	return nil
 }
 
+func lineEditing(fd int) bool {
+	t, err := unix.IoctlGetTermios(fd, unix.TIOCGETA)
+	return err == nil && t != nil && t.Lflag&unix.ICANON == 0
+}
+
 func flushInput(fd int) error {
 	return unix.IoctlSetPointerInt(fd, unix.TIOCFLUSH, unix.TCIFLUSH)
 }

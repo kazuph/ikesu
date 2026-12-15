@@ -1,0 +1,11 @@
+────────────────────────────────────────────────────────────
+  Ask  色   サイズ   Submit
+
+  どの色にしますか？
+  ❯ 1. Red
+       赤を選択します。
+    2. Blue
+       青を選択します。
+    3. Type something else
+
+  ←/→ to switch · enter to select · esc to cancel

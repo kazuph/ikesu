@@ -9,6 +9,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/detect"
+	"github.com/kazuph/ikesu/internal/platform"
 	"github.com/kazuph/ikesu/internal/runtime"
 )
 
@@ -17,7 +18,18 @@ const agentPromptSubmitDelay = 300 * time.Millisecond
 const agentPromptStartDeadline = 5 * time.Second
 
 func foregroundAgent(p *runtime.Pane) string {
-	job := p.ForegroundJob()
+	return identifyForegroundJob(p.ForegroundJob())
+}
+
+// observedForegroundAgent identifies the latest published foreground scan
+// without probing processes or waiting for a scan another goroutine holds.
+// The app loop uses it as a cheap gate; the work it starts identifies the
+// process again off the loop before any result is used.
+func observedForegroundAgent(p *runtime.Pane) string {
+	return identifyForegroundJob(p.ObservedForegroundJob())
+}
+
+func identifyForegroundJob(job platform.ForegroundJob) string {
 	dj := detect.Job{ProcessGroupID: job.ProcessGroupID}
 	for _, pr := range job.Processes {
 		dj.Processes = append(dj.Processes, detect.JobProcess{PID: pr.PID, Name: pr.Name, Argv: pr.Argv, Cmdline: pr.Cmdline})
