@@ -16,7 +16,7 @@ func TestDeferredMailRetriesOnlyItsPane(t *testing.T) {
 	s.mailCh = make(chan mailWrite, 8)
 	s.mailInFlight = map[int64]bool{}
 	s.jobInFlight = map[string]bool{}
-	pane, err := s.sup.SpawnWith(1, t.TempDir(), 80, 24, nil, []string{"/bin/cat"})
+	pane, err := s.sup.SpawnWith(1, t.TempDir(), 80, 24, nil, agentCatArgv(t, "codex"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/dispatch"
+	"github.com/kazuph/ikesu/internal/platform"
 )
 
 // Pane-less background jobs (ikesu run). A job is a command dispatch row in
@@ -59,10 +61,10 @@ func (s *Server) jobLogPath(jobID, label string) string {
 // runStart handles run.start: insert the row, spawn the detached process,
 // and hand execution and logging to a detached runner.
 func (s *Server) runStart(id string, p api.RunStartParams, peer int) api.Response {
-	return s.runStartJob(id, p, false, s.guardBridgeLaunch(peer, p.Argv))
+	return s.runStartJob(id, p, false, s.guardBridgeLaunch(peer, p.Argv), peer)
 }
 
-func (s *Server) runStartJob(id string, p api.RunStartParams, upgrade bool, bridge guardBridgeProcess) api.Response {
+func (s *Server) runStartJob(id string, p api.RunStartParams, upgrade bool, bridge guardBridgeProcess, peer int) api.Response {
 	if len(p.Argv) == 0 || strings.TrimSpace(p.Argv[0]) == "" {
 		return api.Failure(id, api.ErrInvalidRequest, "argv must not be empty")
 	}
@@ -106,6 +108,16 @@ func (s *Server) runStartJob(id string, p api.RunStartParams, upgrade bool, brid
 	if err := s.app.CheckPruneCwd(cwd); err != nil {
 		return api.Failure(id, api.ErrInvalidRequest, err.Error())
 	}
+	// guard の効いたペインから頼まれた job は、ペインで打ったのと同じ判定に掛け、子にペインの
+	// シムを渡す（BUG-1）。ブリッジ（サーバーが起動を確かめたもの）と版上げの job は除く。
+	var jobEnv []string
+	guardPane := 0
+	if !upgrade && bridge.Kind == "" {
+		var guardErr *api.Error
+		if jobEnv, guardPane, guardErr = s.guardJobPane(peer, cwd, p.Argv); guardErr != nil {
+			return api.Failure(id, guardErr.Code, guardErr.Message)
+		}
+	}
 	store, err := s.db()
 	if err != nil {
 		return api.Failure(id, api.ErrJobStore, err.Error())
@@ -121,8 +133,13 @@ func (s *Server) runStartJob(id string, p api.RunStartParams, upgrade bool, brid
 		return api.Failure(id, api.ErrJobStore, err.Error())
 	}
 
-	if err := s.startJobRunner(store, jobID, logPath, cwd, p.Argv, bridge); err != nil {
-		s.finishJob(store, jobID, nil)
+	if err := s.startJobRunner(store, jobID, logPath, cwd, p.Argv, jobEnv, bridge, guardPane); err != nil {
+		// A command whose group could not be confirmed gone keeps its row
+		// non-terminal; the runner's record lets reconciliation finish it.
+		var started *jobStartError
+		if !errors.As(err, &started) || started.Gone {
+			s.finishJob(store, jobID, nil)
+		}
 		return api.Failure(id, api.ErrJobStore, err.Error())
 	}
 	s.invalidateJobCache()
@@ -247,6 +264,44 @@ func (s *Server) runCancel(id string, p api.RunCancelParams) api.Response {
 		return api.Failure(id, api.ErrJobStore,
 			fmt.Sprintf("job %s runner pid %d is gone but process group %d still lives; refusing to signal", job.ID, pgid, pgid))
 	}
+	// An unmanaged runner (run --pane) records its start identity when it
+	// marks the job running. Only a live pid with that same identity is the
+	// runner; anything else may be an unrelated process that reused the pid.
+	recorded, err := store.CommandRunnerIdentity(job.ID)
+	if err != nil {
+		return api.Failure(id, api.ErrJobStore, err.Error())
+	}
+	current, known := platform.ProcessIdentity(pgid)
+	if !known {
+		return api.Failure(id, api.ErrJobStore,
+			fmt.Sprintf("job %s runner pid %d identity unavailable; refusing to signal", job.ID, pgid))
+	}
+	if recorded == "" {
+		// Started by a release that recorded no identity: prove the runner
+		// by its start time, or end the row without signalling anyone.
+		if why := verifyLegacyRunner(*job, pgid); why != "" {
+			if err := s.recordCancellationReason(store, *job, true, legacyUnverifiedCancel(why)); err != nil {
+				return api.Failure(id, api.ErrJobStore, err.Error())
+			}
+			s.invalidateJobCache()
+			return api.Success(id, api.RunCancelledResult{
+				Type: "run_cancelled", Job: job.ID, Status: "cancelled", Signal: "none",
+			})
+		}
+		recorded = current
+	}
+	if current != recorded {
+		// The recorded runner is gone and its pid was reused. A live process
+		// group keeps its number reserved, so the runner's own group ended with
+		// it: finish the job without signalling the new owner of the pid.
+		if err := s.recordCancellation(store, *job, true); err != nil {
+			return api.Failure(id, api.ErrJobStore, err.Error())
+		}
+		s.invalidateJobCache()
+		return api.Success(id, api.RunCancelledResult{
+			Type: "run_cancelled", Job: job.ID, Status: "cancelled", Signal: "none",
+		})
+	}
 	// SPEC: verify the runner pid is the leader of a process group of the
 	// same number before acquiring 'cancelling' and signalling.
 	if g, err := syscall.Getpgid(pgid); err != nil || g != pgid {
@@ -276,6 +331,111 @@ func (s *Server) runCancel(id string, p api.RunCancelParams) api.Response {
 	})
 }
 
+// orphanGroup reports whether an orphaned job's process group still lives
+// and belongs to it: a live leader must carry the identity recorded at
+// start; a reaped leader's group number stays reserved while members live.
+func (s *Server) orphanGroup(store *dispatch.Store, j dispatch.Job) (int, string, bool) {
+	if j.RunnerPID == nil || *j.RunnerPID <= 0 {
+		return 0, "", false
+	}
+	pgid := int(*j.RunnerPID)
+	if !processGroupAlive(pgid) {
+		return pgid, "", false
+	}
+	identity, err := store.CommandRunnerIdentity(j.ID)
+	if err != nil {
+		return pgid, "", true // unknown: never call it gone
+	}
+	if current, ok := platform.ProcessIdentity(pgid); ok && identity != "" && current != identity {
+		return pgid, identity, false // the pid was reused; the job's group ended
+	}
+	return pgid, identity, true
+}
+
+// resumeUnmanagedCancel restarts the cancel monitor of a run --pane job left
+// 'cancelling' when a live handoff (or its rollback) or a restart stopped
+// the previous monitor. It kills a surviving group with the identity
+// recorded at start and ends the row only once the group is gone.
+// startJobMonitor ignores a job whose monitor already runs.
+func (s *Server) resumeUnmanagedCancel(store *dispatch.Store, job dispatch.Job) {
+	pgid := 0
+	if job.RunnerPID != nil {
+		pgid = int(*job.RunnerPID)
+	}
+	identity, err := store.CommandRunnerIdentity(job.ID)
+	if err != nil {
+		return
+	}
+	s.startJobMonitor(job.ID, func(stop <-chan struct{}) error {
+		if pgid <= 0 {
+			s.cancelIfCancelling(job.ID, "")
+			return nil
+		}
+		if identity == "" {
+			var why string
+			if identity, why = legacyCancelIdentity(job, pgid); why != "" {
+				s.cancelIfCancelling(job.ID, legacyUnverifiedCancel(why))
+				return nil
+			}
+		}
+		s.finishCancel(job.ID, jobRunnerRecord{PID: pgid, Identity: identity}, stop)
+		return nil
+	})
+}
+
+// legacyRunnerStartSkew bounds the error between a process start time and
+// the row's started_at: Linux derives the start from a whole-second boot
+// time, and a clock step moves either side.
+const legacyRunnerStartSkew = time.Second
+
+// verifyLegacyRunner decides whether the live process pgid is still the
+// runner of a run --pane job started by a release that recorded no
+// runner_identity (0.4.318 and earlier). That runner wrote its own pid and
+// started_at after it had started, and a pid is reused only after its holder
+// exited, so a process that started at or before started_at is the runner.
+// It returns "" when verified, otherwise why it cannot be.
+func verifyLegacyRunner(job dispatch.Job, pgid int) string {
+	if job.StartedMs == nil {
+		return "no start time recorded"
+	}
+	start, ok := jobProcessStart(pgid)
+	if !ok {
+		return fmt.Sprintf("start time of pid %d unavailable", pgid)
+	}
+	started := time.UnixMilli(*job.StartedMs)
+	if start.After(started.Add(legacyRunnerStartSkew)) {
+		return fmt.Sprintf("pid %d now belongs to a process started %s, after the job started %s",
+			pgid, start.UTC().Format(time.RFC3339Nano), started.UTC().Format(time.RFC3339Nano))
+	}
+	if g, err := syscall.Getpgid(pgid); err != nil || g != pgid {
+		return fmt.Sprintf("pid %d does not lead its process group", pgid)
+	}
+	return ""
+}
+
+// legacyCancelIdentity gives the cancel monitor of a legacy row the identity
+// to signal with. A runner that is gone together with its group needs none.
+func legacyCancelIdentity(job dispatch.Job, pgid int) (identity, why string) {
+	if syscall.Kill(pgid, 0) == syscall.ESRCH {
+		if processGroupAlive(pgid) {
+			return "", fmt.Sprintf("runner pid %d is gone but process group %d still lives", pgid, pgid)
+		}
+		return "", ""
+	}
+	if why := verifyLegacyRunner(job, pgid); why != "" {
+		return "", why
+	}
+	identity, err := jobProcessIdentity(pgid)
+	if err != nil {
+		return "", fmt.Sprintf("start identity of pid %d unavailable: %v", pgid, err)
+	}
+	return identity, ""
+}
+
+func legacyUnverifiedCancel(why string) string {
+	return "runner started by an older ikesu without a recorded identity could not be verified (" + why + "); marked cancelled without a signal, so its processes may still run"
+}
+
 // processGroupAlive reports whether any process still runs in group pgid
 // (kill(-pgid, 0): ESRCH means gone; EPERM/nil means someone is alive).
 func processGroupAlive(pgid int) bool {
@@ -293,7 +453,7 @@ func processGroupAlive(pgid int) bool {
 func (s *Server) finishCancel(jobID string, manifest jobRunnerRecord, stop <-chan struct{}) {
 	pgid := manifest.PID
 	if waitJobGroupGone(pgid, 2*time.Second, stop) {
-		s.cancelIfCancelling(jobID)
+		s.cancelIfCancelling(jobID, "")
 		return
 	}
 	if jobMonitorStopped(stop) {
@@ -305,7 +465,7 @@ func (s *Server) finishCancel(jobID string, manifest jobRunnerRecord, stop <-cha
 		return
 	}
 	if waitJobGroupGone(pgid, 30*time.Second, stop) {
-		s.cancelIfCancelling(jobID)
+		s.cancelIfCancelling(jobID, "")
 	}
 	// else: leave 'cancelling' — better to keep polling state honest than
 	// to claim a process group is dead when it is not.
@@ -314,19 +474,25 @@ func (s *Server) finishCancel(jobID string, manifest jobRunnerRecord, stop <-cha
 // cancelIfCancelling records 'cancelled' only while the row is still in
 // the cancelling branch (it may already be 'exited' or cancelled by a
 // concurrent monitor — either terminal is fine).
-func (s *Server) cancelIfCancelling(jobID string) {
+// A non-empty reason is noted in the notice, the job log and stderr.
+func (s *Server) cancelIfCancelling(jobID, reason string) {
 	store, err := s.db()
 	if err != nil {
 		return
 	}
 	if j, err := store.CommandRow(jobID); err == nil && j != nil && j.Status == "cancelling" {
-		if err := s.recordCancellation(store, *j, false); err != nil {
+		if err := s.recordCancellationReason(store, *j, false, reason); err != nil {
 			fmt.Fprintf(os.Stderr, "ikesu job cancellation: %v\n", err)
 		}
 	}
 }
 func (s *Server) recordCancellation(store *dispatch.Store, j dispatch.Job, onLoop bool) error {
-	reason := ""
+	return s.recordCancellationReason(store, j, onLoop, "")
+}
+
+// recordCancellationReason is recordCancellation with a note on why the job
+// ended this way.
+func (s *Server) recordCancellationReason(store *dispatch.Store, j dispatch.Job, onLoop bool, reason string) error {
 	if manifest, err := managedJobRecord(j); err == nil {
 		alive, probeErr := managedJobGroupAlive(manifest)
 		if probeErr != nil {
@@ -387,19 +553,24 @@ func readLogTail(path string, n int) string {
 	if path == "" {
 		return ""
 	}
-	data, err := os.ReadFile(path)
-	if err != nil || len(data) == 0 {
+	// Only the end of the log is read: the log holds the job's whole output.
+	if info, err := os.Stat(path); err != nil || info.Size() == 0 {
 		return ""
 	}
-	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
+	lines, err := dispatch.TailLogLines(path, n, dispatch.LogTailMaxBytes)
+	if err != nil {
+		return ""
 	}
 	return strings.Join(lines, "\n")
 }
 
-// abortOrphanedJobs marks jobs still "running" from a previous server
-// instance as cancelled — the old runner cannot report back.
+// abortOrphanedJobs ends jobs left active by a previous server instance
+// without a runner record — the old runner cannot report back. A job whose
+// process group is gone ends through CompleteJob, so its notice is committed
+// with the terminal state: exactly one notice, and a later start finds the
+// row terminal and adds none. A group that survived is killed first: the row
+// becomes 'cancelling' and the cancel monitor marks it cancelled (with its
+// notice) only once the group is confirmed gone.
 func (s *Server) abortOrphanedJobs() {
 	store, err := s.db()
 	if err != nil {
@@ -410,11 +581,34 @@ func (s *Server) abortOrphanedJobs() {
 		return
 	}
 	for _, j := range jobs {
-		if j.Status == "running" || j.Status == "cancelling" {
+		if j.Status == "queued" || j.Status == "running" || j.Status == "cancelling" {
 			if _, err := managedJobRecord(j); err == nil {
 				continue
 			}
-			_, _ = store.MarkCommandCancelled(j.ID)
+			if pgid, identity, alive := s.orphanGroup(store, j); alive {
+				if j.Status == "running" {
+					if ok, err := store.MarkCommandCancelling(j.ID); err != nil || !ok {
+						continue
+					}
+					j.Status = "cancelling"
+				}
+				state := jobCancelState{VerifiedPGID: pgid, VerifiedIdentity: identity}
+				if err := signalCancellationGroup(jobRunnerRecord{PID: pgid, Identity: identity}, state, syscall.SIGKILL); err != nil {
+					fmt.Fprintf(os.Stderr, "ikesu job %s: abort after restart: %v; refusing to signal\n", j.ID, err)
+				}
+				s.resumeUnmanagedCancel(store, j)
+				s.invalidateJobCache()
+				continue
+			}
+			body := ""
+			if j.Completion != "none" {
+				body = fmt.Sprintf("[ikesu run] cancelled label=%s job=%s details: ikesu log %s reason: server restarted before the job reported completion", labelOrDash(j.Label), j.ID, j.ID)
+			}
+			if changed, err := store.CompleteJob(j.ID, j.Status, "cancelled", nil, time.Now().UnixMilli(), j.CallerPane, body); err != nil {
+				fmt.Fprintf(os.Stderr, "ikesu job %s: abort after restart: %v\n", j.ID, err)
+			} else if changed {
+				s.invalidateJobCache()
+			}
 		}
 	}
 }

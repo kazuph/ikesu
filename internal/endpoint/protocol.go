@@ -8,6 +8,12 @@ const CopyTextMessage = "copy_text"
 const CopySelectionMessage = "copy_selection"
 const MaxClipboardBytes = 1 << 20
 
+// InputOrderMethod advertises client-wide input sequence numbers: the
+// display client keeps numbering its keys across reconnects (hello carries
+// its identity and last number), and the server drops a key older than one
+// it already processed for that client.
+const InputOrderMethod = "input_order"
+
 const ProtocolVersion = 1
 const Generation = 5
 const InputReceiptGeneration = 5
@@ -51,7 +57,7 @@ const SidebarPanelRules = "sidebar_panel_rules"
 
 func Current() Peer {
 	peer := Peer{Protocol: ProtocolVersion, Generation: Generation, MinGeneration: MinGeneration,
-		Methods: []string{"client_view", "input", "paste", "resize", "rendered", "preferences_error", "config_result", "visibility", "workspace_select", "workspace_select_generation", "workspace_menu", "workspace_new", "section_toggle", SidebarMenuLeft, "oyagoi_view", "oyagoi_check", "view_config", "machine_menu", "decision_answer", "sidebar_panel", "sidebar_continuous", RightSidebarPlugins, SidebarPanelRules, "input_receipt", "idle_panes", "idle_delete", PruneScan, PruneExec, PruneScanCancel, OpenLinkMessage, CopyTextMessage, CopySelectionMessage, Runaway}}
+		Methods: []string{"client_view", "input", "paste", "resize", "rendered", "preferences_error", "config_result", "visibility", "workspace_select", "workspace_select_generation", "workspace_menu", "workspace_new", "section_toggle", SidebarMenuLeft, "oyagoi_view", "oyagoi_check", "view_config", "machine_menu", "decision_answer", "sidebar_panel", "sidebar_continuous", RightSidebarPlugins, SidebarPanelRules, "input_receipt", InputOrderMethod, "idle_panes", "idle_delete", PruneScan, PruneExec, PruneScanCancel, OpenLinkMessage, CopyTextMessage, CopySelectionMessage, Runaway}}
 	if ExperimentalFlatDiff {
 		peer.SurfaceCodecs = []string{FlatDiffCodec}
 	}
@@ -67,7 +73,7 @@ func MachinePeer() Peer {
 
 func RequiredGeneration(method string) int {
 	switch method {
-	case "input_receipt":
+	case "input_receipt", InputOrderMethod:
 		return InputReceiptGeneration
 	case "decision_answer":
 		return DecisionGeneration

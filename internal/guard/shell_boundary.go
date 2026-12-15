@@ -170,6 +170,27 @@ func guardDecisionAnswer(cmd string, args []string) bool {
 	return false
 }
 
+// guardApproverChange は、語の並びに approver の鍵を作る・信頼する・外す
+// `guard approver <init|trust|remove|…>` があるか（2026-12-14）。ペインの AI が自分の鍵を
+// 作って信頼させ、ほかのマシンの承認を自分で署名できないように、L3 で人に聞く。読むだけの
+// list・show・machine-id・help は対象外。知らない操作は変更と見なす（fail closed）。
+func guardApproverChange(words []string) bool {
+	for n := 0; n+1 < len(words); n++ {
+		if words[n] != "guard" || words[n+1] != "approver" {
+			continue
+		}
+		if n+2 >= len(words) {
+			continue
+		}
+		switch words[n+2] {
+		case "list", "show", "machine-id", "help", "--help", "-h":
+			continue
+		}
+		return true
+	}
+	return false
+}
+
 // boundaryTier は guard 自身の境界に関わる確認の理由とティアを返す（理由が空なら確認なし）。
 func boundaryTier(i Input) (string, int) {
 	if i.Command == "" {
@@ -199,6 +220,9 @@ func boundaryTier(i Input) (string, int) {
 	case "ikesu", "herdr":
 		if guardDecisionAnswer(cmd, args) {
 			return "guard の確認への回答には承認が必要です", TierL3
+		}
+		if guardApproverChange(args) {
+			return "guard の承認の署名鍵（guard approver）を作る・信頼する・外す操作には承認が必要です", TierL3
 		}
 		if len(args) >= 2 && args[0] == "guard" && args[1] == "claude-prefix" {
 			return "専用入口の実行内容は入口自身で全体を確認する必要があります", TierL3
@@ -260,6 +284,9 @@ func boundaryTier(i Input) (string, int) {
 				return "実行前の判定に関わる設定の変更には承認が必要です", TierL3
 			}
 		}
+	}
+	if reason := outsideHandoff(i, cmd, args); reason != "" {
+		return reason, TierL3
 	}
 	var targets []string
 	switch cmd {
@@ -525,7 +552,8 @@ func commandScript(i Input, redirs []*syntax.Redirect, commands *[]Input) error 
 			return e
 		}
 	}
-	if !shell && interpreterHasProgram(cmd, i.Args) {
+	if !shell && (interpreterHasProgram(cmd, i.Args) || interpreterInlineExec(cmd, i.Args)) {
+		// その場のプログラムがコマンドを起動するなら、後の guard-boundary（L3）で判定する。
 		return nil
 	}
 	for _, redir := range redirs {

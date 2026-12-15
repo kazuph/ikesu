@@ -685,6 +685,37 @@ func (a *App) clearStaleReport(pid int, agentID string, d detect.Detection, now 
 	a.dirty = true
 }
 
+// clearReportOnAgentExit drops a pane's report once the live foreground agent
+// process ends: an identified agent gave way to a non-agent foreground (the
+// shell). The report described that agent, so an idle state left behind must
+// not make the shell look like a ready recipient. Agents never identified in
+// the foreground (reports only) are unaffected. Any foreground agent change
+// also re-checks the pane's pending mail.
+func (a *App) clearReportOnAgentExit(pid int, foreground string) {
+	previous := a.foregroundAgents[pid]
+	if foreground == previous {
+		return
+	}
+	if foreground == "" {
+		delete(a.foregroundAgents, pid)
+	} else {
+		if a.foregroundAgents == nil {
+			a.foregroundAgents = map[int]string{}
+		}
+		a.foregroundAgents[pid] = foreground
+	}
+	if previous != "" && foreground == "" {
+		if _, ok := a.reported[pid]; ok {
+			delete(a.reported, pid)
+			delete(a.visibleIdle, pid)
+			a.dirty = true
+		}
+	}
+	if a.availHook != nil {
+		a.availHook(pid)
+	}
+}
+
 const staleIdleReportGrace = 5 * time.Second
 
 // clearStaleIdleReport drops a reported idle/done authority once live screen

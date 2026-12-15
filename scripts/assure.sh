@@ -221,5 +221,7 @@ if [[ $mode == generate ]]; then
     "$ledger" generate "${vet_args[@]}" --lean-audit "$temp/lean-audit.tsv"
 fi
 "$ledger" check "${vet_args[@]}" --lean-audit "$temp/lean-audit.tsv" --proof-receipt "$temp/proof.jsonl" --test-json "$temp/spec-tests.json"
+# The coverage ledger accepts a lean evidence only if Audit.lean printed it.
+"$ledger" coverage --root "$root" --lean-audit "$temp/lean-audit.tsv"
 go test -json -race -count=1 ./internal/assure/...
 go test -json -tags ikesu_contracts -count=1 ./internal/assure/...

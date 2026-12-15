@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"golang.org/x/sys/unix"
 	"syscall"
+	"time"
 )
 
 func jobProcessIdentity(pid int) (string, error) {
@@ -22,6 +23,15 @@ func jobProcessState(pid int) (jobProcessInfo, error) {
 		return jobProcessInfo{}, syscall.ESRCH
 	}
 	return jobProcessInfo{identity: fmt.Sprintf("%d:%d", proc.Proc.P_starttime.Sec, proc.Proc.P_starttime.Usec), exited: proc.Proc.P_stat == darwinZombieState, pgid: int(proc.Eproc.Pgid)}, nil
+}
+
+// jobProcessStart is pid's start time at the kernel's microsecond precision.
+func jobProcessStart(pid int) (time.Time, bool) {
+	proc, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || int(proc.Proc.P_pid) != pid || proc.Proc.P_starttime.Sec <= 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(int64(proc.Proc.P_starttime.Sec), int64(proc.Proc.P_starttime.Usec)*1000), true
 }
 
 // SZOMB in the Darwin SDK sys/proc.h: an exited process awaiting its parent.

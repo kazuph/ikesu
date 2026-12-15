@@ -422,9 +422,10 @@ type (
 		Path      []bool
 		Ratio     float64
 	}
-	// CmdApplyLayout replaces the tab at Tab (>=0 closes it first) or
-	// creates a fresh tab when Tab<0, materializing Root's leaf panes as
-	// new processes. Out carries the created tab/pane ids.
+	// CmdApplyLayout replaces the tab at Tab (>=0; it is removed only once
+	// the new tab is built, and its workspace is kept) or creates a fresh
+	// tab when Tab<0, materializing Root's leaf panes as new processes. Out
+	// carries the created tab/pane ids.
 	CmdApplyLayout struct {
 		Workspace int
 		Tab       int // -1 → append a new tab
@@ -585,7 +586,8 @@ type (
 		Pane  PaneID
 		Bytes []byte
 	}
-	// EffQuit exits the application.
+	// EffQuit exits the application. Only CmdQuit emits it; closing the
+	// final workspace is refused instead (see ClosesLastWorkspace).
 	EffQuit struct{}
 )
 

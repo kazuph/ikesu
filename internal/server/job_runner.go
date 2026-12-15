@@ -31,10 +31,16 @@ type jobRunnerRequest struct {
 	SupervisorPID                            int
 	SupervisorIdentity, BootID               string
 	Argv                                     []string
+	// Env は、guard の効いたペインから頼まれた job の子の環境（ペインのシムつき）。空なら従来どおり。
+	Env []string
 }
 type jobRunnerStarted struct {
 	PID             int
 	Identity, Error string
+	// Session は、command が走るセッション（監視役が setsid したもの）の番号。command の子孫は
+	// 親が変わっても、setsid しない限りこのセッションに残る。guard が job の中のプロセスを
+	// 見分けるために使う（古い監視役からは 0）。
+	Session int
 }
 type jobRunnerCommit struct{ StartedMs int64 }
 type jobRunnerRelease struct{}
@@ -135,6 +141,9 @@ func RunJobRunner() (int, error) {
 		defer approval.Close()
 	}
 	cmd = childenv.CommandContext(ctx, argv[0], argv[1:]...)
+	if len(request.Env) > 0 {
+		cmd.Env = request.Env
+	}
 	cmd.Dir = request.Cwd
 	var logMu sync.Mutex
 	logMu.Lock()
@@ -175,7 +184,8 @@ func RunJobRunner() (int, error) {
 		abort()
 		return fail(err)
 	}
-	if err = enc.Encode(jobRunnerStarted{PID: cmd.Process.Pid, Identity: identity}); err != nil {
+	session, _ := unix.Getsid(0)
+	if err = enc.Encode(jobRunnerStarted{PID: cmd.Process.Pid, Identity: identity, Session: session}); err != nil {
 		abort()
 		return 1, err
 	}
@@ -204,7 +214,7 @@ func RunJobRunner() (int, error) {
 		abort()
 		return fail(err)
 	}
-	if err = enc.Encode(jobRunnerStarted{PID: cmd.Process.Pid, Identity: identity}); err != nil {
+	if err = enc.Encode(jobRunnerStarted{PID: cmd.Process.Pid, Identity: identity, Session: session}); err != nil {
 		abort()
 		return 1, err
 	}
@@ -261,7 +271,47 @@ func RunJobRunner() (int, error) {
 	return 0, nil
 }
 
-func (s *Server) startJobRunner(store *dispatch.Store, jobID, logPath, cwd string, argv []string, bridge guardBridgeProcess) error {
+// jobStartError is a start that failed after the runner spawned the command.
+// Gone reports whether its process group was confirmed gone before return.
+type jobStartError struct {
+	PID  int
+	Gone bool
+	err  error
+}
+
+func (e *jobStartError) Error() string {
+	if e.Gone {
+		return e.err.Error()
+	}
+	return fmt.Sprintf("%v; job process group %d is still alive", e.err, e.PID)
+}
+func (e *jobStartError) Unwrap() error { return e.err }
+
+// abortStartedCommand kills a spawned command's process group when a later
+// server-side step of the start handshake fails, and waits until the group
+// is gone, so the row is never written terminal while the command runs.
+// The runner kills it too once it sees the closed socket; this does not
+// wait for that. A live leader must still carry the identity it reported.
+func abortStartedCommand(started jobRunnerStarted, wait time.Duration) bool {
+	pid := started.PID
+	if pid <= 0 {
+		return true
+	}
+	if identity, err := jobProcessIdentity(pid); err == nil && identity == started.Identity || syscall.Kill(pid, 0) == syscall.ESRCH {
+		// A live group keeps its number reserved: a reaped leader's group is
+		// still the command's.
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+	}
+	return waitJobGroupGone(pid, wait, make(chan struct{}))
+}
+
+func (s *Server) startJobRunner(store *dispatch.Store, jobID, logPath, cwd string, argv, env []string, bridge guardBridgeProcess, guardPane int) (err error) {
+	var spawned jobRunnerStarted
+	defer func() {
+		if err != nil && spawned.PID > 0 {
+			err = &jobStartError{PID: spawned.PID, Gone: abortStartedCommand(spawned, 5*time.Second), err: err}
+		}
+	}()
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -295,7 +345,7 @@ func (s *Server) startJobRunner(store *dispatch.Store, jobID, logPath, cwd strin
 	// Reaping the helper does not own completion; its durable result does.
 	go func() { _ = cmd.Wait(); s.invalidateJobCache() }()
 	enc, dec := gob.NewEncoder(conn), gob.NewDecoder(conn)
-	request := jobRunnerRequest{JobID: jobID, LogPath: logPath, Cwd: cwd, ProfilesPath: filepath.Join(s.dir, "machines.json"), Argv: argv, Token: rand.Text(), Namespace: api.BinaryNamespace()}
+	request := jobRunnerRequest{JobID: jobID, LogPath: logPath, Cwd: cwd, ProfilesPath: filepath.Join(s.dir, "machines.json"), Argv: argv, Env: env, Token: rand.Text(), Namespace: api.BinaryNamespace()}
 	if err = enc.Encode(request); err != nil {
 		return err
 	}
@@ -306,6 +356,9 @@ func (s *Server) startJobRunner(store *dispatch.Store, jobID, logPath, cwd strin
 	if started.Error != "" {
 		return errors.New(started.Error)
 	}
+	spawned = started
+	// command はもう走っている。孫が離れる前に、job のセッションを覚える（行より長く覚える）。
+	s.noteGuardJobSession(started.Session, started.PID, guardPane)
 	if err = store.MarkCommandRunning(jobID, int64(started.PID)); err != nil {
 		return err
 	}
@@ -362,6 +415,9 @@ func (s *Server) reconcileJobResults(store *dispatch.Store, jobs []dispatch.Job)
 		}
 		manifest, err := managedJobRecord(job)
 		if os.IsNotExist(err) {
+			if job.Status == "cancelling" {
+				s.resumeUnmanagedCancel(store, job)
+			}
 			continue
 		}
 		if err != nil {
