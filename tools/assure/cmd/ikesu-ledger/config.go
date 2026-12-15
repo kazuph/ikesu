@@ -12,10 +12,24 @@ import (
 	"strings"
 )
 
-// configWeakening reports CI and lint configuration changes that switch a
-// check off: a CI job that disappears, a linter taken out of `enable`, a
-// changed `default`, and new entries under `disable` or any exclusion list.
-// Edits inside a job are recorded through the TCB path list, not judged.
+// baseFile reads a file of the base commit, reporting fs.ErrNotExist when
+// the base has no such file.
+func baseFile(repo, base, name string) ([]byte, error) {
+	listed, err := git(repo, "ls-tree", "--name-only", base, "--", name)
+	if err != nil {
+		return nil, err
+	}
+	if len(listed) == 0 {
+		return nil, &fs.PathError{Op: "read", Path: base + ":" + name, Err: fs.ErrNotExist}
+	}
+	return git(repo, "show", base+":"+name)
+}
+
+// configWeakening reports CI, gate and lint configuration changes that
+// switch a check off: a CI job that disappears from any workflow, a gate
+// file (gateWorkflows, gateScripts) that loses or changes what the base
+// checks, and a lint configuration that checks less (lintWeakening).
+// Additions to gate files are recorded through the TCB path list.
 func configWeakening(repo, base string, root *os.Root) ([]string, error) {
 	var weak []string
 	listed, err := git(repo, "ls-tree", "--name-only", base, "--", ".github/workflows/")
@@ -23,8 +37,8 @@ func configWeakening(repo, base string, root *os.Root) ([]string, error) {
 		return nil, err
 	}
 	for _, name := range strings.Fields(string(listed)) {
-		if ext := path.Ext(name); ext != ".yml" && ext != ".yaml" {
-			continue
+		if ext := path.Ext(name); ext != ".yml" && ext != ".yaml" || slices.Contains(gateWorkflows, name) {
+			continue // gate workflows are compared structurally below
 		}
 		before, err := git(repo, "show", base+":"+name)
 		if err != nil {
@@ -45,14 +59,32 @@ func configWeakening(repo, base string, root *os.Root) ([]string, error) {
 			}
 		}
 	}
-	tracked, err := git(repo, "ls-tree", "--name-only", base, "--", ".golangci.yml")
-	if err != nil {
-		return nil, err
+	for _, name := range append(slices.Clone(gateWorkflows), gateScripts...) {
+		before, err := baseFile(repo, base, name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // nothing in the base to weaken
+		}
+		if err != nil {
+			return nil, err
+		}
+		after, err := root.ReadFile(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			weak = append(weak, "検査の入口の削除: "+name)
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if slices.Contains(gateWorkflows, name) {
+			weak = append(weak, workflowWeakening(name, before, after)...)
+		} else {
+			weak = append(weak, scriptWeakening(name, before, after)...)
+		}
 	}
-	if len(tracked) == 0 {
+	before, err := baseFile(repo, base, ".golangci.yml")
+	if errors.Is(err, fs.ErrNotExist) {
 		return weak, nil // the base has no lint configuration to weaken
 	}
-	before, err := git(repo, "show", base+":.golangci.yml")
 	if err != nil {
 		return nil, err
 	}
@@ -84,76 +116,4 @@ func workflowJobs(data []byte) []string {
 		}
 	}
 	return jobs
-}
-
-// yamlItems flattens a block-style YAML file into "a.b.c: value" lines for
-// scalars and "a.b.c[]: value" lines for list items. Comments are ignored.
-type yamlLevel struct {
-	indent int
-	key    string
-}
-
-func yamlItems(data []byte) []string {
-	var stack []yamlLevel
-	var items []string
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	for scanner.Scan() {
-		raw := scanner.Text()
-		if i := strings.Index(raw, " #"); i >= 0 {
-			raw = raw[:i]
-		}
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		indent := len(raw) - len(strings.TrimLeft(raw, " "))
-		if strings.HasPrefix(trimmed, "- ") {
-			for len(stack) > 0 && stack[len(stack)-1].indent >= indent {
-				stack = stack[:len(stack)-1]
-			}
-			items = append(items, keyPath(stack)+"[]: "+strings.TrimSpace(trimmed[2:]))
-			continue
-		}
-		for len(stack) > 0 && stack[len(stack)-1].indent >= indent {
-			stack = stack[:len(stack)-1]
-		}
-		key, value, _ := strings.Cut(trimmed, ":")
-		stack = append(stack, yamlLevel{indent, key})
-		if value = strings.TrimSpace(value); value != "" {
-			items = append(items, keyPath(stack)+": "+value)
-		}
-	}
-	return items
-}
-
-func keyPath(stack []yamlLevel) string {
-	keys := make([]string, len(stack))
-	for i, l := range stack {
-		keys[i] = l.key
-	}
-	return strings.Join(keys, ".")
-}
-
-// lintWeakening compares flattened .golangci.yml items.
-func lintWeakening(before, after []string) []string {
-	var weak []string
-	for _, item := range before {
-		key, _, _ := strings.Cut(item, ": ")
-		switch {
-		case strings.HasSuffix(key, ".enable[]") && !slices.Contains(after, item):
-			weak = append(weak, "lint の有効化の削除: "+item)
-		case key == "linters.default" && !slices.Contains(after, item):
-			weak = append(weak, "lint の default の変更: "+item)
-		}
-	}
-	for _, item := range after {
-		key, _, _ := strings.Cut(item, ": ")
-		if slices.Contains(before, item) {
-			continue
-		}
-		if strings.HasSuffix(key, ".disable[]") || strings.Contains(key, "exclu") {
-			weak = append(weak, "lint の除外の追加: "+item)
-		}
-	}
-	return weak
 }
