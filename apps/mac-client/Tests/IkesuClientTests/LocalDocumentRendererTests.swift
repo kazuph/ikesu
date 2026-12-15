@@ -139,6 +139,48 @@ final class LocalDocumentRendererTests: XCTestCase {
         XCTAssertEqual(got8, "block")
     }
 
+    /// A portrait video gets portrait thumbnails; a landscape one keeps 120x68.
+    @MainActor
+    func testVideoViewerShowsPortraitThumbnailsForAPortraitVideo() async throws {
+        let html = LocalDocumentRenderer.renderVideoViewerHTML(videoURL: URL(fileURLWithPath: "/tmp/missing.mp4"), title: "tall.mp4")
+        let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
+        webView.loadHTMLString(html, baseURL: nil)
+        func js(_ source: String) async throws -> Any? {
+            try await webView.evaluateJavaScript(source)
+        }
+        struct Timeout: Error { let what: String }
+        func waitUntil(_ what: String, seconds: TimeInterval, _ ready: () async -> Bool) async throws {
+            let deadline = Date().addingTimeInterval(seconds)
+            while !(await ready()) {
+                if Date() >= deadline { throw Timeout(what: what) }
+                try await Task.sleep(nanoseconds: 20_000_000)
+            }
+        }
+        try await waitUntil("the viewer script to load", seconds: 10) {
+            (try? await js("typeof window.__ikesuSetVideoScenes")) as? String == "function"
+        }
+        // One portrait frame (9x16) and one landscape frame (16x9).
+        _ = try await js("""
+            function frame(w, h) {
+              var c = document.createElement('canvas'); c.width = w; c.height = h;
+              return c.toDataURL('image/png');
+            }
+            window.__ikesuSetVideoScenes([
+              { time: 0, label: '0:00', dataUrl: frame(9, 16) },
+              { time: 2, label: '0:02', dataUrl: frame(16, 9) }
+            ]); 1
+            """)
+        try await waitUntil("the thumbnails to load", seconds: 5) {
+            (try? await js("Array.from(document.querySelectorAll('.thumb-img')).every(function(i) { return i.complete && i.naturalWidth > 0; })")) as? Bool == true
+        }
+        let size = "(function(i) { var r = document.querySelectorAll('.thumb-img')[i].getBoundingClientRect(); return r.width + 'x' + r.height; })"
+        let tall = try await js("\(size)(0)") as? String
+        let wide = try await js("\(size)(1)") as? String
+        // Borders are 2px on each side.
+        XCTAssertEqual(tall, "72x124")
+        XCTAssertEqual(wide, "124x72")
+    }
+
     func testMarkdownRendersInlineImagesInParagraphsAndTablesWithRelativeResolution() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("ikesu-md-img-\(UUID().uuidString)", isDirectory: true)
