@@ -176,6 +176,7 @@ func TestShellCommandLineQuotesOnlyWhatNeedsIt(t *testing.T) {
 		{[]string{"agy", "two words", "$HOME", "~", "a;b", "*"}, "agy 'two words' '$HOME' '~' 'a;b' '*'"},
 		{[]string{"agy", "it's"}, `agy 'it'\''s'`},
 		{[]string{"/opt/agy bin/agy"}, "'/opt/agy bin/agy'"},
+		{[]string{"agy", "=ls", "%1", "a=b"}, "agy '=ls' '%1' a=b"},
 	} {
 		if got := ShellCommandLine(tc.argv); got != tc.want {
 			t.Errorf("ShellCommandLine(%q) = %q, want %q", tc.argv, got, tc.want)

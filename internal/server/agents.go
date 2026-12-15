@@ -352,7 +352,8 @@ func waitAgentIdentified(ctx context.Context, pane *runtime.Pane) {
 // the pane meanwhile: then the pane is theirs and stays open.
 func (s *Server) finishTypedAgentStart(ctx context.Context, id string, t *typedAgentStart, started api.Response) api.Response {
 	if err := t.pane.TypeShellCommand(ctx, t.sequence, runtime.ShellCommandLine(t.argv)); err != nil {
-		s.app.DoContext(ctx, func() {
+		// A canceled request still closes the shell pane it opened.
+		s.app.DoContext(context.WithoutCancel(ctx), func() {
 			if s.sup.Get(t.pid) == t.pane && t.pane.ManualInputSequence() == t.sequence {
 				_ = s.app.ExecCmd(model.CmdClosePane{Pane: model.PaneID(t.pid)})
 			}
