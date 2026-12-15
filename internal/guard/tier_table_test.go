@@ -4,8 +4,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/kazuph/ikesu/internal/api"
 )
 
 // tierPane は SPEC の試験の表の前提: cwd と起動フォルダは git init した R、HOME は H、
@@ -405,4 +409,200 @@ func TestTierTableNpmPublishAbbreviations(t *testing.T) {
 		cases = append(cases, askCase(l, "", 3, "prod"))
 	}
 	runTierCases(t, cases)
+}
+
+var awsProfileConfig = Config{AWSSpaceProfiles: []string{"team-ro", "ops.ro"}}
+
+// aws_space_profiles に載せたプロファイルを --profile でちょうど1つ指定した aws だけ L2（宛先 aws-profile）。
+// それ以外は今までどおり（ループバックの --endpoint-url は L1、ほかは L3）。
+func TestAWSSpaceProfileTier(t *testing.T) {
+	t.Parallel()
+	i, _, _ := tierPane(t, false)
+	l2 := func(line, profile string) tierCase {
+		// tierRule の欄に、期待するスペース許可の class を入れる。
+		return tierCase{line: line, decision: "ask", rule: "aws", tier: TierL2, dest: DestAWSProfile, tierRule: "aws-profile." + profile}
+	}
+	for _, tc := range []struct {
+		c Config
+		tierCase
+	}{
+		{awsProfileConfig, l2(`aws --profile team-ro s3 ls`, "team-ro")},
+		{awsProfileConfig, l2(`aws s3 ls --profile team-ro`, "team-ro")},
+		{awsProfileConfig, l2(`aws --profile=team-ro sts get-caller-identity`, "team-ro")},
+		{awsProfileConfig, l2(`aws --profile ops.ro ec2 describe-instances --region ap-northeast-1`, "ops.ro")},
+		{awsProfileConfig, l2(`aws --profile team-ro ec2 describe-instances | jq .`, "team-ro")},
+		{awsProfileConfig, l2(`AWS_REGION=us-east-1 aws --profile team-ro s3 ls`, "team-ro")},
+		// 載っていない・大文字小文字が違う・設定が空。
+		{awsProfileConfig, askCase(`aws --profile other-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile Team-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{Config{}, askCase(`aws --profile team-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{Config{AWSSpaceProfiles: []string{}}, askCase(`aws --profile team-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		// 省略形・2回・値なし・空・未確定。
+		{awsProfileConfig, askCase(`aws --prof team-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --pro=team-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile team-ro --prof other-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile team-ro --profile other-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile team-ro --profile team-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws s3 ls --profile`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile= s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile "$P" s3 ls`, "aws", TierL3, "")},
+		{awsProfileConfig, askCase(`aws --profile team-ro s3 ls "$X"`, "aws", TierL3, "")},
+		{awsProfileConfig, askCase(`aws s3 ls`, "aws", TierL3, DestUnknown)},
+		// configure はプロファイルを書き換えられる。
+		{awsProfileConfig, askCase(`aws --profile team-ro configure set region us-east-1`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws configure --profile team-ro list`, "aws", TierL3, DestUnknown)},
+		// 宛先を変える --endpoint-url（省略形も）。ループバックだけは今までどおり L1。
+		{awsProfileConfig, askCase(`aws --profile team-ro --endpoint-url https://s3.example.com s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile team-ro --endpoint https://s3.example.com s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile team-ro --endpoint-url http://localhost:4566 s3 ls`, "aws", TierL1, DestEmulator)},
+		// プロファイルの定義の場所・使うプロファイル・鍵を変える環境変数。
+		{awsProfileConfig, askCase(`AWS_CONFIG_FILE=/tmp/c aws --profile team-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`AWS_SHARED_CREDENTIALS_FILE=/tmp/c aws --profile team-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`AWS_PROFILE=other-ro aws --profile team-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`AWS_DEFAULT_PROFILE=other-ro aws --profile team-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`AWS_ACCESS_KEY_ID=x AWS_SECRET_ACCESS_KEY=y aws --profile team-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`AWS_SESSION_TOKEN=x aws --profile team-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`AWS_ENDPOINT_URL_S3=https://s3.example.com aws --profile team-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`HOME=/tmp aws --profile team-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`AWS_PROFILE= aws --profile team-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`AWS_PROFILE="$P" aws --profile team-ro s3 ls`, "aws", TierL3, "")},
+		{awsProfileConfig, askCase(`env AWS_CONFIG_FILE=/tmp/c aws --profile team-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`env -u HOME aws --profile team-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`env -i aws --profile team-ro s3 ls`, "", TierL3, "")},
+		// 行の中で先に環境を変えうる形。
+		{awsProfileConfig, askCase(`export AWS_ACCESS_KEY_ID=x; aws --profile team-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`export AWS_PROFILE=other-ro && aws --profile team-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`AWS_CONFIG_FILE=/tmp/c; aws --profile team-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`source ./env.sh; aws --profile team-ro s3 ls`, "", TierL3, "")},
+		{awsProfileConfig, askCase(`eval "$(cat env.sh)"; aws --profile team-ro s3 ls`, "", TierL3, "")},
+		{awsProfileConfig, askCase(`cd /tmp && aws --profile team-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`f() { export AWS_PROFILE=other-ro; }; f; aws --profile team-ro s3 ls`, "", TierL3, "")},
+		// 入れ子のシェルにも外の前置き・中の export が及ぶ。
+		{awsProfileConfig, askCase(`AWS_PROFILE=other-ro bash -c 'aws --profile team-ro s3 ls'`, "", TierL3, "")},
+		{awsProfileConfig, askCase(`bash -c 'export AWS_PROFILE=other-ro; aws --profile team-ro s3 ls'`, "", TierL3, "")},
+	} {
+		t.Run(tc.line, func(t *testing.T) {
+			t.Parallel()
+			_, v, _ := lineVerdict(tc.c, i, tc.line)
+			if v.Decision != tc.decision || tc.rule != "" && v.Rule != tc.rule || v.Tier != tc.tier {
+				t.Fatalf("%q\n got decision=%s rule=%s tier=%d dest=%q class=%q (%s)\nwant decision=%s rule=%s tier=%d", tc.line, v.Decision, v.Rule, v.Tier, v.Dest, v.GrantClass, v.Reason, tc.decision, tc.rule, tc.tier)
+			}
+			if tc.dest != "" && v.Dest != tc.dest {
+				t.Fatalf("%q dest=%q want %q", tc.line, v.Dest, tc.dest)
+			}
+			if tc.tier == TierL2 {
+				if v.GrantClass != tc.tierRule {
+					t.Fatalf("%q class=%q want %q", tc.line, v.GrantClass, tc.tierRule)
+				}
+				if want := strings.TrimPrefix(tc.tierRule, "aws-profile."); !strings.Contains(v.Reason, "aws_space_profiles") || !strings.Contains(v.Reason, want) {
+					t.Fatalf("%q reason %q does not name the profile and aws_space_profiles", tc.line, v.Reason)
+				}
+			}
+		})
+	}
+}
+
+// シム経由（Evaluate）では、コマンドの環境（i.Env）に入っている変数を見る。
+func TestAWSSpaceProfileShimEnv(t *testing.T) {
+	t.Parallel()
+	base, r, _ := tierPane(t, false)
+	for _, tc := range []struct {
+		env  string
+		tier int
+	}{
+		{"", TierL2},
+		{"AWS_CONFIG_FILE=/tmp/c", TierL3},
+		{"AWS_SHARED_CREDENTIALS_FILE=/tmp/c", TierL3},
+		{"AWS_PROFILE=other-ro", TierL3},
+		{"AWS_DEFAULT_PROFILE=other-ro", TierL3},
+		{"AWS_ACCESS_KEY_ID=x", TierL3},
+		{"AWS_SECRET_ACCESS_KEY=x", TierL3},
+		{"AWS_SESSION_TOKEN=x", TierL3},
+		{"AWS_ENDPOINT_URL=https://s3.example.com", TierL3},
+		{"AWS_PROFILE=", TierL2}, // 空の値は使われない
+		{"AWS_REGION=us-east-1", TierL2},
+	} {
+		t.Run(tc.env, func(t *testing.T) {
+			t.Parallel()
+			in := base
+			in.Env = EnvMap(environment(base.Env))
+			if tc.env != "" {
+				k, val, _ := strings.Cut(tc.env, "=")
+				in.Env[k] = val
+			}
+			in.Command, in.Args, in.Cwd = "aws", []string{"--profile", "team-ro", "s3", "ls"}, r
+			v := Evaluate(awsProfileConfig, in)
+			if v.Decision != "ask" || v.Rule != "aws" || v.Tier != tc.tier {
+				t.Fatalf("%s: %+v want tier %d", tc.env, v, tc.tier)
+			}
+		})
+	}
+}
+
+// L2 の確認には 12時間・24時間任せるが出て、許可はプロファイルごと（team-ro の許可で other は通らない）。
+func TestAWSSpaceProfileGrantsPerProfile(t *testing.T) {
+	t.Parallel()
+	base, _, _ := tierPane(t, false)
+	root := t.TempDir()
+	now := time.Now()
+	c := Config{AWSSpaceProfiles: []string{"team-ro", "ops.ro"}}
+	judge := func(line string, grants []api.GuardSpaceGrant) (Verdict, []string, []api.GuardSpaceGrant) {
+		t.Helper()
+		i, v, err := lineVerdict(c, base, line)
+		if err != nil {
+			t.Fatalf("%q: %v", line, err)
+		}
+		i.SpaceIdentity = &api.GuardIdentityResult{Match: true, WorkspaceID: "w1", WorkspaceGeneration: "g1", SpaceGrants: grants}
+		classes := spaceClasses(i, v, Marker{})
+		return v, classes, matchSpaceGrants(root, i, v, classes, now)
+	}
+	teamGrant := []api.GuardSpaceGrant{{Class: "aws-profile.team-ro", Expires: now.Add(time.Hour)}}
+
+	v, classes, matched := judge(`aws --profile team-ro s3 ls`, nil)
+	if !slices.Equal(classes, []string{"aws-profile.team-ro"}) || len(matched) != 0 {
+		t.Fatalf("classes=%v matched=%v", classes, matched)
+	}
+	if opts := decideOptions(v.Tier, len(classes)); !slices.Contains(opts, api.GuardSpace12h) || !slices.Contains(opts, api.GuardSpace24h) {
+		t.Fatalf("options %v lack the 12h/24h space grants", opts)
+	}
+	var ids []string
+	for _, o := range decisionOptions(v, classes...) {
+		ids = append(ids, o.ID)
+	}
+	if !slices.Contains(ids, api.GuardSpace12h) || !slices.Contains(ids, api.GuardSpace24h) {
+		t.Fatalf("decision options %v lack the 12h/24h space grants", ids)
+	}
+	if _, _, matched := judge(`aws --profile team-ro s3 ls`, teamGrant); len(matched) != 1 || matched[0].Class != "aws-profile.team-ro" {
+		t.Fatalf("team-ro grant did not cover team-ro: %v", matched)
+	}
+	if _, classes, matched := judge(`aws --profile ops.ro s3 ls`, teamGrant); !slices.Equal(classes, []string{"aws-profile.ops.ro"}) || len(matched) != 0 {
+		t.Fatalf("team-ro grant covered ops.ro: classes=%v matched=%v", classes, matched)
+	}
+	// 1行に2つのプロファイルがあれば、両方の許可が要る。
+	if _, classes, matched := judge(`aws --profile team-ro s3 ls; aws --profile ops.ro s3 ls`, teamGrant); len(classes) != 2 || len(matched) != 0 {
+		t.Fatalf("one profile's grant covered a line with two: classes=%v matched=%v", classes, matched)
+	}
+	// L3 の aws には、許可があっても出さず、覆わない。
+	for _, line := range []string{`aws --profile other-ro s3 ls`, `AWS_PROFILE=other-ro aws --profile team-ro s3 ls`, `aws --profile team-ro configure list`} {
+		v, classes, matched := judge(line, teamGrant)
+		if v.Tier != TierL3 || len(classes) != 0 || len(matched) != 0 {
+			t.Fatalf("%q: tier=%d classes=%v matched=%v", line, v.Tier, classes, matched)
+		}
+		if opts := decideOptions(v.Tier, len(classes)); slices.Contains(opts, api.GuardSpace12h) {
+			t.Fatalf("%q: L3 offered space grants %v", line, opts)
+		}
+	}
+}
+
+// スペース許可の class に使えない名前（大文字・記号・長すぎる）は L3 のまま。
+func TestAWSSpaceProfileClassNames(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("a", 64)
+	c := Config{AWSSpaceProfiles: []string{"Upper", "with space", "a:b", long, "ok_1"}}
+	for profile, tier := range map[string]int{"Upper": TierL3, "with space": TierL3, "a:b": TierL3, long: TierL3, "ok_1": TierL2} {
+		v := awsAsk(c, Input{Command: "aws", Args: []string{"--profile", profile, "s3", "ls"}})
+		if v.Tier != tier {
+			t.Errorf("%q: tier %d want %d", profile, v.Tier, tier)
+		}
+	}
 }

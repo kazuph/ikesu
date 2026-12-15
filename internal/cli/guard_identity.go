@@ -18,12 +18,12 @@ func decodeGuardPolicy(data []byte) (guard.Config, error) {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return guard.Config{}, err
 	}
-	for _, name := range []string{"Enabled", "Mode", "Targets", "DangerWords", "ProtectedPatterns", "WranglerAllow", "AskTimeoutSeconds"} {
+	for _, name := range []string{"Enabled", "Mode", "Targets", "DangerWords", "ProtectedPatterns", "WranglerAllow", "AWSSpaceProfiles", "AskTimeoutSeconds"} {
 		if _, ok := fields[name]; !ok {
 			return guard.Config{}, fmt.Errorf("incomplete guard policy")
 		}
 	}
-	if len(fields) != 7 {
+	if len(fields) != 8 {
 		return guard.Config{}, fmt.Errorf("unexpected guard policy fields")
 	}
 	var policy guard.Config

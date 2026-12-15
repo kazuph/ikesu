@@ -287,6 +287,9 @@ func cloneConfig(c Config) Config {
 	if c.WranglerAllow != nil {
 		c.WranglerAllow = append([]string{}, c.WranglerAllow...)
 	}
+	if c.AWSSpaceProfiles != nil {
+		c.AWSSpaceProfiles = append([]string{}, c.AWSSpaceProfiles...)
+	}
 	return c
 }
 func (a *Assets) sync(agent string) error {

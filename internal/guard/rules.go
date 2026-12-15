@@ -19,6 +19,7 @@ type Config struct {
 	DangerWords       []string `toml:"danger_words"`
 	ProtectedPatterns []string `toml:"protected_patterns"`
 	WranglerAllow     []string `toml:"wrangler_allow"`
+	AWSSpaceProfiles  []string `toml:"aws_space_profiles"`
 	AskTimeoutSeconds *int     `toml:"ask_timeout_seconds"`
 }
 
@@ -62,6 +63,7 @@ type Input struct {
 	shellVariables       map[string]string
 	lineAssigned         map[string]lineAssignment // plain top-level assignments earlier in the line
 	lineClobbered        map[string]bool           // other names the line sets in the shell
+	awsEnvUncertain      bool                      // the line or a prefix may change the profile, keys or config location aws uses
 	shellPID             string
 	shellArrays          map[string]map[int]string
 	probePrivate         bool
@@ -397,7 +399,7 @@ func commandRules(c Config, i Input, cmd string, a []string) Verdict {
 			return askAt("http-write", "HTTPの書き込みには承認が必要です。", tier, DestHTTP)
 		}
 	case "aws":
-		return awsAsk(i)
+		return awsAsk(c, i)
 	case "wrangler":
 		// types (and its --check) reads the config and asks a workerd it starts
 		// on localhost; on 2026-11-26 it succeeded under sandbox-exec with every
