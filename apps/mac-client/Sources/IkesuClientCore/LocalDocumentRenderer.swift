@@ -114,6 +114,11 @@ public enum LocalDocumentRenderer {
           body { background: #f8fafc; color: #1f2328; }
           .timeline-box { background: #ffffff; border-color: #d0d7de; }
           .thumb-time { color: #57606a; }
+          .speed-group, .fs-btn { background: #ffffff; border-color: #d0d7de; color: #1f2328; }
+          .speed-btn { color: #1f2328; }
+          .speed-btn:hover, .fs-btn:hover { background: #eef2f7; }
+          .viewer.is-full .speed-group, .viewer.is-full .fs-btn { background: #1e2230; border-color: #2e3440; color: #e6edf3; }
+          .viewer.is-full .speed-btn { color: #e6edf3; }
         }
         .header {
           display: flex;
@@ -137,6 +142,91 @@ public enum LocalDocumentRenderer {
           max-height: 62vh;
           background: #000;
         }
+        .header .title {
+          min-width: 0;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .video-tools {
+          flex: 0 0 auto;
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+        .speed-group {
+          display: flex;
+          align-items: center;
+          gap: 2px;
+          padding: 2px;
+          border: 1px solid #2e3440;
+          border-radius: 8px;
+          background: #1e2230;
+        }
+        .speed-btn {
+          min-width: 38px;
+          height: 28px;
+          padding: 0 6px;
+          border: 0;
+          border-radius: 6px;
+          background: transparent;
+          color: #e6edf3;
+          font: 600 12px -apple-system, BlinkMacSystemFont, sans-serif;
+          font-variant-numeric: tabular-nums;
+          cursor: pointer;
+        }
+        .speed-btn:hover { background: rgba(255, 255, 255, 0.1); }
+        .speed-btn.active { background: #3b82f6; color: #ffffff; }
+        .fs-btn {
+          width: 34px;
+          height: 34px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 0;
+          border: 1px solid #2e3440;
+          border-radius: 8px;
+          background: #1e2230;
+          color: #e6edf3;
+          cursor: pointer;
+        }
+        .fs-btn:hover, .fs-btn:focus-visible { background: #2b3245; }
+        .fs-btn svg { width: 18px; height: 18px; }
+        .fs-btn .fs-exit { display: none; }
+        .viewer.is-full .fs-btn .fs-enter { display: none; }
+        .viewer.is-full .fs-btn .fs-exit { display: block; }
+        /* Full screen keeps the scene strip under the video. */
+        .viewer.is-full {
+          position: fixed;
+          inset: 0;
+          z-index: 1000;
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+          box-sizing: border-box;
+          padding: 12px 14px;
+          background: #000;
+        }
+        .viewer.is-full .header { flex: 0 0 auto; margin-bottom: 0; color: #e6edf3; }
+        .viewer.is-full .video-wrap {
+          flex: 1 1 auto;
+          min-height: 0;
+          border-radius: 0;
+          box-shadow: none;
+        }
+        .viewer.is-full video {
+          width: 100%;
+          height: 100%;
+          max-height: none;
+          object-fit: contain;
+        }
+        .viewer.is-full .timeline-box {
+          flex: 0 0 auto;
+          margin-top: 0;
+          background: rgba(30, 34, 48, 0.92);
+          border-color: #2e3440;
+        }
+        .viewer.is-full .thumb-time { color: #9aa5ce; }
         .timeline-box {
           margin-top: 12px;
           padding: 10px 12px;
@@ -205,16 +295,27 @@ public enum LocalDocumentRenderer {
         </style>
         </head>
         <body>
-          <div class="header"><span>\(escapedTitle)</span></div>
-          <div class="video-wrap">
-            <video id="ikesu-video" controls playsinline preload="metadata" src="\(escapedSrc)"></video>
-          </div>
-          <div class="timeline-box">
-            <div class="timeline-status" id="timeline-status">
-              <span class="spinner" id="timeline-spinner"></span>
-              <span id="timeline-text">シーン変化を抽出中…</span>
+          <div class="viewer" id="ikesu-viewer">
+            <div class="header">
+              <span class="title">\(escapedTitle)</span>
+              <div class="video-tools">
+                <div class="speed-group" id="ikesu-speed" role="group" aria-label="再生速度（&lt; / &gt;）"></div>
+                <button type="button" class="fs-btn" id="ikesu-fullscreen" title="全画面（F）" aria-label="全画面">
+                  <svg class="fs-enter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+                  <svg class="fs-exit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>
+                </button>
+              </div>
             </div>
-            <div class="strip" id="timeline-strip"></div>
+            <div class="video-wrap">
+              <video id="ikesu-video" controls playsinline preload="metadata" src="\(escapedSrc)"></video>
+            </div>
+            <div class="timeline-box">
+              <div class="timeline-status" id="timeline-status">
+                <span class="spinner" id="timeline-spinner"></span>
+                <span id="timeline-text">シーン変化を抽出中…</span>
+              </div>
+              <div class="strip" id="timeline-strip"></div>
+            </div>
           </div>
           <script>
           (function() {
@@ -225,14 +326,26 @@ public enum LocalDocumentRenderer {
             var items = [];
             var selected = -1;
 
+            var viewer = document.getElementById('ikesu-viewer');
+            var fsButton = document.getElementById('ikesu-fullscreen');
+
+            // Scroll only the strip, never the page or the full screen box.
+            function revealThumb(btn) {
+              var left = btn.offsetLeft - strip.offsetLeft;
+              var target = left - (strip.clientWidth - btn.offsetWidth) / 2;
+              var max = strip.scrollWidth - strip.clientWidth;
+              strip.scrollTo({ left: Math.max(0, Math.min(max, target)), behavior: 'smooth' });
+            }
+
             function selectIndex(idx, seek) {
               if (idx < 0 || idx >= items.length) return;
+              var changed = idx !== selected;
               selected = idx;
               var btns = strip.querySelectorAll('.thumb-btn');
               btns.forEach(function(b, i) {
                 if (i === idx) {
                   b.classList.add('active');
-                  b.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+                  if (changed || seek) revealThumb(b);
                 } else {
                   b.classList.remove('active');
                 }
@@ -242,6 +355,107 @@ public enum LocalDocumentRenderer {
               }
             }
 
+            // The scene playing now: the last one that starts at or before
+            // the playback position.
+            function sceneAt(time) {
+              var idx = -1;
+              for (var i = 0; i < items.length; i++) {
+                if (items[i].time <= time + 0.05) idx = i; else break;
+              }
+              return idx < 0 ? 0 : idx;
+            }
+            window.__ikesuSceneAt = sceneAt;
+
+            function followPlayback() {
+              if (!items.length || !video) return;
+              var idx = sceneAt(video.currentTime);
+              if (idx !== selected) selectIndex(idx, false);
+            }
+            if (video) {
+              video.addEventListener('timeupdate', followPlayback);
+              video.addEventListener('seeked', followPlayback);
+            }
+
+            // Playback speed buttons; < and > step through the same list.
+            var speeds = [0.5, 1, 1.25, 1.5, 2, 3];
+            var speedGroup = document.getElementById('ikesu-speed');
+            speeds.forEach(function(rate) {
+              var b = document.createElement('button');
+              b.type = 'button';
+              b.className = 'speed-btn';
+              b.dataset.rate = String(rate);
+              b.textContent = rate + '×';
+              b.title = rate + ' 倍速';
+              b.addEventListener('click', function() { setRate(rate); });
+              speedGroup.appendChild(b);
+            });
+            function syncRate() {
+              var current = video ? video.playbackRate : 1;
+              speedGroup.querySelectorAll('.speed-btn').forEach(function(b) {
+                var on = Math.abs(parseFloat(b.dataset.rate) - current) < 0.001;
+                b.classList.toggle('active', on);
+                b.setAttribute('aria-pressed', on ? 'true' : 'false');
+              });
+            }
+            function setRate(rate) {
+              if (!video) return;
+              video.playbackRate = rate;
+              video.defaultPlaybackRate = rate;
+              syncRate();
+            }
+            function stepRate(dir) {
+              if (!video) return;
+              var current = video.playbackRate, idx = 0;
+              for (var i = 0; i < speeds.length; i++) if (speeds[i] <= current + 0.001) idx = i;
+              if (dir < 0 && speeds[idx] >= current - 0.001) idx -= 1;
+              else if (dir > 0) idx += 1;
+              setRate(speeds[Math.max(0, Math.min(speeds.length - 1, idx))]);
+            }
+            if (video) video.addEventListener('ratechange', syncRate);
+            syncRate();
+
+            function nativeFullscreenElement() {
+              return document.fullscreenElement || document.webkitFullscreenElement || null;
+            }
+            function syncFullState() {
+              var full = nativeFullscreenElement() === viewer || viewer.classList.contains('in-window');
+              viewer.classList.toggle('is-full', full);
+              fsButton.setAttribute('aria-label', full ? '全画面を終了' : '全画面');
+              fsButton.title = full ? '全画面を終了（F / Esc）' : '全画面（F）';
+              var active = strip.querySelector('.thumb-btn.active');
+              if (active) revealThumb(active);
+            }
+            // Full screen covers the video and the scene strip together. When
+            // the page cannot enter native full screen, the box fills the
+            // window instead.
+            function enterFull() {
+              var request = viewer.requestFullscreen || viewer.webkitRequestFullscreen;
+              var fallback = function() { viewer.classList.add('in-window'); syncFullState(); };
+              if (!request) { fallback(); return; }
+              try {
+                var result = request.call(viewer);
+                if (result && typeof result.catch === 'function') result.catch(fallback);
+              } catch (e) {
+                fallback();
+              }
+            }
+            function exitFull() {
+              if (viewer.classList.contains('in-window')) {
+                viewer.classList.remove('in-window');
+                syncFullState();
+                return;
+              }
+              var exit = document.exitFullscreen || document.webkitExitFullscreen;
+              if (exit && nativeFullscreenElement()) exit.call(document);
+            }
+            function toggleFull() {
+              if (viewer.classList.contains('is-full')) exitFull(); else enterFull();
+            }
+            fsButton.addEventListener('click', toggleFull);
+            document.addEventListener('fullscreenchange', syncFullState);
+            document.addEventListener('webkitfullscreenchange', syncFullState);
+            if (video) video.addEventListener('dblclick', function(ev) { ev.preventDefault(); toggleFull(); });
+
             window.__ikesuSetVideoScenes = function(scenes) {
               if (spinner) spinner.style.display = 'none';
               items = Array.isArray(scenes) ? scenes : [];
@@ -250,7 +464,7 @@ public enum LocalDocumentRenderer {
                 statusText.textContent = 'シーン変化サムネイルを取得できませんでした';
                 return;
               }
-              statusText.textContent = 'シーン変化 ' + items.length + ' 件（クリックまたは ←/→ で移動・Space で再生・⌥クリックで動画にコメント）';
+              statusText.textContent = 'シーン変化 ' + items.length + ' 件（クリックまたは ←/→ で移動・Space で再生・< > で速度・F で全画面・⌥クリックで動画にコメント）';
               items.forEach(function(item, idx) {
                 var btn = document.createElement('button');
                 btn.type = 'button';
@@ -266,7 +480,8 @@ public enum LocalDocumentRenderer {
                 btn.addEventListener('click', function() { selectIndex(idx, true); });
                 strip.appendChild(btn);
               });
-              selectIndex(0, false);
+              selected = -1;
+              selectIndex(video ? sceneAt(video.currentTime) : 0, false);
             };
 
             document.addEventListener('keydown', function(ev) {
@@ -282,6 +497,15 @@ public enum LocalDocumentRenderer {
               } else if (ev.key === ' ' && video) {
                 ev.preventDefault();
                 if (video.paused) { video.play(); } else { video.pause(); }
+              } else if (ev.key === '<' || ev.key === '>') {
+                ev.preventDefault();
+                stepRate(ev.key === '>' ? 1 : -1);
+              } else if (ev.key === 'f' || ev.key === 'F') {
+                ev.preventDefault();
+                toggleFull();
+              } else if (ev.key === 'Escape' && viewer.classList.contains('in-window')) {
+                ev.preventDefault();
+                exitFull();
               }
             });
           })();
