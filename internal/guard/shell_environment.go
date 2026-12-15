@@ -19,6 +19,7 @@ func envArguments(i *Input, args []string) ([]string, error) {
 			return args[1:], nil
 		case option == "-i" || option == "--ignore-environment" || option == "-":
 			i.Env = map[string]string{}
+			i.awsEnvUncertain = true
 			i.ShellEnvChanged = true
 			i.ClaudePrefixChanged = true
 			args = args[1:]
@@ -28,6 +29,7 @@ func envArguments(i *Input, args []string) ([]string, error) {
 			}
 			key := args[1]
 			delete(i.Env, key)
+			i.awsEnvUncertain = i.awsEnvUncertain || awsProfileEnvName(key)
 			i.ShellEnvChanged = true
 			i.ClaudePrefixChanged = i.ClaudePrefixChanged || key == "CLAUDE_CODE_SHELL_PREFIX"
 			args = args[2:]
@@ -37,6 +39,7 @@ func envArguments(i *Input, args []string) ([]string, error) {
 				key = option[2:]
 			}
 			delete(i.Env, key)
+			i.awsEnvUncertain = i.awsEnvUncertain || awsProfileEnvName(key)
 			i.ShellEnvChanged = true
 			i.ClaudePrefixChanged = i.ClaudePrefixChanged || key == "CLAUDE_CODE_SHELL_PREFIX"
 			args = args[1:]
@@ -65,6 +68,7 @@ func envArguments(i *Input, args []string) ([]string, error) {
 		case strings.Contains(option, "=") && !strings.HasPrefix(option, "-"):
 			key, value, _ := strings.Cut(option, "=")
 			i.Env[key] = value
+			i.awsEnvUncertain = i.awsEnvUncertain || awsProfileEnvName(key)
 			i.ShellEnvChanged = i.ShellEnvChanged || startupVariable(key) || key == "PATH"
 			i.ClaudePrefixChanged = i.ClaudePrefixChanged || key == "CLAUDE_CODE_SHELL_PREFIX"
 			args = args[1:]

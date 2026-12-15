@@ -3351,6 +3351,14 @@ enum VideoSceneExtractor {
     return sampled
   }
 
+  /// The ffmpeg filter that picks scene changes and scales the picked frames
+  /// to thumbnails. Frames are compared as a small RGB copy: on YUV video the
+  /// scene score sees brightness only, so a cut between two colors of the
+  /// same brightness (red to green) scored 0 and the scene was lost.
+  static func sceneFilter(select: String, extra: String) -> String {
+    "scale=320:-1,format=rgb24,select='\(select)',\(extra),scale=200:-1"
+  }
+
   static func findFFmpegPath() -> String? {
     let candidates = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"]
     for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
@@ -3429,7 +3437,7 @@ enum VideoSceneExtractor {
       }
       let (_, errOut) = runFFmpeg(ffmpeg, args: [
         "-hide_banner", "-y", "-i", videoURL.path,
-        "-vf", "select='gt(scene,\(threshold))',showinfo,scale=200:-1",
+        "-vf", sceneFilter(select: "gt(scene,\(threshold))", extra: "showinfo"),
         "-fps_mode", "vfr", "-q:v", "5", pattern
       ], registerProcess: registerProcess)
       stderr = errOut
