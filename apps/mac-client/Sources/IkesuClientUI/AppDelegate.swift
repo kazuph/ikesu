@@ -219,37 +219,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             self?.updateDockProgress(state)
         }
         GhosttyRuntime.shared.onOpenURL = { [weak self, weak splitVC] rawURL, openExternally, sourcePaneID in
-            if openExternally {
-                if let normalized = URLNormalizer.normalize(rawURL), let url = URL(string: normalized) {
-                    NSWorkspace.shared.open(url)
-                } else if let url = URL(string: rawURL) ?? rawURL.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed).flatMap(URL.init(string:)) {
-                    NSWorkspace.shared.open(url)
+            let preferences = self?.preferencesStore.snapshot()
+            guard let destination = LinkClickDestination.resolve(
+                rawURL,
+                openExternally: openExternally,
+                openMarkdownWithYunomi: preferences?.openMarkdownWithYunomi ?? false,
+                openFileLinksExternally: preferences?.openFileLinksExternally ?? false,
+                fileExists: FileManager.default.fileExists(atPath:)
+            ) else { return }
+
+            switch destination {
+            case .external(let url):
+                NSWorkspace.shared.open(url)
+            case .yunomi(let path):
+                guard let self else { return }
+                let targetPaneID = sourcePaneID ?? self.bridge?.activeFocusedPaneID
+                let ikesuBin = self.bridge?.ikesuBin ?? self.options.ikesuBin ?? "ikesu"
+                let sessionName = self.bridge?.sessionName ?? self.options.sessionName
+                NSApp.activate(ignoringOtherApps: true)
+                self.window?.makeKeyAndOrderFront(nil)
+                self.yunomiManager.openMarkdown(
+                    filePath: path,
+                    paneID: targetPaneID,
+                    ikesuBin: ikesuBin,
+                    sessionName: sessionName
+                ) { [weak splitVC] yunomiURL in
+                    splitVC?.openURLInBrowser(yunomiURL ?? rawURL, inNewTab: true)
                 }
-            } else {
-                if let self,
-                   self.preferencesStore.snapshot().openMarkdownWithYunomi,
-                   let mdPath = YunomiMarkdownPolicy.localMarkdownFilePath(from: rawURL),
-                   FileManager.default.fileExists(atPath: mdPath) {
-                    let targetPaneID = sourcePaneID ?? self.bridge?.activeFocusedPaneID
-                    let ikesuBin = self.bridge?.ikesuBin ?? self.options.ikesuBin ?? "ikesu"
-                    let sessionName = self.bridge?.sessionName ?? self.options.sessionName
-                    NSApp.activate(ignoringOtherApps: true)
-                    self.window?.makeKeyAndOrderFront(nil)
-                    self.yunomiManager.openMarkdown(
-                        filePath: mdPath,
-                        paneID: targetPaneID,
-                        ikesuBin: ikesuBin,
-                        sessionName: sessionName
-                    ) { [weak splitVC] yunomiURL in
-                        if let yunomiURL {
-                            splitVC?.openURLInBrowser(yunomiURL, inNewTab: true)
-                        } else {
-                            splitVC?.openURLInBrowser(rawURL, inNewTab: true)
-                        }
-                    }
-                    return
-                }
-                splitVC?.openURLInBrowser(rawURL, inNewTab: true)
+            case .browser(let url):
+                splitVC?.openURLInBrowser(url, inNewTab: true)
                 NSApp.activate(ignoringOtherApps: true)
                 self?.window?.makeKeyAndOrderFront(nil)
             }
@@ -447,6 +445,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         yunomiItem.state = (preferencesStore?.snapshot().openMarkdownWithYunomi ?? true) ? .on : .off
         viewMenu.addItem(yunomiItem)
         yunomiMarkdownMenuItem = yunomiItem
+        let fileLinksItem = NSMenuItem(
+            title: "ファイルを既定のアプリで開く",
+            action: #selector(toggleOpenFileLinksExternally(_:)),
+            keyEquivalent: ""
+        )
+        fileLinksItem.state = preferencesStore.snapshot().openFileLinksExternally ? .on : .off
+        viewMenu.addItem(fileLinksItem)
         viewMenu.addItem(NSMenuItem.separator())
         viewMenu.addItem(NSMenuItem(title: "拡大", action: #selector(zoomInActivePane(_:)), keyEquivalent: "+"))
         viewMenu.addItem(NSMenuItem(title: "縮小", action: #selector(zoomOutActivePane(_:)), keyEquivalent: "-"))
@@ -526,6 +531,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         let next = !preferencesStore.snapshot().openMarkdownWithYunomi
         preferencesStore.setOpenMarkdownWithYunomi(next)
         yunomiMarkdownMenuItem?.state = next ? .on : .off
+    }
+
+    @objc private func toggleOpenFileLinksExternally(_ sender: NSMenuItem) {
+        let next = !preferencesStore.snapshot().openFileLinksExternally
+        preferencesStore.setOpenFileLinksExternally(next)
+        sender.state = next ? .on : .off
     }
 
     @objc private func zoomInActivePane(_ sender: Any?) {
