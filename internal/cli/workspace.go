@@ -14,6 +14,11 @@ func (r *runner) workspace(args []string) int {
 	case "report-metadata":
 		return r.workspaceReportMetadata(args[1:])
 	case "list":
+		// herdr's `workspace list` takes no options; the output is always JSON.
+		if len(args) > 1 {
+			fmt.Fprintf(r.errOut(), "unknown option: %s\n", args[1])
+			return 2
+		}
 		return r.printResult("cli:workspace:list", api.MethodWorkspaceList, api.EmptyParams{})
 	case "create":
 		return r.workspaceCreate(args[1:])

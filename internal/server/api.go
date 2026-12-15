@@ -21,7 +21,10 @@ func (s *Server) apiLoop() {
 		if err != nil {
 			return
 		}
-		s.apiWG.Add(1)
+		if !s.admitAPI() {
+			conn.Close()
+			return
+		}
 		peer := latency.PeerIdentityOf(conn)
 		_, start, err := guard.ApprovalProcess(peer.PID)
 		if err != nil {
@@ -29,6 +32,17 @@ func (s *Server) apiLoop() {
 		}
 		go s.serveAPIWithPeer(conn, peer, start)
 	}
+}
+
+// admitAPI counts an accepted connection unless cleanup is draining them.
+func (s *Server) admitAPI() bool {
+	s.apiAdmitMu.Lock()
+	defer s.apiAdmitMu.Unlock()
+	if s.apiDraining {
+		return false
+	}
+	s.apiWG.Add(1)
+	return true
 }
 
 // serveAPI reads newline-delimited requests and writes one response per
@@ -108,7 +122,14 @@ func (s *Server) serveAPIWithPeer(conn net.Conn, accepted latency.PeerIdentity, 
 			continue
 		}
 		resp := s.dispatchContext(ctx, req)
-		if err := api.WriteResponse(conn, resp); err != nil {
+		err = api.WriteResponse(conn, resp)
+		if req.Method == api.MethodServerLiveHandoff && resp.Err == nil {
+			// Only a committed handoff succeeds; set before it returned.
+			if replied := s.handoffReplied; replied != nil {
+				s.handoffReplyOnce.Do(func() { close(replied) })
+			}
+		}
+		if err != nil {
 			return
 		}
 	}
@@ -135,10 +156,12 @@ func (s *Server) dispatchContext(ctx context.Context, req *api.Request) (respons
 	switch req.Method {
 	case api.MethodGuardBridgeStatus:
 		return s.guardBridgeStatus(req)
-	case api.MethodGuardIdentity, api.MethodGuardGrants, api.MethodGuardBridgeEnsure:
+	case api.MethodGuardIdentity, api.MethodGuardGrants, api.MethodGuardBridgeEnsure, api.MethodGuardApprover:
 		var resp api.Response
 		s.app.DoContext(ctx, func() {
 			switch req.Method {
+			case api.MethodGuardApprover:
+				resp = s.guardApprover(req)
 			case api.MethodGuardIdentity:
 				resp = s.guardIdentity(req)
 			case api.MethodGuardGrants:
@@ -254,6 +277,9 @@ func (s *Server) dispatchContext(ctx context.Context, req *api.Request) (respons
 		return resp
 	}
 	switch req.Method {
+	case api.MethodNotificationShow:
+		// Client writes wait for the client; keep them off the app loop.
+		return s.notificationShowOffLoop(ctx, req)
 	case api.MethodPaneSnapshot:
 		return s.paneSnapshot(ctx, req)
 	case api.MethodClientViewList:

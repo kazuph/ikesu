@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/childenv"
@@ -246,7 +247,7 @@ func (e *Engine) start(p Installed, argv []string, action, event string, context
 	cmd := childenv.Command(argv[0], argv[1:]...)
 	cmd.Dir = p.Root
 	cmd.Env = env
-	var stdout, stderr strings.Builder
+	var stdout, stderr cappedOutput
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	start := cmd.Start
@@ -356,48 +357,55 @@ func (s *Store) Logs(pluginID string, limit *uint) ([]CommandLog, error) {
 	}
 	return logs, nil
 }
+
+// Event runs every enabled plugin's hooks for name. A broken manifest or a
+// failed start is isolated to its plugin: the others still run and the
+// failures are returned joined.
 func (e *Engine) Event(name string, data json.RawMessage, context Context) error {
 	plugins, err := e.Store.List("")
 	if err != nil {
 		return err
 	}
+	var errs []error
 	for _, p := range plugins {
 		if !p.Enabled {
 			continue
 		}
 		m, _, err := ReadManifest(p.ManifestPath, e.Store.Version)
 		if err != nil {
-			return err
+			errs = append(errs, fmt.Errorf("plugin %s: %w", p.ID, err))
+			continue
 		}
 		p.Manifest = m
-		for _, hook := range p.Events {
-			if hook.On != name || !supported(effectivePlatforms(hook.Platforms, p.Platforms)) {
-				continue
-			}
-			if _, err = e.start(p, hook.Command, "", name, context, map[string]string{"IKESU_PLUGIN_EVENT": name, "IKESU_PLUGIN_EVENT_JSON": string(data)}); err != nil {
-				return err
-			}
-		}
+		errs = append(errs, e.startHooks(p, name, data, context)...)
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // EventInstalled dispatches the registration snapshot supplied by the server.
+// A hook that fails to start does not skip the remaining plugins.
 func (e *Engine) EventInstalled(plugins []Installed, name string, data json.RawMessage, context Context) error {
+	var errs []error
 	for _, p := range plugins {
 		if !p.Enabled {
 			continue
 		}
-		for _, hook := range p.Events {
-			if hook.On != name || !supported(effectivePlatforms(hook.Platforms, p.Platforms)) {
-				continue
-			}
-			if _, err := e.start(p, hook.Command, "", name, context, map[string]string{"IKESU_PLUGIN_EVENT": name, "IKESU_PLUGIN_EVENT_JSON": string(data)}); err != nil {
-				return err
-			}
+		errs = append(errs, e.startHooks(p, name, data, context)...)
+	}
+	return errors.Join(errs...)
+}
+
+func (e *Engine) startHooks(p Installed, name string, data json.RawMessage, context Context) []error {
+	var errs []error
+	for _, hook := range p.Events {
+		if hook.On != name || !supported(effectivePlatforms(hook.Platforms, p.Platforms)) {
+			continue
+		}
+		if _, err := e.start(p, hook.Command, "", name, context, map[string]string{"IKESU_PLUGIN_EVENT": name, "IKESU_PLUGIN_EVENT_JSON": string(data)}); err != nil {
+			errs = append(errs, fmt.Errorf("plugin %s event %s: %w", p.ID, name, err))
 		}
 	}
-	return nil
+	return errs
 }
 
 // RecordDiscarded records queued events that cannot start during shutdown.

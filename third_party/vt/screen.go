@@ -30,6 +30,7 @@ type Screen struct {
 
 // NewScreen creates a new screen.
 func NewScreen(w, h int) *Screen {
+	w, h = max(w, 1), max(h, 1)
 	s := Screen{
 		buf:        newScreenBuffer(w, h),
 		scrollback: NewScrollback(DefaultScrollbackSize),
@@ -288,6 +289,10 @@ func (s *Screen) SaveCursor() {
 func (s *Screen) RestoreCursor() {
 	old := s.cur.Position
 	s.cur = s.saved
+	// The screen may have shrunk since the cursor was saved, so the restored
+	// position is clamped to the current buffer.
+	s.cur.X = max(0, min(s.cur.X, s.buf.Width()-1))
+	s.cur.Y = max(0, min(s.cur.Y, s.buf.Height()-1))
 
 	if s.cb.CursorPosition != nil && (old.X != s.cur.X || old.Y != s.cur.Y) {
 		s.cb.CursorPosition(old, s.cur.Position)

@@ -306,7 +306,7 @@ func TestRuntimeReasonFromOriginalEnvironment(t *testing.T) {
 									}
 								}
 							}
-							if text, err := s.cli("decision", "answer", decision.DecisionID, "approve"); err != nil {
+							if text, err := s.cliTTY("decision", "answer", decision.DecisionID, "approve"); err != nil {
 								t.Fatal(text, err)
 							}
 							if tc.name == "outer-approval" || tc.name == "approved-binary-unchanged" || tc.name == "approved-binary-symlink-unchanged" || tc.name == "approved-binary-readonly-file" {
@@ -424,7 +424,7 @@ func TestRawDecisionCannotForgeGuardExecution(t *testing.T) {
 	claim := api.GuardExecutionClaim{CommandHash: strings.Repeat("a", 64), Rule: "rm-paths"}
 	var created api.DecisionResult
 	s.rpc(api.MethodDecisionCreate, api.DecisionCreateParams{Kind: "command_guard", Title: "untrusted request", Origin: &api.DecisionOrigin{PaneID: "p1"}, GuardExecution: &claim, Options: []api.DecisionOption{{ID: "approve", Label: "承認", Role: "approve"}}}, &created)
-	if text, err := s.cli("decision", "answer", created.Decision.DecisionID, "approve"); err != nil {
+	if text, err := s.cliTTY("decision", "answer", created.Decision.DecisionID, "approve"); err != nil {
 		t.Fatal(text, err)
 	}
 	var result api.GuardApprovedResult

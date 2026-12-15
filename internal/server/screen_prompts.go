@@ -426,7 +426,11 @@ func (h *screenPromptHub) scan(s *Server) {
 		if w == nil && p != nil && s.app.PaneAgentStatusKey(pid) == "blocked" {
 			w = &screenPromptWatch{signature: p.Signature(), prompt: p, lastMatched: true}
 			if p.Params.Origin != nil && p.Params.Origin.Tool != "" && p.Params.TimeoutMS != nil {
-				w.permissionDeadline = time.Now().Add(time.Duration(*p.Params.TimeoutMS) * time.Millisecond)
+				// An overflowing timeout would become a deadline in the past;
+				// treat it as no deadline instead.
+				if d, ok := timeoutMS(p.Params.TimeoutMS, 0); ok {
+					w.permissionDeadline = time.Now().Add(d)
+				}
 			}
 			if s.isClaudeQuestion(pid, p) {
 				w.transcriptDeadline = time.Now().Add(claudeTranscriptWait)

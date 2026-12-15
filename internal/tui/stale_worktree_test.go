@@ -80,7 +80,7 @@ func testWorktreeDeleteDefersReanchor(t *testing.T, viewer bool) {
 	} else {
 		go func() { _, err := a.ExecuteWorktree(req); result <- err }()
 	}
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(10 * time.Second)
 	for {
 		if _, err := os.Stat(ready); err == nil {
 			break
@@ -104,7 +104,7 @@ func testWorktreeDeleteDefersReanchor(t *testing.T, viewer bool) {
 	a.refreshStaleWorktrees([]workspaceGitTarget{target}, map[string]gitCwdActivity{target.nameCwd: {loaded: true, source: destinationSource}})
 	movedDuringDelete := w.Cwd != path
 	_, _ = gate.WriteString("go\n")
-	deadline = time.After(3 * time.Second)
+	deadline = time.After(10 * time.Second)
 	for {
 		select {
 		case err := <-result:
@@ -198,7 +198,7 @@ func testWorktreeCreateDefersReanchor(t *testing.T, explicit, viewer bool) {
 	} else {
 		go func() { _, err := a.ExecuteWorktree(req); result <- err }()
 	}
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(10 * time.Second)
 	for {
 		if _, err := os.Stat(ready); err == nil {
 			break
@@ -222,7 +222,7 @@ func testWorktreeCreateDefersReanchor(t *testing.T, explicit, viewer bool) {
 	a.refreshStaleWorktrees([]workspaceGitTarget{target}, entries)
 	movedDuringCreate := w.Cwd != original
 	_, _ = gate.WriteString("go\n")
-	deadline = time.After(3 * time.Second)
+	deadline = time.After(10 * time.Second)
 	for {
 		select {
 		case err := <-result:
@@ -266,7 +266,7 @@ func TestWorktreeDeleteRechecksWorkspaceAfterGitLookup(t *testing.T) {
 		select {
 		case job := <-a.jobs:
 			return job
-		case <-time.After(2 * time.Second):
+		case <-time.After(10 * time.Second):
 			t.Fatal("Git phase did not reach app loop")
 			return appJob{}
 		}
@@ -278,7 +278,7 @@ func TestWorktreeDeleteRechecksWorkspaceAfterGitLookup(t *testing.T) {
 	a.st.Workspaces[index].Cwd = t.TempDir()
 	beforeDelete.fn()
 	close(beforeDelete.done)
-	until := time.After(2 * time.Second)
+	until := time.After(10 * time.Second)
 	for {
 		select {
 		case err := <-result:

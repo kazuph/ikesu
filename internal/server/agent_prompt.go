@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"fmt"
-	"math"
 	"strings"
 	"time"
 
@@ -61,8 +60,8 @@ func (s *Server) agentPrompt(ctx context.Context, req *api.Request) api.Response
 		return api.Failure(req.ID, "empty_agent_prompt", "agent prompt must not be empty")
 	}
 	if p.Wait != nil {
-		if p.Wait.TimeoutMS != nil && *p.Wait.TimeoutMS > math.MaxInt64/uint64(time.Millisecond) {
-			return api.Failure(req.ID, api.ErrInvalidRequest, "timeout_ms is too large")
+		if _, ok := timeoutMS(p.Wait.TimeoutMS, 0); !ok {
+			return api.Failure(req.ID, api.ErrInvalidRequest, timeoutMSTooLarge)
 		}
 		for _, status := range p.Wait.Until {
 			switch status {

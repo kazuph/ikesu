@@ -204,6 +204,26 @@ func procStartTime(pid int) (time.Time, bool) {
 	return time.Unix(boot, 0).Add(time.Duration(ticks) * time.Second / procClockTicks), true
 }
 
+// processIdentity is the start time in clock ticks since boot (stat field 22).
+func processIdentity(pid int) (string, bool) {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return "", false
+	}
+	i := strings.LastIndex(string(b), ")")
+	if i < 0 {
+		return "", false
+	}
+	f := strings.Fields(string(b[i+1:]))
+	if len(f) < 20 {
+		return "", false
+	}
+	if _, err := strconv.ParseUint(f[19], 10, 64); err != nil {
+		return "", false
+	}
+	return f[19], true
+}
+
 func bootTime() (int64, bool) {
 	b, err := os.ReadFile("/proc/stat")
 	if err != nil {
@@ -216,4 +236,63 @@ func bootTime() (int64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// procSession parses session (field 6) and tty_nr (field 7) of /proc/<pid>/stat.
+func procSession(pid int) (int, bool, bool) {
+	b, err := os.ReadFile("/proc/" + itoa(pid) + "/stat")
+	if err != nil {
+		return 0, false, false
+	}
+	s := string(b)
+	i := strings.LastIndex(s, ")")
+	if i < 0 {
+		return 0, false, false
+	}
+	f := strings.Fields(s[i+1:])
+	if len(f) < 5 {
+		return 0, false, false
+	}
+	sid, err := strconv.Atoi(f[3])
+	if err != nil || sid <= 0 {
+		return 0, false, false
+	}
+	tty, err := strconv.Atoi(f[4])
+	if err != nil {
+		return 0, false, false
+	}
+	return sid, tty != 0, true
+}
+
+func liveSessions(sids map[int]bool) (map[int]bool, bool) {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil, false
+	}
+	live := map[int]bool{}
+	for _, entry := range entries {
+		if _, err := strconv.Atoi(entry.Name()); err != nil {
+			continue
+		}
+		b, err := os.ReadFile("/proc/" + entry.Name() + "/stat")
+		if err != nil {
+			if !os.IsNotExist(err) && !os.IsPermission(err) {
+				return nil, false
+			}
+			continue
+		}
+		s := string(b)
+		i := strings.LastIndex(s, ")")
+		if i < 0 {
+			continue
+		}
+		f := strings.Fields(s[i+1:])
+		if len(f) < 4 || f[0] == "Z" || f[0] == "X" {
+			continue
+		}
+		if sid, err := strconv.Atoi(f[3]); err == nil && sids[sid] {
+			live[sid] = true
+		}
+	}
+	return live, true
 }

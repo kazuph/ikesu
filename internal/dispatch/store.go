@@ -128,6 +128,7 @@ CREATE TABLE IF NOT EXISTS dispatches (
   status        TEXT NOT NULL,
   completion    TEXT,
   runner_pid    INTEGER,
+  runner_identity TEXT,
   log_path      TEXT,
   read_at       TEXT,
   caller_pane   TEXT,
@@ -293,6 +294,9 @@ func Open(path string) (*Store, error) {
 	if err := s.ensureColumn("dispatches", "pane_generation", "pane_generation TEXT"); err != nil {
 		return fail(err)
 	}
+	if err := s.ensureColumn("dispatches", "runner_identity", "runner_identity TEXT"); err != nil {
+		return fail(err)
+	}
 	if err := s.ensureColumn("pane_sessions", "session_start_source", "session_start_source TEXT"); err != nil {
 		return fail(err)
 	}
@@ -400,24 +404,38 @@ func (s *Store) Close() error {
 }
 
 // ensureColumn adds a column introduced after the first schema version.
+// Another connection may add it at the same time; finding it present after a
+// failed ALTER is success.
 func (s *Store) ensureColumn(table, column, decl string) error {
+	present, err := s.hasColumn(table, column)
+	if err != nil || present {
+		return err
+	}
+	alterErr := s.db.Exec("ALTER TABLE " + table + " ADD COLUMN " + decl)
+	if alterErr == nil {
+		return nil
+	}
+	if present, err := s.hasColumn(table, column); err == nil && present {
+		return nil
+	}
+	return alterErr
+}
+
+func (s *Store) hasColumn(table, column string) (bool, error) {
 	st, _, err := s.db.Prepare("SELECT name FROM pragma_table_info(?)")
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer st.Close()
 	if err := st.BindText(1, table); err != nil {
-		return err
+		return false, err
 	}
 	for st.Step() {
 		if st.ColumnText(0) == column {
-			return nil
+			return true, nil
 		}
 	}
-	if err := st.Err(); err != nil {
-		return err
-	}
-	return s.db.Exec("ALTER TABLE " + table + " ADD COLUMN " + decl)
+	return false, st.Err()
 }
 
 // --- low-level helpers (callers must hold s.mu) ---

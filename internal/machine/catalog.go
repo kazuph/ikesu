@@ -132,7 +132,11 @@ func Probe(ctx context.Context, target string) error {
 }
 
 func (c Catalog) Add(ctx context.Context, target, label, session string) (Profile, error) {
-	if err := ValidateAdd(c.Load(), target, label, session); err != nil {
+	current, err := c.Read()
+	if err != nil {
+		return Profile{}, fmt.Errorf("read machine catalog %s: %w; machine was not saved", c.Path, err)
+	}
+	if err := ValidateAdd(current, target, label, session); err != nil {
 		return Profile{}, err
 	}
 	if err := Probe(ctx, target); err != nil {
@@ -222,7 +226,13 @@ func (c Catalog) update(fn func([]Profile) ([]Profile, error)) error {
 		return err
 	}
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
-	profiles, err := fn(c.Load())
+	// Fail closed: an unreadable catalog must never be treated as empty, or a
+	// write would replace every saved machine with only the new change.
+	current, err := c.Read()
+	if err != nil {
+		return fmt.Errorf("read machine catalog %s: %w; the file was left unchanged", c.Path, err)
+	}
+	profiles, err := fn(current)
 	if err != nil {
 		return err
 	}

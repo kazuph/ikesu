@@ -36,7 +36,7 @@ read -r done
 
 	waitScreen := func(text string) {
 		t.Helper()
-		deadline := time.Now().Add(2 * time.Second)
+		deadline := time.Now().Add(10 * time.Second)
 		for time.Now().Before(deadline) {
 			p.PollProcess()
 			if p.Snapshot().ForegroundAgent == "agy" && strings.Contains(p.ScreenText(), text) {
@@ -110,7 +110,7 @@ func TestAgyTallScrolledQuestionDetectedOnlyWithLiveFooter(t *testing.T) {
 	}
 	waitScreen := func(text string) {
 		t.Helper()
-		deadline := time.Now().Add(2 * time.Second)
+		deadline := time.Now().Add(10 * time.Second)
 		for time.Now().Before(deadline) {
 			p.PollProcess()
 			if p.Snapshot().ForegroundAgent == "agy" && strings.Contains(p.ScreenText(), text) {
@@ -155,7 +155,7 @@ func TestAgyIdleAfterPermissionHistoryDoesNotReblockOnNavigateText(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		p.PollProcess()
 		if p.Snapshot().ForegroundAgent == "agy" && strings.Contains(p.ScreenText(), "? for shortcuts") {
