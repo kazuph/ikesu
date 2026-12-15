@@ -116,6 +116,11 @@ func atoi(s string) int {
 	return n
 }
 
+func lineEditing(fd int) bool {
+	t, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+	return err == nil && t != nil && t.Lflag&unix.ICANON == 0
+}
+
 func flushInput(fd int) error {
 	return unix.IoctlSetPointerInt(fd, unix.TCFLSH, unix.TCIFLUSH)
 }
