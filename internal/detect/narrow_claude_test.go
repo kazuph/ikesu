@@ -15,7 +15,7 @@ func TestClaudeNarrowRealQuestionIsBlocked(t *testing.T) {
 	if d.State != Blocked || d.RuleID != "live_blocked_form" {
 		t.Fatal(d)
 	}
-	if m := manifestFor("claude"); m.version != "2026.12.15.1" {
+	if m := manifestFor("claude"); m.version != "2026.12.15.2" {
 		t.Fatal(m.version)
 	}
 }
@@ -97,6 +97,10 @@ func TestClaudeAskTabsAreBlocked(t *testing.T) {
 		"claude-ask-tabs-writein-narrow", "claude-ask-tabs-scrolled-detection",
 		// A single Ask in a narrow pane has the same short footer.
 		"claude-ask-single-narrow",
+		// Long headers wrap the tab bar onto 2, 3 and 5 rows (49, 35 and 26
+		// columns); at 26 columns the footer is only "esc to cancel".
+		"claude-ask-tabs-2rows-long-q1", "claude-ask-tabs-3rows-q1", "claude-ask-tabs-3rows-q2",
+		"claude-ask-tabs-5rows-q2", "claude-ask-tabs-scrolled-q2",
 	} {
 		t.Run(name, func(t *testing.T) {
 			b, err := os.ReadFile("../screenprompt/testdata/" + name + ".txt")
@@ -121,8 +125,12 @@ func TestClaudeAskTabsShortFooterNeedsTheAsk(t *testing.T) {
 		return string(b)
 	}
 	q1, single := read("claude-ask-tabs-narrow-q1"), read("claude-ask-single-narrow")
-	wrapped := read("claude-ask-tabs-4q-narrow-multi")
+	wrapped, tall := read("claude-ask-tabs-4q-narrow-multi"), read("claude-ask-tabs-5rows-q2")
 	for _, screen := range []string{
+		strings.Replace(tall, "Ask  Architecture", "Help  Architecture", 1),
+		strings.Replace(tall, "\n   Submit\n", "\n\n", 1),
+		strings.Replace(tall, "esc to cancel", "", 1),
+		tall + "\n❯ next prompt",
 		strings.Replace(q1, "Ask  Color", "Help  Color", 1),
 		strings.Replace(q1, "Size   Submit", "Size", 1),
 		strings.Replace(wrapped, "\n   Submit\n", "\n\n", 1),
@@ -136,5 +144,25 @@ func TestClaudeAskTabsShortFooterNeedsTheAsk(t *testing.T) {
 		if d := Detect("claude", Input{Screen: screen}); d.State == Blocked {
 			t.Fatalf("not a live Ask: %+v\n%s", d, screen)
 		}
+	}
+}
+
+// A reviewer's 49-column probe: tabs that wrap onto three rows.
+func TestClaudeAskTabsWrappedOntoThreeRows(t *testing.T) {
+	screen := strings.Join([]string{
+		"─────────────────────────────────────────────────",
+		"  Ask  Architecture ✔   Deployment",
+		"   Monitoring   Rollback",
+		"   Submit",
+		"",
+		"  Is the deployment fine?",
+		"  ❯ 1. Yes",
+		"    2. No",
+		"    3. Type something else",
+		"",
+		"  enter to select · esc to cancel",
+	}, "\n")
+	if d := Detect("claude", Input{Screen: screen}); d.State != Blocked || d.RuleID != "live_blocked_form" {
+		t.Fatalf("%+v", d)
 	}
 }
