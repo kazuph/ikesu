@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/kazuph/ikesu/internal/runtime"
 	"os"
 	"path/filepath"
 	"time"
@@ -163,6 +164,7 @@ func (uses pruneUses) protection(dir os.FileInfo, except int) string {
 // off it. viewers is evaluated on the app loop to include current selections.
 func (a *App) PruneScan(ctx context.Context, generation string, viewers func() []*Viewer) endpoint.PruneScanResult {
 	result := endpoint.PruneScanResult{ServerGeneration: generation, Protected: map[string]int{}}
+	a.pollPruneProcesses(ctx, -1)
 	var targets []pruneTarget
 	if !a.DoContext(ctx, func() {
 		attached, cwds := viewers(), a.pruneCwds()
@@ -244,6 +246,7 @@ func (a *App) pruneOne(ctx context.Context, candidate endpoint.PruneCandidate, v
 	var root, repo string
 	var directory os.FileInfo
 	refresh := func(closeSpace bool) string {
+		a.pollPruneProcesses(checkoutCtx, candidate.Workspace)
 		reason := "server unavailable"
 		a.DoContext(checkoutCtx, func() {
 			if !allowed() || a.handoffStarting {
@@ -395,3 +398,36 @@ func (a *App) localPruneInput(ev input.Event) {
 }
 
 func noPruneViewers() []*Viewer { return nil }
+
+// pollPruneProcesses observes the foreground process of every pane in the
+// linked worktree workspaces (or only workspace id when id >= 0) off the app
+// loop. The pane state a candidate carries includes the foreground pid, and
+// the published observation can lag a pane that just opened; without a
+// fresh scan on both sides, the exec check would see a newer pid than the
+// preview and skip the workspace as changed.
+func (a *App) pollPruneProcesses(ctx context.Context, id int) {
+	if a.sup == nil {
+		return
+	}
+	var panes []*runtime.Pane
+	if !a.DoContext(ctx, func() {
+		for _, ws := range a.st.Workspaces {
+			if ws.Worktree == nil || !ws.Worktree.IsLinkedWorktree || id >= 0 && ws.ID != id {
+				continue
+			}
+			for _, pid := range a.st.WorkspacePaneIDs(ws) {
+				if pane := a.sup.Get(pid); pane != nil {
+					panes = append(panes, pane)
+				}
+			}
+		}
+	}) {
+		return
+	}
+	for _, pane := range panes {
+		if ctx.Err() != nil {
+			return
+		}
+		pane.PollProcess()
+	}
+}
