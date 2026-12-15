@@ -208,6 +208,8 @@ func Check(l Ledger, r Repo) error {
 			if kinds["go-test"]+kinds["go-fuzz"]+kinds["exhaustive"]+kinds["file-test"] == 0 {
 				fail("%s: class tested needs test evidence", where)
 			}
+		case Unverified:
+			// Listed so the gap is visible; it needs no evidence.
 		}
 		if e.Class != Unverified && len(e.Configs) == 0 {
 			fail("%s: configs (where the evidence runs) are required", where)
