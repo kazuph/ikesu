@@ -245,10 +245,9 @@ func (s *Scan) AddLeanAudit(receipt io.Reader) error {
 //
 // Every theorem this auditor knows must be declared with the hashes it
 // regenerated. A declared theorem it does not know (one a later PR added to
-// the claim list) cannot be checked here: it is kept as declared, and Compare
-// lists it as an addition, so it merges only with the owner's approval. The
-// assure job checks every declared theorem against the Lean kernel with the
-// head's own claim list.
+// the claim list) cannot be checked here: it is kept as declared and Compare
+// records it as an addition. The assure job checks every declared theorem
+// against the Lean kernel with the head's own claim list.
 func (s *Scan) AddDeclaredLean(declarations []LeanProof) error {
 	byName := make(map[string]LeanProof, len(declarations))
 	for _, declared := range declarations {
