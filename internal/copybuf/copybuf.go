@@ -160,6 +160,9 @@ func Motion(lines [][]uv.Cell, motion string, row, col int) (Point, bool) {
 	if n == 0 || row < 0 || row >= n {
 		return Point{row, col}, false
 	}
+	// A column left of the row is its first cell; the scans index the row
+	// from col and must not start before it.
+	col = max(col, 0)
 	from := Point{row, col}
 	cur := lines[row]
 	switch motion {

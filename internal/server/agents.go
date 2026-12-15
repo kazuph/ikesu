@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/kazuph/ikesu/internal/layout"
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/runtime"
+	"github.com/kazuph/ikesu/internal/tui"
 )
 
 // agentInfoAt builds the AgentInfo view for a pane. Name is the manual
@@ -122,6 +124,9 @@ func (s *Server) agentRename(id string, p api.AgentRenameParams) api.Response {
 	if p.Name != nil {
 		name = *p.Name
 	}
+	if err := model.ValidatePaneLabel(name); err != nil {
+		return api.Failure(id, api.ErrInvalidRequest, err.Error())
+	}
 	if name != "" {
 		var dup []string
 		s.eachPane(func(pid, _, _ int) {
@@ -189,6 +194,9 @@ func (s *Server) agentStart(req *api.Request, p api.AgentStartParams) (api.Respo
 	id := req.ID
 	if len(p.Argv) == 0 {
 		return api.Failure(id, api.ErrInvalidRequest, "argv must not be empty"), nil
+	}
+	if err := model.ValidatePaneLabel(p.Name); err != nil {
+		return api.Failure(id, api.ErrInvalidRequest, err.Error()), nil
 	}
 	st := s.app.State()
 	var wsIdx int
@@ -259,11 +267,11 @@ func (s *Server) agentStart(req *api.Request, p api.AgentStartParams) (api.Respo
 		ws := st.Workspaces[wsIdx]
 		// Implicit pane add: split the traversal-last leaf, appended to
 		// logical order (SPEC G1).
-		if err := s.app.ExecCmd(model.CmdSplitImplicit{
+		if err := s.app.ExecCmdStarted(model.CmdSplitImplicit{
 			Workspace: wsIdx, Tab: tabIdx, Dir: dir,
 			Ratio: 0.5, Focus: p.Focus, Cwd: cwd, Env: env, Argv: argv, AgentCommand: agentCommand,
 		}); err != nil {
-			return api.Failure(id, api.ErrInvalidRequest, err.Error()), nil
+			return agentStartFailure(id, err), nil
 		}
 		pids := ws.Tabs[tabIdx].Layout.PaneIDs()
 		if len(pids) == 0 {
@@ -275,10 +283,10 @@ func (s *Server) agentStart(req *api.Request, p api.AgentStartParams) (api.Respo
 			return api.Failure(id, api.ErrInvalidRequest,
 				"--tab requires --split (a tab holds panes; a new pane without --split opens a new tab)"), nil
 		}
-		if err := s.app.ExecCmd(model.CmdNewTab{
+		if err := s.app.ExecCmdStarted(model.CmdNewTab{
 			Workspace: wsIdx, Cwd: cwd, Env: env, NoFocus: !p.Focus, Argv: argv, AgentCommand: agentCommand,
 		}); err != nil {
-			return api.Failure(id, api.ErrInvalidRequest, err.Error()), nil
+			return agentStartFailure(id, err), nil
 		}
 		ws := st.Workspaces[wsIdx]
 		tabIdx = len(ws.Tabs) - 1
@@ -365,4 +373,14 @@ func (s *Server) finishTypedAgentStart(ctx context.Context, id string, t *typedA
 		}
 	})
 	return resp
+}
+
+// agentStartFailure answers an agent start whose pane did not start; the
+// pane was already closed by ExecCmdStarted, so no id of it is returned.
+func agentStartFailure(id string, err error) api.Response {
+	var spawn *tui.SpawnError
+	if errors.As(err, &spawn) {
+		return api.Failure(id, api.ErrInvalidRequest, "agent process could not start: "+spawn.Err.Error())
+	}
+	return api.Failure(id, api.ErrInvalidRequest, err.Error())
 }

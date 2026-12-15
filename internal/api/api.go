@@ -13,7 +13,9 @@ import (
 )
 
 // Protocol is the ikesu wire protocol version. It is independent of herdr's
-// protocol number; only the documented subset of methods is implemented.
+// protocol number. Which herdr schema methods are implemented, and which
+// methods are ikesu additions, is listed in docs/ref/ikesu-api-coverage.md
+// (checked against these constants by TestAPICoverageDocListsEveryMethod).
 const Protocol = 1
 
 // Method names implemented by the server.

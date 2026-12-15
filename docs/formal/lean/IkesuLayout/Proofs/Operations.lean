@@ -8,7 +8,7 @@ theorem step_wf : Spec.StepWF := by
   intro ρ ops l op hw admissible
   cases op with
   | splitAt target dir fresh ratio focus =>
-    exact split_wf ops hw target dir fresh ratio focus false admissible
+    exact split_wf ops hw target dir fresh ratio focus false
   | close pane => exact close_wf hw pane true
   | focus pane =>
     simp only [step, stepResult]
@@ -36,9 +36,9 @@ theorem step_wf : Spec.StepWF := by
     simp only [step, stepResult]
     split
     · exact hw
-    · exact split_wf ops hw _ dir fresh ratio focus true admissible
+    · exact split_wf ops hw _ dir fresh ratio focus true
   | removeLeaf pane => exact close_wf hw pane false
-  | splitFocused dir fresh => exact split_wf ops hw l.focus dir fresh ops.half true false admissible
+  | splitFocused dir fresh => exact split_wf ops hw l.focus dir fresh ops.half true false
   | setRatioAt path ratio =>
     apply hw.withRoot
     rw [Tree.leaves_editRatio]
@@ -70,10 +70,10 @@ theorem admissible_step_exists : Spec.AdmissibleStepExists := by
     intro hm
     have h := le_sum_of_mem l.root.leaves id hm
     omega
-  refine ⟨id, hfresh, ?_, step_wf ρ ops l (.splitFocused .vertical id) hw hfresh, ?_, ?_⟩
-  · simp [stepResult, splitLayout, hw.focus_mem]
-  · simpa [step, stepResult, splitLayout, hw.focus_mem] using
+  refine ⟨id, trivial, ?_, step_wf ρ ops l (.splitFocused .vertical id) hw trivial, ?_, ?_⟩
+  · simp [stepResult, splitLayout, hw.focus_mem, hfresh]
+  · simpa [step, stepResult, splitLayout, hw.focus_mem, hfresh] using
       leaves_splitAt_perm l.root l.focus .vertical id (ops.clamp ops.half) hw.nodup hw.focus_mem
-  · simp [step, stepResult, splitLayout, hw.focus_mem]
+  · simp [step, stepResult, splitLayout, hw.focus_mem, hfresh]
 
 end IkesuLayout

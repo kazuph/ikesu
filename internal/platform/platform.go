@@ -66,8 +66,33 @@ func PPID(pid int) int {
 // ProcStart returns the start time of pid, best effort, via `ps etimes`.
 // Used by the session-file observer to correlate a freshly created agent
 // session file with the process that started it.
+// ProcessIdentity returns pid's start time at the platform's full precision
+// as an opaque string. Two processes that ever held the same pid differ, so a
+// recorded identity proves a later signal still targets the same process.
+func ProcessIdentity(pid int) (string, bool) {
+	if pid <= 0 {
+		return "", false
+	}
+	return processIdentity(pid)
+}
+
 func ProcStart(pid int) (time.Time, bool) {
 	// macOS は sysctl で読む。ps を起動すると、ペインの観察のたびにプロセスを作り、サーバーの CPU を食っていた
 	// （2026-11-17 の CPU プロファイルで ps の起動と環境の掃除が約2割）。
 	return procStartTime(pid)
+}
+
+// ProcSession reports the session id of pid and whether it has a controlling
+// terminal. ok is false when either cannot be read; callers that use it for
+// authorization must treat that as "unknown", never as "outside".
+func ProcSession(pid int) (sid int, hasTTY bool, ok bool) { return procSession(pid) }
+
+// LiveSessions reports which of sids still have a live (non-zombie) member
+// process. ok is false when the process table cannot be read; callers that use
+// it for authorization must then keep treating every sid as live.
+func LiveSessions(sids map[int]bool) (live map[int]bool, ok bool) {
+	if len(sids) == 0 {
+		return map[int]bool{}, true
+	}
+	return liveSessions(sids)
 }

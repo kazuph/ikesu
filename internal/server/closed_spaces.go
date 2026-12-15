@@ -53,8 +53,14 @@ func (s *Server) closedSpaceEntries() []closedSpaceEntry {
 		c.loaded = true
 		if data, err := os.ReadFile(closedSpacesPath(s.dir)); err == nil {
 			if err := json.Unmarshal(data, &c.entries); err != nil {
-				fmt.Fprintf(os.Stderr, "ikesu: ignoring closed spaces list: %v\n", err)
 				c.entries = nil
+				// Keep the damaged list instead of overwriting it with the
+				// next record.
+				if backup, moveErr := session.MoveAside(closedSpacesPath(s.dir), time.Now()); moveErr != nil {
+					fmt.Fprintf(os.Stderr, "ikesu: warning: ignoring closed spaces list: %v (could not keep a copy: %v)\n", err, moveErr)
+				} else {
+					fmt.Fprintf(os.Stderr, "ikesu: warning: ignoring closed spaces list: %v; kept it as %s\n", err, backup)
+				}
 			}
 		}
 	}
@@ -216,12 +222,7 @@ func (s *Server) persistClosedSpaces() {
 		// Claim the sequence before writing: an older list never replaces
 		// a newer one, even when the newer write failed.
 		c.writeSeq = seq
-		tmp := path + ".tmp"
-		if err := os.WriteFile(tmp, data, 0o600); err != nil {
-			fmt.Fprintf(os.Stderr, "ikesu: closed spaces: %v\n", err)
-			return
-		}
-		if err := os.Rename(tmp, path); err != nil {
+		if err := session.WriteFileAtomic(path, data, 0o600); err != nil {
 			fmt.Fprintf(os.Stderr, "ikesu: closed spaces: %v\n", err)
 		}
 	}()

@@ -24,20 +24,7 @@ func SaveHistory(dir string, h History) error {
 	if err != nil {
 		return err
 	}
-	path := HistoryPath(dir)
-	file, err := os.CreateTemp(dir, ".session-history-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(file.Name())
-	if _, err = file.Write(data); err != nil {
-		file.Close()
-		return err
-	}
-	if err = file.Close(); err != nil {
-		return err
-	}
-	return os.Rename(file.Name(), path)
+	return WriteFileAtomic(HistoryPath(dir), data, 0o600)
 }
 
 // ErrHistoryUnavailable marks an older or newer pane history format.

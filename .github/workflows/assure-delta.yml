@@ -1,13 +1,18 @@
 name: Assure delta
 
+# pull_request_target runs this file as it is on the base branch, so a PR
+# cannot edit the audit that judges it. The PR tree is only read and
+# type-checked by tools built from the base; the token is read-only and no
+# secrets are used. No step may run PR code here: this job runs in the
+# default branch's context of a public repository, where PR code could reach
+# the Actions runtime and caches the release workflows restore. Checks that
+# run PR code (the checker against the base tests) live in ci.yml.
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
-  pull-requests: read
-  issues: read
 
 jobs:
   assure-delta:
@@ -15,7 +20,8 @@ jobs:
     timeout-minutes: 15
     env:
       ASSURE_BASE: ${{ github.event.pull_request.base.sha }}
-      ASSURE_MERGE: ${{ github.sha }}
+      # Verified below: parent 1 is the base and parent 2 the PR head.
+      ASSURE_MERGE_REF: refs/pull/${{ github.event.pull_request.number }}/merge
       ASSURE_HEAD: ${{ github.event.pull_request.head.sha }}
       ASSURE_PR: ${{ github.event.pull_request.number }}
       GOTOOLCHAIN: local
@@ -29,9 +35,20 @@ jobs:
           path: base
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.ASSURE_MERGE_REF }}
+          path: merged
+          fetch-depth: 0
+          persist-credentials: false
       - name: Record the audited PR tree
         shell: bash
         run: |
+          merged="$GITHUB_WORKSPACE/merged"
+          test "$(git -C "$merged" rev-parse HEAD^1)" = "$ASSURE_BASE"
+          test "$(git -C "$merged" rev-parse HEAD^2)" = "$ASSURE_HEAD"
+          ASSURE_MERGE=$(git -C "$merged" rev-parse HEAD)
+          echo "ASSURE_MERGE=$ASSURE_MERGE" >> "$GITHUB_ENV"
           jq -n --arg repo "$GITHUB_REPOSITORY" --argjson pr "$ASSURE_PR" \
             --arg base "$ASSURE_BASE" --arg head "$ASSURE_HEAD" --arg merge "$ASSURE_MERGE" \
             --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
@@ -58,13 +75,6 @@ jobs:
           else
             test -f docs/formal/TRUST_LEDGER.json
           fi
-      - uses: actions/checkout@v4
-        if: steps.bootstrap.outputs.skip != 'true'
-        with:
-          ref: ${{ github.sha }}
-          path: merged
-          fetch-depth: 0
-          persist-credentials: false
       - uses: actions/setup-go@v5
         if: steps.bootstrap.outputs.skip != 'true'
         with:
@@ -87,16 +97,10 @@ jobs:
         shell: bash
         run: |
           "$GITHUB_WORKSPACE/base/scripts/assure.sh" vet "$RUNNER_TEMP/ikesu-vet" "$GITHUB_WORKSPACE/merged" "$RUNNER_TEMP"
-      - name: Read current PR comments
-        if: steps.bootstrap.outputs.skip != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$ASSURE_PR/comments?per_page=100" > "$RUNNER_TEMP/assure-comments.json"
       - name: Compare the independently generated trust ledger
         if: steps.bootstrap.outputs.skip != 'true'
         shell: bash
         run: |
           "$RUNNER_TEMP/ikesu-ledger" delta --root "$GITHUB_WORKSPACE/merged" \
-            --base "$ASSURE_BASE" --head "$ASSURE_MERGE" --approval-head "$ASSURE_HEAD" --repo "$GITHUB_REPOSITORY" --pr "$ASSURE_PR" \
-            --vet-json "linux/amd64=$RUNNER_TEMP/linux.json" --vet-json "darwin/arm64=$RUNNER_TEMP/darwin.json" \
-            --approval-comments "$RUNNER_TEMP/assure-comments.json"
+            --base "$ASSURE_BASE" --head "$ASSURE_MERGE" \
+            --vet-json "linux/amd64=$RUNNER_TEMP/linux.json" --vet-json "darwin/arm64=$RUNNER_TEMP/darwin.json"

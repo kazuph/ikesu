@@ -18,31 +18,31 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `e41ddd3176eb0cda36c6141a7396ff21120f4771f900e31fbf5080ef630a61a6`。仮定の SHA-256 は `d391e11e8b3859e407d09b4b05674bb5414cd9455942b46ccfd441a31eaada08`。
+基盤全体の SHA-256 は `48a2a862c6f48f59cab18466200ca69908dc002c5e758da5edec9b1c8e5fd37a`。仮定の SHA-256 は `a9e80240165b9ba71a3cfdb0c025b98bc2ee879c766aa52b89f211727f6f0699`。
 
-- .github/workflows/ci.yml `6a8b7cee265c2e9f70f289af17708ddb7ab851ec203db6c56170bd362892446e`
+- .github/workflows/ci.yml `03735dc9553e44955fb44d30ac9ac0587d34efeafd15b702d7d01d7fd279eb97`
 - .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
-- docs/formal/APPROVERS `bb63c8509d794f4ff8f88b3fc2832b8ecea415ad3bb51d1f4f61e74f96ff6fdb`
-- docs/formal/lean/Audit.lean `bbf70801d4d6b7bfa6c92a491e6532f095e3a8f519fa6f85b0aee2f066035d9f`
-- docs/formal/lean/IkesuLayout.lean `c50e1002241cd4f9c101b8c41873442acf54e89e1be6b9cb42ae1dbb670eca63`
+- docs/formal/lean/Audit.lean `f64f877493d67b988b9d37e8f35d81f0544f0c07174bc512251fbedb9a901949`
+- docs/formal/lean/IkesuLayout.lean `9f0a209d249a66d8e6f047a209ffaad1b98f7c7b7d2bfd41be13cc6f7fd77128`
 - docs/formal/lean/IkesuLayout/Float.lean `0c60afd4daaa7a9e1cd0662cfcd446a92542e061f5dc9ab9345c4c659ed75116`
-- docs/formal/lean/IkesuLayout/Model.lean `6ebd8baa6441e038a65682ea855254024298151ba76ccaf762e95b20a0b9653d`
+- docs/formal/lean/IkesuLayout/Model.lean `2d24eaee2a478fd1012aa6b65982311b97898b5f049717e2e3b0a83bc3b9e98c`
+- docs/formal/lean/IkesuLayout/Proofs/Functional.lean `b795c11c7cd89323ff5f5363f9cc35dbc025227115436278702e00f04d5e6997`
 - docs/formal/lean/IkesuLayout/Proofs/Geometry.lean `50430f6303541b7dc64157e7a63de2d688e33cc623b35a9b5479f847ed0ebbaf`
-- docs/formal/lean/IkesuLayout/Proofs/Operations.lean `a6959bf8e083725f17d4c689fc08683bdeb3e35ebfb1e03ed2b428b57751f540`
+- docs/formal/lean/IkesuLayout/Proofs/Operations.lean `33ff0c0391a7912d84910bf61dce9738598f46a9a9b8f2d618cc0e6f6aafbafa`
 - docs/formal/lean/IkesuLayout/Proofs/Presets.lean `e14f478f585942f2035bcbf427cc824687ca39a7a2890a356275eaf1a2f0c83a`
 - docs/formal/lean/IkesuLayout/Proofs/Remove.lean `df145dd607086a2e9cbf60f93af3eb7451015904e8e6491fc3bd56c417a1160f`
 - docs/formal/lean/IkesuLayout/Proofs/Reorder.lean `a374e862e483e9932c640ea76114ab3c54bf795972c58a488522bf3ee72c6bb8`
-- docs/formal/lean/IkesuLayout/Proofs/Split.lean `53279abc6454c91ac8cdc2199a921367e0074090b8495ee61043aeebfb6315b0`
+- docs/formal/lean/IkesuLayout/Proofs/Split.lean `92e837f8d874c4f0a48e8634582503214972d8f0d71c05d87e8db54edc25c3c9`
 - docs/formal/lean/IkesuLayout/Proofs/TileCheck.lean `f55d078191f5cc61da0a106b292aaca4c994c0350633ed6073ac344d80eb48c9`
 - docs/formal/lean/IkesuLayout/Proofs/Tree.lean `0761af9791da420e1cd73771b38c0e288e29312f2ea463188dcdcc8652816376`
-- docs/formal/lean/IkesuLayout/Spec.lean `c74c8e692780d3b1cdddc75c7bb061c381614f4841cbd2fd1f9bcb7f8e2bd5f6`
+- docs/formal/lean/IkesuLayout/Spec.lean `ca03993002ebfbd57817aa78cdc0344c74997c0be28608b070aa0c52a08a0719`
 - docs/formal/lean/Oracle.lean `d4eb9e2addf56b0cb73966f01822321de2a475a79d3426d9a42fe8269e6c9fe7`
 - docs/formal/lean/lake-manifest.json `70c397c033252df0bcf3b5a5adda696b31621ac168f655a4343d1dd46e1d9ebf`
 - docs/formal/lean/lakefile.toml `b0705275ecab5fbc53f2527f28c1cf3ee3bb3f42bb5b76d7069957fa8a1b63d6`
 - docs/formal/lean/lean-toolchain `7dc000621e0046d1aada809e2b7177e64454645cf4c741e9daaf79c99ec2e7a2`
 - go.mod `d4b54270f338bfd779015d12a7e46bbef7458c52e8b9f649e78c639492173b02`
 - go.sum `d7df7ee2753ddf6b148b3d2bcabf1332fb58d7fbf51799fc2805006339c2edf7`
-- scripts/assure.sh `6848517f97b8c9f29f7d958f3ebf17eb7e44159932e115e0e3155ff28ca3c511`
+- scripts/assure.sh `39c25466dfa656feb08d888863823f976aa5d2925c7d93ce1c434b0fea97ee07`
 - scripts/test-go.py `62de7ac0ee77a71bb85dd6c6ae050ba801c88a1edc47c2d81ae27c7878989bdf`
 - tools/assure/go.mod `251ff8c717a725160e85716cb428102597d179049114d05d0d3e23ad3d38b825`
 - tools/assure/go.sum `08717fa3d648dbf05ce81bd0fe6e307b4555056689bf9e136221d5bd46146061`
@@ -57,11 +57,11 @@ Go 1.27.5、スキーマ 2
 - .github/workflows/pages.yml
 - .github/workflows/relay-deploy.yml
 - .golangci.yml
-- docs/formal/APPROVERS
 - docs/formal/lean/Audit.lean
 - docs/formal/lean/IkesuLayout.lean
 - docs/formal/lean/IkesuLayout/Float.lean
 - docs/formal/lean/IkesuLayout/Model.lean
+- docs/formal/lean/IkesuLayout/Proofs/Functional.lean
 - docs/formal/lean/IkesuLayout/Proofs/Geometry.lean
 - docs/formal/lean/IkesuLayout/Proofs/Operations.lean
 - docs/formal/lean/IkesuLayout/Proofs/Presets.lean
@@ -353,6 +353,7 @@ Go 1.27.5、スキーマ 2
 - third_party/vt/flat_cell.go
 - third_party/vt/flat_cell_test.go
 - third_party/vt/focus.go
+- third_party/vt/fuzz_emulator_test.go
 - third_party/vt/go.mod
 - third_party/vt/go.sum
 - third_party/vt/graphics.go
@@ -364,16 +365,19 @@ Go 1.27.5、スキーマ 2
 - third_party/vt/handoff_ring_test.go
 - third_party/vt/handoff_test.go
 - third_party/vt/hot_mode_flags_test.go
+- third_party/vt/image_cursor_bound_test.go
 - third_party/vt/key.go
 - third_party/vt/keyboard_state.go
 - third_party/vt/keyboard_state_test.go
 - third_party/vt/keyboard_test.go
 - third_party/vt/lazy_alt_screen_contract_test.go
 - third_party/vt/lazy_alt_screen_test.go
+- third_party/vt/margin_clamp_test.go
 - third_party/vt/mode.go
 - third_party/vt/mouse.go
 - third_party/vt/osc.go
 - third_party/vt/osc_test.go
+- third_party/vt/pending_sequence_cap_test.go
 - third_party/vt/pixel_geometry.go
 - third_party/vt/plain_row_predicate_test.go
 - third_party/vt/reflow.go
@@ -394,6 +398,7 @@ Go 1.27.5、スキーマ 2
 - third_party/vt/reflow_shape_test.go
 - third_party/vt/reflow_stream_reference_test.go
 - third_party/vt/reflow_stream_test.go
+- third_party/vt/repeat_bound_test.go
 - third_party/vt/runtime_ascii.go
 - third_party/vt/runtime_ascii_alias_legacy_test.go
 - third_party/vt/runtime_ascii_flat.go
@@ -450,6 +455,8 @@ Go 1.27.5、スキーマ 2
 - tools/assure/analyzers/unsafeaudit/testdata/src/example/example.go
 - tools/assure/analyzers/unsafeaudit/unsafeaudit.go
 - tools/assure/analyzers/unsafeaudit/unsafeaudit_test.go
+- tools/assure/cmd/ikesu-ledger/config.go
+- tools/assure/cmd/ikesu-ledger/config_test.go
 - tools/assure/cmd/ikesu-ledger/delta.go
 - tools/assure/cmd/ikesu-ledger/delta_test.go
 - tools/assure/cmd/ikesu-ledger/main.go
@@ -457,6 +464,8 @@ Go 1.27.5、スキーマ 2
 - tools/assure/go.mod
 - tools/assure/go.sum
 - tools/assure/internal/audit/comments.go
+- tools/assure/internal/coverage/coverage.go
+- tools/assure/internal/coverage/coverage_test.go
 - tools/assure/internal/ledger/delta.go
 - tools/assure/internal/ledger/hashes.go
 - tools/assure/internal/ledger/lean.go
@@ -471,10 +480,17 @@ Go 1.27.5、スキーマ 2
 
 </details>
 
-## 例外と監査対象 (149 件)
+## 例外と監査対象 (170 件)
 
 | 種類 | ファイル | 宣言 | 通番 | 内容 |
 | --- | --- | --- | ---: | --- |
+| assembly | internal/approver/keychain_darwin.s |  | 0 | b7435f0e31172836c581d7cc2e2d5267f60654036156f4d65ffa71d03c3e2d44 |
+| cgo-directive | internal/approver/keychain_darwin.go | (package) | 1 | go:cgo_import_dynamic ikesu_approver_SecKeychainFindGenericPassword SecKeychainFindGenericPassword "/System/Library/Frameworks/Security.framework/Versions/A/Security" |
+| cgo-directive | internal/approver/keychain_darwin.go | (package) | 2 | go:cgo_import_dynamic ikesu_approver_SecKeychainAddGenericPassword SecKeychainAddGenericPassword "/System/Library/Frameworks/Security.framework/Versions/A/Security" |
+| cgo-directive | internal/approver/keychain_darwin.go | (package) | 3 | go:cgo_import_dynamic ikesu_approver_SecKeychainItemFreeContent SecKeychainItemFreeContent "/System/Library/Frameworks/Security.framework/Versions/A/Security" |
+| cgo-directive | internal/approver/keychain_darwin.go | (package) | 4 | go:cgo_import_dynamic ikesu_approver_SecKeychainItemDelete SecKeychainItemDelete "/System/Library/Frameworks/Security.framework/Versions/A/Security" |
+| cgo-directive | internal/approver/keychain_darwin.go | (package) | 5 | go:cgo_import_dynamic ikesu_approver_SecKeychainSetUserInteractionAllowed SecKeychainSetUserInteractionAllowed "/System/Library/Frameworks/Security.framework/Versions/A/Security" |
+| cgo-directive | internal/approver/keychain_darwin.go | (package) | 6 | go:cgo_import_dynamic ikesu_approver_CFRelease CFRelease "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation" |
 | golangci-exclusion | .golangci.yml | linters.exclusions.generated | 1 | lax |
 | golangci-exclusion | .golangci.yml | linters.exclusions.rules | 1 | linters:<br>    - errcheck<br>path: ^(tests&#124;tools)/ |
 | golangci-exclusion | .golangci.yml | linters.exclusions.rules | 2 | linters:<br>    - errcheck<br>path: _test\.go |
@@ -504,6 +520,7 @@ Go 1.27.5、スキーマ 2
 | golangci-exclusion | .golangci.yml | linters.settings.errcheck.exclude-functions | 7 | (*os.Process).Signal |
 | golangci-exclusion | .golangci.yml | linters.settings.errcheck.exclude-functions | 8 | (io.Closer).Close |
 | golangci-exclusion | .golangci.yml | linters.settings.errcheck.exclude-functions | 9 | (net.Conn).Close |
+| linkname | internal/approver/keychain_darwin.go | syscall_syscall9 | 1 | go:linkname syscall_syscall9 syscall.syscall9 |
 | nolint | internal/bridge/slack/daemon.go | Daemon.onResolved | 1 | nolint:staticcheck // SA2001: intentional barrier |
 | nolint | internal/bridge/slack/daemon.go | Daemon.postUnseenDecision | 1 | nolint:staticcheck // SA2001: intentional barrier |
 | nolint | internal/client/oyagoi_store.go | oyagoiStore.load | 1 | nolint:nilnil // A missing file and a saved JSON null both clear the HQ selection. |
@@ -582,6 +599,7 @@ Go 1.27.5、スキーマ 2
 | panic | tools/bench/ptyrun/timeline.go | newTimeline | 1 | panic(err) PANIC: タイムラインを作れなければ、観測した時刻を評価できない。 |
 | panic | tools/bench/ptyrun/timeline.go | newTimeline | 2 | panic("status query before image payload completed") PANIC: 画像受信が完了する前の状態照会は、画面応答の計測条件を満たさない。 |
 | panic | tools/bench/ptyrun/timeline.go | timeline.record | 1 | panic(err) PANIC: イベントをタイムラインに保存できなければ、欠けた計測結果を受け入れず停止する。 |
+| unsafe-import | internal/approver/keychain_darwin.go | import | 1 | "unsafe" |
 | unsafe-import | internal/guard/ancestor_acl_darwin.go | import | 1 | "unsafe" |
 | unsafe-import | internal/kitty/shm_darwin.go | import | 1 | "unsafe" |
 | unsafe-import | internal/latency/peer_darwin.go | import | 1 | "unsafe" |
@@ -594,6 +612,18 @@ Go 1.27.5、スキーマ 2
 | unsafe-import | internal/sandbox/sandbox_linux.go | import | 1 | "unsafe" |
 | unsafe-import | internal/sandbox/sandbox_linux_test.go | import | 1 | "unsafe" |
 | unsafe-import | internal/sandbox/seccomp_linux.go | import | 1 | "unsafe" |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Delete | 1 | unsafe.Pointer SAFETY: 空でない配列の先頭と長さを同期呼び出しへ渡す。<br>r1, _, _ := syscall_syscall9(keychainFindAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(&amp;svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(&amp;acct[0])), 0, 0, uintptr(unsafe.Pointer(item)), 0) |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Delete | 2 | unsafe.Pointer SAFETY: 同上。<br>r1, _, _ := syscall_syscall9(keychainFindAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(&amp;svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(&amp;acct[0])), 0, 0, uintptr(unsafe.Pointer(item)), 0) |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Delete | 3 | unsafe.Pointer SAFETY: 出力先。鍵束が項目の参照を書く。<br>r1, _, _ := syscall_syscall9(keychainFindAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(&amp;svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(&amp;acct[0])), 0, 0, uintptr(unsafe.Pointer(item)), 0) |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Load | 1 | unsafe.Pointer SAFETY: 鍵束が返す C の領域の番地を受ける出力先（Go のヒープの外を指す）。<br>data := new(unsafe.Pointer) |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Load | 2 | unsafe.Pointer SAFETY: 空でない配列の先頭と長さを同期呼び出しへ渡す。<br>r1, _, _ := syscall_syscall9(keychainFindAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(&amp;svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(&amp;acct[0])), uintptr(unsafe.Pointer(length)), uintptr(unsafe.Pointer(data)), 0, 0) |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Load | 3 | unsafe.Pointer SAFETY: 同上。<br>r1, _, _ := syscall_syscall9(keychainFindAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(&amp;svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(&amp;acct[0])), uintptr(unsafe.Pointer(length)), uintptr(unsafe.Pointer(data)), 0, 0) |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Load | 4 | unsafe.Pointer SAFETY: 出力先。鍵束が長さと中身の番地を書く。<br>r1, _, _ := syscall_syscall9(keychainFindAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(&amp;svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(&amp;acct[0])), uintptr(unsafe.Pointer(length)), uintptr(unsafe.Pointer(data)), 0, 0) |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Load | 5 | unsafe.Pointer SAFETY: 出力先。鍵束が長さと中身の番地を書く。<br>r1, _, _ := syscall_syscall9(keychainFindAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(&amp;svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(&amp;acct[0])), uintptr(unsafe.Pointer(length)), uintptr(unsafe.Pointer(data)), 0, 0) |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Load | 6 | unsafe.Slice SAFETY: 鍵束が返した、長さ *length の読み取り専用の領域（SecKeychainItemFreeContent で返すまで有効）を写す。<br>copy(out, unsafe.Slice((*byte)(*data), *length)) |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Save | 1 | unsafe.Pointer SAFETY: 空でない配列の先頭と長さを同期呼び出しへ渡す。<br>r1, _, _ := syscall_syscall9(keychainAddAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(&amp;svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(&amp;acct[0])), uintptr(len(data)), uintptr(unsafe.Pointer(&amp;data[0])), 0, 0) |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Save | 2 | unsafe.Pointer SAFETY: 同上。<br>r1, _, _ := syscall_syscall9(keychainAddAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(&amp;svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(&amp;acct[0])), uintptr(len(data)), uintptr(unsafe.Pointer(&amp;data[0])), 0, 0) |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Save | 3 | unsafe.Pointer SAFETY: 同上。鍵束が中身を写す。<br>r1, _, _ := syscall_syscall9(keychainAddAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(&amp;svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(&amp;acct[0])), uintptr(len(data)), uintptr(unsafe.Pointer(&amp;data[0])), 0, 0) |
 | unsafe-use | internal/guard/ancestor_acl_darwin.go | ancestorHasNoACL | 1 | unsafe.Pointer SAFETY: GETATTRLIST に NUL 終端のパス、属性指定、書き込み可能な結果領域とその実サイズを渡す。パスは呼出後まで保持する。<br>_, _, errno := syscall.Syscall6(unix.SYS_GETATTRLIST, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&amp;attrs)), uintptr(unsafe.Pointer(&amp;result)), unsafe.Sizeof(result), unix.FSOPT_REPORT_FULLSIZE, 0) |
 | unsafe-use | internal/guard/ancestor_acl_darwin.go | ancestorHasNoACL | 2 | unsafe.Pointer SAFETY: GETATTRLIST に NUL 終端のパス、属性指定、書き込み可能な結果領域とその実サイズを渡す。パスは呼出後まで保持する。<br>_, _, errno := syscall.Syscall6(unix.SYS_GETATTRLIST, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&amp;attrs)), uintptr(unsafe.Pointer(&amp;result)), unsafe.Sizeof(result), unix.FSOPT_REPORT_FULLSIZE, 0) |
 | unsafe-use | internal/guard/ancestor_acl_darwin.go | ancestorHasNoACL | 3 | unsafe.Pointer SAFETY: GETATTRLIST に NUL 終端のパス、属性指定、書き込み可能な結果領域とその実サイズを渡す。パスは呼出後まで保持する。<br>_, _, errno := syscall.Syscall6(unix.SYS_GETATTRLIST, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&amp;attrs)), uintptr(unsafe.Pointer(&amp;result)), unsafe.Sizeof(result), unix.FSOPT_REPORT_FULLSIZE, 0) |
@@ -632,9 +662,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 59 パッケージ（テスト構成を含む）、1782 ファイル。
+- linux/amd64 の解析対象は 60 パッケージ（テスト構成を含む）、1872 ファイル。
 
-- darwin/arm64 の解析対象は 59 パッケージ（テスト構成を含む）、1789 ファイル。
+- darwin/arm64 の解析対象は 60 パッケージ（テスト構成を含む）、1880 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -642,15 +672,17 @@ Go 1.27.5、スキーマ 2
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | github.com/kazuph/ikesu/cmd/ikesu | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/agentview | 0 | 4 | 0 | 0 | 4 | 0 | 0 |
+| github.com/kazuph/ikesu/internal/api | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
+| github.com/kazuph/ikesu/internal/approver | 1 | 6 | 0 | 0 | 10 | 1 | 5 |
 | github.com/kazuph/ikesu/internal/assure/guarded | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
-| github.com/kazuph/ikesu/internal/bridge/android | 37 | 59 | 18 | 80 | 59 | 18 | 80 |
+| github.com/kazuph/ikesu/internal/bridge/android | 45 | 60 | 22 | 83 | 60 | 22 | 83 |
 | github.com/kazuph/ikesu/internal/bridge/core | 34 | 8 | 2 | 9 | 8 | 2 | 9 |
 | github.com/kazuph/ikesu/internal/bridge/macdialog | 11 | 3 | 16 | 27 | 3 | 16 | 27 |
 | github.com/kazuph/ikesu/internal/bridge/slack | 36 | 17 | 14 | 27 | 17 | 14 | 27 |
 | github.com/kazuph/ikesu/internal/childenv | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/claudeteam | 0 | 2 | 1 | 3 | 2 | 1 | 3 |
-| github.com/kazuph/ikesu/internal/cli | 31 | 48 | 7 | 7 | 48 | 7 | 7 |
-| github.com/kazuph/ikesu/internal/client | 60 | 41 | 327 | 345 | 42 | 327 | 345 |
+| github.com/kazuph/ikesu/internal/cli | 32 | 48 | 7 | 7 | 48 | 7 | 7 |
+| github.com/kazuph/ikesu/internal/client | 61 | 43 | 330 | 348 | 44 | 330 | 348 |
 | github.com/kazuph/ikesu/internal/config | 0 | 5 | 4 | 5 | 5 | 4 | 5 |
 | github.com/kazuph/ikesu/internal/copybuf | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/detect | 1 | 3 | 3 | 3 | 3 | 3 | 3 |
@@ -658,65 +690,70 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/distribution | 0 | 16 | 2 | 2 | 16 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/endpoint | 0 | 0 | 29 | 30 | 0 | 29 | 30 |
 | github.com/kazuph/ikesu/internal/filewatch | 0 | 0 | 3 | 4 | 0 | 3 | 4 |
-| github.com/kazuph/ikesu/internal/guard | 32 | 171 | 27 | 33 | 171 | 26 | 30 |
+| github.com/kazuph/ikesu/internal/guard | 38 | 171 | 28 | 34 | 171 | 27 | 31 |
 | github.com/kazuph/ikesu/internal/herdrimport | 0 | 6 | 0 | 0 | 6 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/input | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
+| github.com/kazuph/ikesu/internal/kitty | 1 | 2 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/latency | 4 | 2 | 3 | 3 | 2 | 3 | 3 |
-| github.com/kazuph/ikesu/internal/layout | 0 | 0 | 2 | 2 | 0 | 2 | 2 |
+| github.com/kazuph/ikesu/internal/layout | 1 | 1 | 3 | 3 | 1 | 3 | 3 |
 | github.com/kazuph/ikesu/internal/machine | 10 | 2 | 5 | 5 | 2 | 5 | 5 |
 | github.com/kazuph/ikesu/internal/model | 1 | 9 | 13 | 17 | 9 | 13 | 17 |
 | github.com/kazuph/ikesu/internal/notify | 0 | 2 | 1 | 1 | 2 | 1 | 1 |
-| github.com/kazuph/ikesu/internal/platform | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
+| github.com/kazuph/ikesu/internal/platform | 7 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/plugin | 5 | 5 | 2 | 3 | 5 | 2 | 3 |
-| github.com/kazuph/ikesu/internal/render | 4 | 28 | 78 | 109 | 28 | 78 | 109 |
+| github.com/kazuph/ikesu/internal/render | 4 | 32 | 78 | 109 | 32 | 78 | 109 |
 | github.com/kazuph/ikesu/internal/runtime | 35 | 37 | 41 | 71 | 38 | 41 | 71 |
 | github.com/kazuph/ikesu/internal/sandbox | 3 | 6 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 13 | 23 | 3 | 13 | 23 |
-| github.com/kazuph/ikesu/internal/server | 167 | 211 | 76 | 133 | 212 | 76 | 133 |
-| github.com/kazuph/ikesu/internal/session | 1 | 10 | 3 | 3 | 10 | 3 | 3 |
+| github.com/kazuph/ikesu/internal/server | 207 | 244 | 80 | 145 | 245 | 80 | 145 |
+| github.com/kazuph/ikesu/internal/session | 1 | 15 | 5 | 5 | 15 | 5 | 5 |
 | github.com/kazuph/ikesu/internal/sidebarplugin | 1 | 2 | 4 | 8 | 2 | 4 | 8 |
 | github.com/kazuph/ikesu/internal/snapshot | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/teststate | 1 | 0 | 2 | 2 | 0 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/tui | 163 | 54 | 63 | 121 | 54 | 63 | 121 |
 | github.com/kazuph/ikesu/internal/weblink | 1 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/worktree | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
-| github.com/kazuph/ikesu/tests/e2e | 58 | 80 | 2 | 2 | 91 | 2 | 2 |
+| github.com/kazuph/ikesu/tests/e2e | 59 | 81 | 2 | 2 | 92 | 2 | 2 |
 | github.com/kazuph/ikesu/tests/guardmarker | 9 | 12 | 0 | 0 | 12 | 0 | 0 |
 | github.com/kazuph/ikesu/tests/parity/tb_file_terminal | 3 | 4 | 0 | 0 | 4 | 0 | 0 |
 | github.com/kazuph/ikesu/tests/parity/tb_wire_pixels | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 734 | 885 | 773 | 1090 | 895 | 772 | 1087 |
+| 合計 | 801 | 942 | 788 | 1112 | 956 | 788 | 1114 |
 
 ## 有界全数検査 (1 件)
 
 - lean-layout-operations (internal/layout/lean_diff_spec_test.go) Go and Lean agree after each reachable bounded transition。深さ 4、遷移 2846、除外 0、定義域 map[initial:New(1) operations:one concrete input per admissible operation per state]、有効遷移 map[0:178 1:178 10:178 11:178 12:176 13:178 14:178 15:178 2:178 3:178 4:178 5:178 6:178 7:178 8:178 9:178]。
 
-- github.com/kazuph/ikesu/internal/cli（テスト 37 ファイル） `1581800897c41d46fa77915c443f1e96fbc161e201497e6486ea95715f5adaac`
+- github.com/kazuph/ikesu/internal/cli（テスト 40 ファイル） `7d5b7abe19fac485e495df4c609b95581174e2c71f4035767953cd13d7ec8db7`
 
-- github.com/kazuph/ikesu/internal/layout（テスト 9 ファイル） `7c6d737b76e7041ce6677e0de6234d9e9d7609e4f78ce0615e1486db18437923`
+- github.com/kazuph/ikesu/internal/layout（テスト 11 ファイル） `89c57e143b30aa24b24aa5a2bb9e9b7c870030c8a2fb521d8ff6e9cde83bd69b`
 
-- github.com/kazuph/ikesu/internal/render（テスト 144 ファイル） `f153b31125dbdfc556dd7afb123cefe1f6ccd944ed9acb8cd3a360cf3d9f428e`
+- github.com/kazuph/ikesu/internal/render（テスト 146 ファイル） `8e40ef5e2664bfb623b05c130bee254d4e1810d9be5c54c2c8b16f093afb73a8`
 
-- github.com/kazuph/ikesu/internal/tui（テスト 188 ファイル） `166c66b2496a0237889c1a9430fc7b7b2f630517b4e761bfd203ac999df87ced`
+- github.com/kazuph/ikesu/internal/tui（テスト 189 ファイル） `92b3aac5de2ef75bc38e5ce9017abafb21d543ee6535be49062ee01c918238f4`
 
-## Lean 4 の定理 (11 件)
+## Lean 4 の定理 (15 件)
 
-Lean ソース全体とビルド設定の SHA-256 は `0a5f2fae8acd68114b14454b5d148e6349cbca4fed91bcdd9c0a8e44bd7c31a1`。
+Lean ソース全体とビルド設定の SHA-256 は `2a046d6cffdb12d87eb332658a67204cfb757a5eed63ab0666ed8bf60e1dce7c`。
 
 Lean 差分テスト専用の有界全数検査は 2846 遷移。
 
 | 定理 | 使用公理 | ツールチェーン | 証明ファイル SHA-256 | 命題 SHA-256 |
 | --- | --- | --- | --- | --- |
-| IkesuLayout.admissible_step_exists | Classical.choice, Quot.sound, propext | leanprover/lean4:v4.29.1 | a6959bf8e083725f17d4c689fc08683bdeb3e35ebfb1e03ed2b428b57751f540 | 070d44bbdd1305e83560debdb96d343c19da45a7c53a1217a22e1504a6ca9cd1 |
+| IkesuLayout.admissible_step_exists | Classical.choice, Quot.sound, propext | leanprover/lean4:v4.29.1 | 33ff0c0391a7912d84910bf61dce9738598f46a9a9b8f2d618cc0e6f6aafbafa | 070d44bbdd1305e83560debdb96d343c19da45a7c53a1217a22e1504a6ca9cd1 |
 | IkesuLayout.focused_unique | Quot.sound, propext | leanprover/lean4:v4.29.1 | 50430f6303541b7dc64157e7a63de2d688e33cc623b35a9b5479f847ed0ebbaf | 52f359c49808bc4c054cf48b4dd4a440703fc376ad4404610ca33ce5582de5a5 |
 | IkesuLayout.new_wf | Quot.sound, propext | leanprover/lean4:v4.29.1 | 0761af9791da420e1cd73771b38c0e288e29312f2ea463188dcdcc8652816376 | 1af457b195261d4bac58facd79687124d59c613fb351da2988f574f934fbc133 |
 | IkesuLayout.panes_ids | propext | leanprover/lean4:v4.29.1 | 50430f6303541b7dc64157e7a63de2d688e33cc623b35a9b5479f847ed0ebbaf | a9b9348fdd581443be3701b16ee6524d6e0616b030cd84fe7733bf5336b5bac1 |
 | IkesuLayout.panes_inside | Classical.choice, Quot.sound, propext | leanprover/lean4:v4.29.1 | 50430f6303541b7dc64157e7a63de2d688e33cc623b35a9b5479f847ed0ebbaf | 4d8f7771f4e4776736d6aceb1ee3231f9284052fdafc9a18ab7da58ceea26be9 |
 | IkesuLayout.panes_tile | Classical.choice, Quot.sound, propext | leanprover/lean4:v4.29.1 | 50430f6303541b7dc64157e7a63de2d688e33cc623b35a9b5479f847ed0ebbaf | 1fd7db8a35a250fcba2bcd95ed08cac36c813e034c98a705004f9c922f9c0be4 |
+| IkesuLayout.ratio_only_keeps_leaves | propext | leanprover/lean4:v4.29.1 | b795c11c7cd89323ff5f5363f9cc35dbc025227115436278702e00f04d5e6997 | 0d6a25005329662a031163b235967f378cdaf8c6b0b89fad2ed788e23b9185f2 |
 | IkesuLayout.restore_wf | Quot.sound, propext | leanprover/lean4:v4.29.1 | 0761af9791da420e1cd73771b38c0e288e29312f2ea463188dcdcc8652816376 | 51f0e316a18f10a14aacd1635d80c5fa3602d98efab26976ccbd154bda33c857 |
-| IkesuLayout.run_wf | Classical.choice, Quot.sound, propext | leanprover/lean4:v4.29.1 | a6959bf8e083725f17d4c689fc08683bdeb3e35ebfb1e03ed2b428b57751f540 | 920b39932ee7684445c0958daf6deea2c96e076664748906bce5030e56efeee1 |
-| IkesuLayout.step_wf | Classical.choice, Quot.sound, propext | leanprover/lean4:v4.29.1 | a6959bf8e083725f17d4c689fc08683bdeb3e35ebfb1e03ed2b428b57751f540 | 2ce06340daa5735fb9ae32a7eaeb1887229b179f091b0dcb8a4f97baf9852dae |
+| IkesuLayout.rotate_inverse | Classical.choice, Quot.sound, propext | leanprover/lean4:v4.29.1 | b795c11c7cd89323ff5f5363f9cc35dbc025227115436278702e00f04d5e6997 | c9ff9d440b6cc8058f5dffec72e2bf2281ad23c27b16b7df78fae40808a72fc6 |
+| IkesuLayout.rotate_leaves | Classical.choice, Quot.sound, propext | leanprover/lean4:v4.29.1 | b795c11c7cd89323ff5f5363f9cc35dbc025227115436278702e00f04d5e6997 | 29312834a0bfd131b98364b8d8c7406aa4c686006041e4e0a79dc6c937615dc8 |
+| IkesuLayout.run_wf | Classical.choice, Quot.sound, propext | leanprover/lean4:v4.29.1 | 33ff0c0391a7912d84910bf61dce9738598f46a9a9b8f2d618cc0e6f6aafbafa | 920b39932ee7684445c0958daf6deea2c96e076664748906bce5030e56efeee1 |
+| IkesuLayout.step_wf | Classical.choice, Quot.sound, propext | leanprover/lean4:v4.29.1 | 33ff0c0391a7912d84910bf61dce9738598f46a9a9b8f2d618cc0e6f6aafbafa | 2ce06340daa5735fb9ae32a7eaeb1887229b179f091b0dcb8a4f97baf9852dae |
+| IkesuLayout.swap_involution | Classical.choice, Quot.sound, propext | leanprover/lean4:v4.29.1 | b795c11c7cd89323ff5f5363f9cc35dbc025227115436278702e00f04d5e6997 | 642bafd1c22a6e40feff8f02fcb817afdeb01efd446e878a3b60208077314165 |
 | IkesuLayout.tileBool_iff | Classical.choice, Quot.sound, propext | leanprover/lean4:v4.29.1 | f55d078191f5cc61da0a106b292aaca4c994c0350633ed6073ac344d80eb48c9 | e285b41b108f16d135f6aab15b3f911430577a23ccceefbbf1ff194b5bd266b9 |
 | IkesuLayout.wfBool_iff | Quot.sound, propext | leanprover/lean4:v4.29.1 | 0761af9791da420e1cd73771b38c0e288e29312f2ea463188dcdcc8652816376 | eda5daf4fc4ad32b38f3a5e7b080ca875b6094dda43cdad4f1073df0c7fddb1b |

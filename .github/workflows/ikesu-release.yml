@@ -73,6 +73,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          # Release jobs hold signing keys; never restore a shared cache.
+          cache: false
       - name: Build native executable without cgo
         env:
           CGO_ENABLED: '0'

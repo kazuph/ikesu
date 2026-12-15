@@ -65,6 +65,7 @@ type clientMsg struct {
 	GraphicsTransmission  *endpoint.GraphicsTransmission       `json:"graphics_transmission,omitempty"`
 	GraphicsResult        *endpoint.GraphicsTransmissionResult `json:"graphics_result,omitempty"`
 	InputSequence         uint64                               `json:"input_sequence,omitempty"`
+	InputClient           string                               `json:"input_client,omitempty"`
 	ProcessedInput        uint64                               `json:"processed_input,omitempty"`
 	EndPrefix             bool                                 `json:"end_prefix,omitempty"`
 	Notification          *endpoint.Notification               `json:"notification,omitempty"`
@@ -111,14 +112,23 @@ type Server struct {
 	graphicsFiles       graphicsFileHub
 	graphicsStreamOwner atomic.Uint64
 	handoffMu           sync.Mutex
+	inputOrder          map[string]uint64 // app loop; last key processed per display client (InputOrderMethod)
 	pendingClipboard    []clipboardTransfer
 	handedOff           bool
 	decisions           decisionHub
 	spaceGrants         []storedSpaceGrant
 	guardPaneEntered    map[string]time.Time
 	guardBridgeMu       sync.Mutex
-	guardBridgeEnsures  map[int]guardBridgeProcess
-	guardBridges        map[int]guardBridgeProcess
+	// guardJobSessions は、job の command が走るセッション（番号は監視役の pid）ごとの、頼んだ
+	// guard の効いたペイン（無ければ 0）。job の中から頼まれた job・回答も、同じペインのものとして
+	// 扱うため（BUG-1・BUG-2）。job の行が終わっても、セッションに生きたプロセスが残る間は覚える。
+	guardJobMu         sync.Mutex
+	guardJobSessions   map[int]guardJobSession
+	guardJobsRecovered bool
+	guardBridgeEnsures map[int]guardBridgeProcess
+	guardBridges       map[int]guardBridgeProcess
+	// guardApproverDir は、署名つきの承認の状態のフォルダ（空なら api.StateDir()/guard-approver）。
+	guardApproverDir    string
 	browser             browserHub
 	screenPrompts       screenPromptHub
 	plugins             *plugin.Engine
@@ -172,11 +182,17 @@ type Server struct {
 	clients          map[*clientConn]bool
 	lastUse          uint64
 
-	closedPumps    []<-chan struct{} // guarded by mu; pumps of clients closed on the app loop
-	apiWG          sync.WaitGroup    // in-flight API connections (drained on shutdown)
-	cleanupMu      sync.Mutex
-	cleanupQueue   []func()
-	cleanupRunning bool
+	closedPumps []<-chan struct{} // guarded by mu; pumps of clients closed on the app loop
+	apiWG       sync.WaitGroup    // in-flight API connections (drained on shutdown)
+	apiAdmitMu  sync.Mutex        // orders apiWG.Add in apiLoop before cleanup's Wait
+	apiDraining bool              // guarded by apiAdmitMu; cleanup waits, apiLoop admits nothing
+	// handoffReplied is made on the app loop when a live handoff commits and
+	// closed once its ok reply is written; cleanup waits for it.
+	handoffReplied   chan struct{}
+	handoffReplyOnce sync.Once
+	cleanupMu        sync.Mutex
+	cleanupQueue     []func()
+	cleanupRunning   bool
 
 	// durable mailbox / jobs
 	dbOnce             sync.Once
@@ -194,8 +210,14 @@ type Server struct {
 	mailQueryClosed    bool
 
 	mailMu          sync.Mutex
-	mailDelivery    sync.RWMutex    // fence PTY write + acknowledgement before handoff
-	mailAwaitingAck []mailWrite     // written to PTY; retry only these exact IDs
+	mailDelivery    sync.RWMutex // fence PTY write + acknowledgement before handoff
+	mailAwaitingAck []mailWrite  // written to PTY; retry only these exact IDs
+	// mailUnacked holds writes the PTY writer accepted whose acknowledgement
+	// has not started (mailMu). mailHandedOff (under mailDelivery) marks that a
+	// committed live handoff gave them to the importer, which acknowledges
+	// them once they are written there; this server then never does.
+	mailUnacked     map[*unackedMailWrite]struct{}
+	mailHandedOff   bool
 	mailInFlight    map[int64]bool  // regular message ids staged for PTY write
 	jobInFlight     map[string]bool // job-mail batch keys staged for PTY write
 	mailDeferred    map[int]mailDeferredPane
@@ -213,6 +235,9 @@ type Server struct {
 	notifyLast          map[int]map[string]time.Time // pane → kind → last shown
 	lastAttention       time.Time                    // last needs_attention anywhere
 	lastAPINotification time.Time                    // last successfully shown explicit notification
+	// apiNotificationInFlight reserves the rate limit while notification.show
+	// writes to the client outside the app loop.
+	apiNotificationInFlight atomic.Bool
 
 	// session persistence & restart (SPEC G3/G5)
 	ledgerMu       sync.Mutex
@@ -225,8 +250,8 @@ type Server struct {
 	ledgerCancel   context.CancelFunc
 	ledgerGiveUpAt time.Time
 	// mailAckWG counts completeMailWrite goroutines (they open the session's
-	// database after the PTY write ends). Tests wait for it before removing
-	// the state folder; shutdown does not, since a stuck PTY write would hang it.
+	// database after the PTY write ends). Shutdown waits for it, bounded,
+	// before closing the store (closeStoreAfterMailAcks).
 	mailAckWG     sync.WaitGroup
 	saveMu        sync.Mutex
 	saveTimer     *time.Timer // pending coalesced session.json write
@@ -236,7 +261,10 @@ type Server struct {
 	saveSequence  uint64 // assigned only on the app loop
 	savedSequence uint64 // guarded by saveWriteMu
 	saveClosed    bool   // guarded by saveWriteMu
-	restarting    bool   // set on the app loop; cleanup respawns a server
+	// saveBlocked keeps a session.json that failed to load and could not be
+	// moved aside from being overwritten; guarded by saveWriteMu.
+	saveBlocked bool
+	restarting  bool // set on the app loop; cleanup respawns a server
 
 	// observedStart remembers the process start an observed session id
 	// was recorded for, so the same process is never re-observed.
@@ -272,6 +300,7 @@ type clientConn struct {
 	graphics       *graphicsFlow
 	configEditor   func(config.Edit, func(config.Config, error))
 	viewer         *tui.Viewer
+	inputClient    string // display client identity for InputOrderMethod; "" without it
 	available      int
 	conn           net.Conn
 	wmu            sync.Mutex
@@ -779,17 +808,35 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 	}()
 	if imported != nil {
 		var final handoffResult
+		if handoffTestBeforeRunning != nil {
+			handoffTestBeforeRunning(s, imported)
+		}
 		if err := imported.Encoder.Encode(handoffResult{State: "running"}); err != nil {
+			// The retiring server cannot have accepted "running", so it
+			// reopens its listeners and resumes the panes. Exit without
+			// serving or reading a PTY: otherwise both servers accept for a
+			// while and output read here is lost (docs/formal/live-handoff,
+			// FixChildExitOnRunningFail).
 			s.handedOff = true
 			s.sup.ReleaseHandoff()
 			s.app.Do(s.app.RetireHandoff)
-		} else if err := imported.Control.SetReadDeadline(time.Now().Add(handoffFinalWait)); err == nil {
+			<-appDone
+			s.cleanup()
+			return 1, fmt.Errorf("live handoff: send running: %w", err)
+		}
+		// The retiring server decides after "running": it sends the final
+		// message, or kills this process before closing the control socket.
+		// Only then may the PTYs be read (FixPumpAfterFinal). A Decode error
+		// is that EOF; the deadline outlasts the retiring server's bounded
+		// final send.
+		if err := imported.Control.SetReadDeadline(time.Now().Add(handoffFinalWait)); err == nil {
 			if err := imported.Decoder.Decode(&final); err != nil || final.State != "mail_input_times" {
 				final.MailInputTimes = nil
 			}
 		}
 		releaseGuardPruning()
-		s.sup.RestorePendingInputs(final.PendingInputs)
+		s.adoptHandedOffMail(final.Mail, s.sup.RestorePendingInputsDone(final.PendingInputs))
+		s.sup.StartImported()
 		s.sup.RestoreMailInputTimes(final.MailInputTimes)
 		s.sup.RestoreIdleActivities(final.IdleActivities)
 		s.resumePluginWorker()
@@ -821,6 +868,9 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 	}
 
 	go s.watchAppLoop(appDone)
+	if imported != nil && handoffTestServing != nil {
+		handoffTestServing()
+	}
 	go s.apiLoop()
 	go s.clientLoop()
 	jobsDone := make(chan struct{})
@@ -867,7 +917,20 @@ func (s *Server) cleanup() {
 	s.closeAgentAttachments()
 	_ = s.apiLn.Close()
 	_ = s.clientLn.Close()
-	// Let in-flight API responses flush before we exit.
+	// A committed live handoff reports ok to its caller before this process
+	// exits; ikesu upgrade stops at a reply it does not get
+	// (docs/formal/live-handoff, FixExitWaitsReply).
+	if s.handoffReplied != nil {
+		select {
+		case <-s.handoffReplied:
+		case <-time.After(handoffWait):
+		}
+	}
+	// Let in-flight API responses flush before we exit. No connection is
+	// admitted after Wait starts (Add racing a Wait at zero is a misuse).
+	s.apiAdmitMu.Lock()
+	s.apiDraining = true
+	s.apiAdmitMu.Unlock()
 	drained := make(chan struct{})
 	go func() { s.apiWG.Wait(); close(drained) }()
 	select {
@@ -882,9 +945,7 @@ func (s *Server) cleanup() {
 	s.mailWG.Wait()
 	s.stopJobMonitors()
 	s.ledgerWG.Wait()
-	if s.store != nil {
-		s.store.Close()
-	}
+	s.closeStoreAfterMailAcks(mailAckShutdownWait)
 	if !s.handedOff {
 		os.Remove(api.APISocketPath(s.dir))
 		os.Remove(api.ClientSocketPath(s.dir))
@@ -1084,6 +1145,12 @@ func (s *Server) attach(conn net.Conn) {
 		}
 		s.sendDecisionProjection(c)
 		c.viewer = s.app.NewViewer(&viewerSink{s: s, c: c}, hello.Cols, hello.Rows, func(reason string) { s.detachClient(c, reason) })
+		if hello.InputClient != "" && endpoint.Allows(available, endpoint.InputReceiptGeneration, hello.Methods, endpoint.InputOrderMethod) &&
+			endpoint.Allows(available, endpoint.InputReceiptGeneration, s.endpointPeer.Methods, endpoint.InputOrderMethod) {
+			// The client continues its numbering on this connection.
+			c.inputClient = hello.InputClient
+			c.viewer.RecordInput(s.app, hello.InputSequence)
+		}
 		if endpoint.Allows(available, 1, hello.Methods, endpoint.OpenLinkMessage) &&
 			endpoint.Allows(available, 1, s.endpointPeer.Methods, endpoint.OpenLinkMessage) {
 			c.viewer.SetLinkOpener(func(url string) error {
@@ -1268,6 +1335,9 @@ func (s *Server) attach(conn net.Conn) {
 			s.app.Do(func() { c.viewer.SetVisible(s.app, *m.Visible) })
 		case "workspace_select":
 			s.app.Do(func() {
+				if !s.admitOrderedInput(c, m.InputSequence) {
+					return
+				}
 				if (m.WorkspaceGeneration != "" && !c.viewer.HasWorkspace(s.app, m.Workspace, m.WorkspaceGeneration)) || !c.viewer.SelectWorkspace(s.app, m.Workspace) {
 					c.post(clientMsg{Type: "error", Reason: "endpoint_workspace_not_found"})
 				}
