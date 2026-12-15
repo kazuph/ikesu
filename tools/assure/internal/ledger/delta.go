@@ -64,6 +64,91 @@ func suppressed(l Lock) bool {
 	return false
 }
 
+// tracked is one inventoried item. key identifies it exactly; moved is the
+// part that survives renaming its file (path) or its declaration (scope).
+type tracked struct {
+	key, moved, path, scope string
+	weak                    bool
+}
+
+func entryItems(list []Entry, weak func(Entry) bool) []tracked {
+	items := make([]tracked, len(list))
+	for i, e := range list {
+		items[i] = tracked{entryKey(e), e.Kind + " " + strings.Join(strings.Fields(e.Text), " "), e.Path, e.Decl, weak(e)}
+	}
+	return items
+}
+
+func lockItems(list []Lock) []tracked {
+	items := make([]tracked, len(list))
+	for i, l := range list {
+		items[i] = tracked{lockKey(l), fmt.Sprintf("%s %s %q", l.Kind, l.Field, l.Lock), l.Path, l.Type, true}
+	}
+	return items
+}
+
+// unmatched returns the items of list that other does not contain, counting
+// duplicates, in key order.
+func unmatched(list, other []tracked) []tracked {
+	left := make(map[string]int)
+	for _, item := range other {
+		left[item.key]++
+	}
+	var out []tracked
+	for _, item := range list {
+		if left[item.key] > 0 {
+			left[item.key]--
+			continue
+		}
+		out = append(out, item)
+	}
+	slices.SortStableFunc(out, func(a, b tracked) int { return strings.Compare(a.key, b.key) })
+	return out
+}
+
+// compareTracked is compareCounts for items that a rename can move. An
+// added item that matches a removed one by kind and normalized text, in the
+// same file or the same declaration, is a move and only recorded, so
+// renaming a file, a type or a function does not look like a new
+// suppression. Every other addition is classified by its weak flag.
+func (c *Changes) compareTracked(category string, base, head []tracked) {
+	added, removed := unmatched(head, base), unmatched(base, head)
+	used := make([]bool, len(removed))
+	increases := make(map[string]int)
+	weak := make(map[string]bool)
+	for _, a := range added {
+		moved := false
+		for i, r := range removed {
+			if !used[i] && r.moved == a.moved && (r.path == a.path || r.scope == a.scope) {
+				used[i], moved = true, true
+				c.record(fmt.Sprintf("%s の移動: %s → %s", category, r.key, a.key))
+				break
+			}
+		}
+		if !moved {
+			increases[a.key]++
+			weak[a.key] = a.weak
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(increases)) {
+		item := fmt.Sprintf("%s +%d: %s", category, increases[key], key)
+		if weak[key] {
+			c.weaken(item)
+		} else {
+			c.record(item)
+		}
+	}
+	decreases := make(map[string]int)
+	for i, r := range removed {
+		if !used[i] {
+			decreases[r.key]++
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(decreases)) {
+		c.Improvement = append(c.Improvement, fmt.Sprintf("%s -%d: %s", category, decreases[key], key))
+	}
+}
+
 func findingCounts(list []Finding) map[string]int {
 	result := make(map[string]int)
 	for _, f := range list {
@@ -77,17 +162,23 @@ func findingCounts(list []Finding) map[string]int {
 // explaining code the checks cannot see into.
 var silencing = []string{"nolint ", "nosec ", "lint-ignore ", "exhaustive-ignore "}
 
-func silences(key string) bool {
+// Generated-file markers make golangci-lint skip the whole file (the
+// configuration's exclusions.generated). No Go file the ledger scans is
+// generated (third_party is outside the scan), so every added marker, on a
+// new file or an existing one, switches lint off for code that is not
+// generated.
+var generatedMarkers = []string{"generated file marker", "lax generated file marker"}
+
+func silences(e Entry) bool {
 	for _, prefix := range silencing {
-		if strings.HasPrefix(key, prefix) {
+		if strings.HasPrefix(e.Kind+" ", prefix) {
 			return true
 		}
 	}
-	return false
+	return e.Kind == "golangci-exclusion" && e.Path != ".golangci.yml" && slices.Contains(generatedMarkers, e.Text)
 }
 
-func never(string) bool  { return false }
-func always(string) bool { return true }
+func never(string) bool { return false }
 
 // Compare classifies the change from base to head. present reports whether
 // a repository path exists in the head tree, so dropping a deleted file from
@@ -100,7 +191,7 @@ func Compare(base, head Ledger, changedTCB []string, present func(path string) b
 	if base.Schema != head.Schema {
 		c.record(fmt.Sprintf("schema の変更: %d → %d", base.Schema, head.Schema))
 	}
-	c.compareCounts("例外", counts(base.EscapeHatches, entryKey), counts(head.EscapeHatches, entryKey), silences)
+	c.compareTracked("例外", entryItems(base.EscapeHatches, silences), entryItems(head.EscapeHatches, silences))
 	for _, target := range append([]string{"all"}, Targets...) {
 		c.compareCounts("捨てた戻り値 "+target, counts(base.DiscardedErrors[target], entryKey), counts(head.DiscardedErrors[target], entryKey), never)
 		c.compareCounts("解析診断 "+target, findingCounts(base.Ratchet[target]), findingCounts(head.Ratchet[target]), never)
@@ -139,8 +230,10 @@ func Compare(base, head Ledger, changedTCB []string, present func(path string) b
 			newProtection = append(newProtection, l)
 		}
 	}
-	c.compareCounts("checklocks 抑制", counts(oldSuppressions, lockKey), counts(newSuppressions, lockKey), always)
-	c.compareCounts("checklocks 保護の縮小", counts(newProtection, lockKey), counts(oldProtection, lockKey), always)
+	c.compareTracked("checklocks 抑制", lockItems(oldSuppressions), lockItems(newSuppressions))
+	// Reversed: protection present in the base and missing in the head is
+	// the increase that weakens.
+	c.compareTracked("checklocks 保護の縮小", lockItems(newProtection), lockItems(oldProtection))
 	after := make(map[[2]string]Bound)
 	for _, b := range head.Checks {
 		after[[2]string{b.Package, b.Name}] = b
@@ -154,6 +247,11 @@ func Compare(base, head Ledger, changedTCB []string, present func(path string) b
 		}
 		if b.Depth < old.Depth || b.WantCases < old.WantCases || b.Claim != old.Claim || b.WantAssumed > old.WantAssumed {
 			c.weaken(label + " の深さ・遷移数・主張・除外数の変更")
+		}
+		// The domain is free text, so a superset cannot be decided: any
+		// change to it checks something else.
+		if !maps.Equal(b.Domain, old.Domain) {
+			c.weaken(label + " の定義域の変更")
 		}
 		for action, count := range old.WantPerAction {
 			if b.WantPerAction[action] < count {

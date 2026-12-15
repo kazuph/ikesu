@@ -18,7 +18,7 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `a0b97e15aad7f49b93b34b5e640cf09145f135ae905e6b0738da5cd42e9549d9`。仮定の SHA-256 は `fd38c2b653cf46918bdef0652aabde4706bc420dadd96c5e0808bf93ebda7f0c`。
+基盤全体の SHA-256 は `b252bef4a9e3ac8d6c14be6fc34b8a3b7ee2ed1e283a6ccbcf0061151f4249c9`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
 
 - .github/workflows/ci.yml `03735dc9553e44955fb44d30ac9ac0587d34efeafd15b702d7d01d7fd279eb97`
 - .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
@@ -460,6 +460,12 @@ Go 1.27.5、スキーマ 2
 - tools/assure/cmd/ikesu-ledger/config_test.go
 - tools/assure/cmd/ikesu-ledger/delta.go
 - tools/assure/cmd/ikesu-ledger/delta_test.go
+- tools/assure/cmd/ikesu-ledger/delta_weakening_test.go
+- tools/assure/cmd/ikesu-ledger/fixture_test.go
+- tools/assure/cmd/ikesu-ledger/gates.go
+- tools/assure/cmd/ikesu-ledger/gates_test.go
+- tools/assure/cmd/ikesu-ledger/lint.go
+- tools/assure/cmd/ikesu-ledger/lint_test.go
 - tools/assure/cmd/ikesu-ledger/main.go
 - tools/assure/cmd/ikesu-vet/main.go
 - tools/assure/go.mod
@@ -468,9 +474,12 @@ Go 1.27.5、スキーマ 2
 - tools/assure/internal/coverage/coverage.go
 - tools/assure/internal/coverage/coverage_test.go
 - tools/assure/internal/ledger/delta.go
+- tools/assure/internal/ledger/delta_test.go
 - tools/assure/internal/ledger/hashes.go
 - tools/assure/internal/ledger/lean.go
 - tools/assure/internal/ledger/lean_test.go
+- tools/assure/internal/ledger/leanspec.go
+- tools/assure/internal/ledger/leanspec_test.go
 - tools/assure/internal/ledger/ledger.go
 - tools/assure/internal/ledger/ledger_test.go
 - tools/assure/internal/ledger/markdown.go
