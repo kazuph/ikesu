@@ -102,9 +102,12 @@ func (s *Server) popupRequest(req *api.Request) api.Response {
 	return api.Failure(req.ID, api.ErrUnknownMethod, "unknown popup operation")
 }
 
+// rejectOverlayLayoutRequestContext refuses tiled-layout operations aimed at
+// an overlay pane. The list uses the api.Method constants so every entry is a
+// method the server actually dispatches.
 func (s *Server) rejectOverlayLayoutRequestContext(ctx context.Context, req *api.Request) (api.Response, bool) {
 	switch req.Method {
-	case "pane.rename", "pane.zoom", "pane.resize", "pane.move", "pane.swap", "pane.split", "pane.adjust_layout":
+	case api.MethodPaneRename, api.MethodPaneZoom, api.MethodPaneResize, api.MethodPaneMove, api.MethodPaneSwap, api.MethodPaneSplit:
 	default:
 		return api.Response{}, false
 	}

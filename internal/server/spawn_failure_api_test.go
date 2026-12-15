@@ -31,6 +31,17 @@ func TestAPIReportsPaneThatDidNotStart(t *testing.T) {
 	if resp.Err == nil || resp.Err.Code != "spawn_failed" {
 		t.Fatalf("workspace.create: %+v", resp.Err)
 	}
+	// BUG-4: tab.create used to answer tab_created with the id of a pane
+	// that disappeared on the next tick.
+	resp = apiReq(t, dir, api.MethodTabCreate, api.TabCreateParams{WorkspaceID: &ws1, Cwd: &missing})
+	if resp.Err == nil || resp.Err.Code != "spawn_failed" {
+		t.Fatalf("tab.create: %+v %s", resp.Err, resp.Result)
+	}
+	var tabs api.TabListResult
+	apiOK(t, dir, api.MethodTabList, api.TabListParams{WorkspaceID: &ws1}, &tabs)
+	if len(tabs.Tabs) != 1 {
+		t.Fatalf("tabs after failed tab.create = %d, want 1", len(tabs.Tabs))
+	}
 
 	// A missing cwd is rejected before the layout replaces anything, and a
 	// layout with one leaf that starts and one that cannot keeps none of it.

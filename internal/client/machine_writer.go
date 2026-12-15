@@ -24,7 +24,11 @@ func (c *endpointConnection) enqueue(message msg) error {
 		return err
 	}
 	if (message.Type == "input" || message.Type == "paste" || message.Type == "workspace_select") && endpoint.Allows(c.writer.available, endpoint.InputReceiptGeneration, c.writer.methods, "input_receipt") {
-		c.sentInput++
+		if c.order != nil {
+			c.sentInput = c.order.sent.Add(1)
+		} else {
+			c.sentInput++
+		}
 		message.InputSequence = c.sentInput
 	}
 	c.queue = append(c.queue, message)
@@ -155,6 +159,11 @@ func (m *machineClient) replayUpgradeQueue(id string) error {
 	}
 	e := m.endpoints[id]
 	if pending.target != e.profile.Target || pending.session != m.selectionSession(id) {
+		return nil
+	}
+	if e.connection == nil {
+		// The connection was retired while this snapshot was handled; keep
+		// the queue for the next connection instead of dereferencing nil.
 		return nil
 	}
 	for len(pending.messages) != 0 {

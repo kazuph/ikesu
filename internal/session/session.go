@@ -108,7 +108,7 @@ func Load(path string) (*File, error) {
 	return &f, nil
 }
 
-// Save writes f to path atomically: marshal → temp file → fsync → rename.
+// Save writes f to path atomically and durably (see WriteFileAtomic).
 func Save(path string, f *File) error {
 	f.Version = CurrentVersion
 	f.SavedAt = time.Now().UTC().Format(time.RFC3339Nano)
@@ -116,26 +116,7 @@ func Save(path string, f *File) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	w, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := w.Write(data); err != nil {
-		w.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if err := w.Sync(); err != nil {
-		w.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if err := w.Close(); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return os.Rename(tmp, path)
+	return WriteFileAtomic(path, data, 0o600)
 }
 
 // FromLayoutNode converts a layout tree to its serialized form.
@@ -214,6 +195,11 @@ func (f *File) Validate() (warnings []string) {
 		for ti := range w.Tabs {
 			t := &w.Tabs[ti]
 			leaves, ok := validTree(t.Layout)
+			if ok && len(leaves) > layout.MaxPanes {
+				// The display transport rejects trees above the limit, so
+				// adopting one would leave the tab impossible to show.
+				ok = false
+			}
 			if !ok {
 				warnings = append(warnings, fmt.Sprintf("tab %d of workspace %d has a broken layout; dropped", t.ID, w.ID))
 				continue

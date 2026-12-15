@@ -139,7 +139,7 @@ func (s *Server) mailWorker() {
 							if w.codexSession != "" {
 								status = s.app.PaneAgentStatusKey(pane)
 							}
-							if w.msgID != 0 && !regularMailCanSubmit(status) || w.msgID == 0 && status == "blocked" {
+							if !regularMailCanSubmit(status) {
 								return
 							}
 						}
@@ -201,6 +201,11 @@ func (s *Server) deliverMailWrite(w mailWrite) (bool, error) {
 			return false, runtime.ErrMailInputActive
 		}
 	}
+	// Codex-session mail is bound to its session above; everything else needs
+	// a live agent foreground at the moment of the write.
+	if w.codexSession == "" && !mailForegroundReady(p) {
+		return false, errMailTargetNotAgent
+	}
 	done, err := p.WriteMail(w.payload)
 	if err != nil {
 		return false, err
@@ -210,17 +215,212 @@ func (s *Server) deliverMailWrite(w mailWrite) (bool, error) {
 	// meanwhile so no flush writes it twice.
 	// written=true with no error means accepted: completeMailWrite records
 	// delivery and releases the in-flight markers when the bytes are written.
+	u := s.trackUnackedMail(w)
 	s.mailAckWG.Add(1)
-	go func() { defer s.mailAckWG.Done(); s.completeMailWrite(w, done) }()
+	go func() {
+		defer s.mailAckWG.Done()
+		err := <-done
+		u.resolve(err)
+		s.completeMailWrite(w, err, u)
+	}()
 	return true, nil
 }
 
-func (s *Server) completeMailWrite(w mailWrite, done <-chan error) {
-	err := <-done
+// unackedMailWrite is a write the PTY writer accepted. result is set once
+// the writer reports it (written, handed to the next server, or not written).
+type unackedMailWrite struct {
+	w        mailWrite
+	resolved chan struct{}
+	result   error
+	// ackedAtHandoff is set under mailDelivery when a handoff to a legacy
+	// importer acknowledged this write; its completion only clears markers.
+	ackedAtHandoff bool
+}
+
+func (u *unackedMailWrite) resolve(err error) {
+	u.result = err
+	close(u.resolved)
+}
+
+func (s *Server) trackUnackedMail(w mailWrite) *unackedMailWrite {
+	u := &unackedMailWrite{w: w, resolved: make(chan struct{})}
+	s.mailMu.Lock()
+	if s.mailUnacked == nil {
+		s.mailUnacked = make(map[*unackedMailWrite]struct{})
+	}
+	s.mailUnacked[u] = struct{}{}
+	s.mailMu.Unlock()
+	return u
+}
+
+func (s *Server) untrackUnackedMail(u *unackedMailWrite) {
+	if u == nil {
+		return
+	}
+	s.mailMu.Lock()
+	delete(s.mailUnacked, u)
+	s.mailMu.Unlock()
+}
+
+// handedOffMail is one accepted but unacknowledged mail write given to the
+// importer of a live handoff. Transferred writes were still unwritten and
+// move with the pane's pending input; the others were written here.
+type handedOffMail struct {
+	Pane         int
+	MsgID        int64
+	MsgIDs       []int64
+	Room         string
+	ToAgent      string
+	CodexSession string
+	Transferred  bool
+}
+
+// handOffMailLocked runs with mailDelivery held, after the pane writers gave
+// their unwritten input to the importer (TakePendingInputs). From now on this
+// server acknowledges none of its accepted writes: the importer marks each one
+// delivered only once it is written (in the importer for transferred bytes),
+// so a pane that closes first leaves the message undelivered.
+func (s *Server) handOffMailLocked(wait time.Duration) ([]handedOffMail, []*unackedMailWrite) {
+	s.mailHandedOff = true
+	s.mailMu.Lock()
+	pending := make([]*unackedMailWrite, 0, len(s.mailUnacked))
+	for u := range s.mailUnacked {
+		pending = append(pending, u)
+	}
+	s.mailUnacked = nil
+	s.mailMu.Unlock()
+	// One deadline for all writes: a channel closed when it passes, so every
+	// later wait sees it (a timer's channel fires once, which left the
+	// second unresolved write waiting forever with the app loop held).
+	expired := make(chan struct{})
+	deadline := time.AfterFunc(wait, func() { close(expired) })
+	defer deadline.Stop()
+	var out []handedOffMail
+	for _, u := range pending {
+		transferred := true // unresolved: its bytes cannot have been written here
+		resolved := false
+		select {
+		case <-u.resolved: // prefer a known result over an expired wait
+			resolved = true
+		default:
+			select {
+			case <-u.resolved:
+				resolved = true
+			case <-expired:
+			}
+		}
+		if resolved {
+			if u.result != nil && !errors.Is(u.result, runtime.ErrPTYInputTransferred) {
+				continue // not written anywhere; it stays queued
+			}
+			transferred = u.result != nil
+		}
+		out = append(out, handedOffMail{Pane: u.w.pane, MsgID: u.w.msgID, MsgIDs: u.w.msgIDs, Room: u.w.room, ToAgent: u.w.toAgent, CodexSession: u.w.codexSession, Transferred: transferred})
+	}
+	return out, pending
+}
+
+// undoMailHandOffLocked reverses handOffMailLocked when the final handoff
+// message could not be sent: this server keeps serving, so it acknowledges
+// its own writes again. It runs with mailDelivery held, so no completion
+// has observed mailHandedOff in between.
+func (s *Server) undoMailHandOffLocked(pending []*unackedMailWrite) {
+	s.mailHandedOff = false
+	s.mailMu.Lock()
+	if s.mailUnacked == nil {
+		s.mailUnacked = make(map[*unackedMailWrite]struct{})
+	}
+	for _, u := range pending {
+		s.mailUnacked[u] = struct{}{}
+	}
+	s.mailMu.Unlock()
+}
+
+// keepMailAcksForLegacyImporterLocked runs with mailDelivery held, right
+// after handOffMailLocked. An importer that does not announce CarriedMail
+// (released up to 0.4.318) ignores handoffResult.Mail, so it would type every
+// accepted write again from the ledger. This server then keeps acknowledging
+// its own writes as those releases do: written here, and transferred bytes
+// that the importer writes before its own input. Writes already reported are
+// acknowledged now, before the final message lets the importer sweep mail.
+func (s *Server) keepMailAcksForLegacyImporterLocked(importer handoffIdentity, pending []*unackedMailWrite) {
+	if importer.CarriedMail {
+		return
+	}
+	s.undoMailHandOffLocked(pending)
+	for _, u := range pending {
+		select {
+		case <-u.resolved:
+		default:
+			continue // its completion acknowledges it once the writer reports
+		}
+		if u.result != nil && !errors.Is(u.result, runtime.ErrPTYInputTransferred) {
+			continue // not written anywhere; it stays queued
+		}
+		if err := s.acknowledgeMailWrite(u.w); err != nil {
+			fmt.Fprintf(os.Stderr, "ikesu mail acknowledgement: %v\n", err)
+			continue // its completion retries it
+		}
+		u.ackedAtHandoff = true
+	}
+}
+
+// adoptHandedOffMail runs in the importer before its first mail sweep: the
+// carried writes stay in flight so no flush stages them again, and each is
+// acknowledged once written (at once when the retiring server wrote it).
+func (s *Server) adoptHandedOffMail(mail []handedOffMail, dones map[int]<-chan error) {
+	byPane := map[int][]mailWrite{}
+	for _, m := range mail {
+		w := mailWrite{pane: m.Pane, owner: s.sup.Get(m.Pane), msgID: m.MsgID, msgIDs: m.MsgIDs, room: m.Room, toAgent: m.ToAgent, codexSession: m.CodexSession}
+		s.mailMu.Lock()
+		if w.msgID != 0 {
+			s.mailInFlight[w.msgID] = true
+		}
+		for _, id := range w.msgIDs {
+			s.mailInFlight[id] = true
+		}
+		if w.room != "" {
+			s.jobInFlight[jobKey(w.room, w.toAgent)] = true
+		}
+		s.mailMu.Unlock()
+		if !m.Transferred {
+			s.mailAckWG.Add(1)
+			go func() { defer s.mailAckWG.Done(); s.completeMailWrite(w, nil, nil) }()
+			continue
+		}
+		byPane[m.Pane] = append(byPane[m.Pane], w)
+	}
+	for pane, writes := range byPane {
+		done := dones[pane]
+		s.mailAckWG.Add(1)
+		go func() {
+			defer s.mailAckWG.Done()
+			err := errors.New("carried mail input was not restored")
+			if done != nil {
+				err = <-done
+			}
+			for _, w := range writes {
+				s.completeMailWrite(w, err, nil)
+			}
+		}()
+	}
+}
+
+func (s *Server) completeMailWrite(w mailWrite, err error, u *unackedMailWrite) {
 	if err == nil || errors.Is(err, runtime.ErrPTYInputTransferred) {
-		// Transferred bytes are written first by the next server of a live
-		// handoff, so they count as delivered here.
 		s.mailDelivery.Lock()
+		if u != nil && u.ackedAtHandoff {
+			s.untrackUnackedMail(u)
+			s.mailDelivery.Unlock()
+			s.mailDone(w)
+			return
+		}
+		if s.mailHandedOff {
+			// The importer of the committed handoff acknowledges it.
+			s.mailDelivery.Unlock()
+			return
+		}
+		s.untrackUnackedMail(u)
 		ackErr := s.acknowledgeMailWrite(w)
 		if ackErr != nil {
 			s.mailAwaitingAck = append(s.mailAwaitingAck, w)
@@ -234,8 +434,29 @@ func (s *Server) completeMailWrite(w mailWrite, done <-chan error) {
 		return
 	}
 	// Not written: the message stays queued in the ledger for redelivery.
+	s.untrackUnackedMail(u)
 	s.failMissingJobWrite(w)
 	s.mailDone(w)
+}
+
+// mailAckShutdownWait bounds how long shutdown waits for acknowledgements.
+// The panes are killed first, so every waiter already has its result; the
+// bound only guards a database that stopped answering.
+const mailAckShutdownWait = 5 * time.Second
+
+// closeStoreAfterMailAcks closes the store once every write the PTY writers
+// finished is acknowledged, so the next server does not deliver it again.
+func (s *Server) closeStoreAfterMailAcks(wait time.Duration) {
+	acked := make(chan struct{})
+	go func() { s.mailAckWG.Wait(); close(acked) }()
+	select {
+	case <-acked:
+	case <-time.After(wait):
+		fmt.Fprintln(os.Stderr, "ikesu mail acknowledgement: shutdown did not wait for every acknowledgement")
+	}
+	if s.store != nil {
+		s.store.Close()
+	}
 }
 
 func (s *Server) acknowledgeMailWrite(w mailWrite) error {
@@ -269,6 +490,17 @@ func (s *Server) retryMailAcknowledgementsLocked() error {
 }
 
 func jobKey(room, toAgent string) string { return room + "\x00" + toAgent }
+
+// errMailTargetNotAgent keeps typed mail queued while the pane's foreground
+// process group is not a recognised agent.
+var errMailTargetNotAgent = errors.New("mail destination foreground is not an agent")
+
+// mailForegroundReady applies agent.prompt's liveness check at delivery time:
+// typed mail and job notices reach only a pane whose current foreground job is
+// an identified agent, never a shell left behind by an exited agent.
+func mailForegroundReady(p *runtime.Pane) bool {
+	return p != nil && foregroundAgent(p) != ""
+}
 
 // mailDone releases the in-flight markers of a completed write.
 func (s *Server) mailDone(w mailWrite) {
@@ -439,6 +671,19 @@ func (s *Server) eachPane(fn func(pid, wsIdx, tabIdx int)) {
 func (s *Server) resolveTarget(target string, agentOnly bool) (paneTarget, *api.Error) {
 	target = strings.TrimSpace(target)
 	if n, ok := parsePaneID(target); ok {
+		// Pane ids win for the id syntax; labels in that form are rejected
+		// when set. One left over from older saved state makes the target
+		// ambiguous rather than silently naming the pane with that id.
+		var labelled []string
+		for pid, label := range s.app.State().PaneLabels {
+			if int(pid) != n && strings.TrimSpace(label) == target {
+				labelled = append(labelled, fmtPaneID(int(pid)))
+			}
+		}
+		if len(labelled) > 0 {
+			return paneTarget{}, &api.Error{Code: api.ErrAmbiguous,
+				Message: fmt.Sprintf("target %q is both pane %s and the label of %s; rename that pane", target, fmtPaneID(n), strings.Join(labelled, ", "))}
+		}
 		wsIdx, tabIdx := s.app.State().FindPane(n)
 		if wsIdx >= 0 {
 			if agentOnly && !s.isAgentPane(n) {
@@ -788,13 +1033,13 @@ func (s *Server) readPendingPaneMail() {
 		s.mailQueryMu.Unlock()
 		lastWasSweep = false
 		snapshot := s.readPaneMail(pid)
-		var failed []int64
-		var failureReason string
+		failures := make(map[int64]string)
 		s.app.Do(func() {
 			if _, err := s.resolveTarget(fmtPaneID(pid), false); err != nil {
-				failureReason = err.Message
-				for _, m := range snapshot.jobs {
-					failed = append(failed, m.ID)
+				for _, m := range append(append([]dispatch.Message(nil), snapshot.regular...), snapshot.jobs...) {
+					if reason, gone := s.mailDestinationGone(m); gone {
+						failures[m.ID] = reason
+					}
 				}
 				return
 			}
@@ -802,13 +1047,7 @@ func (s *Server) readPendingPaneMail() {
 				s.requestPaneMail(pid)
 			}
 		})
-		if len(failed) != 0 {
-			if store, err := s.db(); err == nil {
-				for _, id := range failed {
-					_ = store.FailMessage(id, failureReason)
-				}
-			}
-		}
+		s.failMessages(failures)
 	}
 }
 
@@ -819,14 +1058,14 @@ func (s *Server) readMailSweep() {
 	var messages []dispatch.Message
 	if dispatch.DBExists(s.session) {
 		if store, err := s.db(); err == nil && !s.mailQueriesStopped() {
-			messages, _ = store.PendingJobMessages()
+			messages, _ = store.PendingMessages()
 		}
 	}
 	failed := make(map[int64]string)
 	s.app.Do(func() {
 		for _, m := range messages {
-			if _, err := s.resolveTarget(m.ToAgent, false); err != nil {
-				failed[m.ID] = err.Message
+			if reason, gone := s.mailDestinationGone(m); gone {
+				failed[m.ID] = reason
 			}
 		}
 		s.eachPane(func(pid, _, _ int) {
@@ -835,11 +1074,38 @@ func (s *Server) readMailSweep() {
 			}
 		})
 	})
-	if len(failed) != 0 {
-		if store, err := s.db(); err == nil {
-			for id, reason := range failed {
-				_ = store.FailMessage(id, reason)
-			}
+	s.failMessages(failed)
+}
+
+// mailDestinationGone decides on the app loop whether a queued message can
+// never be delivered: its pane was closed, or the pane id now names a newer
+// pane generation. Such mail fails instead of staying queued and reserving
+// the pane id. A pane that still exists keeps its queue even without a ready
+// runtime. Job notices to a target that no longer resolves fail as before.
+func (s *Server) mailDestinationGone(m dispatch.Message) (string, bool) {
+	if _, err := s.resolveTarget(m.ToAgent, false); err != nil {
+		if m.Room == dispatch.JobsRoom || dispatch.IsGlobalPaneID(m.ToAgent) {
+			return err.Message, true
+		}
+		return "", false
+	}
+	pid, ok := parsePaneID(m.ToAgent)
+	if !ok || !dispatch.IsGlobalPaneID(m.ToAgent) {
+		return "", false
+	}
+	if m.PaneGeneration != "" && m.PaneGeneration != s.app.State().PaneGeneration(pid) {
+		return "pane was replaced before delivery: " + m.ToAgent, true
+	}
+	return "", false
+}
+
+func (s *Server) failMessages(failed map[int64]string) {
+	if len(failed) == 0 {
+		return
+	}
+	if store, err := s.db(); err == nil {
+		for id, reason := range failed {
+			_ = store.FailMessage(id, reason)
 		}
 	}
 }
@@ -851,9 +1117,21 @@ func (s *Server) applyPaneMailSnapshot(pid int, target mailQueryTarget, snapshot
 		return false
 	}
 	status := s.app.PaneStatusKey(pid)
+	live, liveChecked := false, false
+	foregroundReady := func() bool {
+		if !liveChecked {
+			live, liveChecked = mailForegroundReady(target.owner), true
+		}
+		return live
+	}
 	if regularMailCanSubmit(status) || len(snapshot.regular) > 0 && regularMailCanSubmit(s.app.PaneAgentStatusKey(pid)) {
 		for _, m := range snapshot.regular {
 			if !regularMailCanSubmit(status) && m.CodexSession == "" {
+				continue
+			}
+			// A report can outlive its agent: ordinary mail waits for a live
+			// agent foreground instead of being typed into the shell.
+			if m.CodexSession == "" && !foregroundReady() {
 				continue
 			}
 			if m.PaneGeneration == "" || m.PaneGeneration != target.generation {
@@ -876,7 +1154,9 @@ func (s *Server) applyPaneMailSnapshot(pid int, target mailQueryTarget, snapshot
 			}
 		}
 	}
-	if status == "blocked" || target.owner == nil {
+	// Job notices wait for a ready, live agent: an unknown or blocked state or
+	// a non-agent foreground keeps them queued without typing into a shell.
+	if !regularMailCanSubmit(status) || target.owner == nil {
 		return false
 	}
 	var bodies []string
@@ -888,7 +1168,7 @@ func (s *Server) applyPaneMailSnapshot(pid int, target mailQueryTarget, snapshot
 		bodies = append(bodies, m.Body)
 		ids = append(ids, m.ID)
 	}
-	if len(ids) == 0 {
+	if len(ids) == 0 || !foregroundReady() {
 		return false
 	}
 	if target.owner.MailInputActive() {

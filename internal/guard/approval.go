@@ -43,6 +43,10 @@ func approvalKeyMatches(saved, requested string) bool {
 	if !strings.HasPrefix(saved, "day:") {
 		return false
 	}
+	// 広すぎる範囲（/・HOME など）の1日許可は、書いてあっても効かせない（BUG-5）。
+	if !dayKeyAllowed(saved) {
+		return false
+	}
 	root, err := filepath.EvalSymlinks(strings.TrimPrefix(saved, "day:"))
 	if err != nil || !filepath.IsAbs(root) {
 		return false
@@ -71,6 +75,9 @@ func RemoveApproval(f, k string) error {
 func editApproval(f, k string, expiry *time.Time) error {
 	if k == "" {
 		return nil
+	}
+	if expiry != nil && !dayKeyAllowed(k) {
+		return errDayScope
 	}
 	if e := os.MkdirAll(filepath.Dir(f), 0700); e != nil {
 		return e
@@ -228,6 +235,9 @@ func applyGrants(root string, v Verdict, now time.Time) Verdict {
 func RecordDayApproval(root, cwd string) (added bool, err error) {
 	if cwd == "" || root == "" {
 		return false, nil
+	}
+	if !DayScopeAllowed(cwd) {
+		return false, errDayScope
 	}
 	now := time.Now()
 	f, k := tempApprovalFile(root), "day:"+physical(cwd)

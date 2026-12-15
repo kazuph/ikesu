@@ -80,9 +80,10 @@ func TestMachineAutoDisconnectDeadlineAndCatalogUnchanged(t *testing.T) {
 				retryViewer, retryPeer := net.Pipe()
 				defer retryPeer.Close()
 				m.start(profile.ID, retryViewer)
-				attempt = remote.attempt
 				lastReason := "SSH connection refused"
 				m.failAt(profile.ID, errors.New(lastReason), time.Now())
+				// failAt retires the failed attempt; count later bumps from here.
+				attempt = remote.attempt
 				// Model a retry later than the auto-disconnect deadline.
 				retryAt := since.Add(11 * time.Minute)
 				remote.retry.next = retryAt

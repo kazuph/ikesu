@@ -84,7 +84,7 @@ func (l *lineSession) run(t *testing.T, agent, line string) (asked int, out stri
 			var pending api.DecisionListResult
 			s.rpc(api.MethodDecisionList, api.DecisionListParams{Status: "pending"}, &pending)
 			for _, d := range pending.Decisions {
-				if raw, e := s.cli("decision", "answer", d.DecisionID, "approve"); e != nil {
+				if raw, e := s.cliTTY("decision", "answer", d.DecisionID, "approve"); e != nil {
 					t.Fatal(raw, e)
 				}
 			}
@@ -203,7 +203,7 @@ func TestLineApprovalInteractiveZshNextLineAsksAgain(t *testing.T) {
 			s.rpc(api.MethodDecisionList, api.DecisionListParams{Status: "pending"}, &pending)
 			return len(pending.Decisions) == 1
 		})
-		if out, e := s.cli("decision", "answer", pending.Decisions[0].DecisionID, "approve"); e != nil {
+		if out, e := s.cliTTY("decision", "answer", pending.Decisions[0].DecisionID, "approve"); e != nil {
 			t.Fatal(e, out)
 		}
 		// 関数・シムの2段目は聞かずに実行が終わる（ask がもう1件出たら終わらない）。
@@ -235,7 +235,7 @@ func TestLineApprovalBackgroundChildAsksAfterLineEnds(t *testing.T) {
 		l.s.rpc(api.MethodDecisionList, api.DecisionListParams{Status: "pending"}, &pending)
 		return len(pending.Decisions) == 1
 	})
-	if raw, e := l.s.cli("decision", "answer", pending.Decisions[0].DecisionID, "approve"); e != nil {
+	if raw, e := l.s.cliTTY("decision", "answer", pending.Decisions[0].DecisionID, "approve"); e != nil {
 		t.Fatal(raw, e)
 	}
 	l.noL3GrantFiles(t)
