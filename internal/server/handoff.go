@@ -31,9 +31,34 @@ const handoffFinalWait = 2 * time.Minute
 
 var handoffTransferWait = handoffWait
 
+// handoffLedgerWait bounds the wait for a running session-ledger write
+// before the transfer; on expiry the handoff fails and nothing moved.
+var handoffLedgerWait = handoffWait
+
+// Fault injection points for the handoff tests; nil in production.
+var (
+	// The retiring server has sent "commit"; ptys are its PTY duplicates.
+	handoffTestAfterCommit func(ptys []*os.File)
+	// The retiring server has received "running".
+	handoffTestAfterRunning func(s *Server, control net.Conn)
+	// The retiring server is about to send the final message.
+	handoffTestBeforeFinal func(control net.Conn)
+	// The transfer succeeded; the ok reply is not written yet.
+	handoffTestBeforeReply func()
+	// The importer is about to send "running".
+	handoffTestBeforeRunning func(s *Server, in *handoffImport)
+	// The importer is about to accept API and display connections.
+	handoffTestServing func()
+)
+
 type handoffIdentity struct {
 	Protocol int
 	Version  string
+	// CarriedMail announces that this importer acknowledges the mail writes
+	// listed in handoffResult.Mail. Releases up to 0.4.318 do not send it
+	// (gob leaves it false) and ignore that list, so their sender keeps
+	// acknowledging its own writes (see keepMailAcksForLegacyImporterLocked).
+	CarriedMail bool
 }
 type handoffState struct {
 	GuardBridges          map[int]guardBridgeProcess
@@ -70,7 +95,14 @@ type handoffResult struct {
 	// PendingInputs are bytes this server accepted for each pane but had not
 	// written; the importer writes them before anything it accepted itself.
 	PendingInputs map[int][]byte
+	// Mail lists the accepted mail writes not yet acknowledged; the importer
+	// marks them delivered once written (see handOffMailLocked).
+	Mail []handedOffMail
 }
+
+// handoffMailResolveWait bounds the wait for writes whose result the pane
+// writers already reported when their input was taken.
+const handoffMailResolveWait = 2 * time.Second
 
 func exportListener(ln *net.UnixListener) (*os.File, error) {
 	raw, err := ln.SyscallConn()
@@ -107,7 +139,7 @@ func RunHandoffImport(session, version string) (int, error) {
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(handoffWait))
 	enc, dec := gob.NewEncoder(c), gob.NewDecoder(c)
-	if err = enc.Encode(handoffIdentity{api.Protocol, version}); err != nil {
+	if err = enc.Encode(handoffIdentity{Protocol: api.Protocol, Version: version, CarriedMail: true}); err != nil {
 		return 1, err
 	}
 	in := &handoffImport{Control: c, Encoder: enc, Decoder: dec}
@@ -203,6 +235,8 @@ func (s *Server) liveHandoff(ctx context.Context, req *api.Request) api.Response
 	if err != nil {
 		return api.Failure(req.ID, "handoff_failed", err.Error())
 	}
+	ledgerCtx, cancelLedger := context.WithTimeout(ctx, handoffLedgerWait)
+	defer cancelLedger()
 	for {
 		var handoffErr error
 		var ledgerIdle <-chan struct{}
@@ -227,6 +261,9 @@ func (s *Server) liveHandoff(ctx context.Context, req *api.Request) api.Response
 			return api.Failure(req.ID, "handoff_failed", "request canceled before handoff")
 		}
 		if ledgerIdle == nil {
+			if handoffErr == nil && handoffTestBeforeReply != nil {
+				handoffTestBeforeReply()
+			}
 			s.flushClosedClients()
 			if handoffErr != nil {
 				return api.Failure(req.ID, "handoff_failed", handoffErr.Error())
@@ -236,8 +273,11 @@ func (s *Server) liveHandoff(ctx context.Context, req *api.Request) api.Response
 		s.trace.Event("handoff.ledger_wait")
 		select {
 		case <-ledgerIdle:
-		case <-ctx.Done():
-			return api.Failure(req.ID, "handoff_failed", "request canceled before handoff")
+		case <-ledgerCtx.Done():
+			if ctx.Err() != nil {
+				return api.Failure(req.ID, "handoff_failed", "request canceled before handoff")
+			}
+			return api.Failure(req.ID, "handoff_failed", "session ledger write did not finish before handoff")
 		}
 	}
 }
@@ -388,6 +428,9 @@ func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLi
 		restartListeners()
 		return err
 	}
+	if handoffTestAfterCommit != nil {
+		handoffTestAfterCommit(files)
+	}
 	if err = dec.Decode(&result); err != nil {
 		restartListeners()
 		return handoffStreamError(err)
@@ -396,17 +439,53 @@ func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLi
 		restartListeners()
 		return fmt.Errorf("handoff import failed: %s", result.Error)
 	}
+	if handoffTestAfterRunning != nil {
+		handoffTestAfterRunning(s, control)
+	}
+	// The final message must not inherit the transfer deadline: a send
+	// that fails because "running" came just before it would drop the
+	// accepted input (FixFinalDeadline). The fresh deadline ends before the
+	// importer stops waiting for this message (handoffFinalWait), so a
+	// failure below is seen while the importer still waits and can be
+	// killed before it serves.
+	_ = control.SetDeadline(time.Now().Add(handoffWait))
+	// Direct attachments and delayed pane input use s.mu while admitting
+	// keys; closing stops new admissions, so the copy sent below is all
+	// the pending input. Hold s.mu until it is taken.
+	// Mail writes the PTY writers accepted are carried to the importer,
+	// which acknowledges them once written there (FixHandoffAck). Resolve
+	// them before holding s.mu; mailDelivery is held, so no completion can
+	// acknowledge one here in between.
+	mail, mailPending := s.handOffMailLocked(handoffMailResolveWait)
+	s.keepMailAcksForLegacyImporterLocked(identity, mailPending)
+	s.mu.Lock()
+	closing := s.closing.Swap(2)
+	inputTimes := s.sup.MailInputTimes()
+	idleActivities := s.sup.IdleActivities()
+	pendingInputs := s.sup.PendingInputs()
+	if handoffTestBeforeFinal != nil {
+		handoffTestBeforeFinal(control)
+	}
+	if err = enc.Encode(handoffResult{State: "mail_input_times", MailInputTimes: inputTimes, IdleActivities: idleActivities, PendingInputs: pendingInputs, Mail: mail}); err != nil {
+		// The importer never got its go; it is killed before the control
+		// socket closes, and this server keeps the input and writes it,
+		// and acknowledges its own mail writes again.
+		s.undoMailHandOffLocked(mailPending)
+		s.closing.Store(closing)
+		s.mu.Unlock()
+		restartListeners()
+		return fmt.Errorf("handoff final message: %w", err)
+	}
+	for id, taken := range s.sup.TakePendingInputs() {
+		if len(taken) != len(pendingInputs[id]) {
+			fmt.Fprintf(os.Stderr, "ikesu: live handoff: pane %d accepted %d input bytes after the final message\n", id, len(taken)-len(pendingInputs[id]))
+		}
+	}
+	s.mu.Unlock()
 	transferred = true
 	s.saveClosed = true
 	s.handedOff = true
-	// Direct attachments and delayed pane input use s.mu while admitting keys.
-	s.mu.Lock()
-	s.closing.Store(2)
-	inputTimes := s.sup.MailInputTimes()
-	idleActivities := s.sup.IdleActivities()
-	pendingInputs := s.sup.TakePendingInputs()
-	s.mu.Unlock()
-	_ = enc.Encode(handoffResult{State: "mail_input_times", MailInputTimes: inputTimes, IdleActivities: idleActivities, PendingInputs: pendingInputs})
+	s.handoffReplied = make(chan struct{})
 	s.stopDecisions()
 	// Runs on the app loop: queue and detach only; liveHandoff waits for the
 	// writes after the loop is released.
@@ -475,9 +554,8 @@ func (s *Server) restoreLive(in *handoffImport, socket string) error {
 	if result.State != "commit" {
 		return fmt.Errorf("handoff not committed")
 	}
-	if err := s.sup.RebindGuardSocket(socket); err != nil {
-		return err
-	}
-	s.sup.StartImported()
-	return nil
+	// The PTY pumps start after the retiring server accepted "running"
+	// (runEndpointWithClock); a rollback before that must find every byte
+	// of output still unread.
+	return s.sup.RebindGuardSocket(socket)
 }

@@ -117,7 +117,7 @@ func (s *Server) writeSession(snapshot *sessionSnapshot) bool {
 	defer s.saveWriteMu.Unlock()
 	// Shutdown/restart saves synchronously. A delayed older timer must never
 	// overwrite that final state, or another newer captured generation.
-	if s.saveClosed || snapshot.sequence <= s.savedSequence {
+	if s.saveClosed || s.saveBlocked || snapshot.sequence <= s.savedSequence {
 		return false
 	}
 	if err := session.Save(session.Path(s.dir), snapshot.file); err != nil {
@@ -142,23 +142,45 @@ func (s *Server) closeSessionWrites() {
 
 // loadSession reads and validates session.json. It returns nil when there
 // is nothing to restore; a corrupt file fails closed (fresh state), never
-// a guess.
+// a guess. A file that cannot be restored (unreadable, damaged, another
+// version, or nothing left after repair) is moved aside first so the fresh
+// state's first save never overwrites it.
 func (s *Server) loadSession() *session.File {
-	f, err := session.Load(session.Path(s.dir))
+	path := session.Path(s.dir)
+	f, err := session.Load(path)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ikesu: ignoring saved session: %v\n", err)
+		s.keepUnusableSession(path, err.Error())
 		return nil
 	}
 	if f == nil {
 		return nil
 	}
+	saved := len(f.Workspaces)
 	for _, w := range f.Validate() {
 		fmt.Fprintf(os.Stderr, "ikesu: session restore: %s\n", w)
 	}
 	if len(f.Workspaces) == 0 {
+		if saved > 0 {
+			s.keepUnusableSession(path, "no saved space could be restored")
+		}
 		return nil
 	}
 	return f
+}
+
+// keepUnusableSession moves a session file that is not restored aside to a
+// timestamped backup. When that fails, saving stays off for this server so
+// the file is never overwritten.
+func (s *Server) keepUnusableSession(path, reason string) {
+	backup, err := session.MoveAside(path, time.Now())
+	if err != nil {
+		s.saveWriteMu.Lock()
+		s.saveBlocked = true
+		s.saveWriteMu.Unlock()
+		fmt.Fprintf(os.Stderr, "ikesu: warning: ignoring saved session (%s); could not keep a copy (%v), so this server will not save the session\n", reason, err)
+		return
+	}
+	fmt.Fprintf(os.Stderr, "ikesu: warning: ignoring saved session (%s); kept it as %s\n", reason, backup)
 }
 
 // requestRestart saves, then quits the app loop; cleanup respawns a

@@ -16,7 +16,7 @@ import (
 )
 
 func reviewApproval() api.Decision {
-	return api.Decision{DecisionID: "d1", Kind: "command_guard", Status: "pending", AllowText: true, Origin: &api.DecisionOrigin{PaneID: "p1"}, Options: []api.DecisionOption{{ID: "approve", Label: "approve", Role: "approve"}, {ID: "day_allow", Label: "day", Role: "approve"}, {ID: "reject", Label: "reject", Role: "reject"}}}
+	return api.Decision{DecisionID: "d1", Kind: "command_guard", Status: "pending", AllowText: true, Origin: &api.DecisionOrigin{PaneID: "p1"}, Options: []api.DecisionOption{{ID: "approve", Label: "approve", Role: "approve"}, {ID: "approve_session", Label: "session", Role: "approve"}, {ID: "reject", Label: "reject", Role: "reject"}}}
 }
 
 func TestReviewRejectReasonNumbers(t *testing.T) {
@@ -126,7 +126,7 @@ func TestReviewArrowKeysSelectAndEnterSends(t *testing.T) {
 	steps := []struct {
 		code rune
 		want string
-	}{{uv.KeyDown, "approve"}, {uv.KeyDown, "day_allow"}, {uv.KeyDown, "reject"}, {uv.KeyDown, "reject"}, {uv.KeyUp, "day_allow"}}
+	}{{uv.KeyDown, "approve"}, {uv.KeyDown, "approve_session"}, {uv.KeyDown, "reject"}, {uv.KeyDown, "reject"}, {uv.KeyUp, "approve_session"}}
 	for i, step := range steps {
 		press(step.code)
 		if got := e.guardApproval.selected; got != step.want {
@@ -152,7 +152,7 @@ func TestReviewArrowKeysSelectAndEnterSends(t *testing.T) {
 	if err := json.Unmarshal(response.Result, &result); err != nil {
 		t.Fatal(err)
 	}
-	if a := result.Decision.Answer; a == nil || a.OptionID == nil || *a.OptionID != "day_allow" {
+	if a := result.Decision.Answer; a == nil || a.OptionID == nil || *a.OptionID != "approve_session" {
 		t.Fatalf("answer=%+v", a)
 	}
 }

@@ -104,8 +104,44 @@ func (t *Tab) TabLabel() string {
 	return fmt.Sprintf("tab %d", t.ID)
 }
 
+// ClosesLastWorkspace reports whether cmd would remove the only remaining
+// workspace. The model refuses such a command, so the state never has zero
+// workspaces and a close never quits (SPEC「ペインの終了とホームの再作成」:
+// only an explicit stop ends the server). A caller that wants the close to
+// happen adds a replacement (home) workspace first.
+func (s *AppState) ClosesLastWorkspace(cmd Command) bool {
+	if len(s.Workspaces) != 1 {
+		return false
+	}
+	switch c := cmd.(type) {
+	case CmdCloseWorkspace:
+		return c.Index == 0
+	case CmdCloseTab:
+		return c.Workspace == 0 && c.Tab == 0 && len(s.Workspaces[0].Tabs) == 1
+	case CmdClosePane:
+		return s.isOnlyPane(c.Pane)
+	case CmdPaneExited:
+		return s.isOnlyPane(c.Pane)
+	}
+	return false
+}
+
+// isOnlyPane reports whether pane is the single pane of the single tab of
+// the single workspace (an overlay pane never is).
+func (s *AppState) isOnlyPane(pane PaneID) bool {
+	if len(s.Workspaces) != 1 || s.Overlay != nil && pane == s.Overlay.PaneID {
+		return false
+	}
+	ws := s.Workspaces[0]
+	return len(ws.Tabs) == 1 && ws.Tabs[0].Layout.PaneCount() == 1 && ws.Tabs[0].Layout.HasPane(pane)
+}
+
 func (s *AppState) closeWorkspace(idx int) []Effect {
 	if idx < 0 || idx >= len(s.Workspaces) {
+		return nil
+	}
+	if len(s.Workspaces) == 1 {
+		// Never empty the workspace set; see ClosesLastWorkspace.
 		return nil
 	}
 	ws := s.Workspaces[idx]
@@ -119,9 +155,6 @@ func (s *AppState) closeWorkspace(idx int) []Effect {
 		}
 	}
 	s.Workspaces = append(s.Workspaces[:idx], s.Workspaces[idx+1:]...)
-	if len(s.Workspaces) == 0 {
-		return append(effs, EffQuit{})
-	}
 	if s.Active > idx {
 		s.Active--
 	}
@@ -139,6 +172,18 @@ func (s *AppState) closeTab(wi, ti int) []Effect {
 	if ti < 0 || ti >= len(ws.Tabs) {
 		return nil
 	}
+	if len(ws.Tabs) == 1 && len(s.Workspaces) == 1 {
+		// Never empty the workspace set; see ClosesLastWorkspace.
+		return nil
+	}
+	return s.removeTab(wi, ti)
+}
+
+// removeTab kills tab ti's panes and removes it, and its workspace when it
+// was the last tab. Callers guarantee the workspace set does not end empty
+// or refill it in the same Apply.
+func (s *AppState) removeTab(wi, ti int) []Effect {
+	ws := s.Workspaces[wi]
 	var effs []Effect
 	for _, id := range ws.Tabs[ti].Layout.PaneIDs() {
 		effs = append(effs, EffKillPane{Pane: id})
@@ -147,9 +192,6 @@ func (s *AppState) closeTab(wi, ti int) []Effect {
 	if len(ws.Tabs) == 0 {
 		// The last tab of a workspace takes the workspace with it.
 		s.Workspaces = append(s.Workspaces[:wi], s.Workspaces[wi+1:]...)
-		if len(s.Workspaces) == 0 {
-			return append(effs, EffQuit{})
-		}
 		if s.Active > wi {
 			s.Active--
 		}
@@ -172,7 +214,8 @@ func (s *AppState) closePane(pane PaneID) []Effect {
 		return s.closeOverlay()
 	}
 	wi, ti := s.FindPane(pane)
-	if wi < 0 {
+	if wi < 0 || s.isOnlyPane(pane) {
+		// The only pane is never closed here; see ClosesLastWorkspace.
 		return nil
 	}
 	ws := s.Workspaces[wi]
@@ -183,7 +226,7 @@ func (s *AppState) closePane(pane PaneID) []Effect {
 	}
 	if !ws.Tabs[ti].Layout.Close(pane) {
 		// Last pane of the tab closes the tab; the last tab takes the
-		// workspace (and possibly the app) with it.
+		// workspace with it.
 		return append(effs, s.closeTab(wi, ti)...)
 	}
 	return append(effs, EffSyncLayout{})
@@ -451,43 +494,23 @@ func (s *AppState) allocTabFrom(pane PaneID) *Tab {
 	return &Tab{ID: s.nextTabID, Layout: layout.Restore(layout.LeafNode(pane), pane, []int{pane})}
 }
 
-// applyLayout implements CmdApplyLayout: optionally close the target tab,
-// then append a new tab whose tree is built from the spec, spawning a
-// process per leaf.
+// applyLayout implements CmdApplyLayout: append a new tab whose tree is
+// built from the spec, spawning a process per leaf, and optionally remove
+// the tab it replaces. The tree is built before the replaced tab is touched,
+// so a spec that cannot be built changes nothing, and the replaced tab is
+// removed only once its replacement is in the same workspace, so the
+// workspace (its id, name and the workspace set) always survives.
 func (s *AppState) applyLayout(c CmdApplyLayout) []Effect {
 	if c.Workspace < 0 || c.Workspace >= len(s.Workspaces) || c.Root == nil {
 		return nil
 	}
-	wsCwd := s.Workspaces[c.Workspace].Cwd
-	var effs []Effect
 	wi := c.Workspace
-	if c.Tab >= 0 {
-		effs = append(effs, s.closeTab(wi, c.Tab)...)
-		if wi >= len(s.Workspaces) {
-			// The replaced tab was its workspace's last: recreate an
-			// otherwise-empty workspace so the applied tab has a home.
-			// closeTab emitted EffQuit for the empty workspace set; the
-			// apply keeps the app alive, so drop it.
-			kept := effs[:0]
-			for _, e := range effs {
-				if _, quit := e.(EffQuit); !quit {
-					kept = append(kept, e)
-				}
-			}
-			effs = kept
-			s.nextWorkspaceID++
-			s.Workspaces = append(s.Workspaces, &Workspace{
-				Generation: rand.Text(),
-				ID:         s.nextWorkspaceID,
-				Name:       fmt.Sprintf("workspace %d", s.nextWorkspaceID),
-				Cwd:        wsCwd,
-			})
-			wi = len(s.Workspaces) - 1
-		}
-	}
 	ws := s.Workspaces[wi]
-	s.nextTabID++
-	root, ok := s.buildApplyTree(c.Root, &effs, ws.Cwd)
+	if c.Tab >= len(ws.Tabs) {
+		return nil
+	}
+	var spawns []Effect
+	root, ok := s.buildApplyTree(c.Root, &spawns, ws.Cwd)
 	if !ok {
 		return nil
 	}
@@ -496,9 +519,16 @@ func (s *AppState) applyLayout(c CmdApplyLayout) []Effect {
 	if len(ids) == 0 {
 		return nil
 	}
+	s.nextTabID++
 	tab := &Tab{ID: s.nextTabID, Name: c.TabLabel, Layout: layout.Restore(root, ids[0], ids)}
 	ws.Tabs = append(ws.Tabs, tab)
 	tabIdx := len(ws.Tabs) - 1
+	var effs []Effect
+	if c.Tab >= 0 {
+		effs = append(effs, s.removeTab(wi, c.Tab)...)
+		tabIdx--
+	}
+	effs = append(effs, spawns...)
 	if c.Out != nil {
 		c.Out.WsIdx = wi
 		c.Out.TabIdx = tabIdx

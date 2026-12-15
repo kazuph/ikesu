@@ -63,6 +63,7 @@ type session struct {
 	hub              *MobileHub
 	key              string
 	role             string
+	seq              uint64 // order of the relay's OPEN; a larger seq is a newer connection
 	idBytes          []byte
 	noise            *NoiseResponder
 	assembler        *Assembler
@@ -102,6 +103,7 @@ type MobileHub struct {
 
 	mu           sync.Mutex
 	sessions     map[string]*session
+	nextSeq      uint64
 	devices      []DeviceRecord
 	failures     map[string][]time.Time
 	failureOrder []string
@@ -371,10 +373,12 @@ func (h *MobileHub) OnOpen(key, role string, idBytes []byte) {
 		h.opts.Transport.CloseConn(key)
 		return
 	}
+	h.nextSeq++
 	s := &session{
 		hub:         h,
 		key:         key,
 		role:        role,
+		seq:         h.nextSeq,
 		idBytes:     append([]byte(nil), idBytes...),
 		noise:       NewNoiseResponder(h.opts.NoiseKey, h.roomBytes, h.opts.Now),
 		assembler:   NewAssembler(),
@@ -797,7 +801,9 @@ func (s *session) onData(buffer []byte) {
 		return
 	}
 	plain, err := s.noise.Decrypt(buffer)
-	if err != nil {
+	if err != nil || len(plain) == 0 {
+		// An empty plaintext has no frame type byte. Drop only this peer
+		// instead of indexing past the end and panicking the daemon.
 		s.close(false, true)
 		return
 	}
@@ -892,43 +898,76 @@ func (s *session) handshake(buffer []byte) {
 		return
 	}
 
+	victims, ok := s.hub.markReady(s)
+	if !ok {
+		// A newer connection of this device is already ready (BUG-B07): this
+		// one is the stale socket whose first message arrived late.
+		s.close(false, true)
+		return
+	}
+	// Evict the device's older sessions so half-open mobile WebSockets do not
+	// accumulate and exhaust the relay's MAX_APPS slots.
+	for _, other := range victims {
+		other.close(false, true)
+	}
+
+	s.mu.Lock()
+	role := s.role
+	dev := s.device
+	s.mu.Unlock()
+	if role == "app" && dev != nil {
+		s.hub.opts.Log(fmt.Sprintf("%s が接続しました", dev.Name))
+		go s.sendNotice()
+	}
+}
+
+// markReady decides, in one step under h.mu, whether the session whose
+// handshake just finished becomes ready (docs/formal/mobile-session,
+// FixHsOrder). Connections are ordered by when the relay opened them (seq),
+// not by when their handshake finished: if a newer app session of the same
+// device is already ready, s must not become ready (ok = false). Otherwise s
+// becomes ready and the device's older sessions are returned for eviction.
+// Newer sessions still in their handshake are left alone; when they finish
+// they evict s. A session closed meanwhile does not become ready.
+func (h *MobileHub) markReady(s *session) (victims []*session, ok bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s.mu.Lock()
+	closed := s.closed
+	dev := s.device
+	s.mu.Unlock()
+	if closed {
+		return nil, false
+	}
+	if s.role == "app" && dev != nil {
+		for _, other := range h.sessions {
+			if other == s || other.role != "app" {
+				continue
+			}
+			other.mu.Lock()
+			same := other.device != nil && other.device.Device == dev.Device && !other.closed
+			otherReady := other.ready
+			other.mu.Unlock()
+			if !same {
+				continue
+			}
+			if other.seq > s.seq {
+				if otherReady {
+					return nil, false
+				}
+				continue
+			}
+			victims = append(victims, other)
+		}
+	}
 	s.mu.Lock()
 	s.ready = true
 	if s.handshakeTimer != nil {
 		s.handshakeTimer.Stop()
 		s.handshakeTimer = nil
 	}
-	role := s.role
-	dev := s.device
 	s.mu.Unlock()
-
-	if role == "app" && dev != nil {
-		// Evict any older sessions for the same authenticated device so half-open
-		// mobile WebSockets do not accumulate and exhaust the relay's MAX_APPS slots.
-		s.hub.evictOtherAppSessions(dev.Device, s)
-		s.hub.opts.Log(fmt.Sprintf("%s が接続しました", dev.Name))
-		go s.sendNotice()
-	}
-}
-
-func (h *MobileHub) evictOtherAppSessions(deviceID string, keep *session) {
-	h.mu.Lock()
-	candidates := make([]*session, 0, len(h.sessions))
-	for _, other := range h.sessions {
-		if other != keep && other.role == "app" {
-			candidates = append(candidates, other)
-		}
-	}
-	h.mu.Unlock()
-
-	for _, other := range candidates {
-		other.mu.Lock()
-		sameDevice := other.device != nil && other.device.Device == deviceID && !other.closed
-		other.mu.Unlock()
-		if sameDevice {
-			other.close(false, true)
-		}
-	}
+	return victims, true
 }
 
 func (s *session) onPair(raw []byte) {
@@ -1644,10 +1683,28 @@ func (s *session) handleMediaFetch(raw []byte) {
 		return
 	}
 
+	// The checks above only pick the error message. Check the limit again and
+	// register in the same critical section so concurrent requests cannot
+	// all pass the check before any of them is counted.
 	mctx, mcancel := context.WithCancel(context.Background())
 	s.mu.Lock()
-	s.activeMedia[reqID] = mcancel
+	op = s.operating && !s.closed
+	_, exists = s.activeMedia[reqID]
+	tooMany = len(s.activeMedia) >= MaxActiveMediaFetches
+	if op && !exists && !tooMany {
+		s.activeMedia[reqID] = mcancel
+	}
 	s.mu.Unlock()
+	if !op {
+		mcancel()
+		fail("operate required")
+		return
+	}
+	if exists || tooMany {
+		mcancel()
+		fail("同時取得の上限に達しました")
+		return
+	}
 
 	var res *MediaPayload
 	defer func() {

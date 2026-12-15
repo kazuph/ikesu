@@ -336,12 +336,63 @@ describe("上限と切断", () => {
     b.ws.close(1000, "x");
   });
 
+  // BUG-R1（docs/formal/mobile-session の no-bridge-fixed.cfg、FixBuffer）。
+  // アプリは開いた直後に Noise の1通目（96バイト）を送る。bridge が来る前の1通を捨てると握手が成り立たない。
+  const heldCount = (room) =>
+    runInDurableObject(roomStub(room), (_, state) =>
+      state.getWebSockets("app").map((w) => w.deserializeAttachment()?.held?.length ?? 0).reduce((x, y) => x + y, 0));
+  async function waitHeld(room, n) {
+    for (let i = 0; i < 50 && (await heldCount(room)) < n; i++) await new Promise((r) => setTimeout(r, 20));
+  }
+
+  it("bridge が来る前にアプリが送った1通は、bridge が来た時に OPEN の後で順に届く", async () => {
+    const room = newRoom();
+    const a = await appOf(room);
+    const first = rnd(96);
+    const second = Uint8Array.of(7, 7);
+    a.ws.send(first);
+    a.ws.send(second);
+    await waitHeld(room, 2);
+    const b = await bridgeOf(room);
+    const open = await b.next();
+    expect(open[0]).toBe(0x01);
+    const id = open.slice(1, 17);
+    expect(await b.next()).toEqual(cat([0x02], id, first));
+    expect(await b.next()).toEqual(cat([0x02], id, second));
+    // 持っていた分は1回だけ渡す。その後の1通はそのまま流れる。
+    a.ws.send(Uint8Array.of(9));
+    expect(await b.next()).toEqual(cat([0x02], id, [9]));
+    expect(a.closed).toBe(null);
+  });
+
+  it("bridge が来る前に持てる量（4通・512バイト）を超えたアプリは切られる", async () => {
+    const room = newRoom();
+    const many = await appOf(room);
+    for (let i = 0; i < 5; i++) many.ws.send(rnd(96));
+    expect(await many.waitClose()).toBe(1008);
+    const big = await appOf(room);
+    big.ws.send(rnd(513));
+    expect(await big.waitClose()).toBe(1008);
+    // 持てる量ちょうどなら切られない
+    const ok = await appOf(room);
+    for (let i = 0; i < 4; i++) ok.ws.send(rnd(128));
+    await waitHeld(room, 4);
+    expect(ok.closed).toBe(null);
+  });
+
   it("アプリごとに毎秒200通を超えると切られる", async () => {
     const room = newRoom();
     const b = await bridgeOf(room);
     const a = await appOf(room);
-    await b.next();
-    for (let i = 0; i < 201; i++) a.ws.send(Uint8Array.of(1));
+    const id = (await b.next()).slice(1, 17);
+    // 201通を送り切る前に1秒の窓が変わると数え直しになり、試験機が遅いと切られない。
+    // 窓の始まりを今にした数え方を先に置き、窓の中で200通目と201通目を送る。
+    await runInDurableObject(roomStub(room), (inst, state) => {
+      inst.rate.set(state.getWebSockets("app")[0], { start: Date.now(), msgs: 199, bytes: 199 });
+    });
+    a.ws.send(Uint8Array.of(1));
+    expect(await b.next()).toEqual(cat([0x02], id, [1]));
+    a.ws.send(Uint8Array.of(2));
     expect(await a.waitClose()).toBe(1008);
   });
 

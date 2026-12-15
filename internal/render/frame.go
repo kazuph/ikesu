@@ -4,6 +4,8 @@
 package render
 
 import (
+	"unicode/utf8"
+
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -84,9 +86,22 @@ func (f *Frame) Set(x, y int, content string, style uv.Style) {
 	if w < 1 {
 		w = 1
 	}
+	if w >= 2 && x == f.W-1 {
+		// A wide glyph in the last column would make the host terminal wrap
+		// it onto the next row (or scroll the whole screen in the bottom
+		// right corner), shifting every later cell. Show a space instead.
+		content, w = " ", 1
+	}
 	*c = uv.Cell{Content: content, Style: style, Width: w}
 	if w == 2 {
 		if n := f.Cell(x+1, y); n != nil {
+			// The covered cell may be the head of another wide glyph; its
+			// tail must not stay behind as a continuation without a head.
+			if n.Width == 2 {
+				if t := f.Cell(x+2, y); t != nil && t.Width == 0 {
+					*t = uv.Cell{Content: " ", Width: 1}
+				}
+			}
 			*n = uv.Cell{Width: 0}
 		}
 	}
@@ -94,23 +109,57 @@ func (f *Frame) Set(x, y int, content string, style uv.Style) {
 
 // Text draws a string starting at (x, y); returns the next x. Stops at the
 // frame edge and at stopX (exclusive) when stopX > x.
+//
+// Each grapheme cluster takes one cell (two when wide), measured with the
+// width the terminal emulator gives it, so combining marks (NFD names), ZWJ
+// sequences and VS16 emoji advance the host cursor exactly as far as the
+// frame does. Zero-width clusters are dropped, and control characters and
+// invalid UTF-8 become U+FFFD so text (a workspace name, a title) can never
+// smuggle a terminal sequence into the host output.
 func (f *Frame) Text(x, y int, s string, style uv.Style, stopX ...int) int {
 	limit := f.W
 	if len(stopX) > 0 && stopX[0] < limit {
 		limit = stopX[0]
 	}
-	for _, r := range s {
-		w := ansi.StringWidth(string(r))
-		if w < 1 {
-			w = 1
+	for s != "" {
+		cluster, w := ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
+		if cluster == "" {
+			cluster, w = s[:1], 0
+		}
+		s = s[len(cluster):]
+		cluster, w = SafeCluster(cluster, w)
+		if w == 0 {
+			continue
 		}
 		if x+w > limit {
 			break
 		}
-		f.Set(x, y, string(r), style)
+		f.Set(x, y, cluster, style)
 		x += w
 	}
 	return x
+}
+
+// SafeCluster returns a grapheme cluster that is safe to put in a cell and
+// its width: one holding a control character (C0, DEL, C1) or invalid UTF-8
+// becomes U+FFFD, one cell wide.
+func SafeCluster(cluster string, width int) (string, int) {
+	if hasControl(cluster) || !utf8.ValidString(cluster) {
+		return "\uFFFD", 1
+	}
+	return cluster, width
+}
+
+// hasControl reports whether s holds a C0 control, DEL or a UTF-8 encoded C1
+// control.
+func hasControl(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 0x20 || c == 0x7f || c == 0xc2 && i+1 < len(s) && s[i+1] >= 0x80 && s[i+1] <= 0x9f {
+			return true
+		}
+	}
+	return false
 }
 
 // Fill paints every cell of rect with content+style.

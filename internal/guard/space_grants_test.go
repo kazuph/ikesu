@@ -121,7 +121,8 @@ func TestGuardSpaceGrantAuthorization(t *testing.T) {
 	i := Input{Cwd: dir, Env: env, SpaceIdentity: &api.GuardIdentityResult{Match: true, WorkspaceID: "w1", WorkspaceGeneration: "generation"}}
 	rm := "rm " + victim
 	mv := "mv " + victim + " " + dir + "/dest"
-	l2 := "curl -X POST https://example.invalid/api"
+	http := "curl -X POST https://example.invalid/api"
+	l2 := "gh api -X POST repos/example/example/issues"
 	l1 := "git clean -fd"
 	fire := func(in Input, line string, wantAllow bool, wantOptions []string) {
 		t.Helper()
@@ -135,43 +136,56 @@ func TestGuardSpaceGrantAuthorization(t *testing.T) {
 				(!strings.Contains(p.Options[idx].Label, "このスペース") || len(p.GuardGrantClasses) == 0) {
 				t.Errorf("opaque grant options: %+v", p)
 			}
+			if idx := slices.Index(got, api.GuardSpace12h); idx < 0 && len(p.GuardGrantClasses) != 0 {
+				t.Errorf("grant classes without space options: %+v", p)
+			}
 			return api.Decision{Status: "cancelled"}, nil
 		}
 		if allowed := AuthorizeLine(Config{}, root, in, line, &out, await); allowed != wantAllow || !slices.Equal(got, wantOptions) {
 			t.Fatalf("%s: allowed=%v options=%v output=%s; want %v %v", line, allowed, got, &out, wantAllow, wantOptions)
 		}
 	}
-	spaceOpts := []string{"approve", api.GuardSpace12h, api.GuardSpace24h, "reject"}
-	l2SpaceOpts := []string{"approve", "day_allow", api.GuardSpace12h, api.GuardSpace24h, "reject"}
+	// The space grants replace the day permit where they are offered.
+	l2SpaceOpts := []string{"approve", api.GuardSpace12h, api.GuardSpace24h, "reject"}
+	l2Opts := []string{"approve", "day_allow", "reject"}
 	plainOpts := []string{"approve", "reject"}
-	fire(i, rm, false, spaceOpts)
-	fire(i, rm+"; "+mv, false, spaceOpts)
-	fire(i, rm+"; aws s3 ls", false, spaceOpts)
-	fire(i, "source ./opaque.sh", false, spaceOpts)
-	fire(i, l2, false, l2SpaceOpts)
+	// L3 は毎回聞く（2026-12-14 店長の決定）: rm・mv・委ねる（source）は L3 なので、grant class が
+	// あってもスペース許可の選択肢を出さない。L3 の ask を含む行も同じ。
+	fire(i, rm, false, plainOpts)
+	fire(i, rm+"; "+mv, false, plainOpts)
+	fire(i, rm+"; aws s3 ls", false, plainOpts)
+	fire(i, "source ./opaque.sh", false, plainOpts)
+	fire(i, rm+"; "+http, false, plainOpts)
+	fire(i, http, false, l2SpaceOpts)
+	fire(i, http+"; "+l2, false, l2SpaceOpts)
 	fire(i, "trap : DEBUG", false, plainOpts)
 	i.SpaceIdentity.Match = false
-	fire(i, rm, false, plainOpts)
+	fire(i, http, false, l2Opts)
 	i.SpaceIdentity.Match = true
+	// この変更の前に記録した L3 の class（rm）の許可は、L3 の行を通さない。
 	i.SpaceIdentity.SpaceGrants = []api.GuardSpaceGrant{{Class: "rm", Expires: time.Now().Add(time.Hour)}}
-	fire(i, rm+"; "+l1, true, nil)
-	fire(i, rm+"; "+mv, false, spaceOpts)
-	fire(i, rm+"; "+l2, false, spaceOpts)
+	fire(i, rm, false, plainOpts)
+	fire(i, rm+"; "+l1, false, plainOpts)
+	// L2 の許可は L2 の行を通す。L3 の ask を含む行は、どの class の許可があっても通さない。
+	i.SpaceIdentity.SpaceGrants = []api.GuardSpaceGrant{{Class: "http-write", Expires: time.Now().Add(time.Hour)}, {Class: "rm", Expires: time.Now().Add(time.Hour)}}
+	fire(i, http+"; "+l1, true, nil)
+	fire(i, rm+"; "+http, false, plainOpts)
+	fire(i, http+"; "+l2, false, l2SpaceOpts)
 	_, v, _ := lineVerdict(Config{}, i, l2)
 	if err := WriteApproval(tempApprovalFile(root), v.GrantKeys[0].Temp, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	fire(i, rm+"; "+l2, true, nil)
+	fire(i, http+"; "+l2, true, nil)
 	i.SpaceIdentity.SpaceGrants[0].Expires = time.Now().Add(-time.Second)
-	fire(i, rm, false, spaceOpts)
+	fire(i, http, false, l2SpaceOpts)
 	i.SpaceIdentity.SpaceGrants[0].Expires = time.Now().Add(time.Hour)
 	records := readAskLines(t, root)
 	var allowed int
 	for _, r := range records {
 		if r.Outcome == OutcomeSpaceGrantAllow {
 			allowed++
-			if r.AllowedBy != "space-grant" || r.Workspace != "w1" || len(r.SpaceGrants) != 1 ||
-				r.AskedHuman == nil || *r.AskedHuman || r.RequestReason == "" || !strings.Contains(r.Impact, "ファイル 1 個") {
+			if r.AllowedBy != "space-grant" || r.Workspace != "w1" || len(r.SpaceGrants) != 1 || r.SpaceGrants[0].Class != "http-write" ||
+				r.AskedHuman == nil || *r.AskedHuman || r.RequestReason == "" {
 				t.Errorf("audit record %+v", r)
 			}
 		}
@@ -185,7 +199,7 @@ func TestGuardSpaceGrantAuthorization(t *testing.T) {
 	if err := os.Mkdir(AsksPath(root), 0700); err != nil {
 		t.Fatal(err)
 	}
-	fire(i, rm, false, nil)
+	fire(i, http, false, nil)
 }
 
 func TestGuardSpaceReviewBoundaries(t *testing.T) {

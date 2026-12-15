@@ -37,6 +37,8 @@ func TestJobsAcrossLiveHandoff(t *testing.T) {
 				}
 			}
 			s.waitFor("shell", 15*time.Second, func(text string) bool { return strings.Contains(text, "❯") })
+			// Job notices are typed only into a live agent foreground.
+			s.send(fmt.Sprintf("stty -echo; %q\r", agentNamedCat(t)))
 			s.rpc(api.MethodPaneReportAgent, api.PaneReportAgentParams{PaneID: "p1", Source: "job-handoff", Agent: "codex", State: "idle"}, nil)
 			fifo := filepath.Join(t.TempDir(), "release")
 			if err := syscall.Mkfifo(fifo, 0600); err != nil {

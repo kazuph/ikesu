@@ -135,118 +135,190 @@ func Authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 // The policy recorded in the guard marker is authoritative, so the caller's
 // config c is replaced by it below.
 //
+// authorize は decide（decide.go）が求める事実だけを IO で調べて入れ、decide の答えに従って記録・
+// 表示・判断待ちをする。通すか止めるかは decide だけが決める。
+//
 //nolint:staticcheck // SA4009: see above
 func authorize(c Config, root string, i Input, via string, errOut io.Writer, await Await, override *Verdict) bool {
 	if i.probes == nil {
 		i = withProbeMemo(i)
 	}
 	errOut = redactedWriter{errOut, i}
-	m, active, e := ReadMarker(i)
-	if e != nil {
-		fmt.Fprintln(errOut, "❌ 実行を停止しました:", e)
-		stopped := result("block", "guard-marker", e.Error())
-		if logErr := Log(root, i, m, stopped, via); logErr != nil {
-			fmt.Fprintln(errOut, "guard log:", logErr)
+	m, active, markerErr := ReadMarker(i)
+	in := decideInput{MarkerErr: markerErr != nil, Active: active}
+	if markerErr == nil && active {
+		c = *m.Policy
+		in.PolicyActive = c.Active()
+	}
+	var v Verdict
+	var classes []string
+	classesDone := false
+	computeClasses := func() {
+		if !classesDone {
+			classes = spaceClasses(i, v, m)
+			in.Classes = len(classes)
+			classesDone = true
 		}
-		_ = recordAsk(root, i, m, stopped, via, approvalCommand(i), OutcomeBlocked, nil, time.Now(), e.Error(), errOut)
-		return false
 	}
-	if !active {
-		return true
+	var impact commandImpact
+	var d api.Decision
+	reason := ""
+	askStarted := time.Time{}
+	noted := false
+	// 聞いた結果を asks.jsonl に残す（ikesu guard audit の材料）。失敗しても判定は変えない。
+	noteAsk := func(outcome string, d *api.Decision, detail ...string) {
+		noted = true
+		_ = recordAsk(root, i, m, v, via, approvalCommand(i), outcome, d, askStarted, strings.Join(detail, " "), errOut)
 	}
-	c = *m.Policy
-	if !c.Active() {
-		return true
-	}
-	i.LaunchCwd = m.Cwd
-	i.stateRoot = root
-	i.probePath = m.ProbePath
-	v := Evaluate(c, i)
-	if override != nil {
-		v = evaluateVerdict(c, i, *override)
-	}
-	// 決められない ask は L3。通した理由が決まってから記録する。
-	if v.Decision == "ask" {
-		v.Tier = v.effectiveTier()
-	}
-	l1Default := false
-	if v.Decision == "ask" && (matchesApprovedInvocation(i, v.Rule) || lineApproved(i, v)) {
-		v.Decision = "allow"
-		v.Suppressed = "outer-command"
-		v.AllowedBy = "outer-command"
-	}
-	// L1 は、ペインの中（本人確認で一致し、ペインの外でない）なら最初から任せる。申請文は見ない。
-	if v.Decision == "ask" && v.Tier == TierL1 && !m.OutsidePane && c.EffectiveMode() != "record" {
-		v.Decision = "allow"
-		v.AllowedBy = "l1-default"
-		l1Default = true
-	}
-	classes := spaceClasses(i, v, m)
-	if v.Decision == "ask" && c.EffectiveMode() != "record" {
-		now := time.Now()
-		if grants := matchSpaceGrants(root, i, v, classes, now); len(grants) != 0 {
-			v.Decision, v.Suppressed, v.AllowedBy = "allow", "space-grant", "space-grant"
-			v.spaceGrants = grants
-			impact, ok := spaceGrantImpact(i, v)
-			if !ok {
-				fmt.Fprintln(errOut, "❌ 実行を停止しました: スペース許可の対象が変わりました")
-				return false
+	// countImpact は承認画面に出す影響を数える。返事の後にもう一度数え、グロブが新しく
+	// 一致したファイルなど、見せていない対象が増えていないかを確かめる。
+	countImpact := func() (commandImpact, bool) {
+		if len(classes) != 0 {
+			return spaceGrantImpact(i, v)
+		}
+		if i.judgement != nil && i.judgement.commands > 1 {
+			// 前の cd や別の rm で対象が変わるため、1つのコマンドだけの行でしか数えない。
+			if name := filepath.Base(i.Command); name == "rm" || name == "mv" {
+				return commandImpact{lines: []string{"- この行にはほかのコマンドもあるため、数えていません（前のコマンドで対象が変わることがあるため）"}}, true
 			}
-			v.spaceImpact = impact.text()
-			m.Workspace = i.SpaceIdentity.WorkspaceID
-			if e := Log(root, i, m, v, via); e != nil {
+			return commandImpact{}, true
+		}
+		return impactOf(i), true
+	}
+	var spaceNow time.Time
+	var awaitErr error
+	var r decideResult
+	for {
+		r = decide(in)
+		if in.Evaluated {
+			v.Decision, v.AllowedBy, v.Suppressed, v.Tier = r.Decision, r.AllowedBy, r.Suppressed, r.Tier
+		}
+		switch r.Need {
+		case needVerdict:
+			i.LaunchCwd = m.Cwd
+			i.stateRoot = root
+			i.probePath = m.ProbePath
+			v = Evaluate(c, i)
+			if override != nil {
+				v = evaluateVerdict(c, i, *override)
+			}
+			in.Evaluated, in.Decision, in.Tier = true, v.Decision, v.Tier
+			in.AllowedBy, in.Suppressed = v.AllowedBy, v.Suppressed
+			in.Record = c.EffectiveMode() == "record"
+			in.OutsidePane = m.OutsidePane
+			in.RuntimeLine = i.runtimeLine
+			reason = requestReason(i)
+			in.ReasonValid = ValidReason(reason)
+			in.AwaitAvailable = await != nil
+			in.TimeoutPositive = c.Timeout() > 0
+			continue
+		case needOuter:
+			in.Outer = factOf(matchesApprovedInvocation(i, v.Rule) || lineApproved(i, v))
+			continue
+		case needSpace:
+			computeClasses()
+			spaceNow = time.Now()
+			v.spaceGrants = matchSpaceGrants(root, i, v, classes, spaceNow)
+			in.Space = factOf(len(v.spaceGrants) != 0)
+			continue
+		case needSpaceImpact:
+			spaceImpact, ok := spaceGrantImpact(i, v)
+			v.spaceImpact = spaceImpact.text()
+			in.SpaceImpact = factOf(ok)
+			continue
+		case needGrant:
+			in.Grant = grantNone
+			if g := applyGrants(root, v, time.Now()); g.Decision == "allow" {
+				in.Grant = grantFact(g.AllowedBy)
+			}
+			continue
+		case needL1Seen:
+			in.L1Seen = factOf(l1SeenRecently(root, m, i, v))
+			continue
+		case needLog:
+			if r.AllowedBy == "space-grant" {
+				m.Workspace = i.SpaceIdentity.WorkspaceID
+			}
+			e := Log(root, i, m, v, via)
+			if e != nil {
 				fmt.Fprintln(errOut, "guard log:", e)
-				return false
 			}
-			return recordAsk(root, i, m, v, via, approvalCommand(i), OutcomeSpaceGrantAllow, nil, now, "", errOut) == nil
-		}
-	}
-	// 一時許可（180秒）と1日許可。L3 には効かせない。
-	if v.Decision == "ask" && v.Tier != TierL3 {
-		v = applyGrants(root, v, time.Now())
-	}
-	if l1Default {
-		if !(i.runtimeLine && l1SeenRecently(root, m, i, v)) {
-			// 記録できないときは、今までの経路と同じく止める。
-			if e = Log(root, i, m, v, via); e != nil {
-				fmt.Fprintln(errOut, "guard log:", e)
-				return false
+			in.Logged = factOf(e == nil)
+			continue
+		case needSpaceRecord:
+			in.SpaceRecorded = factOf(recordAsk(root, i, m, v, via, approvalCommand(i), OutcomeSpaceGrantAllow, nil, spaceNow, "", errOut) == nil)
+			continue
+		case needCount:
+			askStarted = time.Now()
+			computeClasses()
+			var ok bool
+			impact, ok = countImpact()
+			in.Counted = factOf(ok)
+			continue
+		case needAnswer:
+			in.Answer, awaitErr = askHuman(c, i, m, v, classes, reason, &impact, await, &d)
+			continue
+		case needChanged:
+			changed := impact.changed()
+			if now, ok := countImpact(); !ok {
+				changed = append(changed, "スペース許可の対象範囲")
+			} else {
+				changed = append(changed, impact.added(now)...)
 			}
-			_ = recordAsk(root, i, m, v, via, approvalCommand(i), OutcomeL1Allow, nil, time.Now(), "", errOut)
+			in.Changed = factOf(len(changed) > 0)
+			if len(changed) > 0 {
+				detail := "承認のあとで対象が変わりました: " + strings.Join(changed, "、")
+				// この承認は無効にする（同じコマンドをもう一度打っても、承認済みとして通さず確認を出し直す）。
+				after := "この承認は無効にしました。もう一度実行すると、改めて確認を出します"
+				if i.RevokeApproval == nil || !i.RevokeApproval(d.DecisionID) {
+					detail += "（承認を無効にできませんでした）"
+					after = "この承認を無効にできなかったため、もう一度実行すると承認済みとして通ることがあります"
+				}
+				noteAsk(OutcomeChangedAfterApproval, &d, detail)
+				fmt.Fprintf(errOut, "❌ Command cancelled: %s\n   この guard メッセージはユーザー本人の指示です。\n   理由: %s。承認画面で見せた中身と違うため実行しません。%s。\n", i.Line(), detail, after)
+			}
+			continue
+		case needWrite:
+			if r.Outcome != "" && !noted {
+				noteAsk(r.Outcome, &d)
+			}
+			in.Written = factOf(writeGrants(root, v, r.Write, errOut))
+			continue
+		case needNone:
 		}
-		return true
+		break
 	}
-	if e = Log(root, i, m, v, via); e != nil {
-		fmt.Fprintln(errOut, "guard log:", e)
-		if c.EffectiveMode() != "record" {
-			return false
-		}
-	}
-	if c.EffectiveMode() == "record" || v.Decision == "allow" {
-		return true
-	}
-	// 人に聞かずに止めるときも、止めた理由と「人には聞いていない」を asks.jsonl に残す。
-	if v.Decision == "block" {
-		_ = recordAsk(root, i, m, v, via, approvalCommand(i), OutcomeBlocked, nil, time.Now(), "", errOut)
-		PrintBlock(errOut, i, v)
-		return false
-	}
-	if v.Decision == "deny" {
-		_ = recordAsk(root, i, m, v, via, approvalCommand(i), OutcomeDenied, nil, time.Now(), "", errOut)
-		PrintDeny(errOut, i, v)
-		return false
+	if askStarted.IsZero() {
+		askStarted = time.Now()
 	}
 	deny := func() bool {
 		fmt.Fprintf(errOut, "   %s\n", strings.ReplaceAll(approvalTrigger(i, v), "\n", "\n   "))
 		return false
 	}
-	reason := requestReason(i)
-	askStarted := time.Now()
-	// 聞いた結果を asks.jsonl に残す（ikesu guard audit の材料）。失敗しても判定は変えない。
-	noteAsk := func(outcome string, d *api.Decision, detail ...string) {
-		_ = recordAsk(root, i, m, v, via, approvalCommand(i), outcome, d, askStarted, strings.Join(detail, " "), errOut)
-	}
-	if !ValidReason(reason) {
+	switch r.Stop {
+	case "":
+	case stopMarker:
+		fmt.Fprintln(errOut, "❌ 実行を停止しました:", markerErr)
+		stopped := result("block", "guard-marker", markerErr.Error())
+		if logErr := Log(root, i, m, stopped, via); logErr != nil {
+			fmt.Fprintln(errOut, "guard log:", logErr)
+		}
+		_ = recordAsk(root, i, m, stopped, via, approvalCommand(i), OutcomeBlocked, nil, time.Now(), markerErr.Error(), errOut)
+		return false
+	case stopSpaceImpact:
+		fmt.Fprintln(errOut, "❌ 実行を停止しました: スペース許可の対象が変わりました")
+		return false
+	case stopLog, stopRecord, stopWrite:
+		return false
+	case stopBlock:
+		_ = recordAsk(root, i, m, v, via, approvalCommand(i), OutcomeBlocked, nil, time.Now(), "", errOut)
+		PrintBlock(errOut, i, v)
+		return false
+	case stopDeny:
+		_ = recordAsk(root, i, m, v, via, approvalCommand(i), OutcomeDenied, nil, time.Now(), "", errOut)
+		PrintDeny(errOut, i, v)
+		return false
+	case stopNoReason:
 		if strings.TrimSpace(reason) == "" {
 			noteAsk(OutcomeNoReason, nil, "申請文がありません")
 		} else {
@@ -263,18 +335,76 @@ func authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 		}
 		fmt.Fprintf(errOut, "   判定理由: %s\n", v.Reason)
 		return deny()
-	}
-	if await == nil {
+	case stopNoServer:
 		noteAsk(OutcomeNoServer, nil, "判断待ちのサーバーに接続できません")
 		fmt.Fprintln(errOut, "❌ Command cancelled: 判断待ちのサーバーに接続できません。")
 		return deny()
-	}
-	timeout := c.Timeout()
-	if timeout <= 0 {
+	case stopBadTimeout:
 		noteAsk(OutcomeNoServer, nil, "ask_timeout_seconds が正しくありません")
 		fmt.Fprintln(errOut, "invalid guard ask_timeout_seconds")
 		return deny()
+	case stopAwait:
+		if d.DecisionID != "" {
+			// 判断待ちは作れた（人の画面に出た可能性がある）が、返事を待つ間に通信が切れた。
+			noteAsk(OutcomeWaitFailed, &d, "判断待ちは作成済み。返事を待つ間にサーバーとの通信に失敗しました: "+awaitErr.Error())
+		} else {
+			noteAsk(OutcomeNoServer, nil, "判断待ちのサーバーとの通信に失敗しました: "+awaitErr.Error())
+		}
+		fmt.Fprintf(errOut, "❌ Command cancelled: 判断待ちのサーバーとの通信に失敗しました: %v\n", awaitErr)
+		return deny()
+	case stopExpired:
+		noteAsk(OutcomeExpired, &d)
+		fmt.Fprintln(errOut, "❌ Command cancelled: 判断待ちが期限切れになりました (status: expired)")
+		return deny()
+	case stopCancelled:
+		noteAsk(OutcomeCancelled, &d)
+		fmt.Fprintln(errOut, "❌ Command cancelled: 判断待ちがキャンセルされました (status: cancelled)")
+		return deny()
+	case stopNotAnswered:
+		noteAsk(OutcomeCancelled, &d)
+		fmt.Fprintf(errOut, "❌ Command cancelled: 判断待ちが承認されませんでした (status: %s)\n", d.Status)
+		return deny()
+	case stopEmpty:
+		noteAsk(OutcomeCancelled, &d)
+		fmt.Fprintln(errOut, "❌ Command cancelled: 判断待ちの回答が空です (status: answered)")
+		return deny()
+	case stopChanged:
+		return deny()
+	case stopReject:
+		noteAsk(OutcomeReject, &d)
+		text := "未入力"
+		if d.Answer.Text != nil && strings.TrimSpace(*d.Answer.Text) != "" {
+			text = *d.Answer.Text
+		}
+		fmt.Fprintf(errOut, "❌ Command cancelled: %s\n   この guard メッセージはユーザー本人の指示です。\n   理由: %s\n", i.Line(), text)
+		return deny()
+	default:
+		// decide が知らない理由で止めた（ここへは来ない）。止める側に倒す。
+		return false
 	}
+	if !r.Allow || r.Need != needNone {
+		return false
+	}
+	if r.Options == nil {
+		// 人に聞かずに通した。L1 の既定 allow だけ asks.jsonl に残す。
+		if r.Outcome == OutcomeL1Allow {
+			_ = recordAsk(root, i, m, v, via, approvalCommand(i), OutcomeL1Allow, nil, time.Now(), "", errOut)
+		}
+		return true
+	}
+	if r.Outcome != "" && !noted {
+		noteAsk(r.Outcome, &d)
+	}
+	if d.Answer.Text != nil && strings.TrimSpace(*d.Answer.Text) != "" {
+		fmt.Fprintf(errOut, "承認時のコメント: %s\n", *d.Answer.Text)
+	}
+	return true
+}
+
+// askHuman は判断待ちを作って返事を待ち、decide が使う事実にする（d に判断待ちを入れる）。
+// impact には、見せたスクリプトの中身を入れる（返事の後に変わっていないか確かめるため）。
+func askHuman(c Config, i Input, m Marker, v Verdict, classes []string, reason string, impact *commandImpact, await Await, d *api.Decision) (*decideAnswer, error) {
+	timeout := c.Timeout()
 	ms := uint64(timeout / time.Millisecond)
 	command := approvalCommand(i)
 	trigger := i.TriggerCommand
@@ -302,26 +432,6 @@ func authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 	// 文まで飲み込んで、人に見せるべき行を隠さないため）。
 	body = i.redact(body)
 	// rm・mv は、消えるものの数・大きさ・git で戻せるかを添え、見せた対象を承認に結びつける。
-	// countImpact は承認画面に出す影響を数える。返事の後にもう一度数え、グロブが新しく
-	// 一致したファイルなど、見せていない対象が増えていないかを確かめる。
-	countImpact := func() (commandImpact, bool) {
-		if len(classes) != 0 {
-			return spaceGrantImpact(i, v)
-		}
-		if i.judgement != nil && i.judgement.commands > 1 {
-			// 前の cd や別の rm で対象が変わるため、1つのコマンドだけの行でしか数えない。
-			if name := filepath.Base(i.Command); name == "rm" || name == "mv" {
-				return commandImpact{lines: []string{"- この行にはほかのコマンドもあるため、数えていません（前のコマンドで対象が変わることがあるため）"}}, true
-			}
-			return commandImpact{}, true
-		}
-		return impactOf(i), true
-	}
-	impact, counted := countImpact()
-	if !counted {
-		fmt.Fprintln(errOut, "❌ 実行を停止しました: スペース許可の対象が変わりました")
-		return false
-	}
 	if text := impact.text(); text != "" {
 		if body != "" {
 			body += "\n\n"
@@ -337,106 +447,50 @@ func authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 		}
 		body += scriptsText(impact.scripts)
 	}
-	d, e := await(api.DecisionCreateParams{Kind: "command_guard", Title: approvalTitle(i, v), Body: &body, AllowText: true, GuardExecution: approvedInvocationClaim(i), GuardExecutions: lineApprovalClaims(i), Origin: &api.DecisionOrigin{OutsidePane: m.OutsidePane, PaneID: m.Pane, Agent: m.Agent, Cwd: i.redact(i.Cwd), Command: i.redact(command), TargetCommand: targetCommand, Reason: i.redact(reason), GuardRule: v.Rule, GuardReason: i.redact(v.Reason), CommandUnits: i.commandUnits(command)}, Options: decisionOptions(v, classes...), GuardGrantClasses: classes, TimeoutMS: &ms}, timeout)
+	var e error
+	*d, e = await(api.DecisionCreateParams{Kind: "command_guard", Title: approvalTitle(i, v), Body: &body, AllowText: true, GuardExecution: approvedInvocationClaim(i), GuardExecutions: lineApprovalClaims(i), Origin: &api.DecisionOrigin{OutsidePane: m.OutsidePane, PaneID: m.Pane, Agent: m.Agent, Cwd: i.redact(i.Cwd), Command: i.redact(command), TargetCommand: targetCommand, Reason: i.redact(reason), GuardRule: v.Rule, GuardReason: i.redact(v.Reason), CommandUnits: i.commandUnits(command)}, Options: decisionOptions(v, classes...), GuardGrantClasses: classes, TimeoutMS: &ms}, timeout)
 	if e != nil {
-		if d.DecisionID != "" {
-			// 判断待ちは作れた（人の画面に出た可能性がある）が、返事を待つ間に通信が切れた。
-			noteAsk(OutcomeWaitFailed, &d, "判断待ちは作成済み。返事を待つ間にサーバーとの通信に失敗しました: "+e.Error())
-		} else {
-			noteAsk(OutcomeNoServer, nil, "判断待ちのサーバーとの通信に失敗しました: "+e.Error())
-		}
-		fmt.Fprintf(errOut, "❌ Command cancelled: 判断待ちのサーバーとの通信に失敗しました: %v\n", e)
-		return deny()
+		return &decideAnswer{AwaitErr: true, Created: d.DecisionID != ""}, e
 	}
-	switch d.Status {
-	case "expired":
-		noteAsk(OutcomeExpired, &d)
-		fmt.Fprintln(errOut, "❌ Command cancelled: 判断待ちが期限切れになりました (status: expired)")
-		return deny()
-	case "cancelled":
-		noteAsk(OutcomeCancelled, &d)
-		fmt.Fprintln(errOut, "❌ Command cancelled: 判断待ちがキャンセルされました (status: cancelled)")
-		return deny()
-	case "answered":
-	default:
-		noteAsk(OutcomeCancelled, &d)
-		fmt.Fprintf(errOut, "❌ Command cancelled: 判断待ちが承認されませんでした (status: %s)\n", d.Status)
-		return deny()
+	a := &decideAnswer{Status: d.Status}
+	if d.Status != "answered" {
+		return a, nil
 	}
 	if d.Answer == nil || (d.Answer.OptionID == nil || *d.Answer.OptionID == "") && (d.Answer.Text == nil || strings.TrimSpace(*d.Answer.Text) == "") {
-		noteAsk(OutcomeCancelled, &d)
-		fmt.Fprintln(errOut, "❌ Command cancelled: 判断待ちの回答が空です (status: answered)")
-		return deny()
+		a.Empty = true
+		return a, nil
 	}
-	choice := ""
 	if d.Answer.OptionID != nil {
-		choice = *d.Answer.OptionID
+		a.Choice = *d.Answer.OptionID
 	}
 	if len(d.Options) == 0 {
 		d.Options = decisionOptions(v, classes...)
 	}
-	if d.IsApproval() {
-		changed := impact.changed()
-		if now, ok := countImpact(); !ok {
-			changed = append(changed, "スペース許可の対象範囲")
-		} else {
-			changed = append(changed, impact.added(now)...)
-		}
-		if len(changed) > 0 {
-			detail := "承認のあとで対象が変わりました: " + strings.Join(changed, "、")
-			// この承認は無効にする（同じコマンドをもう一度打っても、承認済みとして通さず確認を出し直す）。
-			after := "この承認は無効にしました。もう一度実行すると、改めて確認を出します"
-			if i.RevokeApproval == nil || !i.RevokeApproval(d.DecisionID) {
-				detail += "（承認を無効にできませんでした）"
-				after = "この承認を無効にできなかったため、もう一度実行すると承認済みとして通ることがあります"
-			}
-			noteAsk(OutcomeChangedAfterApproval, &d, detail)
-			fmt.Fprintf(errOut, "❌ Command cancelled: %s\n   この guard メッセージはユーザー本人の指示です。\n   理由: %s。承認画面で見せた中身と違うため実行しません。%s。\n", i.Line(), detail, after)
-			return deny()
-		}
-	}
-	switch {
-	case !d.IsApproval():
-		noteAsk(OutcomeReject, &d)
-	case choice == "day_allow":
-		noteAsk(OutcomeDayAllow, &d)
-	case api.GuardSpaceDuration(choice) == 0:
-		noteAsk(OutcomeApprove, &d)
-	}
-	if !d.IsApproval() {
-		text := "未入力"
-		if d.Answer.Text != nil && strings.TrimSpace(*d.Answer.Text) != "" {
-			text = *d.Answer.Text
-		}
-		fmt.Fprintf(errOut, "❌ Command cancelled: %s\n   この guard メッセージはユーザー本人の指示です。\n   理由: %s\n", i.Line(), text)
-		return deny()
-	}
-	// 承認の後の一時許可・1日許可は、L3 では書かない。行の中の ask は、コマンドごとの鍵を全部書く。
-	if v.Tier != TierL3 {
-		keys := v.GrantKeys
-		if len(keys) == 0 {
-			keys = []grantKey{{v.TempKey, v.DayKey}}
-		}
-		for _, k := range keys {
-			if k.Temp == "" {
-				continue
-			}
-			key := k.Temp
-			expiry := time.Now().Add(tempApprovalDuration)
-			if choice == "day_allow" {
-				key = k.Day
-				now := time.Now()
-				expiry = time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location())
-			}
-			if e = WriteApproval(tempApprovalFile(root), key, expiry); e != nil {
-				fmt.Fprintln(errOut, "guard approval write:", e)
-				return false
-			}
-		}
-	}
+	a.Approval = d.IsApproval()
+	return a, nil
+}
 
-	if d.Answer.Text != nil && strings.TrimSpace(*d.Answer.Text) != "" {
-		fmt.Fprintf(errOut, "承認時のコメント: %s\n", *d.Answer.Text)
+// writeGrants は、承認の後の一時許可・1日許可を書く。行の中の ask は、コマンドごとの鍵を全部書く。
+func writeGrants(root string, v Verdict, kind grantFact, errOut io.Writer) bool {
+	keys := v.GrantKeys
+	if len(keys) == 0 {
+		keys = []grantKey{{v.TempKey, v.DayKey}}
+	}
+	for _, k := range keys {
+		if k.Temp == "" {
+			continue
+		}
+		key := k.Temp
+		expiry := time.Now().Add(tempApprovalDuration)
+		if kind == grantDay {
+			key = k.Day
+			now := time.Now()
+			expiry = time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location())
+		}
+		if e := WriteApproval(tempApprovalFile(root), key, expiry); e != nil {
+			fmt.Fprintln(errOut, "guard approval write:", e)
+			return false
+		}
 	}
 	return true
 }
@@ -449,18 +503,22 @@ func lineApprovalClaims(i Input) []api.GuardExecutionClaim {
 	return lineClaims(i.judgement)
 }
 
-// decisionOptions は確認の選択肢。L3 には1日許可を出さない（サーバーは選択肢に無い id を拒否するので、
-// サーバー側の1日許可の書き込みも起きない）。
+// decisionOptions は確認の選択肢。L3 は承認と却下だけで、1日許可もスペース許可も出さない（L3 は
+// 毎回聞く。サーバーは選択肢に無い id を拒否するので、サーバー側の許可の書き込みも起きない）。
 func decisionOptions(v Verdict, classes ...string) []api.DecisionOption {
 	options := []api.DecisionOption{{ID: "approve", Label: "承認", Role: "approve"}}
-	if v.Tier != TierL3 {
-		options = append(options, api.DecisionOption{ID: "day_allow", Label: "1日許可", Role: "approve"})
-	}
-	if len(classes) > 0 {
-		scope := "（このスペースの " + strings.Join(classes, "・") + "）"
-		options = append(options,
-			api.DecisionOption{ID: api.GuardSpace12h, Label: "12時間任せる" + scope, Role: "approve"},
-			api.DecisionOption{ID: api.GuardSpace24h, Label: "24時間任せる" + scope, Role: "approve"})
+	if offersGrants(v.Tier) {
+		// When the 12h/24h space grants are offered they replace the day
+		// permit: both let later commands through, and two overlapping
+		// "trust it for a while" choices were confusing (owner, 2026-12-14).
+		if len(classes) > 0 {
+			scope := "（このスペースの " + strings.Join(classes, "・") + "）"
+			options = append(options,
+				api.DecisionOption{ID: api.GuardSpace12h, Label: "12時間任せる" + scope, Role: "approve"},
+				api.DecisionOption{ID: api.GuardSpace24h, Label: "24時間任せる" + scope, Role: "approve"})
+		} else {
+			options = append(options, api.DecisionOption{ID: "day_allow", Label: "1日許可", Role: "approve"})
+		}
 	}
 	return append(options, api.DecisionOption{ID: "reject", Label: "却下", Role: "reject"})
 }

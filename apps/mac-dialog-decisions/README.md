@@ -58,7 +58,7 @@ ikesu plugin link <repo>/apps/mac-dialog-decisions
 
 配布版は `ikesu mac-dialog install [--version MAJOR.MINOR.PATCH]` で導入し、`ikesu mac-dialog status` で登録版・稼働版・切替待ち・最新版を確認します。署名済み配布ではDeveloper IDを検証したappだけを使い、検証に失敗してもswiftcへ戻りません。新しい版への登録後も未回答・あとで・送信中・再試行中が残る間は旧版を止めません。旧常駐の所有を確認できない時は強制停止せず、稼働版不明・切替待ちを表示します。
 
-開発リンクの前提: macOS のみ（`platforms = ["macos"]`）。Node.js 18 以上と Xcode（`swiftc`）。パネルは初回起動時に `swiftc` でプラグインの状態ディレクトリへビルドし、`dialog.swift` が変わったときだけ作り直します（`DEVELOPER_DIR` が CommandLineTools を指していると SDK と合わずに失敗するため、ビルド時は外します）。
+開発リンクの前提: macOS のみ（`platforms = ["macos"]`）と Xcode（`swiftc`）。デーモンは ikesu 本体の Go 実装（`ikesu bridge mac-dialog`、`internal/bridge/macdialog`）で、Node.js は使いません。`ensure-daemon` は `ikesu bridge mac-dialog ensure` を呼ぶだけです。パネルは初回起動時に `swiftc` で `dialog.swift`・`inbox.swift`・`main.swift`・`host.swift`・`preview.swift`・`unicode-width.swift` をプラグインの状態ディレクトリへビルドし、どれかが変わったときだけ作り直します（`DEVELOPER_DIR` が CommandLineTools を指していると SDK と合わずに失敗するため、ビルド時は外します）。
 
 ## アプリアイコン
 
@@ -74,15 +74,13 @@ python3 scripts/generate_mac_dialog_icon.py
 
 ## ネットワークの試験
 
-パネルとSlackの全試験は、試験用バイナリ・署名済みアプリ等の環境を設定してから `scripts/test-panels.sh` で実行します。各試験と試験ファイルに `--test-timeout=60000` を付けます。既存のネイティブ処理の上限60秒を使い、実測で最長35.6秒の試験も含めて検査内容を保持します。miniへは `ssh -tt` で起動し、取消時にも遠隔の試験を終了させます。
-
-通常の `test/rich-network.test.mjs` は外部サービスに接続しません。試験内のHTTPサーバーを公開サービスに見立て、名前解決と接続だけを注入します。公開/内部の判定は製品と同じ処理を使い、内部IPへの転送・内部IPを返すDNS・公開/内部混在のDNS・ページ画像を拒否し、内部サーバーへの接続が0件であることを確かめます。5秒の取得期限も実接続で確認するため、その試験は5秒かかります。
-
-実際の公開DNS・TLS・接続先の確認は、外部ネットワーク前提の独立した試験です。インターネットと example.com / httpbin.org の正常応答が必要なので、通常のローカル全試験には含めず、必要時に次で実行します。内部宛て転送の拒否は外部サイトの転送方針に依存しない通常試験で確認します。
+ページ・画像の取得（公開宛先だけを読む処理）は Go の `internal/bridge/core/rich.go` にあり、`TestPublicAddressAndFetchPublicSSRF`（`internal/bridge/core/core_test.go`）が外部へ接続せずに確かめます。内部・ループバック・リンクローカル・CGNAT・文書用の IP の拒否、localhost・`ts.net`・資格情報入りURLの拒否、内部IPを返す名前解決の拒否（接続前）、公開IPでの取得を、名前解決と通信を差し替えて検査します。
 
 ```bash
-node --test apps/mac-dialog-decisions/test/rich-network.external.mjs
+go test -count=1 ./internal/bridge/core
 ```
+
+2026-12-06 に Node の実装と一緒に消えた試験（`scripts/test-panels.sh`、`test/*.test.mjs`、外部ネットワーク前提の `test/rich-network.external.mjs`）の代わりは、転送先の再検査・3回の転送上限・5秒の取得期限・公開/内部が混ざった名前解決については、まだありません。実際の公開 DNS・TLS への接続を確かめる試験もありません。
 
 ## 設定
 
@@ -110,11 +108,18 @@ node --test apps/mac-dialog-decisions/test/rich-network.external.mjs
 
 ## テスト
 
+デーモン側（判断待ちから表示用 spec を作る処理・回答の組み立て・添付・背面化の判定・常駐のロック）は Go のテストで確かめます。CI の `test` ジョブでも流れます。
+
 ```bash
-node --test apps/mac-dialog-decisions/test/render.test.mjs
+go test -count=1 ./internal/bridge/core ./internal/bridge/macdialog
 ```
 
-表示内容の純粋関数を検証する。イベント・回答・常駐と実パネルは、一時 HOME、名前付き session、`[ui.sound] enabled=false`、画面クライアントなしの実サーバーで確認する。別マシンの保存先も一時環境に限定し、実 SSH を使う。パネルはクリックせず、CLI 回答で閉じることを確認する。
+パネル（Swift）の試験は `test/<名前>/main.swift` の21本の手動ハーネスです。**自動で流す仕組みはありません**。CI にも `scripts/` にも入っていないので、確かめたいものを次の形で手でビルドして実行します（引数はハーネスごとに違うので、各 `main.swift` の先頭を見てください）。実パネルを開くので、メインの Mac では流さず、試験用の Mac で流します。2026-12-14 に21本すべてがこの組み合わせで型検査を通ることを確かめました。
+
+```sh
+A=apps/mac-dialog-decisions
+env -u DEVELOPER_DIR swiftc $A/{dialog,inbox,host,preview,unicode-width}.swift $A/test/<名前>/main.swift -o /tmp/ikesu-panel-<名前>
+```
 
 ## 出典
 
@@ -125,7 +130,7 @@ command_guard のパネルでは、選択肢を本文のスクロール領域の
 ネイティブ配置の回帰確認は、長い本文の試験用 spec JSON を渡して実パネルを表示し、全選択肢が画面とクリップ領域の内側にあることを数値で検査する。選択だけでは送信されず、再クリックで解除できることも確認する。撮影は自分の試験パネルをダークモードで表示し、`screencapture -l <窓ID>` で実ウィンドウだけを保存する。ほかのアプリは操作しない。
 
 ```sh
-env -u DEVELOPER_DIR swiftc apps/mac-dialog-decisions/{dialog,preview,unicode-width}.swift apps/mac-dialog-decisions/test/layout/main.swift -o /tmp/ikesu-panel-layout
+env -u DEVELOPER_DIR swiftc apps/mac-dialog-decisions/{dialog,inbox,host,preview,unicode-width}.swift apps/mac-dialog-decisions/test/layout/main.swift -o /tmp/ikesu-panel-layout
 /tmp/ikesu-panel-layout /absolute/path/to/test-spec.json /absolute/path/to/panel.png
 ```
 
@@ -136,7 +141,7 @@ env -u DEVELOPER_DIR swiftc apps/mac-dialog-decisions/{dialog,inbox,host,preview
 /tmp/ikesu-panel-many-options /absolute/path/to/output-dir
 ```
 
-動画の窓（幅・音あり・停止・space・パスの非表示）は `test/video.test.mjs` が実パネルと実 AVPlayer で確かめる。`IKESU_VIDEO_EVIDENCE=/absolute/path/to/panel.png` を付けると再生中の窓を撮る。手元の動画で見る時:
+動画の窓（幅・音あり・停止・space・パスの非表示）は手動ハーネス `test/video/main.swift` が実パネルと実 AVPlayer で確かめる（以前の自動試験 `test/video.test.mjs` は 2026-12-06 に消えた）。手元の動画で見る時:
 
 ```sh
 env -u DEVELOPER_DIR swiftc apps/mac-dialog-decisions/{dialog,inbox,host,preview,unicode-width}.swift apps/mac-dialog-decisions/test/video/main.swift -o /tmp/ikesu-panel-video
@@ -178,3 +183,14 @@ Mac と Slack は、マシン｜プロジェクト｜スペース｜ペイン、
 コメントを入力すると選択を外す。入力後に選択肢を押し直すと、選択とコメントを両方送る。コメントを消しても以前の選択を戻さない。下書き・あとで・添付の処理は保つ。Slack の番号リアクションには15秒の書き足し猶予がある（詳しくは slack-decisions/README.md）。
 
 焦点のある端末の選択中タブで、その判断待ちのペインが実際に見えている間は、窓を作らず Slack にも投稿しない。ズーム・重ねた画面・ポップアップ・全画面コピー・メニューの被覆も反映する。購読準備中は準備を待ち、照会中に表示が変わったときは再照会する。見なくなっても未回答なら初めて通知し、見ている間に回答したものは通知しない。既存の判断待ち窓があれば新しい窓はその後ろに置き、焦点を奪わない。
+
+## ほかのマシンの guard の承認（署名つき中継、2026-12-14）
+
+このブリッジで、ほかのマシン（mini・ubuntu など）の guard の判断待ちを承認するには、承認の署名鍵の準備が要る。無いと、ほかのマシンの承認は「人の窓口でない」として断られる（却下は通る）。
+
+```sh
+ikesu guard approver init                                   # ブリッジの動く Mac で1回（公開鍵が出る）
+ssh -t mini ikesu guard approver trust ed25519:… --label mac  # 判断待ちのある各マシンで1回（-t が要る）
+```
+
+秘密鍵は Mac の鍵束にだけ置く。ブリッジが承認を送るときだけ、手元のサーバーがブリッジと認めたプロセスが署名し、相手のマシンは署名・5分の期限・宛先・選択肢・使い捨ての値を確かめて受ける。ペインの AI はどちらのマシンでも承認を作れない。仕組みと残る危険は SPEC.md の「ほかのマシンへの承認の署名つき中継」を参照。

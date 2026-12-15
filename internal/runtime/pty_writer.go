@@ -121,15 +121,38 @@ func (w *ptyWriter) enqueueReserved(data []byte, done chan error, valid func() b
 }
 
 // prepend puts input carried from a previous server ahead of everything.
-func (w *ptyWriter) prepend(data []byte) {
+// done, when set, receives nil once the carried bytes are written, or why not.
+func (w *ptyWriter) prepend(data []byte, done chan error) {
 	if len(data) == 0 {
+		if done != nil {
+			done <- nil
+		}
 		return
 	}
 	w.mu.Lock()
-	w.segments = append([]ptySegment{{data: append([]byte(nil), data...), started: true}}, w.segments...)
+	if w.stopped != nil {
+		err := w.stopped
+		w.mu.Unlock()
+		if done != nil {
+			done <- err
+		}
+		return
+	}
+	w.segments = append([]ptySegment{{data: append([]byte(nil), data...), done: done, started: true}}, w.segments...)
 	w.queued += len(data)
 	w.mu.Unlock()
 	w.signal()
+}
+
+// pending copies the bytes of every queued segment, in order.
+func (w *ptyWriter) pending() []byte {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var bytes []byte
+	for _, s := range w.segments {
+		bytes = append(bytes, s.data...)
+	}
+	return bytes
 }
 
 // finish removes every segment and reports err to their waiters.
