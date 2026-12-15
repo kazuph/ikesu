@@ -26,6 +26,11 @@ func ProcCwd(pid int) string { return procCwd(pid) }
 // FlushInput discards pending terminal input on fd.
 func FlushInput(fd int) error { return flushInput(fd) }
 
+// LineEditing reports whether the terminal behind fd (a PTY master) is out
+// of canonical mode: a program such as a shell's line editor (zle, readline)
+// reads keys one by one instead of the kernel collecting whole lines.
+func LineEditing(fd int) bool { return lineEditing(fd) }
+
 // ForegroundProcess describes one member of a foreground process group.
 type ForegroundProcess struct {
 	PID     int
