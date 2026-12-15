@@ -286,7 +286,8 @@ func (s *Server) pollClaudeTranscript(pid int, p *screenprompt.Prompt) (string, 
 		return "", api.DecisionCreateParams{}, false, false, false, false
 	}
 	agent := s.screenAgentKind(pid, pane.Snapshot().AgentID)
-	if agent != "claude" || foregroundAgent(pane) != "claude" {
+	// The background read below identifies the process again with fresh scans.
+	if agent != "claude" || observedForegroundAgent(pane) != "claude" {
 		return "", api.DecisionCreateParams{}, false, false, false, false
 	}
 	if s.screenPrompts.transcripts == nil {
@@ -329,7 +330,7 @@ func (s *Server) isClaudeQuestion(pid int, p *screenprompt.Prompt) bool {
 		return false
 	}
 	agent := s.screenAgentKind(pid, pane.Snapshot().AgentID)
-	return agent == "claude" && foregroundAgent(pane) == "claude"
+	return agent == "claude" && observedForegroundAgent(pane) == "claude"
 }
 
 func (s *Server) waitClaudeQuestion(pid int, w *screenPromptWatch, matched, pending, unverified bool) bool {
