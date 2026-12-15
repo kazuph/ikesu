@@ -864,8 +864,9 @@ func (a *App) expireCopied(now time.Time) {
 // footer: "↑/↓ to navigate · enter to submit · … · esc to cancel" while
 // writing an answer, or "… enter to select · esc to cancel" (also "enter to
 // confirm", "space to toggle") on a question of several. A narrow pane drops
-// the leading hints and can wrap "esc to cancel" onto its own row, and Claude
-// can leave a stale "↑ N more lines" row under the footer.
+// the leading hints (below about 31 columns only "esc to cancel" is left) and
+// can wrap the rest, and Claude can leave a stale "↑ N more lines" row under
+// the footer.
 func claudeAskFooter(lines []string) bool {
 	var rows []string
 	for i := len(lines) - 1; i >= 0 && len(rows) < 2; i-- {
@@ -878,16 +879,25 @@ func claudeAskFooter(lines []string) bool {
 	if len(rows) == 0 {
 		return false
 	}
-	last := rows[len(rows)-1]
-	if !strings.Contains(last, "·") && len(rows) == 2 {
-		last = rows[0] + " " + last
+	// The wrap can fall anywhere ("… · esc" / "to cancel", "… to edit in" /
+	// "vim · esc to cancel"): read the last row alone and joined to the row
+	// above it.
+	candidates := []string{rows[len(rows)-1]}
+	if len(rows) == 2 {
+		candidates = append(candidates, rows[0]+" "+rows[1])
 	}
-	if !strings.HasSuffix(last, "esc to cancel") {
-		return false
-	}
-	for _, action := range []string{"enter to submit", "enter to select", "enter to confirm", "space to toggle"} {
-		if strings.Contains(last, action) {
+	for _, footer := range candidates {
+		if !strings.HasSuffix(footer, "esc to cancel") {
+			continue
+		}
+		if footer == "esc to cancel" {
+			// Below about 31 columns the Ask footer is only this.
 			return true
+		}
+		for _, action := range []string{"enter to submit", "enter to select", "enter to confirm", "space to toggle"} {
+			if strings.Contains(footer, action) {
+				return true
+			}
 		}
 	}
 	return false

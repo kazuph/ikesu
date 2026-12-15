@@ -1,0 +1,15 @@
+───────────────────────────────────
+  Ask  Architecture
+   Integrations   Observabilty
+   Rollbackplan   Submit
+
+  Is the architecture fine?
+  ❯ 1. Yes
+       The architecture is fine
+       as proposed.
+    2. No
+       The architecture needs
+       changes.
+    3. Type something else
+
+  enter to select · esc to cancel

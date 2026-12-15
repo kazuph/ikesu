@@ -147,8 +147,10 @@ func TestClaudeAskFooter(t *testing.T) {
 		{[]string{"  ←/→ to switch · enter to select · esc to cancel", ""}, true},
 		{[]string{"  space to toggle · esc to cancel"}, true},
 		{[]string{"  enter to submit · ctrl+g to edit in Vim · esc", "  to cancel"}, true},
+		{[]string{"  enter to submit · ctrl+g to edit in", "  vim · esc to cancel"}, true},
 		{[]string{"  enter to select · esc to cancel", "", " ↑ 7 more lines", ""}, true},
-		{[]string{"  esc to cancel"}, false},
+		{[]string{"  esc to cancel"}, true},
+		{[]string{"  press esc to cancel"}, false},
 		{[]string{"  enter to select · esc to cancel", "❯ next prompt"}, false},
 		{[]string{"  The note says enter to select · esc to cancel.", ""}, false},
 	} {
