@@ -26,6 +26,10 @@ func (c *clientConn) queueGraphicsControl(message clientMsg) (<-chan clientWrite
 
 // One queued frame corresponds to the graphics flow's one in-flight write.
 // Encoding the next frame waits for drain, so gob/grid deltas cannot be lost.
+// The caller is the app loop: if the render slot is still taken (a posted
+// output waits there while the writer is busy), the frame waits for it on its
+// own goroutine instead. The render channel is never closed, and a sender
+// already waiting keeps its place ahead of the pump's next output.
 func (c *clientConn) queueGraphicsFrame(message clientMsg) (<-chan clientWriteResult, error) {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
@@ -39,5 +43,14 @@ func (c *clientConn) queueGraphicsFrame(message clientMsg) (<-chan clientWriteRe
 		return request.reply, nil
 	case <-c.done:
 		return nil, net.ErrClosed
+	default:
 	}
+	go func() {
+		select {
+		case c.render <- request:
+		case <-c.done:
+			// The caller also watches done and reports net.ErrClosed.
+		}
+	}()
+	return request.reply, nil
 }

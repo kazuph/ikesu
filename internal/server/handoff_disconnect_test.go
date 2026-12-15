@@ -128,8 +128,9 @@ func TestLiveHandoffContinuesAfterFinalNoticeDisconnect(t *testing.T) {
 	t.Log("sender received running, cleanup resumed, and a second live handoff acquired the API")
 }
 
-// The relay forwards the real sender's protocol through running, then drops
-// the control connection before forwarding any final notice to the importer.
+// The relay forwards the real sender's protocol through running, takes the
+// final notice from the sender, and drops the importer's control connection
+// without forwarding it.
 // The single-pane test supplies one PTY after the control/listener/lock FDs.
 func relayHandoffUntilRunning(args []string) error {
 	senderFD := os.NewFile(3, "sender")
@@ -193,6 +194,12 @@ func relayHandoffUntilRunning(args []string) error {
 		return err
 	}
 	if err := relayHandoffMessage[handoffResult](pull, send); err != nil {
+		return err
+	}
+	// Accept the final message for the importer and drop it. A sender
+	// that cannot deliver it rolls back and kills its child instead.
+	var final handoffResult
+	if err := receive.Decode(&final); err != nil {
 		return err
 	}
 	handedOff = true

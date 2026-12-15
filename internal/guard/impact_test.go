@@ -82,7 +82,12 @@ func TestRmImpactCountsAndGitRestore(t *testing.T) {
 
 func TestRmImpactSymlinkSlashAndNoRecursive(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
+	// macOS の一時フォルダ（/var/folders）は /private/var/folders への symlink。表示はリンク先の
+	// 実際の場所なので、比べる側も実際の場所にする。
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	real := filepath.Join(dir, "real")
 	if err := os.MkdirAll(filepath.Join(real, "sub"), 0o755); err != nil {
 		t.Fatal(err)

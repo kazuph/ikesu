@@ -269,6 +269,22 @@ func TestTierTableDestinations(t *testing.T) {
 	runTierCases(t, cases)
 }
 
+// BUG-3（2026-12-14）: 公開レジストリへの publish は、--env・-e・--target などの値が dev・staging
+// でも L2 にしない（npm の --env・-e は npm の設定、cargo の --target はビルド先で、宛先ではない）。
+func TestTierTableRegistryPublishIgnoresDestinationFlags(t *testing.T) {
+	var cases []tierCase
+	for _, l := range []string{
+		`npm publish --env dev`, `npm publish -e staging`, `npm publish --env=dev`, `cargo publish --target dev`,
+		`pnpm publish --stage dev`, `yarn npm publish --profile dev`, `bun publish --env dev`,
+		`npx lerna publish --env dev`, `poetry publish --env dev`, `uv publish -e preview`,
+	} {
+		cases = append(cases, askCase(l, "", 3, "prod"))
+	}
+	// 公開でない deploy は従来どおり、宛先が dev なら L2。
+	cases = append(cases, askCase(`npx wrangler deploy --env dev`, "", 2, "dev"))
+	runTierCases(t, cases)
+}
+
 // (E) 環境変数
 func TestTierTableEnvironment(t *testing.T) {
 	runTierCases(t, []tierCase{
@@ -375,4 +391,18 @@ func TestTierTableWideScanActions(t *testing.T) {
 		askCase(`AI_GUARD_REQUEST_REASON='探す' find / -name x`, "wide-scan", 1, ""),
 		askCase(`AI_GUARD_REQUEST_REASON='探す' fd x /`, "wide-scan", 1, ""),
 	})
+}
+
+// 2026-12-14 レビュー（軽微）: npm は一意な前置き（pu・pub・publ…）を publish と読む（npm 11 の
+// lib/utils/cmd-list.js の deref が abbrev で解決する）。これも公開レジストリへの公開（L3・prod）。
+// pnpm 12・bun 1.4 は略記を受け付けない（"Command not found"・"Script not found"）ので対象外。
+func TestTierTableNpmPublishAbbreviations(t *testing.T) {
+	var cases []tierCase
+	for _, l := range []string{
+		`npm pu`, `npm pub`, `npm publ`, `npm publi`, `npm publis`, `npm pub --env dev`,
+		`npm --registry https://registry.npmjs.org pub`, `npx npm pub`,
+	} {
+		cases = append(cases, askCase(l, "", 3, "prod"))
+	}
+	runTierCases(t, cases)
 }

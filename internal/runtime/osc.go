@@ -8,6 +8,11 @@ import "bytes"
 type oscTap struct {
 	state oscState
 	body  []byte
+	// utf8Left counts the bytes still owed to a UTF-8 character started in
+	// ground state. The emulator's parser collects those bytes as part of
+	// the character whatever their value, so a continuation byte such as
+	// 0x9d (the last byte of "そ") is not the 8-bit OSC introducer.
+	utf8Left int
 }
 
 type oscState int
@@ -31,7 +36,13 @@ func (t *oscTap) observe(b []byte) [][2]string {
 	for _, c := range b {
 		switch t.state {
 		case oscGround:
-			if c == 0x1b {
+			if t.utf8Left > 0 {
+				t.utf8Left--
+				continue
+			}
+			if c >= 0xc0 && c <= 0xf7 {
+				t.utf8Left = utf8LeadLen(c) - 1
+			} else if c == 0x1b {
 				t.state = oscEsc
 			} else if c == 0x9d { // C1 OSC
 				t.body = t.body[:0]
@@ -91,6 +102,19 @@ func (t *oscTap) observe(b []byte) [][2]string {
 		}
 	}
 	return out
+}
+
+// utf8LeadLen is the length of the UTF-8 character that lead byte c starts,
+// matching the emulator's parser.
+func utf8LeadLen(c byte) int {
+	switch {
+	case c >= 0xf0:
+		return 4
+	case c >= 0xe0:
+		return 3
+	default:
+		return 2
+	}
 }
 
 // finish parses "command;payload". The payload is stripped of control

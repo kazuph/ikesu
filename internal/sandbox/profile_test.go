@@ -118,3 +118,67 @@ func TestDefaultWriteLinkedWorktree(t *testing.T) {
 		}
 	}
 }
+
+// BUG-8（2026-12-14）: git の作業ツリーの外では、cwd が / や HOME（とその上）でも、そこを書ける
+// 場所にしない。HOME より下のフォルダだけ、cwd を書ける場所にする。
+func TestDefaultWriteNeverGrantsRootOrHome(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(root, "users", "me")
+	sub := filepath.Join(home, "work", "notes")
+	outside := filepath.Join(root, "opt", "x")
+	homeRepo := filepath.Join(root, "users", "repo-home")
+	for _, d := range []string{sub, outside, filepath.Join(homeRepo, ".git")} {
+		if err := os.MkdirAll(d, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("TMPDIR", "")
+	t.Setenv("HOME", home)
+	has := func(list []string, p string) bool {
+		for _, d := range list {
+			if d == p {
+				return true
+			}
+		}
+		return false
+	}
+	for _, c := range []struct {
+		cwd, forbid string
+	}{
+		{"/", "/"},
+		{home, home},
+		{filepath.Dir(home), filepath.Dir(home)},
+		{root, root},
+		{outside, outside},
+	} {
+		if w := DefaultWrite(c.cwd); has(w, c.forbid) {
+			t.Errorf("DefaultWrite(%q) に %q が入った: %q", c.cwd, c.forbid, w)
+		}
+	}
+	if w := DefaultWrite(sub); !has(w, sub) {
+		t.Errorf("HOME の下のフォルダを書ける場所にしていない: %q", w)
+	}
+	// HOME そのものが git の作業ツリーでも、HOME は書ける場所にしない。
+	t.Setenv("HOME", homeRepo)
+	if w := DefaultWrite(filepath.Join(homeRepo)); has(w, homeRepo) {
+		t.Errorf("git の HOME を書ける場所にした: %q", w)
+	}
+}
+
+func TestDarwinUserTemp(t *testing.T) {
+	for p, want := range map[string]bool{
+		"/private/var/folders/bd/xyz/T":         true,
+		"/private/var/folders/bd/xyz/T/x":       false,
+		"/private/var/folders/bd/xyz/C":         false,
+		"/private/var/folders/bd/xyz/T/a/b/out": false,
+		"/private/var/folders//xyz/T":           false,
+		"/tmp/T":                                false,
+	} {
+		if got := darwinUserTemp(p); got != want {
+			t.Errorf("darwinUserTemp(%q) = %v, want %v", p, got, want)
+		}
+	}
+}

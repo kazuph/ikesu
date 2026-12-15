@@ -114,6 +114,7 @@ func printLogHelp(r *runner) {
 	fmt.Fprintln(r.errOut(), "  ikesu log <job_id> [--tail N]                    # output log of a ikesu run job")
 	fmt.Fprintln(r.errOut(), "  ikesu log --db                                   # SQLite database path (WAL; safe to query)")
 	fmt.Fprintln(r.errOut(), "  ikesu log --schema                               # database schema")
+	fmt.Fprintln(r.errOut(), "not implemented (herdr only): ikesu log rooms (use ikesu msg rooms), ikesu log -f")
 	fmt.Fprintln(r.errOut(), "lowest-level API: sqlite3 \"$(ikesu log --db)\"")
 }
 

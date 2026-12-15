@@ -18,9 +18,9 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `29ee0a0fb7d431dc421b4a2126e66a87abfd8f0ec3c83429e1c53d08c7b35b93`。仮定の SHA-256 は `92ae5aae4694d9b3b0376936a9522e31b83cba04e901fb7ca24a0ef21d97845b`。
+基盤全体の SHA-256 は `357846a72b7c8cc4cce28d7a484c142417e851f83cd998a7b67db77896870c58`。仮定の SHA-256 は `1d3fd99325eaa99adad99ea4d72f8729e95e735702df37a1205809bd4263d43f`。
 
-- .github/workflows/ci.yml `6a8b7cee265c2e9f70f289af17708ddb7ab851ec203db6c56170bd362892446e`
+- .github/workflows/ci.yml `2db5cdb5fab1dead7de7f79374901b94441130e68359eddaff0a97585a97b9f7`
 - .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
 - docs/formal/lean/Audit.lean `f64f877493d67b988b9d37e8f35d81f0544f0c07174bc512251fbedb9a901949`
 - docs/formal/lean/IkesuLayout.lean `9f0a209d249a66d8e6f047a209ffaad1b98f7c7b7d2bfd41be13cc6f7fd77128`
@@ -42,7 +42,7 @@ Go 1.27.5、スキーマ 2
 - docs/formal/lean/lean-toolchain `7dc000621e0046d1aada809e2b7177e64454645cf4c741e9daaf79c99ec2e7a2`
 - go.mod `d4b54270f338bfd779015d12a7e46bbef7458c52e8b9f649e78c639492173b02`
 - go.sum `d7df7ee2753ddf6b148b3d2bcabf1332fb58d7fbf51799fc2805006339c2edf7`
-- scripts/assure.sh `2a10f5e522ed249072c960525a5de54b757b3216737f82a25bd52f49f5970649`
+- scripts/assure.sh `050ae2935e96c3373941db8ef6a0233a0c54e28a2cfdd7f8ed0c5f85e0aee056`
 - scripts/test-go.py `62de7ac0ee77a71bb85dd6c6ae050ba801c88a1edc47c2d81ae27c7878989bdf`
 - tools/assure/go.mod `251ff8c717a725160e85716cb428102597d179049114d05d0d3e23ad3d38b825`
 - tools/assure/go.sum `08717fa3d648dbf05ce81bd0fe6e307b4555056689bf9e136221d5bd46146061`
@@ -464,6 +464,8 @@ Go 1.27.5、スキーマ 2
 - tools/assure/go.mod
 - tools/assure/go.sum
 - tools/assure/internal/audit/comments.go
+- tools/assure/internal/coverage/coverage.go
+- tools/assure/internal/coverage/coverage_test.go
 - tools/assure/internal/ledger/delta.go
 - tools/assure/internal/ledger/hashes.go
 - tools/assure/internal/ledger/lean.go
@@ -478,10 +480,17 @@ Go 1.27.5、スキーマ 2
 
 </details>
 
-## 例外と監査対象 (149 件)
+## 例外と監査対象 (170 件)
 
 | 種類 | ファイル | 宣言 | 通番 | 内容 |
 | --- | --- | --- | ---: | --- |
+| assembly | internal/approver/keychain_darwin.s |  | 0 | b7435f0e31172836c581d7cc2e2d5267f60654036156f4d65ffa71d03c3e2d44 |
+| cgo-directive | internal/approver/keychain_darwin.go | (package) | 1 | go:cgo_import_dynamic ikesu_approver_SecKeychainFindGenericPassword SecKeychainFindGenericPassword "/System/Library/Frameworks/Security.framework/Versions/A/Security" |
+| cgo-directive | internal/approver/keychain_darwin.go | (package) | 2 | go:cgo_import_dynamic ikesu_approver_SecKeychainAddGenericPassword SecKeychainAddGenericPassword "/System/Library/Frameworks/Security.framework/Versions/A/Security" |
+| cgo-directive | internal/approver/keychain_darwin.go | (package) | 3 | go:cgo_import_dynamic ikesu_approver_SecKeychainItemFreeContent SecKeychainItemFreeContent "/System/Library/Frameworks/Security.framework/Versions/A/Security" |
+| cgo-directive | internal/approver/keychain_darwin.go | (package) | 4 | go:cgo_import_dynamic ikesu_approver_SecKeychainItemDelete SecKeychainItemDelete "/System/Library/Frameworks/Security.framework/Versions/A/Security" |
+| cgo-directive | internal/approver/keychain_darwin.go | (package) | 5 | go:cgo_import_dynamic ikesu_approver_SecKeychainSetUserInteractionAllowed SecKeychainSetUserInteractionAllowed "/System/Library/Frameworks/Security.framework/Versions/A/Security" |
+| cgo-directive | internal/approver/keychain_darwin.go | (package) | 6 | go:cgo_import_dynamic ikesu_approver_CFRelease CFRelease "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation" |
 | golangci-exclusion | .golangci.yml | linters.exclusions.generated | 1 | lax |
 | golangci-exclusion | .golangci.yml | linters.exclusions.rules | 1 | linters:<br>    - errcheck<br>path: ^(tests&#124;tools)/ |
 | golangci-exclusion | .golangci.yml | linters.exclusions.rules | 2 | linters:<br>    - errcheck<br>path: _test\.go |
@@ -511,6 +520,7 @@ Go 1.27.5、スキーマ 2
 | golangci-exclusion | .golangci.yml | linters.settings.errcheck.exclude-functions | 7 | (*os.Process).Signal |
 | golangci-exclusion | .golangci.yml | linters.settings.errcheck.exclude-functions | 8 | (io.Closer).Close |
 | golangci-exclusion | .golangci.yml | linters.settings.errcheck.exclude-functions | 9 | (net.Conn).Close |
+| linkname | internal/approver/keychain_darwin.go | syscall_syscall9 | 1 | go:linkname syscall_syscall9 syscall.syscall9 |
 | nolint | internal/bridge/slack/daemon.go | Daemon.onResolved | 1 | nolint:staticcheck // SA2001: intentional barrier |
 | nolint | internal/bridge/slack/daemon.go | Daemon.postUnseenDecision | 1 | nolint:staticcheck // SA2001: intentional barrier |
 | nolint | internal/client/oyagoi_store.go | oyagoiStore.load | 1 | nolint:nilnil // A missing file and a saved JSON null both clear the HQ selection. |
@@ -589,6 +599,7 @@ Go 1.27.5、スキーマ 2
 | panic | tools/bench/ptyrun/timeline.go | newTimeline | 1 | panic(err) PANIC: タイムラインを作れなければ、観測した時刻を評価できない。 |
 | panic | tools/bench/ptyrun/timeline.go | newTimeline | 2 | panic("status query before image payload completed") PANIC: 画像受信が完了する前の状態照会は、画面応答の計測条件を満たさない。 |
 | panic | tools/bench/ptyrun/timeline.go | timeline.record | 1 | panic(err) PANIC: イベントをタイムラインに保存できなければ、欠けた計測結果を受け入れず停止する。 |
+| unsafe-import | internal/approver/keychain_darwin.go | import | 1 | "unsafe" |
 | unsafe-import | internal/guard/ancestor_acl_darwin.go | import | 1 | "unsafe" |
 | unsafe-import | internal/kitty/shm_darwin.go | import | 1 | "unsafe" |
 | unsafe-import | internal/latency/peer_darwin.go | import | 1 | "unsafe" |
@@ -601,6 +612,18 @@ Go 1.27.5、スキーマ 2
 | unsafe-import | internal/sandbox/sandbox_linux.go | import | 1 | "unsafe" |
 | unsafe-import | internal/sandbox/sandbox_linux_test.go | import | 1 | "unsafe" |
 | unsafe-import | internal/sandbox/seccomp_linux.go | import | 1 | "unsafe" |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Delete | 1 | unsafe.Pointer SAFETY: 空でない配列の先頭と長さを同期呼び出しへ渡す。<br>r1, _, _ := syscall_syscall9(keychainFindAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(&amp;svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(&amp;acct[0])), 0, 0, uintptr(unsafe.Pointer(item)), 0) |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Delete | 2 | unsafe.Pointer SAFETY: 同上。<br>r1, _, _ := syscall_syscall9(keychainFindAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(&amp;svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(&amp;acct[0])), 0, 0, uintptr(unsafe.Pointer(item)), 0) |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Delete | 3 | unsafe.Pointer SAFETY: 出力先。鍵束が項目の参照を書く。<br>r1, _, _ := syscall_syscall9(keychainFindAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(&amp;svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(&amp;acct[0])), 0, 0, uintptr(unsafe.Pointer(item)), 0) |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Load | 1 | unsafe.Pointer SAFETY: 鍵束が返す C の領域の番地を受ける出力先（Go のヒープの外を指す）。<br>data := new(unsafe.Pointer) |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Load | 2 | unsafe.Pointer SAFETY: 空でない配列の先頭と長さを同期呼び出しへ渡す。<br>r1, _, _ := syscall_syscall9(keychainFindAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(&amp;svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(&amp;acct[0])), uintptr(unsafe.Pointer(length)), uintptr(unsafe.Pointer(data)), 0, 0) |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Load | 3 | unsafe.Pointer SAFETY: 同上。<br>r1, _, _ := syscall_syscall9(keychainFindAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(&amp;svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(&amp;acct[0])), uintptr(unsafe.Pointer(length)), uintptr(unsafe.Pointer(data)), 0, 0) |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Load | 4 | unsafe.Pointer SAFETY: 出力先。鍵束が長さと中身の番地を書く。<br>r1, _, _ := syscall_syscall9(keychainFindAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(&amp;svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(&amp;acct[0])), uintptr(unsafe.Pointer(length)), uintptr(unsafe.Pointer(data)), 0, 0) |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Load | 5 | unsafe.Pointer SAFETY: 出力先。鍵束が長さと中身の番地を書く。<br>r1, _, _ := syscall_syscall9(keychainFindAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(&amp;svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(&amp;acct[0])), uintptr(unsafe.Pointer(length)), uintptr(unsafe.Pointer(data)), 0, 0) |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Load | 6 | unsafe.Slice SAFETY: 鍵束が返した、長さ *length の読み取り専用の領域（SecKeychainItemFreeContent で返すまで有効）を写す。<br>copy(out, unsafe.Slice((*byte)(*data), *length)) |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Save | 1 | unsafe.Pointer SAFETY: 空でない配列の先頭と長さを同期呼び出しへ渡す。<br>r1, _, _ := syscall_syscall9(keychainAddAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(&amp;svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(&amp;acct[0])), uintptr(len(data)), uintptr(unsafe.Pointer(&amp;data[0])), 0, 0) |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Save | 2 | unsafe.Pointer SAFETY: 同上。<br>r1, _, _ := syscall_syscall9(keychainAddAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(&amp;svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(&amp;acct[0])), uintptr(len(data)), uintptr(unsafe.Pointer(&amp;data[0])), 0, 0) |
+| unsafe-use | internal/approver/keychain_darwin.go | KeychainStore.Save | 3 | unsafe.Pointer SAFETY: 同上。鍵束が中身を写す。<br>r1, _, _ := syscall_syscall9(keychainAddAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(&amp;svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(&amp;acct[0])), uintptr(len(data)), uintptr(unsafe.Pointer(&amp;data[0])), 0, 0) |
 | unsafe-use | internal/guard/ancestor_acl_darwin.go | ancestorHasNoACL | 1 | unsafe.Pointer SAFETY: GETATTRLIST に NUL 終端のパス、属性指定、書き込み可能な結果領域とその実サイズを渡す。パスは呼出後まで保持する。<br>_, _, errno := syscall.Syscall6(unix.SYS_GETATTRLIST, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&amp;attrs)), uintptr(unsafe.Pointer(&amp;result)), unsafe.Sizeof(result), unix.FSOPT_REPORT_FULLSIZE, 0) |
 | unsafe-use | internal/guard/ancestor_acl_darwin.go | ancestorHasNoACL | 2 | unsafe.Pointer SAFETY: GETATTRLIST に NUL 終端のパス、属性指定、書き込み可能な結果領域とその実サイズを渡す。パスは呼出後まで保持する。<br>_, _, errno := syscall.Syscall6(unix.SYS_GETATTRLIST, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&amp;attrs)), uintptr(unsafe.Pointer(&amp;result)), unsafe.Sizeof(result), unix.FSOPT_REPORT_FULLSIZE, 0) |
 | unsafe-use | internal/guard/ancestor_acl_darwin.go | ancestorHasNoACL | 3 | unsafe.Pointer SAFETY: GETATTRLIST に NUL 終端のパス、属性指定、書き込み可能な結果領域とその実サイズを渡す。パスは呼出後まで保持する。<br>_, _, errno := syscall.Syscall6(unix.SYS_GETATTRLIST, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&amp;attrs)), uintptr(unsafe.Pointer(&amp;result)), unsafe.Sizeof(result), unix.FSOPT_REPORT_FULLSIZE, 0) |
@@ -639,9 +662,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 59 パッケージ（テスト構成を含む）、1790 ファイル。
+- linux/amd64 の解析対象は 60 パッケージ（テスト構成を含む）、1870 ファイル。
 
-- darwin/arm64 の解析対象は 59 パッケージ（テスト構成を含む）、1797 ファイル。
+- darwin/arm64 の解析対象は 60 パッケージ（テスト構成を含む）、1878 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -649,15 +672,17 @@ Go 1.27.5、スキーマ 2
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | github.com/kazuph/ikesu/cmd/ikesu | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/agentview | 0 | 4 | 0 | 0 | 4 | 0 | 0 |
+| github.com/kazuph/ikesu/internal/api | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
+| github.com/kazuph/ikesu/internal/approver | 1 | 6 | 0 | 0 | 10 | 1 | 5 |
 | github.com/kazuph/ikesu/internal/assure/guarded | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
-| github.com/kazuph/ikesu/internal/bridge/android | 37 | 59 | 18 | 80 | 59 | 18 | 80 |
+| github.com/kazuph/ikesu/internal/bridge/android | 45 | 60 | 22 | 83 | 60 | 22 | 83 |
 | github.com/kazuph/ikesu/internal/bridge/core | 34 | 8 | 2 | 9 | 8 | 2 | 9 |
 | github.com/kazuph/ikesu/internal/bridge/macdialog | 11 | 3 | 16 | 27 | 3 | 16 | 27 |
 | github.com/kazuph/ikesu/internal/bridge/slack | 36 | 17 | 14 | 27 | 17 | 14 | 27 |
 | github.com/kazuph/ikesu/internal/childenv | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/claudeteam | 0 | 2 | 1 | 3 | 2 | 1 | 3 |
-| github.com/kazuph/ikesu/internal/cli | 31 | 48 | 7 | 7 | 48 | 7 | 7 |
-| github.com/kazuph/ikesu/internal/client | 60 | 41 | 327 | 345 | 42 | 327 | 345 |
+| github.com/kazuph/ikesu/internal/cli | 32 | 48 | 7 | 7 | 48 | 7 | 7 |
+| github.com/kazuph/ikesu/internal/client | 61 | 43 | 330 | 348 | 44 | 330 | 348 |
 | github.com/kazuph/ikesu/internal/config | 0 | 5 | 4 | 5 | 5 | 4 | 5 |
 | github.com/kazuph/ikesu/internal/copybuf | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/detect | 1 | 3 | 3 | 3 | 3 | 3 | 3 |
@@ -665,7 +690,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/distribution | 0 | 16 | 2 | 2 | 16 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/endpoint | 0 | 0 | 29 | 30 | 0 | 29 | 30 |
 | github.com/kazuph/ikesu/internal/filewatch | 0 | 0 | 3 | 4 | 0 | 3 | 4 |
-| github.com/kazuph/ikesu/internal/guard | 32 | 171 | 27 | 33 | 171 | 26 | 30 |
+| github.com/kazuph/ikesu/internal/guard | 38 | 171 | 28 | 34 | 171 | 27 | 31 |
 | github.com/kazuph/ikesu/internal/herdrimport | 0 | 6 | 0 | 0 | 6 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/input | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/kitty | 1 | 2 | 0 | 0 | 2 | 0 | 0 |
@@ -674,40 +699,40 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/machine | 10 | 2 | 5 | 5 | 2 | 5 | 5 |
 | github.com/kazuph/ikesu/internal/model | 1 | 9 | 13 | 17 | 9 | 13 | 17 |
 | github.com/kazuph/ikesu/internal/notify | 0 | 2 | 1 | 1 | 2 | 1 | 1 |
-| github.com/kazuph/ikesu/internal/platform | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
+| github.com/kazuph/ikesu/internal/platform | 7 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/plugin | 5 | 5 | 2 | 3 | 5 | 2 | 3 |
 | github.com/kazuph/ikesu/internal/render | 4 | 32 | 78 | 109 | 32 | 78 | 109 |
 | github.com/kazuph/ikesu/internal/runtime | 35 | 37 | 41 | 71 | 38 | 41 | 71 |
 | github.com/kazuph/ikesu/internal/sandbox | 3 | 6 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 13 | 23 | 3 | 13 | 23 |
-| github.com/kazuph/ikesu/internal/server | 167 | 211 | 76 | 133 | 212 | 76 | 133 |
-| github.com/kazuph/ikesu/internal/session | 1 | 13 | 3 | 3 | 13 | 3 | 3 |
+| github.com/kazuph/ikesu/internal/server | 207 | 244 | 80 | 145 | 245 | 80 | 145 |
+| github.com/kazuph/ikesu/internal/session | 1 | 15 | 5 | 5 | 15 | 5 | 5 |
 | github.com/kazuph/ikesu/internal/sidebarplugin | 1 | 2 | 4 | 8 | 2 | 4 | 8 |
 | github.com/kazuph/ikesu/internal/snapshot | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/teststate | 1 | 0 | 2 | 2 | 0 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/tui | 163 | 54 | 63 | 121 | 54 | 63 | 121 |
 | github.com/kazuph/ikesu/internal/weblink | 1 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/worktree | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
-| github.com/kazuph/ikesu/tests/e2e | 58 | 80 | 2 | 2 | 91 | 2 | 2 |
+| github.com/kazuph/ikesu/tests/e2e | 59 | 81 | 2 | 2 | 92 | 2 | 2 |
 | github.com/kazuph/ikesu/tests/guardmarker | 9 | 12 | 0 | 0 | 12 | 0 | 0 |
 | github.com/kazuph/ikesu/tests/parity/tb_file_terminal | 3 | 4 | 0 | 0 | 4 | 0 | 0 |
 | github.com/kazuph/ikesu/tests/parity/tb_wire_pixels | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 736 | 895 | 774 | 1091 | 905 | 773 | 1088 |
+| 合計 | 801 | 942 | 788 | 1112 | 956 | 788 | 1114 |
 
 ## 有界全数検査 (1 件)
 
 - lean-layout-operations (internal/layout/lean_diff_spec_test.go) Go and Lean agree after each reachable bounded transition。深さ 4、遷移 2846、除外 0、定義域 map[initial:New(1) operations:one concrete input per admissible operation per state]、有効遷移 map[0:178 1:178 10:178 11:178 12:176 13:178 14:178 15:178 2:178 3:178 4:178 5:178 6:178 7:178 8:178 9:178]。
 
-- github.com/kazuph/ikesu/internal/cli（テスト 37 ファイル） `1581800897c41d46fa77915c443f1e96fbc161e201497e6486ea95715f5adaac`
+- github.com/kazuph/ikesu/internal/cli（テスト 40 ファイル） `7d5b7abe19fac485e495df4c609b95581174e2c71f4035767953cd13d7ec8db7`
 
 - github.com/kazuph/ikesu/internal/layout（テスト 11 ファイル） `89c57e143b30aa24b24aa5a2bb9e9b7c870030c8a2fb521d8ff6e9cde83bd69b`
 
 - github.com/kazuph/ikesu/internal/render（テスト 146 ファイル） `8e40ef5e2664bfb623b05c130bee254d4e1810d9be5c54c2c8b16f093afb73a8`
 
-- github.com/kazuph/ikesu/internal/tui（テスト 187 ファイル） `8fe4f6dfce3b8bfb616c2d544d5e919ef18ffdec7b66822febab92b4332a3f62`
+- github.com/kazuph/ikesu/internal/tui（テスト 188 ファイル） `77ae16ffd46cc4c855dee3e23c4111b8b1c4a46510b48d52b3c240f33973fcca`
 
 ## Lean 4 の定理 (15 件)
 

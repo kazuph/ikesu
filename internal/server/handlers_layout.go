@@ -598,13 +598,21 @@ func (s *Server) layoutApply(req *api.Request, p api.LayoutApplyParams) api.Resp
 	if p.TabLabel != nil {
 		tabLabel = *p.TabLabel
 	}
-	// Applying can replace the current tab, so a leaf that cannot start is
-	// rejected before anything is closed.
+	// Applying can replace a tab, so a leaf that cannot start is rejected
+	// before anything is closed.
 	if err := layoutCwdsExist(p.Root); err != nil {
 		return api.Failure(id, "spawn_failed", err.Error())
 	}
+	st := s.app.State()
+	replaced := 0
+	if ti >= 0 {
+		replaced = st.Workspaces[wi].Tabs[ti].ID
+	}
+	// The new tab is added and started first; the replaced tab is closed
+	// only after every new pane started, so a failed start leaves the
+	// original tab and its processes untouched.
 	if err := s.app.ExecCmdStarted(model.CmdApplyLayout{
-		Workspace: wi, Tab: ti, Root: root,
+		Workspace: wi, Tab: -1, Root: root,
 		TabLabel: tabLabel, Focus: p.Focus, Out: out,
 	}); err != nil {
 		// None of the new layout is kept when part of it did not start.
@@ -614,9 +622,18 @@ func (s *Server) layoutApply(req *api.Request, p api.LayoutApplyParams) api.Resp
 	if len(out.PaneIDs) == 0 {
 		return api.Failure(id, api.ErrInvalidRequest, "layout apply produced no panes")
 	}
-	st := s.app.State()
 	ws := st.Workspaces[out.WsIdx]
 	tab := ws.Tabs[out.TabIdx]
+	if replaced != 0 {
+		for i, old := range ws.Tabs {
+			if old.ID == replaced {
+				if err := s.app.ExecCmd(model.CmdCloseTab{Workspace: out.WsIdx, Tab: i}); err != nil {
+					return api.Failure(id, api.ErrInvalidRequest, fmt.Sprintf("the layout was added but the replaced tab could not be closed: %v", err))
+				}
+				break
+			}
+		}
+	}
 	desc := api.LayoutDescription{
 		WorkspaceID:   fmtWorkspaceID(ws.ID),
 		TabID:         fmtTabID(ws.ID, tab.ID),

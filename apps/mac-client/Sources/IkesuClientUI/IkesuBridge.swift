@@ -254,7 +254,8 @@ final class IkesuBridge {
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: ikesuBin)
-        proc.arguments = ["--session", sessionName, "workspace", "list", "--json"]
+        // `ikesu workspace list` always outputs JSON and rejects `--json`.
+        proc.arguments = ["--session", sessionName, "workspace", "list"]
         proc.environment = Self.sanitizedChildEnvironmentDict()
 
         let outPipe = Pipe()

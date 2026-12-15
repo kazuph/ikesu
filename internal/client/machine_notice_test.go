@@ -162,6 +162,9 @@ func TestMachineNoticeKeepsJapaneseCellWidths(t *testing.T) {
 				x := bar.Copy.X + bar.Copy.W
 				check(notice, notice, x, bar.Area.Y, x+cellwidth.String(notice))
 				check(decomposed, decomposed, x, bar.Area.Y, x+2)
+				// A VS16 emoji takes two cells; the next character must not
+				// be written into its second cell.
+				check("⚠️ok", "⚠️ok", x, bar.Area.Y, x+4)
 				return
 			}
 			end := state.SidebarArea().W - 1

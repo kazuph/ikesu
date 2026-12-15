@@ -330,7 +330,12 @@ func ListenPairControl(sockPath string, hub *MobileHub) (func(), error) {
 	}
 	_ = os.Chmod(sockPath, 0600)
 
-	var wg sync.WaitGroup
+	var (
+		wg      sync.WaitGroup
+		connsMu sync.Mutex
+		conns   = make(map[net.Conn]struct{})
+		stopped bool
+	)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -339,9 +344,22 @@ func ListenPairControl(sockPath string, hub *MobileHub) (func(), error) {
 			if err != nil {
 				return
 			}
+			connsMu.Lock()
+			if stopped {
+				connsMu.Unlock()
+				_ = conn.Close()
+				return
+			}
+			conns[conn] = struct{}{}
 			wg.Add(1)
+			connsMu.Unlock()
 			go func(c net.Conn) {
 				defer wg.Done()
+				defer func() {
+					connsMu.Lock()
+					delete(conns, c)
+					connsMu.Unlock()
+				}()
 				handlePairControlConn(c, hub)
 			}(conn)
 		}
@@ -350,6 +368,14 @@ func ListenPairControl(sockPath string, hub *MobileHub) (func(), error) {
 	return func() {
 		_ = ln.Close()
 		_ = os.Remove(sockPath)
+		// Close live connections too: an idle client would otherwise keep
+		// its handler blocked in Scan and wg.Wait would never return.
+		connsMu.Lock()
+		stopped = true
+		for c := range conns {
+			_ = c.Close()
+		}
+		connsMu.Unlock()
 		wg.Wait()
 	}, nil
 }
@@ -395,11 +421,11 @@ func handlePairControlConn(conn net.Conn, hub *MobileHub) {
 				writeJSON(map[string]any{"ok": false, "error": "引数が不正です"})
 				continue
 			}
-			for _, perm := range msg.Permissions {
-				if !slices.Contains(Permissions, perm) {
-					writeJSON(map[string]any{"ok": false, "error": "引数が不正です"})
-					continue
-				}
+			// Reply once and move to the next request; StartPairing must
+			// not also answer a request that was already rejected.
+			if slices.ContainsFunc(msg.Permissions, func(perm string) bool { return !slices.Contains(Permissions, perm) }) {
+				writeJSON(map[string]any{"ok": false, "error": "引数が不正です"})
+				continue
 			}
 			p, err := hub.StartPairing(msg.Name, msg.Permissions)
 			if err != nil {

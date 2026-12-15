@@ -1,12 +1,16 @@
 package server
 
 import (
+	"context"
+
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/config"
+	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/render"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -89,5 +93,78 @@ func TestStage6aBackgroundToastReachesConnectedViewer(t *testing.T) {
 	v.Draw(s.app, nil)
 	if toast == nil || toast.Title != "1 workspace 1" || toast.Body != "workspace 1 · 1" || toast.Kind != "finished" {
 		t.Fatalf("background notification missing from viewer: %+v", toast)
+	}
+}
+
+// notification.show must not hold the app loop while it waits for a
+// foreground client that stopped reading; only the API caller waits
+// (BUG-S2, server.go: send is only for use outside the app loop). While that
+// write is pending, the rate limit still holds.
+func TestNotificationShowDoesNotBlockAppLoopOnStalledClient(t *testing.T) {
+	for _, delivery := range []string{"terminal", "system"} {
+		t.Run(delivery, func(t *testing.T) {
+			old := clientWriteTimeout
+			clientWriteTimeout = 30 * time.Second // never reached; the loop must stay free first
+			t.Cleanup(func() { clientWriteTimeout = old })
+			s, c, stop, peer := postTestServer(t)
+			defer stop()
+			s.cfg, _ = config.Decode([]byte("[ui.toast]\ndelivery='" + delivery + "'\n"))
+			c.available = endpoint.Current().Generation
+			c.terminal = &endpoint.Terminal{Program: "ghostty"}
+			// Fill the socket so every further write waits on the reader.
+			payload := []byte(strings.Repeat("x", 256<<10))
+			s.app.Do(func() {
+				sink := &clientSink{s: s}
+				for range 20 {
+					_, _ = sink.Write(payload)
+				}
+			})
+			show := func() api.Response {
+				return s.dispatchContext(context.Background(), &api.Request{ID: "n", Method: api.MethodNotificationShow,
+					Params: api.MarshalParams(map[string]any{"title": "通知", "sound": "none"})})
+			}
+			first := make(chan api.Response, 1)
+			go func() { first <- show() }()
+			// Wait until the first call decided to deliver; on the app loop
+			// that decision is followed by the write to the stalled client.
+			reserved := time.Now().Add(3 * time.Second)
+			for !s.apiNotificationInFlight.Load() && time.Now().Before(reserved) {
+				runtime.Gosched()
+			}
+			// The app loop must keep running jobs meanwhile.
+			loopFree := make(chan struct{})
+			go func() { s.app.Do(func() {}); close(loopFree) }()
+			select {
+			case <-loopFree:
+			case <-time.After(3 * time.Second):
+				peer.Close() // fail the blocked write so the loop can stop
+				t.Fatal("notification.show blocked the app loop on a stalled client")
+			}
+			select {
+			case response := <-first:
+				t.Fatalf("notification.show answered before the stalled client read: %v %s", response.Err, response.Result)
+			default:
+			}
+			rateLimited := `{"type":"notification_show","shown":false,"reason":"rate_limited"}`
+			if response := show(); response.Err != nil || string(response.Result) != rateLimited {
+				t.Fatalf("second notification while the first is pending = %v %s", response.Err, response.Result)
+			}
+			go func() { _, _ = io.Copy(io.Discard, peer) }()
+			select {
+			case response := <-first:
+				want := `{"type":"notification_show","shown":true,"reason":"shown"}`
+				if response.Err != nil || string(response.Result) != want {
+					t.Fatalf("notification.show = %v %s, want %s", response.Err, response.Result, want)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("notification.show did not finish after the client read")
+			}
+			s.mu.Lock()
+			attached := s.clients[c]
+			s.mu.Unlock()
+			if !attached {
+				t.Fatal("slow but live client was dropped by notification.show")
+			}
+		})
 	}
 }

@@ -44,6 +44,8 @@ jobs:
           GOTOOLCHAIN="$(go env GOVERSION)" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@"${GOLANGCI_LINT_VERSION}"
           golangci-lint run ./...
           GOOS=darwin golangci-lint run ./...
+          # tools/assure is its own module, so ./... above never reaches it.
+          (cd tools/assure && golangci-lint run --config ../../.golangci.yml ./...)
 
   vuln:
     runs-on: ubuntu-24.04
@@ -69,7 +71,7 @@ jobs:
           go-version-file: go.mod
       - name: build
         run: go build ./...
-      - name: race tests (pure packages, fuzz seeds included)
+      - name: race tests (packages that need no real terminal; fuzz seeds included)
         run: |
           go test -race -count=1 \
             ./internal/layout ./internal/input ./internal/config ./internal/model \
@@ -79,9 +81,80 @@ jobs:
             ./internal/herdrimport ./internal/platform ./internal/claudeteam ./internal/filewatch \
             ./internal/agyview ./internal/kitty ./internal/bridge/... ./internal/endpoint \
             ./internal/dispatch ./internal/worktree ./internal/plugin ./internal/sidebarplugin \
-            ./internal/distribution ./internal/snapshot ./internal/cli ./internal/sandbox ./cmd/ikesu
-      - name: guard fuzz seeds
-        run: go test -count=1 -run 'FuzzShellLine' ./internal/guard
+            ./internal/distribution ./internal/snapshot ./internal/cli ./internal/sandbox ./cmd/ikesu \
+            ./internal/session ./internal/machine ./internal/weblink ./internal/render \
+            ./internal/assure/... ./internal/teststate
+
+  guard:
+    # The command guard is the permission boundary; its whole suite runs here,
+    # not only the fuzz seeds.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: install zsh
+        # The guard's shell runtime tests start /bin/zsh, which the runner
+        # image does not ship.
+        run: |
+          sudo apt-get update && sudo apt-get install -y zsh && test -x /bin/zsh
+          # Debian's global zshrc runs compinit in every interactive shell; in
+          # a guarded test shell its "mv -f .zcompdump" is itself cancelled.
+          # A developer's zsh has no global compinit, so skip it here too.
+          echo 'skip_global_compinit=1' | sudo tee -a /etc/zsh/zshenv
+      - name: guard tests
+        # Some tests start an interactive login zsh (zsh -lic), which needs a
+        # controlling terminal; script(1) gives the run one.
+        run: script -qec "go test -count=1 -timeout 20m ./internal/guard" /dev/null
+
+  third-party:
+    # third_party/{ansi,ultraviolet,vt} are separate modules, so ./... in the
+    # main module never reaches them.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: vet and test the vendored terminal modules
+        run: |
+          for mod in third_party/*/; do
+            [ -f "$mod/go.mod" ] || continue
+            echo "== $mod"
+            (cd "$mod" && go vet ./... && go test -race -count=1 ./...)
+          done
+
+  build-configs:
+    # Every distribution target and every build tag compiles, so code behind
+    # a tag cannot rot unseen. Tests for the tags that change behavior run.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: vet each release target
+        run: |
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            echo "== $target"
+            GOOS="${target%/*}" GOARCH="${target#*/}" CGO_ENABLED=0 go vet ./...
+          done
+      - name: vet each build tag
+        run: |
+          for tags in ikesu_contracts pprof benchstage flatdiff; do
+            for goos in linux darwin; do
+              echo "== $goos -tags $tags"
+              GOOS=$goos go vet -tags "$tags" ./...
+            done
+          done
+          GOOS=darwin go vet -tags signed_app_integration ./...
+          GOOS=linux GOARCH=riscv64 go vet ./...
+      - name: contract-checked tests
+        run: go test -tags ikesu_contracts -count=1 ./internal/layout ./internal/assure/... ./internal/model
 
   fuzz:
     runs-on: ubuntu-24.04
@@ -92,13 +165,20 @@ jobs:
         target:
           - { pkg: ./internal/input, name: FuzzFramerSplitInvariance }
           - { pkg: ./internal/layout, name: FuzzLayoutOps }
+          - { pkg: ./internal/layout, name: FuzzLayoutGobDecode }
+          - { pkg: ./internal/session, name: FuzzValidateYieldsRestorableLayouts }
+          - { pkg: ./internal/config, name: FuzzConfigDecode }
+          - { pkg: ./internal/weblink, name: FuzzValid }
           - { pkg: ./internal/guard, name: FuzzShellLine }
+          - { dir: third_party/vt, pkg: ., name: FuzzEmulatorWrite }
+          - { dir: third_party/vt, pkg: ., name: FuzzEmulatorChunking }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - name: fuzz ${{ matrix.target.name }} for 45s
+        working-directory: ${{ matrix.target.dir || '.' }}
         run: go test -run '^$' -fuzz '^${{ matrix.target.name }}$' -fuzztime 45s -fuzzminimizetime 5s ${{ matrix.target.pkg }}
       - name: keep the failing input
         if: failure()
@@ -109,7 +189,7 @@ jobs:
 
   formal:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -119,7 +199,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/ikesu-tla
-          key: tla2tools-1.8.0
+          key: tla2tools-1.7.4
       - name: TLC model checking (docs/formal)
         run: scripts/tlc.sh
 
@@ -134,11 +214,13 @@ jobs:
             runner: ubuntu-24.04
             platform: linux/amd64
             elan: x86_64-unknown-linux-gnu
+            elan_sha256: 4e717523217af592fa2d7b9c479410a31816c065d66ccbf0c2149337cfec0f5c
             mode: check
           - check: lean-darwin
             runner: macos-15
             platform: darwin/arm64
             elan: aarch64-apple-darwin
+            elan_sha256: 3b3170eb6af7d89e28c7a98d25066a07efb41246e43d6333505dfa54069100c8
             mode: lean
     timeout-minutes: 15
     steps:
@@ -161,12 +243,16 @@ jobs:
         env:
           TARGET: ${{ matrix.platform }}
           ELAN_TARGET: ${{ matrix.elan }}
+          ELAN_SHA256: ${{ matrix.elan_sha256 }}
         run: |
           test "$(go env GOOS)/$(go env GOARCH)" = "$TARGET"
           if [[ ! -x "$HOME/.elan/bin/elan" ]]; then
-            curl --fail --silent --show-error --location --retry 2 \
-              "https://github.com/leanprover/elan/releases/download/v4.2.1/elan-$ELAN_TARGET.tar.gz" |
-              tar -xz -C "$RUNNER_TEMP" elan-init
+            archive="$RUNNER_TEMP/elan.tar.gz"
+            curl --fail --silent --show-error --location --retry 2 -o "$archive" \
+              "https://github.com/leanprover/elan/releases/download/v4.2.1/elan-$ELAN_TARGET.tar.gz"
+            # Pinned digest of the v4.2.1 asset (checked 2026-12-14).
+            echo "$ELAN_SHA256  $archive" | shasum -a 256 -c -
+            tar -xzf "$archive" -C "$RUNNER_TEMP" elan-init
             "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain none
           fi
           toolchain="$(<docs/formal/lean/lean-toolchain)"
