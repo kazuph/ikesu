@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "48a2a862c6f48f59cab18466200ca69908dc002c5e758da5edec9b1c8e5fd37a",
+      "sha256": "16ab6999b428f40eb2c56bb24e8cc8e72984a9f9bf37b4b4ec16026464443eef",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -57,6 +57,7 @@
         "internal/teststate/require_type.go",
         "internal/teststate/state.go",
         "internal/teststate/state_test.go",
+        "internal/teststate/typing_shell.go",
         "scripts/assure.sh",
         "scripts/test-go.py",
         "third_party/ansi/LICENSE",
@@ -4015,6 +4016,27 @@
       },
       {
         "kind": "discarded-error",
+        "path": "internal/runtime/shell_command.go",
+        "decl": "Pane.shellTerminalState",
+        "ordinal": 1,
+        "text": "raw.Control(func(fd uintptr) {\n\tleads = platform.ForegroundPID(int(fd)) == shell\n\tediting = leads \u0026\u0026 platform.LineEditing(int(fd))\n})"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/runtime/shell_command_test.go",
+        "decl": "runLineEditorShell",
+        "ordinal": 1,
+        "text": "term.Restore(0, state)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/runtime/shell_command_test.go",
+        "decl": "runLineEditorShell",
+        "ordinal": 2,
+        "text": "term.Restore(0, state)"
+      },
+      {
+        "kind": "discarded-error",
         "path": "internal/runtime/spawn.go",
         "decl": "Supervisor.spawnWith",
         "ordinal": 1,
@@ -4180,6 +4202,13 @@
         "decl": "Server.agentStart",
         "ordinal": 2,
         "text": "s.app.ExecCmd(model.CmdRenamePane{Pane: model.PaneID(pid), Label: p.Name})"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/agents.go",
+        "decl": "Server.finishTypedAgentStart",
+        "ordinal": 1,
+        "text": "s.app.ExecCmd(model.CmdClosePane{Pane: model.PaneID(t.pid)})"
       },
       {
         "kind": "discarded-error",
@@ -6028,6 +6057,13 @@
         "decl": "App.openRenamePaneDialog",
         "ordinal": 1,
         "text": "a.exec(model.CmdRenamePane{Pane: model.PaneID(pid), Label: name})"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/tui/menus.go",
+        "decl": "App.typeAgentIntoShell",
+        "ordinal": 1,
+        "text": "a.exec(model.CmdClosePane{Pane: model.PaneID(pid)})"
       },
       {
         "kind": "discarded-error",
@@ -10863,6 +10899,34 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/runtime/shell_command_test.go",
+        "decl": "TestTypeShellCommandFailsOnCanceledContext",
+        "ordinal": 2,
+        "text": "result 2 of p.ReadLines(\"recent_unwrapped\", true)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/runtime/shell_command_test.go",
+        "decl": "TestTypeShellCommandYieldsToTheUsersTyping",
+        "ordinal": 2,
+        "text": "result 2 of p.ReadLines(\"recent_unwrapped\", true)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/runtime/shell_command_test.go",
+        "decl": "runLineEditorShell",
+        "ordinal": 1,
+        "text": "result 2 of bufio.NewReader(os.Stdin).ReadString('\\n')"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/runtime/shell_command_test.go",
+        "decl": "runLineEditorShell",
+        "ordinal": 3,
+        "text": "result 2 of bufio.NewReader(os.Stdin).ReadString(0)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/runtime/size_queries_test.go",
         "decl": "TestPaneInBandResizeCarriesPixelGeometryForBrowserInput",
         "ordinal": 1,
@@ -12063,6 +12127,34 @@
         "path": "internal/server/screen_answer_investigation_test.go",
         "decl": "TestScreenAnswerInvestigation",
         "ordinal": 1,
+        "text": "result 2 of os.ReadFile(input)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_ask_tabs_test.go",
+        "decl": "TestScreenClaudeAskTabsFlow",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadFile(input)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_ask_tabs_test.go",
+        "decl": "TestScreenClaudeAskTabsFlow",
+        "ordinal": 2,
+        "text": "result 2 of os.ReadFile(input)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_ask_tabs_test.go",
+        "decl": "TestScreenClaudeAskTabsFlow",
+        "ordinal": 3,
+        "text": "result 2 of os.ReadFile(input)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_ask_tabs_test.go",
+        "decl": "TestScreenClaudeAskTabsWriteInRefusesChoice",
+        "ordinal": 2,
         "text": "result 2 of os.ReadFile(input)"
       },
       {
@@ -17515,6 +17607,34 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/runtime/shell_command_test.go",
+        "decl": "TestTypeShellCommandFailsOnCanceledContext",
+        "ordinal": 2,
+        "text": "result 2 of p.ReadLines(\"recent_unwrapped\", true)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/runtime/shell_command_test.go",
+        "decl": "TestTypeShellCommandYieldsToTheUsersTyping",
+        "ordinal": 2,
+        "text": "result 2 of p.ReadLines(\"recent_unwrapped\", true)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/runtime/shell_command_test.go",
+        "decl": "runLineEditorShell",
+        "ordinal": 1,
+        "text": "result 2 of bufio.NewReader(os.Stdin).ReadString('\\n')"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/runtime/shell_command_test.go",
+        "decl": "runLineEditorShell",
+        "ordinal": 3,
+        "text": "result 2 of bufio.NewReader(os.Stdin).ReadString(0)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/runtime/size_queries_test.go",
         "decl": "TestPaneInBandResizeCarriesPixelGeometryForBrowserInput",
         "ordinal": 1,
@@ -18736,6 +18856,34 @@
         "path": "internal/server/screen_answer_investigation_test.go",
         "decl": "TestScreenAnswerInvestigation",
         "ordinal": 1,
+        "text": "result 2 of os.ReadFile(input)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_ask_tabs_test.go",
+        "decl": "TestScreenClaudeAskTabsFlow",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadFile(input)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_ask_tabs_test.go",
+        "decl": "TestScreenClaudeAskTabsFlow",
+        "ordinal": 2,
+        "text": "result 2 of os.ReadFile(input)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_ask_tabs_test.go",
+        "decl": "TestScreenClaudeAskTabsFlow",
+        "ordinal": 3,
+        "text": "result 2 of os.ReadFile(input)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_ask_tabs_test.go",
+        "decl": "TestScreenClaudeAskTabsWriteInRefusesChoice",
+        "ordinal": 2,
         "text": "result 2 of os.ReadFile(input)"
       },
       {
@@ -21152,6 +21300,22 @@
         "fingerprint": "8ad8c95a422e8b45",
         "message": "\u0026({*ssa.Next:1}[2].mu) already unlocked or locked differently (locks: no locks held)",
         "count": 2
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/runtime",
+        "function": "TestObservedForegroundJobDoesNotWaitForScanInProgress",
+        "fingerprint": "72d3bf347130f41c",
+        "message": "return with unexpected locks held (locks: \u0026(\u0026({*ssa.Call:6}[0].processCache).mu) exclusively)",
+        "count": 2
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/runtime",
+        "function": "TestObservedForegroundJobDoesNotWaitForScanInProgress",
+        "fingerprint": "862da4eb36d9b66f",
+        "message": "\u0026(\u0026(*({freevar:p}).processCache).mu) already unlocked or locked differently (locks: no locks held)",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -25789,8 +25953,16 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/screenprompt",
         "function": "ParseWithTextID",
-        "fingerprint": "08d045c9c85d6b89",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `out` returned from `unglue()` in position 0 - \u003c位置\u003e: result 0 of `unglue()` sliced into via the assignment(s): - `unglue(...)` to `lines` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 9 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "5e766771eb3f2389",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `claudeAskTabs()` in position 0 - \u003c位置\u003e: result 0 of `claudeAskTabs()` sliced into via the assignment(s): - `claudeAskTabs(...)` to `names` at \u003c位置\u003e",
+        "count": 4
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/screenprompt",
+        "function": "ParseWithTextID",
+        "fingerprint": "6d9f640da27b7ef3",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `out` returned from `unglue()` in position 0 - \u003c位置\u003e: result 0 of `unglue()` sliced into via the assignment(s): - `unglue(...)` to `lines` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 11 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -25807,7 +25979,7 @@
         "function": "Prompt.Signature",
         "fingerprint": "0c061bc3e0d63517",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `parseAgy()` in position 0 - \u003c位置\u003e: result 0 of `parseAgy()` returned from `ParseWithTextID()` in position 0 - \u003c位置\u003e: result 0 of `ParseWithTextID()` returned from `Parse()` in position 0 - \u003c位置\u003e: result 0 of `Parse()` used as receiver to call `Signature()` via the assignment(s): - `Parse(...)` to `b` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `p` accessed field `MCPServer`",
-        "count": 5
+        "count": 6
       },
       {
         "analyzer": "nilaway",
@@ -25831,7 +26003,7 @@
         "function": "Prompt.Signature",
         "fingerprint": "b3ec39f2a21e21d5",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `parseAgy()` in position 0 - \u003c位置\u003e: result 0 of `parseAgy()` returned from `ParseWithTextID()` in position 0 - \u003c位置\u003e: result 0 of `ParseWithTextID()` returned from `Parse()` in position 0 - \u003c位置\u003e: result 0 of `Parse()` used as receiver to call `Signature()` via the assignment(s): - `Parse(...)` to `a` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `p` accessed field `MCPServer`",
-        "count": 6
+        "count": 7
       },
       {
         "analyzer": "nilaway",
@@ -25844,9 +26016,9 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/screenprompt",
-        "function": "TestClaudeCommandVisibleRowsDetermineIdentity",
-        "fingerprint": "548dbd262fb9438b",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `parseAgy()` in position 0 - \u003c位置\u003e: result 0 of `parseAgy()` returned from `ParseWithTextID()` in position 0 - \u003c位置\u003e: result 0 of `ParseWithTextID()` returned from `Parse()` in position 0 - \u003c位置\u003e: result 0 of `Parse()` accessed field `Params` via the assignment(s): - `Parse(...)` to `a` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 11 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "function": "TestClaudeAskTabsReviewIsFinal",
+        "fingerprint": "a447c203afe8f2cd",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `parseAgy()` in position 0 - \u003c位置\u003e: result 0 of `parseAgy()` returned from `ParseWithTextID()` in position 0 - \u003c位置\u003e: result 0 of `ParseWithTextID()` returned from `Parse()` in position 0 - \u003c位置\u003e: result 0 of `Parse()` accessed field `Flow` via the assignment(s): - `Parse(...)` to `q1` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 17 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -27450,6 +27622,22 @@
         "fingerprint": "8ad8c95a422e8b45",
         "message": "\u0026({*ssa.Next:1}[2].mu) already unlocked or locked differently (locks: no locks held)",
         "count": 2
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/runtime",
+        "function": "TestObservedForegroundJobDoesNotWaitForScanInProgress",
+        "fingerprint": "72d3bf347130f41c",
+        "message": "return with unexpected locks held (locks: \u0026(\u0026({*ssa.Call:6}[0].processCache).mu) exclusively)",
+        "count": 2
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/runtime",
+        "function": "TestObservedForegroundJobDoesNotWaitForScanInProgress",
+        "fingerprint": "862da4eb36d9b66f",
+        "message": "\u0026(\u0026(*({freevar:p}).processCache).mu) already unlocked or locked differently (locks: no locks held)",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -32095,8 +32283,16 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/screenprompt",
         "function": "ParseWithTextID",
-        "fingerprint": "08d045c9c85d6b89",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `out` returned from `unglue()` in position 0 - \u003c位置\u003e: result 0 of `unglue()` sliced into via the assignment(s): - `unglue(...)` to `lines` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 9 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "5e766771eb3f2389",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `claudeAskTabs()` in position 0 - \u003c位置\u003e: result 0 of `claudeAskTabs()` sliced into via the assignment(s): - `claudeAskTabs(...)` to `names` at \u003c位置\u003e",
+        "count": 4
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/screenprompt",
+        "function": "ParseWithTextID",
+        "fingerprint": "6d9f640da27b7ef3",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `out` returned from `unglue()` in position 0 - \u003c位置\u003e: result 0 of `unglue()` sliced into via the assignment(s): - `unglue(...)` to `lines` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 11 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -32113,7 +32309,7 @@
         "function": "Prompt.Signature",
         "fingerprint": "0c061bc3e0d63517",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `parseAgy()` in position 0 - \u003c位置\u003e: result 0 of `parseAgy()` returned from `ParseWithTextID()` in position 0 - \u003c位置\u003e: result 0 of `ParseWithTextID()` returned from `Parse()` in position 0 - \u003c位置\u003e: result 0 of `Parse()` used as receiver to call `Signature()` via the assignment(s): - `Parse(...)` to `b` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `p` accessed field `MCPServer`",
-        "count": 5
+        "count": 6
       },
       {
         "analyzer": "nilaway",
@@ -32137,7 +32333,7 @@
         "function": "Prompt.Signature",
         "fingerprint": "b3ec39f2a21e21d5",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `parseAgy()` in position 0 - \u003c位置\u003e: result 0 of `parseAgy()` returned from `ParseWithTextID()` in position 0 - \u003c位置\u003e: result 0 of `ParseWithTextID()` returned from `Parse()` in position 0 - \u003c位置\u003e: result 0 of `Parse()` used as receiver to call `Signature()` via the assignment(s): - `Parse(...)` to `a` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `p` accessed field `MCPServer`",
-        "count": 6
+        "count": 7
       },
       {
         "analyzer": "nilaway",
@@ -32150,9 +32346,9 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/screenprompt",
-        "function": "TestClaudeCommandVisibleRowsDetermineIdentity",
-        "fingerprint": "548dbd262fb9438b",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `parseAgy()` in position 0 - \u003c位置\u003e: result 0 of `parseAgy()` returned from `ParseWithTextID()` in position 0 - \u003c位置\u003e: result 0 of `ParseWithTextID()` returned from `Parse()` in position 0 - \u003c位置\u003e: result 0 of `Parse()` accessed field `Params` via the assignment(s): - `Parse(...)` to `a` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 11 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "function": "TestClaudeAskTabsReviewIsFinal",
+        "fingerprint": "a447c203afe8f2cd",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `parseAgy()` in position 0 - \u003c位置\u003e: result 0 of `parseAgy()` returned from `ParseWithTextID()` in position 0 - \u003c位置\u003e: result 0 of `ParseWithTextID()` returned from `Parse()` in position 0 - \u003c位置\u003e: result 0 of `Parse()` accessed field `Flow` via the assignment(s): - `Parse(...)` to `q1` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 17 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -34382,6 +34578,7 @@
         "internal/runtime/preview_line_test.go",
         "internal/runtime/process_apply_order_test.go",
         "internal/runtime/process_cache.go",
+        "internal/runtime/process_cache_observed_test.go",
         "internal/runtime/process_cache_test.go",
         "internal/runtime/process_output_schedule_darwin_test.go",
         "internal/runtime/process_schedule.go",
@@ -34417,6 +34614,8 @@
         "internal/runtime/scrollbar_resize_test.go",
         "internal/runtime/session_env_test.go",
         "internal/runtime/session_environment.go",
+        "internal/runtime/shell_command.go",
+        "internal/runtime/shell_command_test.go",
         "internal/runtime/size_queries_test.go",
         "internal/runtime/spawn.go",
         "internal/runtime/sudo_status_test.go"
@@ -34431,6 +34630,7 @@
       "github.com/kazuph/ikesu/internal/screenprompt": [
         "internal/screenprompt/agy.go",
         "internal/screenprompt/agy_test.go",
+        "internal/screenprompt/claude_ask_tabs_test.go",
         "internal/screenprompt/claude_command.go",
         "internal/screenprompt/claude_command_test.go",
         "internal/screenprompt/codex_question.go",
@@ -34468,6 +34668,7 @@
         "internal/server/agents.go",
         "internal/server/agy_packet_test.go",
         "internal/server/agy_session_pty_test.go",
+        "internal/server/agy_shell_start_test.go",
         "internal/server/api.go",
         "internal/server/api_cleanup.go",
         "internal/server/api_disconnect_test.go",
@@ -34658,6 +34859,8 @@
         "internal/server/plugin_wait_test.go",
         "internal/server/plugins.go",
         "internal/server/plugins_test.go",
+        "internal/server/process_reads.go",
+        "internal/server/process_reads_test.go",
         "internal/server/prompt_order_test.go",
         "internal/server/proto.go",
         "internal/server/proto_limit_test.go",
@@ -34684,6 +34887,7 @@
         "internal/server/screen_answer.go",
         "internal/server/screen_answer_investigation_test.go",
         "internal/server/screen_ask_overlay_test.go",
+        "internal/server/screen_claude_ask_tabs_test.go",
         "internal/server/screen_claude_delayed_identity_test.go",
         "internal/server/screen_claude_handoff_unidentified_test.go",
         "internal/server/screen_claude_permission_answer.go",
@@ -34802,7 +35006,8 @@
         "internal/teststate/parallel_test.go",
         "internal/teststate/require_type.go",
         "internal/teststate/state.go",
-        "internal/teststate/state_test.go"
+        "internal/teststate/state_test.go",
+        "internal/teststate/typing_shell.go"
       ],
       "github.com/kazuph/ikesu/internal/tui": [
         "internal/tui/agent_ui_dialog_test.go",
@@ -34812,6 +35017,7 @@
         "internal/tui/agent_view.go",
         "internal/tui/agent_view_test.go",
         "internal/tui/agy_foreground_test.go",
+        "internal/tui/agy_shell_menu_test.go",
         "internal/tui/android_pair.go",
         "internal/tui/android_pair_test.go",
         "internal/tui/claude_tall_ask_test.go",
@@ -36375,6 +36581,7 @@
         "internal/runtime/preview_line_test.go",
         "internal/runtime/process_apply_order_test.go",
         "internal/runtime/process_cache.go",
+        "internal/runtime/process_cache_observed_test.go",
         "internal/runtime/process_cache_test.go",
         "internal/runtime/process_schedule.go",
         "internal/runtime/process_watch_other.go",
@@ -36408,6 +36615,8 @@
         "internal/runtime/scrollbar_resize_test.go",
         "internal/runtime/session_env_test.go",
         "internal/runtime/session_environment.go",
+        "internal/runtime/shell_command.go",
+        "internal/runtime/shell_command_test.go",
         "internal/runtime/size_queries_test.go",
         "internal/runtime/spawn.go",
         "internal/runtime/sudo_status_test.go"
@@ -36425,6 +36634,7 @@
       "github.com/kazuph/ikesu/internal/screenprompt": [
         "internal/screenprompt/agy.go",
         "internal/screenprompt/agy_test.go",
+        "internal/screenprompt/claude_ask_tabs_test.go",
         "internal/screenprompt/claude_command.go",
         "internal/screenprompt/claude_command_test.go",
         "internal/screenprompt/codex_question.go",
@@ -36462,6 +36672,7 @@
         "internal/server/agents.go",
         "internal/server/agy_packet_test.go",
         "internal/server/agy_session_pty_test.go",
+        "internal/server/agy_shell_start_test.go",
         "internal/server/api.go",
         "internal/server/api_cleanup.go",
         "internal/server/api_disconnect_test.go",
@@ -36652,6 +36863,8 @@
         "internal/server/plugin_wait_test.go",
         "internal/server/plugins.go",
         "internal/server/plugins_test.go",
+        "internal/server/process_reads.go",
+        "internal/server/process_reads_test.go",
         "internal/server/prompt_order_test.go",
         "internal/server/proto.go",
         "internal/server/proto_limit_test.go",
@@ -36678,6 +36891,7 @@
         "internal/server/screen_answer.go",
         "internal/server/screen_answer_investigation_test.go",
         "internal/server/screen_ask_overlay_test.go",
+        "internal/server/screen_claude_ask_tabs_test.go",
         "internal/server/screen_claude_delayed_identity_test.go",
         "internal/server/screen_claude_handoff_unidentified_test.go",
         "internal/server/screen_claude_permission_answer.go",
@@ -36796,7 +37010,8 @@
         "internal/teststate/parallel_test.go",
         "internal/teststate/require_type.go",
         "internal/teststate/state.go",
-        "internal/teststate/state_test.go"
+        "internal/teststate/state_test.go",
+        "internal/teststate/typing_shell.go"
       ],
       "github.com/kazuph/ikesu/internal/tui": [
         "internal/tui/agent_ui_dialog_test.go",
@@ -36806,6 +37021,7 @@
         "internal/tui/agent_view.go",
         "internal/tui/agent_view_test.go",
         "internal/tui/agy_foreground_test.go",
+        "internal/tui/agy_shell_menu_test.go",
         "internal/tui/android_pair.go",
         "internal/tui/android_pair_test.go",
         "internal/tui/claude_tall_ask_test.go",
@@ -37587,7 +37803,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/tui": {
-      "sha256": "92b3aac5de2ef75bc38e5ce9017abafb21d543ee6535be49062ee01c918238f4",
+      "sha256": "5f6ed00838f2a16db13070778207c99a651a42c122a2fed857669ef735dc5e5e",
       "files": [
         "internal/tui/agent_ui_dialog_test.go",
         "internal/tui/agent_ui_load_test.go",
@@ -37595,6 +37811,7 @@
         "internal/tui/agent_ui_title_test.go",
         "internal/tui/agent_view_test.go",
         "internal/tui/agy_foreground_test.go",
+        "internal/tui/agy_shell_menu_test.go",
         "internal/tui/android_pair_test.go",
         "internal/tui/claude_tall_ask_test.go",
         "internal/tui/claude_team_test.go",
