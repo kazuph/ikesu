@@ -3,7 +3,7 @@ package ledger
 import (
 	"go/ast"
 	"go/parser"
-
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -165,9 +165,19 @@ func TestDeltaChecksProtectionAndImprovement(t *testing.T) {
 		Checklocks: []Lock{{Path: "a.go", Type: "state", Field: "a", Kind: "checklocks", Lock: "mu"}}}
 	next := Ledger{EscapeHatches: []Entry{{Kind: "nolint", Path: "a.go", Ordinal: 1, Text: "second"}},
 		Checklocks: []Lock{{Path: "a.go", Type: "state", Field: "b", Kind: "checklocks", Lock: "mu"}}}
-	got := Compare(old, next, nil)
-	if len(got.Expansion) != 1 || len(got.Improvement) != 2 || !strings.Contains(got.Expansion[0], "state.a") {
+	got := Compare(old, next, nil, never)
+	if len(got.Weakening) != 1 || len(got.Improvement) != 2 || !strings.Contains(got.Weakening[0], "state.a") {
 		t.Fatalf("delta = %+v", got)
+	}
+	// Silencing a check weakens it; an explained unsafe use or a discarded
+	// error is recorded and passes.
+	more := next
+	more.EscapeHatches = append(slices.Clone(next.EscapeHatches),
+		Entry{Kind: "nolint", Path: "b.go", Text: "errcheck"}, Entry{Kind: "unsafe-use", Path: "b.go", Text: "SAFETY: x"})
+	more.DiscardedErrors = map[string][]Entry{"all": {{Kind: "discarded-error", Path: "b.go"}}}
+	got = Compare(next, more, nil, never)
+	if len(got.Weakening) != 1 || !strings.Contains(got.Weakening[0], "nolint") || len(got.Recorded) != 2 {
+		t.Fatalf("silencing vs recorded = %+v", got)
 	}
 }
 
@@ -203,8 +213,8 @@ func TestUnsafeArgumentChangeExpandsTrust(t *testing.T) {
 		}
 		return s.Ledger
 	}
-	changes := Compare(scan("int(1)"), scan("int64(1)"), nil)
-	if len(changes.Expansion) != 1 || !strings.Contains(changes.Expansion[0], "unsafe.Sizeof(int64(1))") {
+	changes := Compare(scan("int(1)"), scan("int64(1)"), nil, never)
+	if len(changes.Recorded) != 1 || !strings.Contains(changes.Recorded[0], "unsafe.Sizeof(int64(1))") {
 		t.Fatalf("changed unsafe call with unchanged explanation: %+v", changes)
 	}
 }
@@ -275,9 +285,12 @@ func TestVetCoverageRejectsTruncationAndShrinkage(t *testing.T) {
 	head := Ledger{VetCoverage: map[string]map[string][]string{
 		"linux/amd64": {"example/internal/example": {file}},
 	}}
-	got := Compare(base, head, nil)
-	if len(got.Expansion) != 2 || !strings.Contains(strings.Join(got.Expansion, "\n"), "internal/example/tagged.go") ||
-		!strings.Contains(strings.Join(got.Expansion, "\n"), "example/tools/now-nested") {
+	// tagged.go still exists but is no longer vetted (hidden by a build tag,
+	// say); tools/now-nested/main.go was deleted with its package.
+	present := func(name string) bool { return name == "internal/example/tagged.go" }
+	got := Compare(base, head, nil, present)
+	if len(got.Weakening) != 1 || !strings.Contains(got.Weakening[0], "internal/example/tagged.go") ||
+		len(got.Recorded) != 1 || !strings.Contains(got.Recorded[0], "tools/now-nested/main.go") {
 		t.Fatalf("coverage shrinkage = %+v", got)
 	}
 }
