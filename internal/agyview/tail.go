@@ -32,17 +32,18 @@ var (
 
 type quotaToken struct {
 	full, cut func(string) bool
+	paren     bool
 }
 
 func literal(word string) quotaToken {
-	return quotaToken{func(s string) bool { return s == word }, func(s string) bool { return s != "" && strings.HasPrefix(word, s) }}
+	return quotaToken{full: func(s string) bool { return s == word }, cut: func(s string) bool { return s != "" && strings.HasPrefix(word, s) }}
 }
 
 var (
-	percentToken = quotaToken{quotaPercent.MatchString, quotaPercentCut.MatchString}
-	parenToken   = quotaToken{quotaParen.MatchString, quotaParenCut.MatchString}
+	percentToken = quotaToken{full: quotaPercent.MatchString, cut: quotaPercentCut.MatchString}
+	parenToken   = quotaToken{full: quotaParen.MatchString, cut: quotaParenCut.MatchString, paren: true}
 	// "Gemini 5h 3% (2h39m) · wk 6% (6d16h)"; the name and window must be whole.
-	modelQuota = []quotaToken{{quotaWindow.MatchString, quotaWindow.MatchString}, percentToken, parenToken, literal("·"), literal("wk"), percentToken, parenToken}
+	modelQuota = []quotaToken{{full: quotaWindow.MatchString, cut: quotaWindow.MatchString}, percentToken, parenToken, literal("·"), literal("wk"), percentToken, parenToken}
 	// "Argon wk 0% (6d)"
 	argonQuota = []quotaToken{literal("wk"), percentToken, parenToken}
 )
@@ -62,6 +63,18 @@ func quotaPart(part string) bool {
 		return false
 	}
 	rest := fields[1:]
+	// agy leaves out the reset time "(…)" after a percentage when there is
+	// none to show ("Claude/GPT 5h 0% · wk 0%", agy with Gemini 4, 2026-12-15),
+	// so each parenthesized token may be absent.
+	for _, variant := range withoutParens(tokens) {
+		if quotaTokensMatch(rest, variant) {
+			return true
+		}
+	}
+	return false
+}
+
+func quotaTokensMatch(rest []string, tokens []quotaToken) bool {
 	if len(rest) > len(tokens) {
 		return false
 	}
@@ -71,6 +84,23 @@ func quotaPart(part string) bool {
 		}
 	}
 	return true
+}
+
+// withoutParens returns tokens and every variant of it with some of its
+// parenthesized tokens removed.
+func withoutParens(tokens []quotaToken) [][]quotaToken {
+	variants := [][]quotaToken{nil}
+	for _, token := range tokens {
+		var next [][]quotaToken
+		for _, v := range variants {
+			next = append(next, append(append([]quotaToken(nil), v...), token))
+			if token.paren {
+				next = append(next, append([]quotaToken(nil), v...))
+			}
+		}
+		variants = next
+	}
+	return variants
 }
 
 const maxQuotaRows = 3
