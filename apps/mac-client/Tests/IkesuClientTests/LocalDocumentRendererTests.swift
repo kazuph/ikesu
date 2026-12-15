@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import WebKit
 @testable import IkesuClientCore
 @testable import IkesuClientUI
 
@@ -79,6 +80,63 @@ final class LocalDocumentRendererTests: XCTestCase {
         XCTAssertTrue(html.contains("file:///tmp/demo.mp4"))
         XCTAssertTrue(html.contains("__ikesuSetVideoScenes"))
         XCTAssertTrue(html.contains("シーン変化を抽出中"))
+        XCTAssertTrue(html.contains("id=\"ikesu-fullscreen\""))
+        XCTAssertTrue(html.contains("id=\"ikesu-speed\""))
+    }
+
+    /// The viewer runs in WebKit: scenes follow the playback position, the
+    /// speed buttons set the rate, and full screen keeps the scene strip.
+    @MainActor
+    func testVideoViewerFollowsPlaybackSetsSpeedAndKeepsStripInFullScreen() async throws {
+        let html = LocalDocumentRenderer.renderVideoViewerHTML(videoURL: URL(fileURLWithPath: "/tmp/missing.mp4"), title: "demo.mp4")
+        let config = WKWebViewConfiguration()
+        config.preferences.isElementFullscreenEnabled = true
+        let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: config)
+        webView.loadHTMLString(html, baseURL: nil)
+        func js(_ source: String) async throws -> Any? {
+            try await webView.evaluateJavaScript(source)
+        }
+        struct Timeout: Error { let what: String }
+        func waitUntil(_ what: String, seconds: TimeInterval, _ ready: () async -> Bool) async throws {
+            let deadline = Date().addingTimeInterval(seconds)
+            while !(await ready()) {
+                if Date() >= deadline { throw Timeout(what: what) }
+                try await Task.sleep(nanoseconds: 20_000_000)
+            }
+        }
+        try await waitUntil("the viewer script to load", seconds: 10) {
+            (try? await js("typeof window.__ikesuSceneAt")) as? String == "function"
+        }
+        _ = try await js("""
+            window.__ikesuSetVideoScenes([0, 2, 4, 6].map(function(t) {
+              return { time: t, label: '0:0' + t, dataUrl: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' };
+            })); 1
+            """)
+        let got1 = try await js("window.__ikesuSceneAt(0)") as? Int
+        XCTAssertEqual(got1, 0)
+        let got2 = try await js("window.__ikesuSceneAt(4.9)") as? Int
+        XCTAssertEqual(got2, 2)
+        let got3 = try await js("window.__ikesuSceneAt(6)") as? Int
+        XCTAssertEqual(got3, 3)
+
+        let got4 = try await js("document.querySelectorAll('.speed-btn').length") as? Int
+
+        XCTAssertEqual(got4, 6)
+        _ = try await js("document.querySelector('.speed-btn[data-rate=\"2\"]').click(); 1")
+        let got5 = try await js("document.getElementById('ikesu-video').playbackRate") as? Double
+        XCTAssertEqual(got5, 2)
+        let got6 = try await js("document.querySelector('.speed-btn.active').dataset.rate") as? String
+        XCTAssertEqual(got6, "2")
+
+        _ = try await js("document.getElementById('ikesu-fullscreen').click(); 1")
+        try await waitUntil("the viewer to enter full screen", seconds: 5) {
+            (try? await js("document.getElementById('ikesu-viewer').classList.contains('is-full')")) as? Bool == true
+        }
+        // The scene strip stays inside the full screen box.
+        let got7 = try await js("document.getElementById('ikesu-viewer').contains(document.getElementById('timeline-strip'))") as? Bool
+        XCTAssertEqual(got7, true)
+        let got8 = try await js("getComputedStyle(document.querySelector('.timeline-box')).display") as? String
+        XCTAssertEqual(got8, "block")
     }
 
     func testMarkdownRendersInlineImagesInParagraphsAndTablesWithRelativeResolution() throws {
