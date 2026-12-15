@@ -310,6 +310,7 @@ func (s *Server) dispatchContext(ctx context.Context, req *api.Request) (respons
 	case api.MethodWorktreeList, api.MethodWorktreeCreate, api.MethodWorktreeOpen, api.MethodWorktreeRemove:
 		return s.worktreeRequest(req)
 	default:
+		s.pollRequestProcesses(ctx, req)
 		var resp api.Response
 		s.app.DoContext(ctx, func() {
 			resp = s.dispatchOnLoop(req)

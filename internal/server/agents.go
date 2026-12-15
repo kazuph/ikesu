@@ -21,9 +21,10 @@ func (s *Server) agentInfoAt(pid, wsIdx, tabIdx int) api.AgentInfo {
 	ws := st.Workspaces[wsIdx]
 	tab := ws.Tabs[tabIdx]
 
+	// Explicit reads observe processes before entering the loop
+	// (pollRequestProcesses); here the published observation is used.
 	var sn runtime.Snapshot
 	if p := s.sup.Get(pid); p != nil {
-		p.PollProcess()
 		sn = p.Snapshot()
 	}
 	agent := sn.AgentID
@@ -275,6 +276,8 @@ func (s *Server) agentStart(req *api.Request, p api.AgentStartParams) api.Respon
 		s.agentLaunches = map[int]*agentLaunch{}
 	}
 	s.agentLaunches[pid] = &agentLaunch{started: time.Now()}
+	// The reply reports the program just started; observe it once.
+	s.sup.Get(pid).PollProcess()
 	return api.Success(id, api.AgentStartedResult{
 		Type: "agent_started", Argv: append([]string(nil), p.Argv...),
 		Agent: s.agentInfoAt(pid, wsIdx, tabIdx),

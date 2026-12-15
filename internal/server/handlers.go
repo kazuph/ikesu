@@ -522,9 +522,10 @@ func (s *Server) paneInfo(pid int) (api.PaneInfo, bool) {
 	tab := ws.Tabs[tabIdx]
 	wsID := fmtWorkspaceID(ws.ID)
 
+	// Explicit reads observe processes before entering the loop
+	// (pollRequestProcesses); here the published observation is used.
 	var sn runtime.Snapshot
 	if p := s.app.Supervisor().Get(pid); p != nil {
-		p.PollProcess()
 		sn = p.Snapshot()
 	}
 	agent := s.screenPromptAgent(pid, sn)
