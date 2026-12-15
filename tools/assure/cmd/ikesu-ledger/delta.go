@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/kazuph/ikesu/tools/assure/internal/ledger"
@@ -122,9 +120,6 @@ func delta(opts options, root *os.Root) error {
 		next = scan.Ledger
 		next.Schema = declared.Schema
 	} else {
-		if opts.comments != "" {
-			return errors.New("comment approvals require independently generated head evidence")
-		}
 		if err := json.Unmarshal(current, &next); err != nil {
 			return fmt.Errorf("head trust ledger: %w", err)
 		}
@@ -133,85 +128,21 @@ func delta(opts options, root *os.Root) error {
 	if err != nil {
 		return err
 	}
-	changes := ledger.Compare(previous, next, paths)
+	present := func(name string) bool {
+		_, err := root.Lstat(name)
+		return err == nil
+	}
+	changes := ledger.Compare(previous, next, paths, present)
+	config, err := configWeakening(opts.root, base, root)
+	if err != nil {
+		return err
+	}
+	changes.Weakening = append(changes.Weakening, config...)
 	if err := writeSummary(os.Stdout, changes.Summary()); err != nil {
 		return err
 	}
-	if len(changes.Expansion) == 0 {
-		return nil
+	if len(changes.Weakening) > 0 {
+		return fmt.Errorf("検証を弱める変更が %d 件ある（CI だけで判定し、承認で通す道はない）", len(changes.Weakening))
 	}
-	if opts.repo != "" || opts.pr != "" {
-		return approve(opts, base, changes)
-	}
-	return errors.New("信頼面の拡大")
-}
-
-var repositoryName = regexp.MustCompile(`^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$`)
-
-func approve(opts options, base string, changes ledger.Changes) error {
-	pr, err := strconv.Atoi(opts.pr)
-	if err != nil || pr <= 0 || !repositoryName.MatchString(opts.repo) {
-		return errors.New("approval requires a repository and a positive PR number")
-	}
-	headRef := opts.approvalHead
-	if headRef == "" {
-		headRef = opts.head
-	}
-	head, err := commit(opts.root, headRef)
-	if err != nil {
-		return err
-	}
-	digest, err := changes.Digest()
-	if err != nil {
-		return err
-	}
-	line := fmt.Sprintf("assure-approve repo=%s pr=%d base=%s head=%s delta=%s", opts.repo, pr, base, head, digest)
-	if opts.comments != "" {
-		identity, err := git(opts.root, "show", base+":docs/formal/APPROVERS")
-		if err != nil {
-			return err
-		}
-		data, err := os.ReadFile(opts.comments)
-		if err != nil {
-			return err
-		}
-		login, id, err := approvedBy(identity, data, line)
-		if err != nil {
-			return err
-		}
-		if id != 0 {
-			return writeSummary(os.Stdout, fmt.Sprintf("承認コメント: %s (ID %d)\n", login, id))
-		}
-	}
-	fmt.Println(line)
-	return errors.New("信頼面の拡大には指定された承認コメントが必要")
-}
-
-func approvedBy(identities, data []byte, line string) (string, uint64, error) {
-	allowed := make(map[uint64]bool)
-	for _, entry := range strings.Split(strings.TrimSuffix(string(identities), "\n"), "\n") {
-		id, err := strconv.ParseUint(entry, 10, 64)
-		if err != nil || id == 0 {
-			return "", 0, errors.New("APPROVERS must contain one positive numeric ID per line")
-		}
-		allowed[id] = true
-	}
-	var pages [][]struct {
-		Body string
-		User struct {
-			ID    uint64
-			Login string
-		}
-	}
-	if err := json.Unmarshal(data, &pages); err != nil || pages == nil {
-		return "", 0, fmt.Errorf("invalid paginated GitHub comments: %w", err)
-	}
-	for _, page := range pages {
-		for _, comment := range page {
-			if comment.Body == line && allowed[comment.User.ID] {
-				return comment.User.Login, comment.User.ID, nil
-			}
-		}
-	}
-	return "", 0, nil
+	return nil
 }
