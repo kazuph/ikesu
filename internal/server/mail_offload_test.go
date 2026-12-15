@@ -107,11 +107,12 @@ func TestInboxInvalidatesMailSnapshot(t *testing.T) {
 	s.mailCh = make(chan mailWrite, 1)
 	s.mailInFlight = map[int64]bool{}
 	s.jobInFlight = map[string]bool{}
-	pane, err := s.sup.SpawnWith(1, t.TempDir(), 80, 24, nil, []string{"/bin/cat"})
+	pane, err := s.sup.SpawnWith(1, t.TempDir(), 80, 24, nil, agentCatArgv(t, "codex"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.sup.KillAll()
+	waitForegroundAgent(t, pane, "codex")
 	s.app.SetReported(1, "codex", "working")
 	store, err := s.db()
 	if err != nil {
@@ -147,10 +148,12 @@ func TestSendKeepsNudgedWhenAnotherFlushQueuesFirst(t *testing.T) {
 			s.mailCh = make(chan mailWrite, 4)
 			s.mailInFlight = map[int64]bool{}
 			s.jobInFlight = map[string]bool{}
-			if _, err := s.sup.SpawnWith(1, t.TempDir(), 80, 24, nil, []string{"/bin/cat"}); err != nil {
+			pane, err := s.sup.SpawnWith(1, t.TempDir(), 80, 24, nil, agentCatArgv(t, "codex"))
+			if err != nil {
 				t.Fatal(err)
 			}
 			defer s.sup.KillAll()
+			waitForegroundAgent(t, pane, "codex")
 			s.app.SetReported(1, "codex", "working")
 			var query mailSendQuery
 			response := s.prepareMsgSend("send", api.MsgSendParams{Room: room, FromAgent: "sender", To: "p1", Body: "body"}, &query)
@@ -186,7 +189,7 @@ func TestOtherPaneDeliveryDoesNotInvalidateSnapshot(t *testing.T) {
 	s.jobInFlight = map[string]bool{}
 	s.app.State().Apply(model.CmdSplitFocused{Dir: layout.Vertical})
 	other := s.app.State().FocusedPane()
-	pane, err := s.sup.SpawnWith(other, t.TempDir(), 80, 24, nil, []string{"/bin/cat"})
+	pane, err := s.sup.SpawnWith(other, t.TempDir(), 80, 24, nil, agentCatArgv(t, "codex"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,11 +240,21 @@ func TestMailWithoutRuntimeKeepsExistingDeliveryBehavior(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Without a runtime there is no live agent foreground, so nothing is
+	// staged and both messages stay queued for a later delivery.
 	var delivered bool
-	if stale := s.applyPaneMailSnapshot(1, mailQueryTarget{generation: s.app.State().PaneGeneration(1)}, s.readPaneMail(1), &delivered); stale || !delivered || len(s.mailCh) != 1 {
-		t.Fatalf("regular mail not staged or job mail staged: stale=%v delivered=%v queued=%d", stale, delivered, len(s.mailCh))
+	if stale := s.applyPaneMailSnapshot(1, mailQueryTarget{generation: s.app.State().PaneGeneration(1)}, s.readPaneMail(1), &delivered); stale || delivered || len(s.mailCh) != 0 {
+		t.Fatalf("mail staged without a runtime: stale=%v delivered=%v queued=%d", stale, delivered, len(s.mailCh))
 	}
-	write := <-s.mailCh
+	regularPending, err := store.PendingForAgentCreationOrder("p1")
+	if err != nil || len(regularPending) != 1 {
+		t.Fatalf("regular mail not pending: %v, %v", regularPending, err)
+	}
+	write := mailWrite{pane: 1, payload: []byte("body\r"), msgID: regularPending[0].ID}
+	if !s.enqueueMail(write) {
+		t.Fatal("enqueue failed")
+	}
+	write = <-s.mailCh
 	if written, err := s.deliverMailWrite(write); written || err == nil {
 		t.Fatalf("mail reached unavailable runtime: written=%v err=%v", written, err)
 	}
@@ -266,9 +279,11 @@ func TestMailSweepKeepsQueuedPaneRequests(t *testing.T) {
 	s.app.State().Apply(model.CmdSplitFocused{Dir: layout.Vertical})
 	second := s.app.State().FocusedPane()
 	for _, pid := range []int{1, second} {
-		if _, err := s.sup.SpawnWith(pid, t.TempDir(), 80, 24, nil, []string{"/bin/cat"}); err != nil {
+		pane, err := s.sup.SpawnWith(pid, t.TempDir(), 80, 24, nil, agentCatArgv(t, "codex"))
+		if err != nil {
 			t.Fatal(err)
 		}
+		waitForegroundAgent(t, pane, "codex")
 		s.app.SetReported(pid, "codex", "working")
 	}
 	defer s.sup.KillAll()

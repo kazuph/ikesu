@@ -3,7 +3,11 @@
 // The generated ranges use UnicodeWidthChar::width; undefined/control widths are zero.
 package cellwidth
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/charmbracelet/x/ansi"
+)
 
 type widthRange struct {
 	start, end rune
@@ -535,6 +539,8 @@ var ranges = [...]widthRange{
 	{917504, 921599, 0},
 }
 
+// Scalar is the width of one scalar from unicode-width 0.2.2. It is not the
+// width of text on a screen; use String or Cut for that.
 func Scalar(r rune) int {
 	lo, hi := 0, len(ranges)
 	for lo < hi {
@@ -550,25 +556,45 @@ func Scalar(r rune) int {
 	}
 	return 1
 }
+
+// String returns the cells text takes on a terminal screen: the sum of its
+// grapheme cluster widths, measured exactly as the terminal emulator (and
+// therefore every pane screen and the renderer) measures them. Scalar sums
+// disagree for VS16 emoji (1 vs 2), ZWJ sequences (4 vs 2) and other
+// clusters, which shifted columns read back from a pane screen.
 func String(text string) int {
 	width := 0
-	for _, r := range text {
-		width += Scalar(r)
+	for text != "" {
+		cluster, w := firstCluster(text)
+		width += w
+		text = text[len(cluster):]
 	}
 	return width
 }
 
-// Cut selects complete scalars whose cells fall in [start,end). Zero-width
-// scalars stay with their preceding base; a scalar crossing a boundary is omitted.
+// Cut selects the complete grapheme clusters whose cells fall in [start,end).
+// A cluster crossing a boundary is omitted; a zero-width cluster belongs to
+// the position where it starts.
 func Cut(text string, start, end int) string {
 	var out strings.Builder
 	position := 0
-	for _, r := range text {
-		width := Scalar(r)
-		if position >= start && position+width <= end {
-			out.WriteRune(r)
+	for text != "" {
+		cluster, width := firstCluster(text)
+		if position >= start && position+width <= end && (width > 0 || position < end) {
+			out.WriteString(cluster)
 		}
 		position += width
+		text = text[len(cluster):]
 	}
 	return out.String()
+}
+
+// firstCluster splits off the first grapheme cluster of a non-empty text and
+// its width, always consuming at least one byte.
+func firstCluster(text string) (string, int) {
+	cluster, width := ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
+	if cluster == "" {
+		return text[:1], 0
+	}
+	return cluster, width
 }

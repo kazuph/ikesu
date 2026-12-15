@@ -16,7 +16,7 @@ func TestMailDeliveryAndAcknowledgementReservePaneID(t *testing.T) {
 	for _, phase := range []string{"delivery", "acknowledgement"} {
 		t.Run(phase, func(t *testing.T) {
 			teststate.Lock(t)
-			teststate.Setenv(t, "SHELL", "/bin/sh")
+			teststate.Setenv(t, "SHELL", agentLink(t, "codex", "/bin/sh"))
 			teststate.Setenv(t, dispatch.DBPathEnvVar, filepath.Join(t.TempDir(), "mail.db"))
 			s := newTestServer(t, "mail-reuse")
 			s.mailCh = make(chan mailWrite, 4)

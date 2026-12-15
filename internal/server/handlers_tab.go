@@ -58,10 +58,12 @@ func (s *Server) tabCreate(req *api.Request, p api.TabCreateParams) api.Response
 	if cwd == "" {
 		cwd = st.Workspaces[wsIdx].Cwd
 	}
-	if err := s.app.ExecCmd(model.CmdNewTab{
+	// Like workspace.create and pane.split: a tab whose shell did not start
+	// is closed here and reported, never answered with its ids.
+	if err := s.app.ExecCmdStarted(model.CmdNewTab{
 		Workspace: wsIdx, Cwd: cwd, Env: p.Env, NoFocus: !p.Focus,
 	}); err != nil {
-		return api.Failure(id, api.ErrInvalidRequest, err.Error())
+		return spawnFailure(id, err)
 	}
 	ws := st.Workspaces[wsIdx]
 	tabIdx := len(ws.Tabs) - 1
@@ -100,7 +102,11 @@ func (s *Server) tabClose(id, ref string) api.Response {
 	if wi < 0 {
 		return s.tabNotFound(id, ref)
 	}
-	_ = s.app.ExecCmd(model.CmdCloseTab{Workspace: wi, Tab: ti})
+	// Closing the only tab replaces its space with a home space like the
+	// screen does; when that cannot start, nothing is closed.
+	if err := s.app.ExecCmd(model.CmdCloseTab{Workspace: wi, Tab: ti}); err != nil {
+		return spawnFailure(id, err)
+	}
 	return api.Success(id, api.OkResult{Type: "ok"})
 }
 

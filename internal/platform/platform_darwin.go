@@ -5,6 +5,7 @@ package platform
 import (
 	"bytes"
 	"encoding/binary"
+	"strconv"
 	"strings"
 	"time"
 	"unsafe"
@@ -18,6 +19,14 @@ func foregroundPID(fd int) int {
 		return 0
 	}
 	return pgid
+}
+
+func processIdentity(pid int) (string, bool) {
+	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || kp.Proc.P_pid != int32(pid) || kp.Proc.P_starttime.Sec <= 0 {
+		return "", false
+	}
+	return strconv.FormatInt(int64(kp.Proc.P_starttime.Sec), 10) + ":" + strconv.FormatInt(int64(kp.Proc.P_starttime.Usec), 10), true
 }
 
 func procStartTime(pid int) (time.Time, bool) {
@@ -184,4 +193,38 @@ func foregroundSudo(pid int) bool {
 		pid = int(kp.Eproc.Ppid)
 	}
 	return false
+}
+
+func procSession(pid int) (int, bool, bool) {
+	sid, err := unix.Getsid(pid)
+	if err != nil || sid <= 0 {
+		return 0, false, false
+	}
+	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || kp.Proc.P_pid != int32(pid) {
+		return 0, false, false
+	}
+	// e_tdev is NODEV (-1) without a controlling terminal.
+	return sid, kp.Eproc.Tdev != -1 && kp.Eproc.Tdev != 0, true
+}
+
+// darwinZombie is SZOMB in the Darwin SDK sys/proc.h.
+const darwinZombie = 5
+
+func liveSessions(sids map[int]bool) (map[int]bool, bool) {
+	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
+	if err != nil {
+		return nil, false
+	}
+	live := map[int]bool{}
+	for _, p := range procs {
+		if p.Proc.P_stat == darwinZombie {
+			continue
+		}
+		sid, err := unix.Getsid(int(p.Proc.P_pid))
+		if err == nil && sids[sid] {
+			live[sid] = true
+		}
+	}
+	return live, true
 }

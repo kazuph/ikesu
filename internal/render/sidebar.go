@@ -716,19 +716,21 @@ func truncate(s string, w int) string {
 	}
 	var b strings.Builder
 	cur := 0
-	for _, r := range s {
-		rw := runeW(r)
-		if cur+rw+1 > w {
+	for s != "" {
+		// Cut between grapheme clusters so a ZWJ sequence or a base with its
+		// combining marks is kept or dropped whole.
+		cluster, cw := ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
+		if cluster == "" {
 			break
 		}
-		b.WriteRune(r)
-		cur += rw
+		if cur+cw+1 > w {
+			break
+		}
+		b.WriteString(cluster)
+		cur += cw
+		s = s[len(cluster):]
 	}
 	return b.String() + "…"
-}
-
-func runeW(r rune) int {
-	return ansi.StringWidth(string(r))
 }
 
 // wsGlyph aggregates the pane glyphs of a workspace into one attention glyph.

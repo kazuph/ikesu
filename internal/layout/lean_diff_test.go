@@ -223,11 +223,22 @@ func (c layoutCase) start() (*Layout, error) {
 }
 
 func (o *leanOracle) check(c layoutCase) error {
+	l, err := c.start()
+	if err != nil {
+		return err
+	}
 	var ts tokens
 	ts.rect(c.area)
-	if c.root == nil {
+	switch {
+	case c.root == nil:
 		ts.ints(0, c.id)
-	} else {
+	case c.gob:
+		// GobDecode repairs ratios, focus and order before adopting the
+		// tree; Lean starts from the state Go actually adopted.
+		ts.ints(1, l.Focused())
+		ts.list(l.Order())
+		ts.tree(l.Root(), false)
+	default:
 		ts.ints(1, c.focus)
 		ts.list(c.order)
 		ts.tree(c.root, false)
@@ -238,10 +249,6 @@ func (o *leanOracle) check(c layoutCase) error {
 	}
 	input := ts.line()
 	if _, err := fmt.Fprintln(o.stdin, input); err != nil {
-		return err
-	}
-	l, err := c.start()
-	if err != nil {
 		return err
 	}
 	check := func(ok bool) error {
@@ -345,8 +352,9 @@ func layoutSpecCases() []layoutCase {
 		}
 		cases = append(cases, c)
 	}
-	// A valid raw gob may contain ratios that did not go through SplitNode.
-	// These values exercise the checked conversion itself on both sides.
+	// A raw gob may contain ratios that did not go through SplitNode, for
+	// example from an older sender. GobDecode clamps them; Lean replays
+	// from the adopted state.
 	for _, r := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), math.Ldexp(1, 63), 1.5, -.5} {
 		cases = append(cases, layoutCase{area: Rect{X: -3, Y: -2, W: 7, H: 1},
 			root:  &Node{Leaf: -1, Ratio: r, First: LeafNode(1), Second: LeafNode(2)},
