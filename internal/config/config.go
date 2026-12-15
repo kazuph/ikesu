@@ -216,7 +216,7 @@ func Path() string {
 // Load reads the config file; a missing file is not an error.
 func Load() (Config, error) {
 	var c Config
-	data, err := os.ReadFile(Path())
+	data, err := readConfigFile(Path())
 	if err != nil {
 		if os.IsNotExist(err) {
 			c.syncGuardDefaults()

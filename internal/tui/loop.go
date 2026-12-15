@@ -237,6 +237,7 @@ func (a *App) detectAll() {
 			delete(a.blockerObservations, pid)
 			delete(a.trackers, pid)
 			delete(a.reported, pid)
+			delete(a.foregroundAgents, pid)
 			a.forgetClaudeTeam(pid)
 			delete(state.deadlines, pid)
 			delete(state.confirming, pid)
@@ -272,6 +273,7 @@ func (a *App) detectPane(pid int, visible bool, now time.Time) {
 	d = a.claudeTeamIdle(pid, p, sn, in, d)
 	d = a.applyFossilExpiry(pid, agentID, in.Screen, d, now)
 	a.observeBlocker(pid, agentID, d, now)
+	a.clearReportOnAgentExit(pid, sn.ForegroundAgent)
 	a.clearStaleReport(pid, agentID, d, now)
 	trackerChanged := tr.Update(d, agentID, sn.Dead, now)
 	inputAt, _ := p.IdleActivity()
@@ -490,17 +492,10 @@ func (a *App) anyWorking() bool {
 
 // exec applies a command and performs its effects.
 func (a *App) exec(cmd model.Command) error {
-	closingLastWorkspace := false
-	if len(a.st.Workspaces) == 1 {
-		switch c := cmd.(type) {
-		case model.CmdCloseWorkspace:
-			closingLastWorkspace = c.Index == 0
-		case model.CmdPaneExited:
-			ws := a.st.Workspaces[0]
-			closingLastWorkspace = len(ws.Tabs) == 1 && ws.Tabs[0].Layout.PaneCount() == 1 && ws.Tabs[0].Layout.HasPane(c.Pane)
-		}
-	}
-	if closingLastWorkspace {
+	// Every close path (screen, API, CLI, pane exit) that would remove the
+	// final workspace first opens a home workspace to replace it, so only an
+	// explicit stop ends the server (SPEC「ペインの終了とホームの再作成」).
+	if a.st.ClosesLastWorkspace(cmd) {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			a.lastSpawnError = err
@@ -550,7 +545,7 @@ func (a *App) exec(cmd model.Command) error {
 	}
 	var metadataOrder []int
 	switch cmd.(type) {
-	case model.CmdMoveWorkspace, model.CmdCloseWorkspace, model.CmdPaneExited, model.CmdMovePane, model.CmdMoveTabToWorkspace, model.CmdNewWorkspace:
+	case model.CmdMoveWorkspace, model.CmdCloseWorkspace, model.CmdPaneExited, model.CmdClosePane, model.CmdCloseTab, model.CmdApplyLayout, model.CmdMovePane, model.CmdMoveTabToWorkspace, model.CmdNewWorkspace:
 		for _, ws := range a.st.Workspaces {
 			metadataOrder = append(metadataOrder, ws.ID)
 		}
@@ -766,6 +761,7 @@ func (a *App) rectForPane(pid int) layout.Rect {
 		if r, ok := a.st.OverlayRect(); ok {
 			inner, _ := model.PaneContentRect(r, a.st.PaneBorders)
 			inner.W = max(inner.W, 1)
+			inner.H = max(inner.H, 1)
 			return inner
 		}
 	}
@@ -779,6 +775,7 @@ func (a *App) rectForPane(pid int) layout.Rect {
 				if pr.ID == pid {
 					inner, _ := model.PaneContentRect(pr.Rect, a.st.PaneBorders)
 					inner.W = max(inner.W, 1)
+					inner.H = max(inner.H, 1)
 					return inner
 				}
 			}
@@ -794,6 +791,7 @@ func (a *App) innerRect(pid int) layout.Rect {
 		if r, ok := a.st.OverlayRect(); ok {
 			inner, _ := model.PaneContentRect(r, a.st.PaneBorders)
 			inner.W = max(inner.W, 1)
+			inner.H = max(inner.H, 1)
 			return inner
 		}
 	}
@@ -812,6 +810,7 @@ func (a *App) innerRect(pid int) layout.Rect {
 		if pr.ID == pid {
 			inner, _ := model.PaneContentRect(pr.Rect, a.st.PaneBorders)
 			inner.W = max(inner.W, 1)
+			inner.H = max(inner.H, 1)
 			return inner
 		}
 	}

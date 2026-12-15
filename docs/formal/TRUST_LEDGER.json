@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "60727dc56ab6ff1165672e0be91ec425566c1e585e8f208801f72d6eb7bdff81",
+      "sha256": "357846a72b7c8cc4cce28d7a484c142417e851f83cd998a7b67db77896870c58",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -311,6 +311,7 @@
         "third_party/vt/flat_cell.go",
         "third_party/vt/flat_cell_test.go",
         "third_party/vt/focus.go",
+        "third_party/vt/fuzz_emulator_test.go",
         "third_party/vt/go.mod",
         "third_party/vt/go.sum",
         "third_party/vt/graphics.go",
@@ -322,16 +323,19 @@
         "third_party/vt/handoff_ring_test.go",
         "third_party/vt/handoff_test.go",
         "third_party/vt/hot_mode_flags_test.go",
+        "third_party/vt/image_cursor_bound_test.go",
         "third_party/vt/key.go",
         "third_party/vt/keyboard_state.go",
         "third_party/vt/keyboard_state_test.go",
         "third_party/vt/keyboard_test.go",
         "third_party/vt/lazy_alt_screen_contract_test.go",
         "third_party/vt/lazy_alt_screen_test.go",
+        "third_party/vt/margin_clamp_test.go",
         "third_party/vt/mode.go",
         "third_party/vt/mouse.go",
         "third_party/vt/osc.go",
         "third_party/vt/osc_test.go",
+        "third_party/vt/pending_sequence_cap_test.go",
         "third_party/vt/pixel_geometry.go",
         "third_party/vt/plain_row_predicate_test.go",
         "third_party/vt/reflow.go",
@@ -352,6 +356,7 @@
         "third_party/vt/reflow_shape_test.go",
         "third_party/vt/reflow_stream_reference_test.go",
         "third_party/vt/reflow_stream_test.go",
+        "third_party/vt/repeat_bound_test.go",
         "third_party/vt/runtime_ascii.go",
         "third_party/vt/runtime_ascii_alias_legacy_test.go",
         "third_party/vt/runtime_ascii_flat.go",
@@ -417,6 +422,8 @@
         "tools/assure/go.mod",
         "tools/assure/go.sum",
         "tools/assure/internal/audit/comments.go",
+        "tools/assure/internal/coverage/coverage.go",
+        "tools/assure/internal/coverage/coverage_test.go",
         "tools/assure/internal/ledger/delta.go",
         "tools/assure/internal/ledger/hashes.go",
         "tools/assure/internal/ledger/lean.go",
@@ -431,7 +438,7 @@
       ]
     },
     "file_hashes": {
-      ".github/workflows/ci.yml": "6a8b7cee265c2e9f70f289af17708ddb7ab851ec203db6c56170bd362892446e",
+      ".github/workflows/ci.yml": "2db5cdb5fab1dead7de7f79374901b94441130e68359eddaff0a97585a97b9f7",
       ".golangci.yml": "8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0",
       "docs/formal/lean/Audit.lean": "f64f877493d67b988b9d37e8f35d81f0544f0c07174bc512251fbedb9a901949",
       "docs/formal/lean/IkesuLayout.lean": "9f0a209d249a66d8e6f047a209ffaad1b98f7c7b7d2bfd41be13cc6f7fd77128",
@@ -453,7 +460,7 @@
       "docs/formal/lean/lean-toolchain": "7dc000621e0046d1aada809e2b7177e64454645cf4c741e9daaf79c99ec2e7a2",
       "go.mod": "d4b54270f338bfd779015d12a7e46bbef7458c52e8b9f649e78c639492173b02",
       "go.sum": "d7df7ee2753ddf6b148b3d2bcabf1332fb58d7fbf51799fc2805006339c2edf7",
-      "scripts/assure.sh": "2a10f5e522ed249072c960525a5de54b757b3216737f82a25bd52f49f5970649",
+      "scripts/assure.sh": "050ae2935e96c3373941db8ef6a0233a0c54e28a2cfdd7f8ed0c5f85e0aee056",
       "scripts/test-go.py": "62de7ac0ee77a71bb85dd6c6ae050ba801c88a1edc47c2d81ae27c7878989bdf",
       "tools/assure/go.mod": "251ff8c717a725160e85716cb428102597d179049114d05d0d3e23ad3d38b825",
       "tools/assure/go.sum": "08717fa3d648dbf05ce81bd0fe6e307b4555056689bf9e136221d5bd46146061"
@@ -467,6 +474,55 @@
     }
   },
   "escape_hatches": [
+    {
+      "kind": "assembly",
+      "path": "internal/approver/keychain_darwin.s",
+      "decl": "",
+      "ordinal": 0,
+      "text": "b7435f0e31172836c581d7cc2e2d5267f60654036156f4d65ffa71d03c3e2d44"
+    },
+    {
+      "kind": "cgo-directive",
+      "path": "internal/approver/keychain_darwin.go",
+      "decl": "(package)",
+      "ordinal": 1,
+      "text": "go:cgo_import_dynamic ikesu_approver_SecKeychainFindGenericPassword SecKeychainFindGenericPassword \"/System/Library/Frameworks/Security.framework/Versions/A/Security\""
+    },
+    {
+      "kind": "cgo-directive",
+      "path": "internal/approver/keychain_darwin.go",
+      "decl": "(package)",
+      "ordinal": 2,
+      "text": "go:cgo_import_dynamic ikesu_approver_SecKeychainAddGenericPassword SecKeychainAddGenericPassword \"/System/Library/Frameworks/Security.framework/Versions/A/Security\""
+    },
+    {
+      "kind": "cgo-directive",
+      "path": "internal/approver/keychain_darwin.go",
+      "decl": "(package)",
+      "ordinal": 3,
+      "text": "go:cgo_import_dynamic ikesu_approver_SecKeychainItemFreeContent SecKeychainItemFreeContent \"/System/Library/Frameworks/Security.framework/Versions/A/Security\""
+    },
+    {
+      "kind": "cgo-directive",
+      "path": "internal/approver/keychain_darwin.go",
+      "decl": "(package)",
+      "ordinal": 4,
+      "text": "go:cgo_import_dynamic ikesu_approver_SecKeychainItemDelete SecKeychainItemDelete \"/System/Library/Frameworks/Security.framework/Versions/A/Security\""
+    },
+    {
+      "kind": "cgo-directive",
+      "path": "internal/approver/keychain_darwin.go",
+      "decl": "(package)",
+      "ordinal": 5,
+      "text": "go:cgo_import_dynamic ikesu_approver_SecKeychainSetUserInteractionAllowed SecKeychainSetUserInteractionAllowed \"/System/Library/Frameworks/Security.framework/Versions/A/Security\""
+    },
+    {
+      "kind": "cgo-directive",
+      "path": "internal/approver/keychain_darwin.go",
+      "decl": "(package)",
+      "ordinal": 6,
+      "text": "go:cgo_import_dynamic ikesu_approver_CFRelease CFRelease \"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation\""
+    },
     {
       "kind": "golangci-exclusion",
       "path": ".golangci.yml",
@@ -669,6 +725,13 @@
       "decl": "linters.settings.errcheck.exclude-functions",
       "ordinal": 9,
       "text": "(net.Conn).Close"
+    },
+    {
+      "kind": "linkname",
+      "path": "internal/approver/keychain_darwin.go",
+      "decl": "syscall_syscall9",
+      "ordinal": 1,
+      "text": "go:linkname syscall_syscall9 syscall.syscall9"
     },
     {
       "kind": "nolint",
@@ -1218,6 +1281,13 @@
     },
     {
       "kind": "unsafe-import",
+      "path": "internal/approver/keychain_darwin.go",
+      "decl": "import",
+      "ordinal": 1,
+      "text": "\"unsafe\""
+    },
+    {
+      "kind": "unsafe-import",
       "path": "internal/guard/ancestor_acl_darwin.go",
       "decl": "import",
       "ordinal": 1,
@@ -1299,6 +1369,90 @@
       "decl": "import",
       "ordinal": 1,
       "text": "\"unsafe\""
+    },
+    {
+      "kind": "unsafe-use",
+      "path": "internal/approver/keychain_darwin.go",
+      "decl": "KeychainStore.Delete",
+      "ordinal": 1,
+      "text": "unsafe.Pointer SAFETY: 空でない配列の先頭と長さを同期呼び出しへ渡す。\nr1, _, _ := syscall_syscall9(keychainFindAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(\u0026svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(\u0026acct[0])), 0, 0, uintptr(unsafe.Pointer(item)), 0)"
+    },
+    {
+      "kind": "unsafe-use",
+      "path": "internal/approver/keychain_darwin.go",
+      "decl": "KeychainStore.Delete",
+      "ordinal": 2,
+      "text": "unsafe.Pointer SAFETY: 同上。\nr1, _, _ := syscall_syscall9(keychainFindAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(\u0026svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(\u0026acct[0])), 0, 0, uintptr(unsafe.Pointer(item)), 0)"
+    },
+    {
+      "kind": "unsafe-use",
+      "path": "internal/approver/keychain_darwin.go",
+      "decl": "KeychainStore.Delete",
+      "ordinal": 3,
+      "text": "unsafe.Pointer SAFETY: 出力先。鍵束が項目の参照を書く。\nr1, _, _ := syscall_syscall9(keychainFindAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(\u0026svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(\u0026acct[0])), 0, 0, uintptr(unsafe.Pointer(item)), 0)"
+    },
+    {
+      "kind": "unsafe-use",
+      "path": "internal/approver/keychain_darwin.go",
+      "decl": "KeychainStore.Load",
+      "ordinal": 1,
+      "text": "unsafe.Pointer SAFETY: 鍵束が返す C の領域の番地を受ける出力先（Go のヒープの外を指す）。\ndata := new(unsafe.Pointer)"
+    },
+    {
+      "kind": "unsafe-use",
+      "path": "internal/approver/keychain_darwin.go",
+      "decl": "KeychainStore.Load",
+      "ordinal": 2,
+      "text": "unsafe.Pointer SAFETY: 空でない配列の先頭と長さを同期呼び出しへ渡す。\nr1, _, _ := syscall_syscall9(keychainFindAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(\u0026svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(\u0026acct[0])), uintptr(unsafe.Pointer(length)), uintptr(unsafe.Pointer(data)), 0, 0)"
+    },
+    {
+      "kind": "unsafe-use",
+      "path": "internal/approver/keychain_darwin.go",
+      "decl": "KeychainStore.Load",
+      "ordinal": 3,
+      "text": "unsafe.Pointer SAFETY: 同上。\nr1, _, _ := syscall_syscall9(keychainFindAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(\u0026svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(\u0026acct[0])), uintptr(unsafe.Pointer(length)), uintptr(unsafe.Pointer(data)), 0, 0)"
+    },
+    {
+      "kind": "unsafe-use",
+      "path": "internal/approver/keychain_darwin.go",
+      "decl": "KeychainStore.Load",
+      "ordinal": 4,
+      "text": "unsafe.Pointer SAFETY: 出力先。鍵束が長さと中身の番地を書く。\nr1, _, _ := syscall_syscall9(keychainFindAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(\u0026svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(\u0026acct[0])), uintptr(unsafe.Pointer(length)), uintptr(unsafe.Pointer(data)), 0, 0)"
+    },
+    {
+      "kind": "unsafe-use",
+      "path": "internal/approver/keychain_darwin.go",
+      "decl": "KeychainStore.Load",
+      "ordinal": 5,
+      "text": "unsafe.Pointer SAFETY: 出力先。鍵束が長さと中身の番地を書く。\nr1, _, _ := syscall_syscall9(keychainFindAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(\u0026svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(\u0026acct[0])), uintptr(unsafe.Pointer(length)), uintptr(unsafe.Pointer(data)), 0, 0)"
+    },
+    {
+      "kind": "unsafe-use",
+      "path": "internal/approver/keychain_darwin.go",
+      "decl": "KeychainStore.Load",
+      "ordinal": 6,
+      "text": "unsafe.Slice SAFETY: 鍵束が返した、長さ *length の読み取り専用の領域（SecKeychainItemFreeContent で返すまで有効）を写す。\ncopy(out, unsafe.Slice((*byte)(*data), *length))"
+    },
+    {
+      "kind": "unsafe-use",
+      "path": "internal/approver/keychain_darwin.go",
+      "decl": "KeychainStore.Save",
+      "ordinal": 1,
+      "text": "unsafe.Pointer SAFETY: 空でない配列の先頭と長さを同期呼び出しへ渡す。\nr1, _, _ := syscall_syscall9(keychainAddAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(\u0026svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(\u0026acct[0])), uintptr(len(data)), uintptr(unsafe.Pointer(\u0026data[0])), 0, 0)"
+    },
+    {
+      "kind": "unsafe-use",
+      "path": "internal/approver/keychain_darwin.go",
+      "decl": "KeychainStore.Save",
+      "ordinal": 2,
+      "text": "unsafe.Pointer SAFETY: 同上。\nr1, _, _ := syscall_syscall9(keychainAddAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(\u0026svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(\u0026acct[0])), uintptr(len(data)), uintptr(unsafe.Pointer(\u0026data[0])), 0, 0)"
+    },
+    {
+      "kind": "unsafe-use",
+      "path": "internal/approver/keychain_darwin.go",
+      "decl": "KeychainStore.Save",
+      "ordinal": 3,
+      "text": "unsafe.Pointer SAFETY: 同上。鍵束が中身を写す。\nr1, _, _ := syscall_syscall9(keychainAddAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(\u0026svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(\u0026acct[0])), uintptr(len(data)), uintptr(unsafe.Pointer(\u0026data[0])), 0, 0)"
     },
     {
       "kind": "unsafe-use",
@@ -1537,6 +1691,13 @@
       },
       {
         "kind": "discarded-error",
+        "path": "internal/approver/keychain_darwin_test.go",
+        "decl": "TestKeychainStoreRoundTrip",
+        "ordinal": 1,
+        "text": "k.Delete(account)"
+      },
+      {
+        "kind": "discarded-error",
         "path": "internal/bridge/android/devices.go",
         "decl": "WithDevicesLock",
         "ordinal": 1,
@@ -1610,14 +1771,28 @@
         "path": "internal/bridge/android/pairing.go",
         "decl": "ListenPairControl",
         "ordinal": 4,
-        "text": "ln.Close()"
+        "text": "conn.Close()"
       },
       {
         "kind": "discarded-error",
         "path": "internal/bridge/android/pairing.go",
         "decl": "ListenPairControl",
         "ordinal": 5,
+        "text": "ln.Close()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/bridge/android/pairing.go",
+        "decl": "ListenPairControl",
+        "ordinal": 6,
         "text": "os.Remove(sockPath)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/bridge/android/pairing.go",
+        "decl": "ListenPairControl",
+        "ordinal": 7,
+        "text": "c.Close()"
       },
       {
         "kind": "discarded-error",
@@ -1709,6 +1884,48 @@
         "decl": "RelayClient.pingLoop",
         "ordinal": 1,
         "text": "ws.CloseNow()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/bridge/android/relay_client_test.go",
+        "decl": "TestSlowMessageDoesNotStallOtherConnectionsOrPongs",
+        "ordinal": 1,
+        "text": "ws.CloseRead(context.Background())"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/bridge/android/robustness_test.go",
+        "decl": "TestPairControlInvalidPermissionGetsExactlyOneReply",
+        "ordinal": 1,
+        "text": "b.SetReadDeadline(time.Now().Add(3 * time.Second))"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/bridge/android/robustness_test.go",
+        "decl": "TestPairControlInvalidPermissionGetsExactlyOneReply",
+        "ordinal": 2,
+        "text": "b.Close()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/bridge/android/robustness_test.go",
+        "decl": "TestPairControlStopClosesIdleClientConnections",
+        "ordinal": 1,
+        "text": "os.RemoveAll(dir)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/bridge/android/robustness_test.go",
+        "decl": "TestPairControlStopClosesIdleClientConnections",
+        "ordinal": 2,
+        "text": "c.SetReadDeadline(time.Now().Add(3 * time.Second))"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/bridge/android/robustness_test.go",
+        "decl": "TestPairControlStopClosesIdleClientConnections",
+        "ordinal": 3,
+        "text": "c.Close()"
       },
       {
         "kind": "discarded-error",
@@ -2433,6 +2650,13 @@
       },
       {
         "kind": "discarded-error",
+        "path": "internal/cli/cli_test.go",
+        "decl": "newFakeServer",
+        "ordinal": 1,
+        "text": "os.RemoveAll(dir)"
+      },
+      {
+        "kind": "discarded-error",
         "path": "internal/cli/decision_spec_test.go",
         "decl": "TestDecisionSpecCLIOutputsCanonicalDialogSpec",
         "ordinal": 1,
@@ -2496,6 +2720,13 @@
       },
       {
         "kind": "discarded-error",
+        "path": "internal/cli/live_handoff_timeout_test.go",
+        "decl": "TestLiveHandoffRequestIsBounded",
+        "ordinal": 1,
+        "text": "os.RemoveAll(dir)"
+      },
+      {
+        "kind": "discarded-error",
         "path": "internal/cli/pane_snapshot_test.go",
         "decl": "TestPaneSnapshotCLIThroughServer",
         "ordinal": 1,
@@ -2518,16 +2749,9 @@
       {
         "kind": "discarded-error",
         "path": "internal/cli/run.go",
-        "decl": "runner.notifyPaneJob",
-        "ordinal": 1,
-        "text": "store.InsertFailedMessage(dispatch.JobsRoom, \"\", dispatch.RunShellActor, caller, body, \"job notification has no immutable caller pane\", nil)"
-      },
-      {
-        "kind": "discarded-error",
-        "path": "internal/cli/run.go",
         "decl": "runner.paneRunWrapper",
         "ordinal": 1,
-        "text": "store.MarkCommandRunning(jobID, int64(os.Getpid()))"
+        "text": "store.MarkCommandRunningIdentity(jobID, int64(os.Getpid()), identity)"
       },
       {
         "kind": "discarded-error",
@@ -2661,6 +2885,13 @@
         "decl": "TestTextSnapshotsRealSocketRetainOffscreenBaseWithoutControlsOrUploads",
         "ordinal": 3,
         "text": "right.SetReadDeadline(time.Now().Add(time.Second))"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/client/input_order_test.go",
+        "decl": "connectOrdered",
+        "ordinal": 1,
+        "text": "json.NewEncoder(server).Encode(msg{Type: \"welcome\", Peer: peer})"
       },
       {
         "kind": "discarded-error",
@@ -3091,17 +3322,59 @@
       },
       {
         "kind": "discarded-error",
+        "path": "internal/guard/decide_legacy_test.go",
+        "decl": "authorizeLegacy",
+        "ordinal": 1,
+        "text": "recordAsk(root, i, m, stopped, via, approvalCommand(i), OutcomeBlocked, nil, time.Now(), e.Error(), errOut)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/guard/decide_legacy_test.go",
+        "decl": "authorizeLegacy",
+        "ordinal": 2,
+        "text": "recordAsk(root, i, m, v, via, approvalCommand(i), OutcomeL1Allow, nil, time.Now(), \"\", errOut)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/guard/decide_legacy_test.go",
+        "decl": "authorizeLegacy",
+        "ordinal": 3,
+        "text": "recordAsk(root, i, m, v, via, approvalCommand(i), OutcomeBlocked, nil, time.Now(), \"\", errOut)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/guard/decide_legacy_test.go",
+        "decl": "authorizeLegacy",
+        "ordinal": 4,
+        "text": "recordAsk(root, i, m, v, via, approvalCommand(i), OutcomeDenied, nil, time.Now(), \"\", errOut)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/guard/decide_legacy_test.go",
+        "decl": "authorizeLegacy",
+        "ordinal": 5,
+        "text": "recordAsk(root, i, m, v, via, approvalCommand(i), outcome, d, askStarted, strings.Join(detail, \" \"), errOut)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/guard/decide_test.go",
+        "decl": "runEquivScenario",
+        "ordinal": 1,
+        "text": "os.Remove(p)"
+      },
+      {
+        "kind": "discarded-error",
         "path": "internal/guard/execute.go",
         "decl": "authorize",
         "ordinal": 1,
-        "text": "recordAsk(root, i, m, stopped, via, approvalCommand(i), OutcomeBlocked, nil, time.Now(), e.Error(), errOut)"
+        "text": "recordAsk(root, i, m, v, via, approvalCommand(i), outcome, d, askStarted, strings.Join(detail, \" \"), errOut)"
       },
       {
         "kind": "discarded-error",
         "path": "internal/guard/execute.go",
         "decl": "authorize",
         "ordinal": 2,
-        "text": "recordAsk(root, i, m, v, via, approvalCommand(i), OutcomeL1Allow, nil, time.Now(), \"\", errOut)"
+        "text": "recordAsk(root, i, m, stopped, via, approvalCommand(i), OutcomeBlocked, nil, time.Now(), markerErr.Error(), errOut)"
       },
       {
         "kind": "discarded-error",
@@ -3122,7 +3395,7 @@
         "path": "internal/guard/execute.go",
         "decl": "authorize",
         "ordinal": 5,
-        "text": "recordAsk(root, i, m, v, via, approvalCommand(i), outcome, d, askStarted, strings.Join(detail, \" \"), errOut)"
+        "text": "recordAsk(root, i, m, v, via, approvalCommand(i), OutcomeL1Allow, nil, time.Now(), \"\", errOut)"
       },
       {
         "kind": "discarded-error",
@@ -3287,6 +3560,13 @@
       },
       {
         "kind": "discarded-error",
+        "path": "internal/kitty/bounds_test.go",
+        "decl": "TestCompressedImageIsBounded",
+        "ordinal": 1,
+        "text": "zw.Close()"
+      },
+      {
+        "kind": "discarded-error",
         "path": "internal/latency/peer_darwin.go",
         "decl": "PeerIdentityOf",
         "ordinal": 1,
@@ -3396,6 +3676,55 @@
         "decl": "TestRestoreAdvancesCounters",
         "ordinal": 1,
         "text": "r.Apply(CmdNewWorkspace{Cwd: \"/y\"})"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/platform/session_test.go",
+        "decl": "TestLiveSessionsOutlivesLeader",
+        "ordinal": 1,
+        "text": "syscall.Kill(member, syscall.SIGKILL)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/platform/session_test.go",
+        "decl": "TestLiveSessionsOutlivesLeader",
+        "ordinal": 2,
+        "text": "syscall.Kill(member, syscall.SIGKILL)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/platform/session_test.go",
+        "decl": "TestProcSessionOwnAndDetachedChild",
+        "ordinal": 1,
+        "text": "cmd.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/platform/session_test.go",
+        "decl": "TestProcSessionOwnAndDetachedChild",
+        "ordinal": 2,
+        "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/platform/session_test.go",
+        "decl": "TestProcSessionOwnAndDetachedChild",
+        "ordinal": 3,
+        "text": "withTTY.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/platform/session_test.go",
+        "decl": "TestProcSessionOwnAndDetachedChild",
+        "ordinal": 4,
+        "text": "withTTY.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/platform/session_test.go",
+        "decl": "TestProcSessionOwnAndDetachedChild",
+        "ordinal": 5,
+        "text": "f.Close()"
       },
       {
         "kind": "discarded-error",
@@ -3983,7 +4312,7 @@
         "path": "internal/server/decisions.go",
         "decl": "Server.serveDecisionWait",
         "ordinal": 2,
-        "text": "api.WriteResponse(conn, api.Failure(req.ID, api.ErrInvalidRequest, \"timeout_ms is too large\"))"
+        "text": "api.WriteResponse(conn, api.Failure(req.ID, api.ErrInvalidRequest, timeoutMSTooLarge))"
       },
       {
         "kind": "discarded-error",
@@ -4113,6 +4442,83 @@
       },
       {
         "kind": "discarded-error",
+        "path": "internal/server/graphics_stream_test.go",
+        "decl": "TestGraphicsStreamRejectsOversizedDataLengthBeforeReading",
+        "ordinal": 1,
+        "text": "viewer.conn.SetReadDeadline(time.Time{})"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/graphics_stream_test.go",
+        "decl": "TestGraphicsStreamRejectsOversizedDataLengthBeforeReading",
+        "ordinal": 2,
+        "text": "conn.SetReadDeadline(time.Now().Add(5 * time.Second))"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/graphics_stream_test.go",
+        "decl": "TestGraphicsStreamRejectsOversizedDataLengthBeforeReading",
+        "ordinal": 3,
+        "text": "conn.SetReadDeadline(time.Now().Add(2 * time.Second))"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/graphics_writer_test.go",
+        "decl": "TestGraphicsFrameQueueDoesNotWaitForBusyRenderSlot",
+        "ordinal": 1,
+        "text": "peer.SetReadDeadline(time.Now().Add(3 * time.Second))"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_answer_test.go",
+        "decl": "TestGuardAnswerRequiresHumanChannel",
+        "ordinal": 1,
+        "text": "detached.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_answer_test.go",
+        "decl": "TestGuardAnswerRequiresHumanChannel",
+        "ordinal": 2,
+        "text": "detached.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_approver_test.go",
+        "decl": "TestGuardApproverTrustRequiresTerminal",
+        "ordinal": 1,
+        "text": "terminal.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_approver_test.go",
+        "decl": "TestGuardApproverTrustRequiresTerminal",
+        "ordinal": 2,
+        "text": "terminal.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_approver_test.go",
+        "decl": "TestGuardApproverTrustRequiresTerminal",
+        "ordinal": 3,
+        "text": "tty.Close()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_approver_test.go",
+        "decl": "newApproverFixture",
+        "ordinal": 1,
+        "text": "detached.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_approver_test.go",
+        "decl": "newApproverFixture",
+        "ordinal": 2,
+        "text": "detached.Wait()"
+      },
+      {
+        "kind": "discarded-error",
         "path": "internal/server/guard_line_approval_test.go",
         "decl": "TestLineApprovalEndsWithOwner",
         "ordinal": 1,
@@ -4152,6 +4558,76 @@
         "decl": "startOwnerWithTestPeer",
         "ordinal": 2,
         "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_provenance_test.go",
+        "decl": "TestGuardJobDoubleForkedGrandchildStaysInJob",
+        "ordinal": 1,
+        "text": "syscall.Kill(pid, syscall.SIGKILL)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_provenance_test.go",
+        "decl": "TestGuardJobFromClosedOrUnmarkedPaneIsJudged",
+        "ordinal": 1,
+        "text": "runner.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_provenance_test.go",
+        "decl": "TestGuardJobFromClosedOrUnmarkedPaneIsJudged",
+        "ordinal": 2,
+        "text": "runner.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_provenance_test.go",
+        "decl": "TestGuardJobInsideJobIsJudged",
+        "ordinal": 1,
+        "text": "runner.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_provenance_test.go",
+        "decl": "TestGuardJobInsideJobIsJudged",
+        "ordinal": 2,
+        "text": "runner.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_provenance_test.go",
+        "decl": "TestGuardJobNewSessionUnderDetachedJobProcess",
+        "ordinal": 1,
+        "text": "syscall.Kill(child, syscall.SIGKILL)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_provenance_test.go",
+        "decl": "TestGuardJobSessionForgetsReusedLeader",
+        "ordinal": 1,
+        "text": "leader.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_provenance_test.go",
+        "decl": "TestGuardJobSessionForgetsReusedLeader",
+        "ordinal": 2,
+        "text": "leader.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_provenance_test.go",
+        "decl": "guardPaneFixture.startDoubleForkJob",
+        "ordinal": 1,
+        "text": "syscall.Kill(grandchild, syscall.SIGKILL)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_provenance_test.go",
+        "decl": "newGuardPaneFixture",
+        "ordinal": 1,
+        "text": "exec.Command(\"/bin/kill\", strconv.Itoa(f.orphan), strconv.Itoa(f.child)).Run()"
       },
       {
         "kind": "discarded-error",
@@ -4226,13 +4702,6 @@
       {
         "kind": "discarded-error",
         "path": "internal/server/handlers_pane.go",
-        "decl": "Server.paneClose",
-        "ordinal": 1,
-        "text": "s.app.ExecCmd(model.CmdClosePane{Pane: pid})"
-      },
-      {
-        "kind": "discarded-error",
-        "path": "internal/server/handlers_pane.go",
         "decl": "Server.paneFocus",
         "ordinal": 1,
         "text": "s.app.ExecCmd(model.CmdSelectWorkspace{Index: wsIdx})"
@@ -4271,13 +4740,6 @@
         "decl": "Server.sidebarRequest",
         "ordinal": 1,
         "text": "s.app.ExecCmd(model.CmdSetSection{Index: i, Section: p.Section})"
-      },
-      {
-        "kind": "discarded-error",
-        "path": "internal/server/handlers_tab.go",
-        "decl": "Server.tabClose",
-        "ordinal": 1,
-        "text": "s.app.ExecCmd(model.CmdCloseTab{Workspace: wi, Tab: ti})"
       },
       {
         "kind": "discarded-error",
@@ -4368,7 +4830,35 @@
         "path": "internal/server/handoff.go",
         "decl": "Server.transferHandoff",
         "ordinal": 3,
-        "text": "enc.Encode(handoffResult{State: \"mail_input_times\", MailInputTimes: inputTimes, IdleActivities: idleActivities, PendingInputs: pendingInputs})"
+        "text": "control.SetDeadline(time.Now().Add(handoffWait))"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/handoff_commit_test.go",
+        "decl": "TestLiveHandoffFinalSendFailureKeepsInput",
+        "ordinal": 1,
+        "text": "control.SetWriteDeadline(time.Now().Add(-time.Second))"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/handoff_commit_test.go",
+        "decl": "TestLiveHandoffPendingInputsSurviveExpiredDeadline",
+        "ordinal": 1,
+        "text": "control.SetDeadline(time.Now().Add(-time.Second))"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/handoff_commit_test.go",
+        "decl": "installHandoffImportFault",
+        "ordinal": 1,
+        "text": "in.Control.SetWriteDeadline(time.Now().Add(-time.Second))"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/handoff_commit_test.go",
+        "decl": "installHandoffImportFault",
+        "ordinal": 2,
+        "text": "os.WriteFile(filepath.Join(dir, \"importer-served\"), nil, 0600)"
       },
       {
         "kind": "discarded-error",
@@ -4477,6 +4967,13 @@
       },
       {
         "kind": "discarded-error",
+        "path": "internal/server/job_runner.go",
+        "decl": "abortStartedCommand",
+        "ordinal": 1,
+        "text": "syscall.Kill(-pid, syscall.SIGKILL)"
+      },
+      {
+        "kind": "discarded-error",
         "path": "internal/server/job_supervisor.go",
         "decl": "RunJobSupervisor",
         "ordinal": 1,
@@ -4485,7 +4982,7 @@
       {
         "kind": "discarded-error",
         "path": "internal/server/jobs.go",
-        "decl": "Server.recordCancellation",
+        "decl": "Server.recordCancellationReason",
         "ordinal": 1,
         "text": "f.Close()"
       },
@@ -4495,6 +4992,90 @@
         "decl": "Server.runCancel",
         "ordinal": 1,
         "text": "syscall.Kill(-pgid, syscall.SIGTERM)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/jobs_legacy_runner_test.go",
+        "decl": "TestLegacyPaneJobResumedCancelKillsVerifiedRunner",
+        "ordinal": 1,
+        "text": "syscall.Kill(-pid, syscall.SIGTERM)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/jobs_legacy_runner_test.go",
+        "decl": "startTermIgnoringLeader",
+        "ordinal": 1,
+        "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/jobs_legacy_runner_test.go",
+        "decl": "startTermIgnoringLeader",
+        "ordinal": 2,
+        "text": "syscall.Kill(-pid, syscall.SIGKILL)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/jobs_orphan_notice_test.go",
+        "decl": "TestAbortedOrphanJobWithLiveGroupIsKilledBeforeCancelled",
+        "ordinal": 1,
+        "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/jobs_orphan_notice_test.go",
+        "decl": "TestAbortedOrphanJobWithLiveGroupIsKilledBeforeCancelled",
+        "ordinal": 2,
+        "text": "syscall.Kill(-pid, syscall.SIGKILL)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/jobs_resume_cancel_test.go",
+        "decl": "TestReconcileResumesUnmanagedCancelAfterHandoff",
+        "ordinal": 1,
+        "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/jobs_resume_cancel_test.go",
+        "decl": "TestReconcileResumesUnmanagedCancelAfterHandoff",
+        "ordinal": 2,
+        "text": "syscall.Kill(-pid, syscall.SIGKILL)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/jobs_resume_cancel_test.go",
+        "decl": "TestReconcileResumesUnmanagedCancelAfterHandoff",
+        "ordinal": 3,
+        "text": "syscall.Kill(-pid, syscall.SIGTERM)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/jobs_start_abort_test.go",
+        "decl": "TestFailedStartKillsCommandBeforeCancelledRow",
+        "ordinal": 1,
+        "text": "syscall.Kill(-pid, syscall.SIGKILL)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/jobs_unmanaged_identity_test.go",
+        "decl": "startGroupLeader",
+        "ordinal": 1,
+        "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/jobs_unmanaged_identity_test.go",
+        "decl": "startGroupLeader",
+        "ordinal": 2,
+        "text": "syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/jobs_unmanaged_identity_test.go",
+        "decl": "unmanagedJobServer",
+        "ordinal": 1,
+        "text": "store.Close()"
       },
       {
         "kind": "discarded-error",
@@ -4509,6 +5090,13 @@
         "decl": "TestLedgerSQLiteLockDoesNotBlockDecisionOrPaneInput",
         "ordinal": 1,
         "text": "writer.Exec(\"ROLLBACK\")"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/ledger_blocked_test.go",
+        "decl": "TestLiveHandoffLedgerWaitIsBounded",
+        "ordinal": 1,
+        "text": "writer.Close()"
       },
       {
         "kind": "discarded-error",
@@ -4555,23 +5143,23 @@
       {
         "kind": "discarded-error",
         "path": "internal/server/mail.go",
-        "decl": "Server.failMissingJobWriteOnLoop",
-        "ordinal": 1,
-        "text": "store.FailMessage(id, err.Message)"
-      },
-      {
-        "kind": "discarded-error",
-        "path": "internal/server/mail.go",
-        "decl": "Server.readMailSweep",
+        "decl": "Server.failMessages",
         "ordinal": 1,
         "text": "store.FailMessage(id, reason)"
       },
       {
         "kind": "discarded-error",
         "path": "internal/server/mail.go",
-        "decl": "Server.readPendingPaneMail",
+        "decl": "Server.failMissingJobWriteOnLoop",
         "ordinal": 1,
-        "text": "store.FailMessage(id, failureReason)"
+        "text": "store.FailMessage(id, err.Message)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/mail_agent_gate_test.go",
+        "decl": "newMailGateServer",
+        "ordinal": 1,
+        "text": "store.Close()"
       },
       {
         "kind": "discarded-error",
@@ -4593,6 +5181,20 @@
         "decl": "TestPendingMailSlowPTYDoesNotBlockApp",
         "ordinal": 1,
         "text": "f.Close()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/pane_metadata_test.go",
+        "decl": "TestPaneMetadataUpdatedIsSubscribable",
+        "ordinal": 1,
+        "text": "conn.SetReadDeadline(time.Now().Add(3 * time.Second))"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/pane_metadata_test.go",
+        "decl": "TestPaneMetadataUpdatedIsSubscribable",
+        "ordinal": 2,
+        "text": "conn.SetReadDeadline(time.Now().Add(3 * time.Second))"
       },
       {
         "kind": "discarded-error",
@@ -4768,6 +5370,13 @@
         "decl": "TestPaneSendInputPreservesAcceptedOrderAfterPTYDrain",
         "ordinal": 1,
         "text": "f.Close()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/proto_limit_test.go",
+        "decl": "TestDisplaySocketClosesOversizedLine",
+        "ordinal": 1,
+        "text": "c.conn.SetReadDeadline(time.Now().Add(4 * time.Second))"
       },
       {
         "kind": "discarded-error",
@@ -6325,6 +6934,13 @@
       },
       {
         "kind": "discarded-error",
+        "path": "tests/e2e/handoff_baseline_test.go",
+        "decl": "TestLiveHandoffFromAndToBaselineRelease",
+        "ordinal": 1,
+        "text": "os.RemoveAll(dir)"
+      },
+      {
+        "kind": "discarded-error",
         "path": "tests/e2e/handoff_ledger_test.go",
         "decl": "TestLiveHandoffWaitsForPendingLedger",
         "ordinal": 1,
@@ -6691,6 +7307,90 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/api/api_coverage_test.go",
+        "decl": "fillCoverageEvidence",
+        "ordinal": 1,
+        "text": "result 2 of filepath.Rel(root, p)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/api/api_coverage_test.go",
+        "decl": "specDocs",
+        "ordinal": 1,
+        "text": "result 2 of filepath.Rel(root, p)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/approver/approver_test.go",
+        "decl": "TestInitAndLoadSigner",
+        "ordinal": 2,
+        "text": "result 2 of PublicFromSeed(seed)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/approver/approver_test.go",
+        "decl": "TestInitAndLoadSigner",
+        "ordinal": 3,
+        "text": "result 2 of os.ReadDir(string(d))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/approver/approver_test.go",
+        "decl": "TestInitAndLoadSigner",
+        "ordinal": 4,
+        "text": "result 2 of os.ReadFile(filepath.Join(string(d), e.Name()))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/approver/approver_test.go",
+        "decl": "TestVerifyRejectsTampering",
+        "ordinal": 1,
+        "text": "result 2 of base64.RawURLEncoding.DecodeString(blob)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/approver/approver_test.go",
+        "decl": "TestVerifyRejectsTampering",
+        "ordinal": 2,
+        "text": "result 2 of json.Marshal(e)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/approver/approver_test.go",
+        "decl": "TestVerifyRejectsTampering",
+        "ordinal": 5,
+        "text": "result 2 of json.Marshal(e2)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/approver/keychain_darwin.go",
+        "decl": "KeychainStore.Delete",
+        "ordinal": 2,
+        "text": "result 3 of syscall_syscall9(keychainFindAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(\u0026svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(\u0026acct[0])), 0, 0, uintptr(unsafe.Pointer(item)), 0)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/approver/keychain_darwin.go",
+        "decl": "KeychainStore.Load",
+        "ordinal": 2,
+        "text": "result 3 of syscall_syscall9(keychainFindAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(\u0026svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(\u0026acct[0])), uintptr(unsafe.Pointer(length)), uintptr(unsafe.Pointer(data)), 0, 0)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/approver/keychain_darwin.go",
+        "decl": "KeychainStore.Save",
+        "ordinal": 2,
+        "text": "result 3 of syscall_syscall9(keychainAddAddr, 0, uintptr(len(svc)), uintptr(unsafe.Pointer(\u0026svc[0])), uintptr(len(acct)), uintptr(unsafe.Pointer(\u0026acct[0])), uintptr(len(data)), uintptr(unsafe.Pointer(\u0026data[0])), 0, 0)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/approver/keychain_darwin.go",
+        "decl": "keychainCall",
+        "ordinal": 2,
+        "text": "result 3 of syscall_syscall9(fn, a1, a2, 0, 0, 0, 0, 0, 0, 0)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/bridge/android/bridge_test.go",
         "decl": "TestNestedClientConfigAndHandAddAndRelay",
         "ordinal": 2,
@@ -6840,7 +7540,7 @@
         "kind": "discarded-result",
         "path": "internal/bridge/android/hub.go",
         "decl": "session.handleMediaFetch",
-        "ordinal": 4,
+        "ordinal": 5,
         "text": "result 2 of hasher.Write(slice)"
       },
       {
@@ -7066,6 +7766,13 @@
         "decl": "relayE2E.dialApp",
         "ordinal": 1,
         "text": "result 2 of DecodeB64u(dev.Device, 16)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/bridge/android/robustness_test.go",
+        "decl": "TestPairControlInvalidPermissionGetsExactlyOneReply",
+        "ordinal": 2,
+        "text": "result 2 of b.Write([]byte(`{\"op\":\"pair_start\",\"name\":\"pc\",\"permissions\":[\"bogus\"]}` + \"\\n\" + `{\"op\":\"pair_cancel\"}` + \"\\n\"))"
       },
       {
         "kind": "discarded-result",
@@ -7475,10 +8182,10 @@
       },
       {
         "kind": "discarded-result",
-        "path": "internal/cli/job_notice_test.go",
-        "decl": "TestJobNoticeQueuesExactCallerWithoutServer",
-        "ordinal": 1,
-        "text": "result 2 of store.History(dispatch.JobsRoom, nil, 10)"
+        "path": "internal/cli/live_handoff_timeout_test.go",
+        "decl": "TestLiveHandoffRequestIsBounded",
+        "ordinal": 2,
+        "text": "result 2 of api.ReadRequest(bufio.NewReader(conn))"
       },
       {
         "kind": "discarded-result",
@@ -7561,14 +8268,14 @@
         "kind": "discarded-result",
         "path": "internal/cli/run.go",
         "decl": "runner.paneRunWrapper",
-        "ordinal": 3,
+        "ordinal": 4,
         "text": "result 2 of r.request(\"cli:pane-run:close\", api.MethodPaneClose, api.PaneTarget{PaneID: paneID})"
       },
       {
         "kind": "discarded-result",
         "path": "internal/cli/run.go",
         "decl": "runner.paneRunWrapper",
-        "ordinal": 5,
+        "ordinal": 6,
         "text": "result 2 of r.request(\"cli:pane-run:close\", api.MethodPaneClose, api.PaneTarget{PaneID: target})"
       },
       {
@@ -7815,6 +8522,20 @@
         "decl": "TestMachineImageOutputWaitsForTerminalStatusAndCoalesces",
         "ordinal": 3,
         "text": "result 2 of os.ReadFile(out.Name())"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/client/machine_render_error_test.go",
+        "decl": "TestMachinePaintRepaintsAfterAFailedPaint",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadFile(path)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/client/machine_render_error_test.go",
+        "decl": "TestMachinePaintRepaintsAfterAFailedPaint",
+        "ordinal": 3,
+        "text": "result 2 of host.Write(data[offset:])"
       },
       {
         "kind": "discarded-result",
@@ -9547,6 +10268,20 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/kitty/bounds_test.go",
+        "decl": "TestCompressedImageIsBounded",
+        "ordinal": 4,
+        "text": "result 2 of zlib.NewWriterLevel(\u0026compressed, zlib.BestSpeed)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/kitty/bounds_test.go",
+        "decl": "TestCompressedImageIsBounded",
+        "ordinal": 6,
+        "text": "result 2 of zw.Write(make([]byte, 8\u003c\u003c20))"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/latency/trace.go",
         "decl": "Trace.run",
         "ordinal": 2,
@@ -9743,6 +10478,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/render/frame_bounds_test.go",
+        "decl": "TestFrameSetKeepsWideCellsWhole",
+        "ordinal": 2,
+        "text": "result 2 of emu.Write((\u0026Encoder{}).Frame(f, 0, 0, false))"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/render/graphics_reuse_test.go",
         "decl": "TestGraphicsReuseRemovesOnlyObsoletePlacements",
         "ordinal": 5,
@@ -9894,6 +10636,27 @@
         "decl": "tokenStyle",
         "ordinal": 1,
         "text": "result 2 of strconv.ParseUint(hex, 16, 32)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/render/width_agreement_test.go",
+        "decl": "TestFrameTextMatchesHostCells",
+        "ordinal": 2,
+        "text": "result 2 of host.Write((\u0026Encoder{}).Frame(f, 0, 0, false))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/render/width_agreement_test.go",
+        "decl": "TestTextControlCharactersNeverReachTheHost",
+        "ordinal": 2,
+        "text": "result 2 of host.Write(out)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/render/width_agreement_test.go",
+        "decl": "TestWidthAgreesWithEmulator",
+        "ordinal": 2,
+        "text": "result 2 of e.WriteString(s)"
       },
       {
         "kind": "discarded-result",
@@ -10317,6 +11080,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/server/events_subscribe_deadline_test.go",
+        "decl": "TestEventsSubscribeDropsSubscriberThatStopsReading",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(map[string]string{\"name\": strings.Repeat(\"w\", 4\u003c\u003c10)})"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/server/graphics_file_hub.go",
         "decl": "Server.graphicsSource",
         "ordinal": 1,
@@ -10324,10 +11094,38 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/server/graphics_stream_test.go",
+        "decl": "TestGraphicsStreamRejectsOversizedDataLengthBeforeReading",
+        "ordinal": 2,
+        "text": "result 2 of io.Copy(io.Discard, viewer.rd)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/server/graphics_surface_test.go",
         "decl": "TestGraphicsGeometrySurvivesAPISplitAndZoomWithoutFocusChange",
         "ordinal": 3,
         "text": "result 2 of io.Copy(io.Discard, viewer.rd)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/guard_approver_test.go",
+        "decl": "TestGuardSignedApprovalRelay",
+        "ordinal": 1,
+        "text": "result 2 of f.s.db()"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/guard_approver_test.go",
+        "decl": "TestGuardSignedApprovalRelay",
+        "ordinal": 3,
+        "text": "result 3 of approver.GenerateSeed()"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/guard_approver_test.go",
+        "decl": "TestGuardSignedApprovalRelay",
+        "ordinal": 4,
+        "text": "result 2 of store.Decision(d.DecisionID)"
       },
       {
         "kind": "discarded-result",
@@ -10349,6 +11147,27 @@
         "decl": "TestRevokeGuardExecutionWithoutClaims",
         "ordinal": 2,
         "text": "result 2 of guard.RecordDayApproval(root, cwd)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/guard_provenance.go",
+        "decl": "Server.noteGuardJobSession",
+        "ordinal": 2,
+        "text": "result 2 of jobProcessIdentity(session)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/guard_provenance.go",
+        "decl": "Server.refreshGuardJobSessionsLocked",
+        "ordinal": 3,
+        "text": "result 2 of jobProcessIdentity(sid)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/guard_provenance_test.go",
+        "decl": "TestGuardJobNewSessionUnderDetachedJobProcess",
+        "ordinal": 1,
+        "text": "result 2 of strconv.Atoi(strings.TrimSpace(string(b)))"
       },
       {
         "kind": "discarded-result",
@@ -10415,6 +11234,62 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/server/handoff_commit_test.go",
+        "decl": "TestLiveHandoffImporterRunningFailureRollsBack",
+        "ordinal": 2,
+        "text": "result 2 of ptys[0].Write([]byte(\"printf 'ROLLBACK-%s\\\\n' KEEPS\\n\"))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/handoff_mail_ack_test.go",
+        "decl": "TestHandoffToCurrentImporterLeavesMailToImporter",
+        "ordinal": 1,
+        "text": "result 2 of store.InsertPaneMessage(\"room\", \"\", \"sender\", \"p1\", \"written here\", nil, false, s.app.State().PaneGeneration(1))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/handoff_mail_ack_test.go",
+        "decl": "TestHandoffToLegacyImporterAcknowledgesWrittenMail",
+        "ordinal": 1,
+        "text": "result 2 of store.InsertPaneMessage(\"room\", \"\", \"sender\", \"p1\", \"written here\", nil, false, gen)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/handoff_mail_ack_test.go",
+        "decl": "TestHandoffToLegacyImporterAcknowledgesWrittenMail",
+        "ordinal": 2,
+        "text": "result 2 of store.InsertPaneMessage(\"room\", \"\", \"sender\", \"p1\", \"carried\", nil, false, gen)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/handoff_mail_ack_test.go",
+        "decl": "TestHandoffToLegacyImporterAcknowledgesWrittenMail",
+        "ordinal": 3,
+        "text": "result 2 of store.InsertPaneMessage(\"room\", \"\", \"sender\", \"p1\", \"not written\", nil, false, gen)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/handoff_mail_ack_test.go",
+        "decl": "TestImporterAcknowledgesCarriedMailOnlyWhenWritten",
+        "ordinal": 1,
+        "text": "result 2 of store.InsertPaneMessage(\"room\", \"\", \"sender\", \"p1\", \"written by the retiring server\", nil, false, gen)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/handoff_mail_ack_test.go",
+        "decl": "TestImporterAcknowledgesCarriedMailOnlyWhenWritten",
+        "ordinal": 2,
+        "text": "result 2 of store.InsertPaneMessage(\"room\", \"\", \"sender\", \"p1\", \"carried\", nil, false, gen)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/handoff_mail_ack_test.go",
+        "decl": "TestImporterAcknowledgesCarriedMailOnlyWhenWritten",
+        "ordinal": 3,
+        "text": "result 2 of store.InsertPaneMessage(\"room\", \"\", \"sender\", \"p1\", \"carried to a closed pane\", nil, false, gen)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/server/import_herdr_test.go",
         "decl": "TestImportHerdrRejectChangedSourceAndSpawnFailureWithoutStateChange",
         "ordinal": 1,
@@ -10436,6 +11311,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/server/input_order_test.go",
+        "decl": "TestDisplayInputOrderAcrossConnections",
+        "ordinal": 2,
+        "text": "result 2 of io.Copy(io.Discard, c.conn)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/server/job_boot_test.go",
         "decl": "TestSavedDifferentBootCancellationDoesNotTouchForeignGroup",
         "ordinal": 1,
@@ -10443,17 +11325,17 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/server/job_runner.go",
+        "decl": "RunJobRunner",
+        "ordinal": 1,
+        "text": "result 2 of unix.Getsid(0)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/server/job_startup_test.go",
         "decl": "TestSupervisorStartupDisconnectAbortsRealChild",
         "ordinal": 1,
         "text": "result 2 of strconv.Atoi(candidate)"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/server/jobs.go",
-        "decl": "Server.abortOrphanedJobs",
-        "ordinal": 3,
-        "text": "result 2 of store.MarkCommandCancelled(j.ID)"
       },
       {
         "kind": "discarded-result",
@@ -10472,9 +11354,72 @@
       {
         "kind": "discarded-result",
         "path": "internal/server/jobs.go",
-        "decl": "Server.recordCancellation",
+        "decl": "Server.recordCancellationReason",
         "ordinal": 3,
         "text": "result 2 of fmt.Fprintln(f, \"\\ncancellation_error: \"+reason)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/jobs_legacy_runner_test.go",
+        "decl": "waitJobStatus",
+        "ordinal": 1,
+        "text": "result 2 of store.CommandRow(\"pane-job\")"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/jobs_orphan_notice_test.go",
+        "decl": "TestAbortedOrphanJobWithLiveGroupIsKilledBeforeCancelled",
+        "ordinal": 2,
+        "text": "result 2 of store.CommandRow(\"pane-live\")"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/jobs_orphan_notice_test.go",
+        "decl": "TestAbortedOrphanJobWithLiveGroupIsKilledBeforeCancelled",
+        "ordinal": 3,
+        "text": "result 2 of store.History(dispatch.JobsRoom, nil, 0)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/jobs_resume_cancel_test.go",
+        "decl": "TestReconcileResumesUnmanagedCancelAfterHandoff",
+        "ordinal": 2,
+        "text": "result 2 of store.CommandRow(\"pane-job\")"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/jobs_resume_cancel_test.go",
+        "decl": "TestReconcileResumesUnmanagedCancelAfterHandoff",
+        "ordinal": 3,
+        "text": "result 2 of store.PendingJobMessages()"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/jobs_start_abort_test.go",
+        "decl": "TestFailedStartKillsCommandBeforeCancelledRow",
+        "ordinal": 1,
+        "text": "result 2 of store.CommandRow(\"start-fail\")"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/jobs_unmanaged_identity_test.go",
+        "decl": "TestUnmanagedCancelNeverSignalsReusedPID",
+        "ordinal": 1,
+        "text": "result 2 of store.CommandRow(\"pane-job\")"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/jobs_unmanaged_identity_test.go",
+        "decl": "TestUnmanagedCancelNeverSignalsReusedPID",
+        "ordinal": 2,
+        "text": "result 2 of store.PendingJobMessages()"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/jobs_unmanaged_identity_test.go",
+        "decl": "TestUnmanagedCancelSignalsMatchingRunner",
+        "ordinal": 1,
+        "text": "result 2 of store.CommandRow(\"pane-job\")"
       },
       {
         "kind": "discarded-result",
@@ -10488,7 +11433,35 @@
         "path": "internal/server/mail.go",
         "decl": "Server.readMailSweep",
         "ordinal": 1,
-        "text": "result 2 of store.PendingJobMessages()"
+        "text": "result 2 of store.PendingMessages()"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/mail_ack_shutdown_test.go",
+        "decl": "TestShutdownAcknowledgesWrittenMailBeforeClosingStore",
+        "ordinal": 1,
+        "text": "result 2 of reopened.PendingForAgentCreationOrder(\"p1\")"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/mail_closed_pane_test.go",
+        "decl": "TestMailToClosedPaneFailsAndReleasesPaneID",
+        "ordinal": 2,
+        "text": "result 2 of store.ReservedPaneIDs(s.session)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/mail_closed_pane_test.go",
+        "decl": "TestMailToClosedPaneFailsAndReleasesPaneID",
+        "ordinal": 3,
+        "text": "result 2 of store.ReservedPaneIDs(s.session)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/mail_closed_pane_test.go",
+        "decl": "TestMailToClosedPaneFailsAndReleasesPaneID",
+        "ordinal": 4,
+        "text": "result 2 of store.PendingForAgentCreationOrder(\"p1\")"
       },
       {
         "kind": "discarded-result",
@@ -10608,6 +11581,27 @@
         "decl": "TestStage6aFixTerminalWriteFailure",
         "ordinal": 1,
         "text": "result 2 of config.Decode([]byte(\"[ui.toast]\\ndelivery='terminal'\\n\"))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/notification_show_test.go",
+        "decl": "TestNotificationShowDoesNotBlockAppLoopOnStalledClient",
+        "ordinal": 1,
+        "text": "result 2 of config.Decode([]byte(\"[ui.toast]\\ndelivery='\" + delivery + \"'\\n\"))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/notification_show_test.go",
+        "decl": "TestNotificationShowDoesNotBlockAppLoopOnStalledClient",
+        "ordinal": 3,
+        "text": "result 2 of sink.Write(payload)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/notification_show_test.go",
+        "decl": "TestNotificationShowDoesNotBlockAppLoopOnStalledClient",
+        "ordinal": 5,
+        "text": "result 2 of io.Copy(io.Discard, peer)"
       },
       {
         "kind": "discarded-result",
@@ -11703,6 +12697,20 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/session/durable_test.go",
+        "decl": "TestWriteFileAtomicLeavesOnlyTheTarget",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadFile(path)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/session/durable_test.go",
+        "decl": "TestWriteFileAtomicLeavesOnlyTheTarget",
+        "ordinal": 2,
+        "text": "result 2 of os.ReadDir(dir)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/session/observe_agent.go",
         "decl": "ObserveProcessSession",
         "ordinal": 1,
@@ -12369,6 +13377,13 @@
       {
         "kind": "discarded-result",
         "path": "tests/e2e/e2e_test.go",
+        "decl": "session.cliTTY",
+        "ordinal": 2,
+        "text": "result 2 of io.Copy(\u0026out, f)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "tests/e2e/e2e_test.go",
         "decl": "session.pump",
         "ordinal": 2,
         "text": "result 2 of s.emu.Write(d)"
@@ -12986,6 +14001,62 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/api/api_coverage_test.go",
+        "decl": "fillCoverageEvidence",
+        "ordinal": 1,
+        "text": "result 2 of filepath.Rel(root, p)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/api/api_coverage_test.go",
+        "decl": "specDocs",
+        "ordinal": 1,
+        "text": "result 2 of filepath.Rel(root, p)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/approver/approver_test.go",
+        "decl": "TestInitAndLoadSigner",
+        "ordinal": 2,
+        "text": "result 2 of PublicFromSeed(seed)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/approver/approver_test.go",
+        "decl": "TestInitAndLoadSigner",
+        "ordinal": 3,
+        "text": "result 2 of os.ReadDir(string(d))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/approver/approver_test.go",
+        "decl": "TestInitAndLoadSigner",
+        "ordinal": 4,
+        "text": "result 2 of os.ReadFile(filepath.Join(string(d), e.Name()))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/approver/approver_test.go",
+        "decl": "TestVerifyRejectsTampering",
+        "ordinal": 1,
+        "text": "result 2 of base64.RawURLEncoding.DecodeString(blob)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/approver/approver_test.go",
+        "decl": "TestVerifyRejectsTampering",
+        "ordinal": 2,
+        "text": "result 2 of json.Marshal(e)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/approver/approver_test.go",
+        "decl": "TestVerifyRejectsTampering",
+        "ordinal": 5,
+        "text": "result 2 of json.Marshal(e2)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/bridge/android/bridge_test.go",
         "decl": "TestNestedClientConfigAndHandAddAndRelay",
         "ordinal": 2,
@@ -13135,7 +14206,7 @@
         "kind": "discarded-result",
         "path": "internal/bridge/android/hub.go",
         "decl": "session.handleMediaFetch",
-        "ordinal": 4,
+        "ordinal": 5,
         "text": "result 2 of hasher.Write(slice)"
       },
       {
@@ -13361,6 +14432,13 @@
         "decl": "relayE2E.dialApp",
         "ordinal": 1,
         "text": "result 2 of DecodeB64u(dev.Device, 16)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/bridge/android/robustness_test.go",
+        "decl": "TestPairControlInvalidPermissionGetsExactlyOneReply",
+        "ordinal": 2,
+        "text": "result 2 of b.Write([]byte(`{\"op\":\"pair_start\",\"name\":\"pc\",\"permissions\":[\"bogus\"]}` + \"\\n\" + `{\"op\":\"pair_cancel\"}` + \"\\n\"))"
       },
       {
         "kind": "discarded-result",
@@ -13770,10 +14848,10 @@
       },
       {
         "kind": "discarded-result",
-        "path": "internal/cli/job_notice_test.go",
-        "decl": "TestJobNoticeQueuesExactCallerWithoutServer",
-        "ordinal": 1,
-        "text": "result 2 of store.History(dispatch.JobsRoom, nil, 10)"
+        "path": "internal/cli/live_handoff_timeout_test.go",
+        "decl": "TestLiveHandoffRequestIsBounded",
+        "ordinal": 2,
+        "text": "result 2 of api.ReadRequest(bufio.NewReader(conn))"
       },
       {
         "kind": "discarded-result",
@@ -13856,14 +14934,14 @@
         "kind": "discarded-result",
         "path": "internal/cli/run.go",
         "decl": "runner.paneRunWrapper",
-        "ordinal": 3,
+        "ordinal": 4,
         "text": "result 2 of r.request(\"cli:pane-run:close\", api.MethodPaneClose, api.PaneTarget{PaneID: paneID})"
       },
       {
         "kind": "discarded-result",
         "path": "internal/cli/run.go",
         "decl": "runner.paneRunWrapper",
-        "ordinal": 5,
+        "ordinal": 6,
         "text": "result 2 of r.request(\"cli:pane-run:close\", api.MethodPaneClose, api.PaneTarget{PaneID: target})"
       },
       {
@@ -14110,6 +15188,20 @@
         "decl": "TestMachineImageOutputWaitsForTerminalStatusAndCoalesces",
         "ordinal": 3,
         "text": "result 2 of os.ReadFile(out.Name())"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/client/machine_render_error_test.go",
+        "decl": "TestMachinePaintRepaintsAfterAFailedPaint",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadFile(path)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/client/machine_render_error_test.go",
+        "decl": "TestMachinePaintRepaintsAfterAFailedPaint",
+        "ordinal": 3,
+        "text": "result 2 of host.Write(data[offset:])"
       },
       {
         "kind": "discarded-result",
@@ -15835,6 +16927,20 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/kitty/bounds_test.go",
+        "decl": "TestCompressedImageIsBounded",
+        "ordinal": 4,
+        "text": "result 2 of zlib.NewWriterLevel(\u0026compressed, zlib.BestSpeed)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/kitty/bounds_test.go",
+        "decl": "TestCompressedImageIsBounded",
+        "ordinal": 6,
+        "text": "result 2 of zw.Write(make([]byte, 8\u003c\u003c20))"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/latency/trace.go",
         "decl": "Trace.run",
         "ordinal": 2,
@@ -16031,6 +17137,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/render/frame_bounds_test.go",
+        "decl": "TestFrameSetKeepsWideCellsWhole",
+        "ordinal": 2,
+        "text": "result 2 of emu.Write((\u0026Encoder{}).Frame(f, 0, 0, false))"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/render/graphics_reuse_test.go",
         "decl": "TestGraphicsReuseRemovesOnlyObsoletePlacements",
         "ordinal": 5,
@@ -16182,6 +17295,27 @@
         "decl": "tokenStyle",
         "ordinal": 1,
         "text": "result 2 of strconv.ParseUint(hex, 16, 32)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/render/width_agreement_test.go",
+        "decl": "TestFrameTextMatchesHostCells",
+        "ordinal": 2,
+        "text": "result 2 of host.Write((\u0026Encoder{}).Frame(f, 0, 0, false))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/render/width_agreement_test.go",
+        "decl": "TestTextControlCharactersNeverReachTheHost",
+        "ordinal": 2,
+        "text": "result 2 of host.Write(out)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/render/width_agreement_test.go",
+        "decl": "TestWidthAgreesWithEmulator",
+        "ordinal": 2,
+        "text": "result 2 of e.WriteString(s)"
       },
       {
         "kind": "discarded-result",
@@ -16619,6 +17753,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/server/events_subscribe_deadline_test.go",
+        "decl": "TestEventsSubscribeDropsSubscriberThatStopsReading",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(map[string]string{\"name\": strings.Repeat(\"w\", 4\u003c\u003c10)})"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/server/graphics_file_hub.go",
         "decl": "Server.graphicsSource",
         "ordinal": 1,
@@ -16626,10 +17767,38 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/server/graphics_stream_test.go",
+        "decl": "TestGraphicsStreamRejectsOversizedDataLengthBeforeReading",
+        "ordinal": 2,
+        "text": "result 2 of io.Copy(io.Discard, viewer.rd)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/server/graphics_surface_test.go",
         "decl": "TestGraphicsGeometrySurvivesAPISplitAndZoomWithoutFocusChange",
         "ordinal": 3,
         "text": "result 2 of io.Copy(io.Discard, viewer.rd)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/guard_approver_test.go",
+        "decl": "TestGuardSignedApprovalRelay",
+        "ordinal": 1,
+        "text": "result 2 of f.s.db()"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/guard_approver_test.go",
+        "decl": "TestGuardSignedApprovalRelay",
+        "ordinal": 3,
+        "text": "result 3 of approver.GenerateSeed()"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/guard_approver_test.go",
+        "decl": "TestGuardSignedApprovalRelay",
+        "ordinal": 4,
+        "text": "result 2 of store.Decision(d.DecisionID)"
       },
       {
         "kind": "discarded-result",
@@ -16651,6 +17820,27 @@
         "decl": "TestRevokeGuardExecutionWithoutClaims",
         "ordinal": 2,
         "text": "result 2 of guard.RecordDayApproval(root, cwd)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/guard_provenance.go",
+        "decl": "Server.noteGuardJobSession",
+        "ordinal": 2,
+        "text": "result 2 of jobProcessIdentity(session)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/guard_provenance.go",
+        "decl": "Server.refreshGuardJobSessionsLocked",
+        "ordinal": 3,
+        "text": "result 2 of jobProcessIdentity(sid)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/guard_provenance_test.go",
+        "decl": "TestGuardJobNewSessionUnderDetachedJobProcess",
+        "ordinal": 1,
+        "text": "result 2 of strconv.Atoi(strings.TrimSpace(string(b)))"
       },
       {
         "kind": "discarded-result",
@@ -16717,6 +17907,62 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/server/handoff_commit_test.go",
+        "decl": "TestLiveHandoffImporterRunningFailureRollsBack",
+        "ordinal": 2,
+        "text": "result 2 of ptys[0].Write([]byte(\"printf 'ROLLBACK-%s\\\\n' KEEPS\\n\"))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/handoff_mail_ack_test.go",
+        "decl": "TestHandoffToCurrentImporterLeavesMailToImporter",
+        "ordinal": 1,
+        "text": "result 2 of store.InsertPaneMessage(\"room\", \"\", \"sender\", \"p1\", \"written here\", nil, false, s.app.State().PaneGeneration(1))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/handoff_mail_ack_test.go",
+        "decl": "TestHandoffToLegacyImporterAcknowledgesWrittenMail",
+        "ordinal": 1,
+        "text": "result 2 of store.InsertPaneMessage(\"room\", \"\", \"sender\", \"p1\", \"written here\", nil, false, gen)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/handoff_mail_ack_test.go",
+        "decl": "TestHandoffToLegacyImporterAcknowledgesWrittenMail",
+        "ordinal": 2,
+        "text": "result 2 of store.InsertPaneMessage(\"room\", \"\", \"sender\", \"p1\", \"carried\", nil, false, gen)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/handoff_mail_ack_test.go",
+        "decl": "TestHandoffToLegacyImporterAcknowledgesWrittenMail",
+        "ordinal": 3,
+        "text": "result 2 of store.InsertPaneMessage(\"room\", \"\", \"sender\", \"p1\", \"not written\", nil, false, gen)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/handoff_mail_ack_test.go",
+        "decl": "TestImporterAcknowledgesCarriedMailOnlyWhenWritten",
+        "ordinal": 1,
+        "text": "result 2 of store.InsertPaneMessage(\"room\", \"\", \"sender\", \"p1\", \"written by the retiring server\", nil, false, gen)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/handoff_mail_ack_test.go",
+        "decl": "TestImporterAcknowledgesCarriedMailOnlyWhenWritten",
+        "ordinal": 2,
+        "text": "result 2 of store.InsertPaneMessage(\"room\", \"\", \"sender\", \"p1\", \"carried\", nil, false, gen)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/handoff_mail_ack_test.go",
+        "decl": "TestImporterAcknowledgesCarriedMailOnlyWhenWritten",
+        "ordinal": 3,
+        "text": "result 2 of store.InsertPaneMessage(\"room\", \"\", \"sender\", \"p1\", \"carried to a closed pane\", nil, false, gen)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/server/import_herdr_test.go",
         "decl": "TestImportHerdrRejectChangedSourceAndSpawnFailureWithoutStateChange",
         "ordinal": 1,
@@ -16738,6 +17984,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/server/input_order_test.go",
+        "decl": "TestDisplayInputOrderAcrossConnections",
+        "ordinal": 2,
+        "text": "result 2 of io.Copy(io.Discard, c.conn)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/server/job_boot_test.go",
         "decl": "TestSavedDifferentBootCancellationDoesNotTouchForeignGroup",
         "ordinal": 1,
@@ -16745,17 +17998,17 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/server/job_runner.go",
+        "decl": "RunJobRunner",
+        "ordinal": 1,
+        "text": "result 2 of unix.Getsid(0)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/server/job_startup_test.go",
         "decl": "TestSupervisorStartupDisconnectAbortsRealChild",
         "ordinal": 1,
         "text": "result 2 of strconv.Atoi(candidate)"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/server/jobs.go",
-        "decl": "Server.abortOrphanedJobs",
-        "ordinal": 3,
-        "text": "result 2 of store.MarkCommandCancelled(j.ID)"
       },
       {
         "kind": "discarded-result",
@@ -16774,9 +18027,72 @@
       {
         "kind": "discarded-result",
         "path": "internal/server/jobs.go",
-        "decl": "Server.recordCancellation",
+        "decl": "Server.recordCancellationReason",
         "ordinal": 3,
         "text": "result 2 of fmt.Fprintln(f, \"\\ncancellation_error: \"+reason)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/jobs_legacy_runner_test.go",
+        "decl": "waitJobStatus",
+        "ordinal": 1,
+        "text": "result 2 of store.CommandRow(\"pane-job\")"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/jobs_orphan_notice_test.go",
+        "decl": "TestAbortedOrphanJobWithLiveGroupIsKilledBeforeCancelled",
+        "ordinal": 2,
+        "text": "result 2 of store.CommandRow(\"pane-live\")"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/jobs_orphan_notice_test.go",
+        "decl": "TestAbortedOrphanJobWithLiveGroupIsKilledBeforeCancelled",
+        "ordinal": 3,
+        "text": "result 2 of store.History(dispatch.JobsRoom, nil, 0)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/jobs_resume_cancel_test.go",
+        "decl": "TestReconcileResumesUnmanagedCancelAfterHandoff",
+        "ordinal": 2,
+        "text": "result 2 of store.CommandRow(\"pane-job\")"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/jobs_resume_cancel_test.go",
+        "decl": "TestReconcileResumesUnmanagedCancelAfterHandoff",
+        "ordinal": 3,
+        "text": "result 2 of store.PendingJobMessages()"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/jobs_start_abort_test.go",
+        "decl": "TestFailedStartKillsCommandBeforeCancelledRow",
+        "ordinal": 1,
+        "text": "result 2 of store.CommandRow(\"start-fail\")"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/jobs_unmanaged_identity_test.go",
+        "decl": "TestUnmanagedCancelNeverSignalsReusedPID",
+        "ordinal": 1,
+        "text": "result 2 of store.CommandRow(\"pane-job\")"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/jobs_unmanaged_identity_test.go",
+        "decl": "TestUnmanagedCancelNeverSignalsReusedPID",
+        "ordinal": 2,
+        "text": "result 2 of store.PendingJobMessages()"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/jobs_unmanaged_identity_test.go",
+        "decl": "TestUnmanagedCancelSignalsMatchingRunner",
+        "ordinal": 1,
+        "text": "result 2 of store.CommandRow(\"pane-job\")"
       },
       {
         "kind": "discarded-result",
@@ -16790,7 +18106,35 @@
         "path": "internal/server/mail.go",
         "decl": "Server.readMailSweep",
         "ordinal": 1,
-        "text": "result 2 of store.PendingJobMessages()"
+        "text": "result 2 of store.PendingMessages()"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/mail_ack_shutdown_test.go",
+        "decl": "TestShutdownAcknowledgesWrittenMailBeforeClosingStore",
+        "ordinal": 1,
+        "text": "result 2 of reopened.PendingForAgentCreationOrder(\"p1\")"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/mail_closed_pane_test.go",
+        "decl": "TestMailToClosedPaneFailsAndReleasesPaneID",
+        "ordinal": 2,
+        "text": "result 2 of store.ReservedPaneIDs(s.session)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/mail_closed_pane_test.go",
+        "decl": "TestMailToClosedPaneFailsAndReleasesPaneID",
+        "ordinal": 3,
+        "text": "result 2 of store.ReservedPaneIDs(s.session)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/mail_closed_pane_test.go",
+        "decl": "TestMailToClosedPaneFailsAndReleasesPaneID",
+        "ordinal": 4,
+        "text": "result 2 of store.PendingForAgentCreationOrder(\"p1\")"
       },
       {
         "kind": "discarded-result",
@@ -16910,6 +18254,27 @@
         "decl": "TestStage6aFixTerminalWriteFailure",
         "ordinal": 1,
         "text": "result 2 of config.Decode([]byte(\"[ui.toast]\\ndelivery='terminal'\\n\"))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/notification_show_test.go",
+        "decl": "TestNotificationShowDoesNotBlockAppLoopOnStalledClient",
+        "ordinal": 1,
+        "text": "result 2 of config.Decode([]byte(\"[ui.toast]\\ndelivery='\" + delivery + \"'\\n\"))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/notification_show_test.go",
+        "decl": "TestNotificationShowDoesNotBlockAppLoopOnStalledClient",
+        "ordinal": 3,
+        "text": "result 2 of sink.Write(payload)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/notification_show_test.go",
+        "decl": "TestNotificationShowDoesNotBlockAppLoopOnStalledClient",
+        "ordinal": 5,
+        "text": "result 2 of io.Copy(io.Discard, peer)"
       },
       {
         "kind": "discarded-result",
@@ -18005,6 +19370,20 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/session/durable_test.go",
+        "decl": "TestWriteFileAtomicLeavesOnlyTheTarget",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadFile(path)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/session/durable_test.go",
+        "decl": "TestWriteFileAtomicLeavesOnlyTheTarget",
+        "ordinal": 2,
+        "text": "result 2 of os.ReadDir(dir)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/session/observe_agent.go",
         "decl": "ObserveProcessSession",
         "ordinal": 1,
@@ -18583,6 +19962,13 @@
         "decl": "repoRoot",
         "ordinal": 1,
         "text": "result 2 of os.Getwd()"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "tests/e2e/e2e_test.go",
+        "decl": "session.cliTTY",
+        "ordinal": 2,
+        "text": "result 2 of io.Copy(\u0026out, f)"
       },
       {
         "kind": "discarded-result",
@@ -19185,6 +20571,14 @@
     "darwin/arm64": [
       {
         "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/approver",
+        "function": "keychainFindAddr,keychainAddAddr,keychainFreeAddr,keychainDeleteAddr,keychainInteractionAddr,cfReleaseAddr",
+        "fingerprint": "93ad3034c570820d",
+        "message": "may require checklocks annotation for keychainMu, used with lock held 100% of the time",
+        "count": 5
+      },
+      {
+        "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/assure/guarded",
         "function": "Guarded",
         "fingerprint": "bfeaaf6a2e83bf0a",
@@ -19213,7 +20607,7 @@
         "function": "MobileHub",
         "fingerprint": "689add385161f2b5",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 13
+        "count": 14
       },
       {
         "analyzer": "checklocks",
@@ -19243,9 +20637,17 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/bridge/android",
         "function": "RelayClient",
+        "fingerprint": "91a2a7802006dfab",
+        "message": "may require checklocks annotation for allowMu, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/bridge/android",
+        "function": "RelayClient",
         "fingerprint": "c8d19b705f9646fa",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 7
+        "count": 5
       },
       {
         "analyzer": "checklocks",
@@ -19254,6 +20656,14 @@
         "fingerprint": "194b2296679881f9",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
         "count": 2
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/bridge/android",
+        "function": "logSink",
+        "fingerprint": "83a4bc6cdf47fca9",
+        "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -19274,9 +20684,17 @@
       {
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/bridge/android",
-        "function": "session",
-        "fingerprint": "2b47cef2a0c04e81",
-        "message": "may require checklocks annotation for mu, used with lock held 95% of the time",
+        "function": "relayInbox",
+        "fingerprint": "45c8792b362f8727",
+        "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/bridge/android",
+        "function": "relayInbox",
+        "fingerprint": "7509453be55797a9",
+        "message": "may require checklocks annotation for mu, used with lock held 91% of the time",
         "count": 1
       },
       {
@@ -19286,6 +20704,14 @@
         "fingerprint": "371881db2898aa6f",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
         "count": 19
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/bridge/android",
+        "function": "session",
+        "fingerprint": "af3c1f5ca132d643",
+        "message": "may require checklocks annotation for mu, used with lock held 90% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -19475,8 +20901,8 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "endpointConnection",
-        "fingerprint": "708fce066987bcc4",
-        "message": "may require checklocks annotation for queueMu, used with lock held 92% of the time",
+        "fingerprint": "b436336e87b1415a",
+        "message": "may require checklocks annotation for queueMu, used with lock held 93% of the time",
         "count": 1
       },
       {
@@ -19486,6 +20912,14 @@
         "fingerprint": "d969fb8daa8593df",
         "message": "may require checklocks annotation for queueMu, used with lock held 100% of the time",
         "count": 2
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "endpointConnection",
+        "fingerprint": "ed39c8b99477ee6f",
+        "message": "may require checklocks annotation for queueMu, used with lock held 90% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -19755,6 +21189,14 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/server",
         "function": "Server",
+        "fingerprint": "38f404ded0b09eae",
+        "message": "may require checklocks annotation for apiAdmitMu, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server",
         "fingerprint": "5a6c92d179ebe7cb",
         "message": "may require checklocks annotation for pluginQueueMu, used with lock held 100% of the time",
         "count": 3
@@ -19805,7 +21247,7 @@
         "function": "Server",
         "fingerprint": "c38b3dd39ead43aa",
         "message": "may require checklocks annotation for mailMu, used with lock held 100% of the time",
-        "count": 2
+        "count": 3
       },
       {
         "analyzer": "checklocks",
@@ -19814,6 +21256,14 @@
         "fingerprint": "ca02de36d0b4bf1d",
         "message": "may require checklocks annotation for evMu, used with lock held 100% of the time",
         "count": 2
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server",
+        "fingerprint": "cae1ff045fcf38db",
+        "message": "may require checklocks annotation for mu, used with lock held 91% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -19853,7 +21303,7 @@
         "function": "Server",
         "fingerprint": "ea3849fa5baa0603",
         "message": "may require checklocks annotation for saveWriteMu, used with lock held 100% of the time",
-        "count": 1
+        "count": 2
       },
       {
         "analyzer": "checklocks",
@@ -19861,7 +21311,7 @@
         "function": "Server.liveHandoff",
         "fingerprint": "63e2aaf889f24572",
         "message": "\u0026({param:s}.handoffMu) already unlocked or locked differently (locks: no locks held)",
-        "count": 14
+        "count": 20
       },
       {
         "analyzer": "checklocks",
@@ -19934,6 +21384,14 @@
         "fingerprint": "881c41afa01df0ae",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
         "count": 2
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "errMailTargetNotAgent",
+        "fingerprint": "45fd49f144779880",
+        "message": "may require checklocks annotation for mailDelivery, used with lock held 100% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -20445,6 +21903,14 @@
         "function": "TestIdlePanesStaleDisconnectPreservesConnection",
         "fingerprint": "7224324242b7e6e7",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `attempt` via the assignment(s): - `newRightMachineHarness(...)` to `h` at \u003c位置\u003e, - `m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestInputSequenceContinuesAcrossReconnect",
+        "fingerprint": "d7d77a5a92ca9a4a",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `newInputOrder()` in position 0 - \u003c位置\u003e: result 0 of `newInputOrder()` accessed field `client` via the assignment(s): - `newInputOrder()` to `order` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 3 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -21586,14 +23052,6 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
-        "function": "machineClient.advanceRemoteProbe",
-        "fingerprint": "85362d9d5ebce058",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `attempt` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.autoDisconnect",
         "fingerprint": "6e538b75a7b96760",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `autoDisconnected` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e",
@@ -21773,6 +23231,14 @@
         "function": "machineClient.failAt",
         "fingerprint": "619618ffd89ac265",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.failAt",
+        "fingerprint": "814e1c7a1320eff8",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `attempt` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -22203,8 +23669,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.replayUpgradeQueue",
-        "fingerprint": "7b40b04a6ba10bd2",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e",
+        "fingerprint": "c11bad2fee230e44",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -22493,6 +23959,14 @@
         "function": "machineClient.start",
         "fingerprint": "5ae7e7c31b0945bc",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `status` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.start",
+        "fingerprint": "6c121a53aed6e584",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `inputOrder` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -23210,6 +24684,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/guard",
+        "function": "authorize",
+        "fingerprint": "e68809f81e51331a",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `awaitErr` called `Error()` (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/guard",
         "function": "executable",
         "fingerprint": "720e73e1f3a880cb",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `IsDir()` via the assignment(s): - `os.Stat(p)` to `st` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
@@ -23299,8 +24781,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/input",
         "function": "TestBracketedPaste",
-        "fingerprint": "537df0e40ff84089",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Push()` in position 0 - \u003c位置\u003e: result 0 of `Push()` sliced into via the assignment(s): - `f.Push(...)` to `evs` at \u003c位置\u003e",
+        "fingerprint": "2ad95075f46a242c",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Push()` in position 0 - \u003c位置\u003e: result 0 of `Push()` sliced into via the assignment(s): - `f.Push(...)` to `evs` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -24522,6 +26004,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Store.queryLocked",
+        "fingerprint": "6bee7860c7bf7ae6",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `db()` lacking guarding; used as receiver to call `Decision()` via the assignment(s): - `f.s.db()` to `store` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `s` used as receiver to call `decisionLocked()` - \u003c位置\u003e: read by method receiver `s` used as receiver to call `queryLocked()` - \u003c位置\u003e: read by method receiver `s` accessed field `db`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
         "function": "TestAPIPeerMonitoringSharesPoller",
         "fingerprint": "e85cdb0730516f2b",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `server` called `Close()`",
@@ -24779,6 +26269,14 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/session",
         "function": "File.Validate",
+        "fingerprint": "90271d920c5400dd",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `validTree()` lacking guarding; sliced into via the assignment(s): - `validTree(...)` to `leaves` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/session",
+        "function": "File.Validate",
         "fingerprint": "d331b6df79a677f4",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from local variable `byID` lacking guarding; dereferenced",
         "count": 1
@@ -24789,6 +26287,14 @@
         "function": "ReadCodexQuestions",
         "fingerprint": "30ab6cbc38c1f2ca",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `questions` sliced into (Same nil source could also cause potential nil panic(s) at 5 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/session",
+        "function": "TestMoveAsideKeepsEveryUnusableFile",
+        "fingerprint": "dbc9366a765daa20",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `backups` sliced into (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -25399,7 +26905,7 @@
         "function": "MobileHub",
         "fingerprint": "689add385161f2b5",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 13
+        "count": 14
       },
       {
         "analyzer": "checklocks",
@@ -25429,9 +26935,17 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/bridge/android",
         "function": "RelayClient",
+        "fingerprint": "91a2a7802006dfab",
+        "message": "may require checklocks annotation for allowMu, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/bridge/android",
+        "function": "RelayClient",
         "fingerprint": "c8d19b705f9646fa",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 7
+        "count": 5
       },
       {
         "analyzer": "checklocks",
@@ -25440,6 +26954,14 @@
         "fingerprint": "194b2296679881f9",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
         "count": 2
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/bridge/android",
+        "function": "logSink",
+        "fingerprint": "83a4bc6cdf47fca9",
+        "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -25460,9 +26982,17 @@
       {
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/bridge/android",
-        "function": "session",
-        "fingerprint": "2b47cef2a0c04e81",
-        "message": "may require checklocks annotation for mu, used with lock held 95% of the time",
+        "function": "relayInbox",
+        "fingerprint": "45c8792b362f8727",
+        "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/bridge/android",
+        "function": "relayInbox",
+        "fingerprint": "7509453be55797a9",
+        "message": "may require checklocks annotation for mu, used with lock held 91% of the time",
         "count": 1
       },
       {
@@ -25472,6 +27002,14 @@
         "fingerprint": "371881db2898aa6f",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
         "count": 19
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/bridge/android",
+        "function": "session",
+        "fingerprint": "af3c1f5ca132d643",
+        "message": "may require checklocks annotation for mu, used with lock held 90% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -25661,8 +27199,8 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "endpointConnection",
-        "fingerprint": "708fce066987bcc4",
-        "message": "may require checklocks annotation for queueMu, used with lock held 92% of the time",
+        "fingerprint": "b436336e87b1415a",
+        "message": "may require checklocks annotation for queueMu, used with lock held 93% of the time",
         "count": 1
       },
       {
@@ -25672,6 +27210,14 @@
         "fingerprint": "d969fb8daa8593df",
         "message": "may require checklocks annotation for queueMu, used with lock held 100% of the time",
         "count": 2
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "endpointConnection",
+        "fingerprint": "ed39c8b99477ee6f",
+        "message": "may require checklocks annotation for queueMu, used with lock held 90% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -25941,6 +27487,14 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/server",
         "function": "Server",
+        "fingerprint": "38f404ded0b09eae",
+        "message": "may require checklocks annotation for apiAdmitMu, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server",
         "fingerprint": "5a6c92d179ebe7cb",
         "message": "may require checklocks annotation for pluginQueueMu, used with lock held 100% of the time",
         "count": 3
@@ -25991,7 +27545,7 @@
         "function": "Server",
         "fingerprint": "c38b3dd39ead43aa",
         "message": "may require checklocks annotation for mailMu, used with lock held 100% of the time",
-        "count": 2
+        "count": 3
       },
       {
         "analyzer": "checklocks",
@@ -26000,6 +27554,14 @@
         "fingerprint": "ca02de36d0b4bf1d",
         "message": "may require checklocks annotation for evMu, used with lock held 100% of the time",
         "count": 2
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server",
+        "fingerprint": "cae1ff045fcf38db",
+        "message": "may require checklocks annotation for mu, used with lock held 91% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -26039,7 +27601,7 @@
         "function": "Server",
         "fingerprint": "ea3849fa5baa0603",
         "message": "may require checklocks annotation for saveWriteMu, used with lock held 100% of the time",
-        "count": 1
+        "count": 2
       },
       {
         "analyzer": "checklocks",
@@ -26047,7 +27609,7 @@
         "function": "Server.liveHandoff",
         "fingerprint": "63e2aaf889f24572",
         "message": "\u0026({param:s}.handoffMu) already unlocked or locked differently (locks: no locks held)",
-        "count": 14
+        "count": 20
       },
       {
         "analyzer": "checklocks",
@@ -26120,6 +27682,14 @@
         "fingerprint": "881c41afa01df0ae",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
         "count": 2
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "errMailTargetNotAgent",
+        "fingerprint": "45fd49f144779880",
+        "message": "may require checklocks annotation for mailDelivery, used with lock held 100% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -26631,6 +28201,14 @@
         "function": "TestIdlePanesStaleDisconnectPreservesConnection",
         "fingerprint": "7224324242b7e6e7",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `attempt` via the assignment(s): - `newRightMachineHarness(...)` to `h` at \u003c位置\u003e, - `m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestInputSequenceContinuesAcrossReconnect",
+        "fingerprint": "d7d77a5a92ca9a4a",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `newInputOrder()` in position 0 - \u003c位置\u003e: result 0 of `newInputOrder()` accessed field `client` via the assignment(s): - `newInputOrder()` to `order` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 3 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -27772,14 +29350,6 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
-        "function": "machineClient.advanceRemoteProbe",
-        "fingerprint": "85362d9d5ebce058",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `attempt` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.autoDisconnect",
         "fingerprint": "6e538b75a7b96760",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `autoDisconnected` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e",
@@ -27959,6 +29529,14 @@
         "function": "machineClient.failAt",
         "fingerprint": "619618ffd89ac265",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.failAt",
+        "fingerprint": "814e1c7a1320eff8",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `attempt` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -28389,8 +29967,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.replayUpgradeQueue",
-        "fingerprint": "7b40b04a6ba10bd2",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e",
+        "fingerprint": "c11bad2fee230e44",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -28679,6 +30257,14 @@
         "function": "machineClient.start",
         "fingerprint": "5ae7e7c31b0945bc",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `status` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.start",
+        "fingerprint": "6c121a53aed6e584",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `inputOrder` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -29404,6 +30990,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/guard",
+        "function": "authorize",
+        "fingerprint": "e68809f81e51331a",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `awaitErr` called `Error()` (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/guard",
         "function": "executable",
         "fingerprint": "720e73e1f3a880cb",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `IsDir()` via the assignment(s): - `os.Stat(p)` to `st` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
@@ -29493,8 +31087,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/input",
         "function": "TestBracketedPaste",
-        "fingerprint": "537df0e40ff84089",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Push()` in position 0 - \u003c位置\u003e: result 0 of `Push()` sliced into via the assignment(s): - `f.Push(...)` to `evs` at \u003c位置\u003e",
+        "fingerprint": "2ad95075f46a242c",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Push()` in position 0 - \u003c位置\u003e: result 0 of `Push()` sliced into via the assignment(s): - `f.Push(...)` to `evs` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -30716,6 +32310,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Store.queryLocked",
+        "fingerprint": "6bee7860c7bf7ae6",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `db()` lacking guarding; used as receiver to call `Decision()` via the assignment(s): - `f.s.db()` to `store` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `s` used as receiver to call `decisionLocked()` - \u003c位置\u003e: read by method receiver `s` used as receiver to call `queryLocked()` - \u003c位置\u003e: read by method receiver `s` accessed field `db`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
         "function": "TestAPIPeerMonitoringSharesPoller",
         "fingerprint": "e85cdb0730516f2b",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `server` called `Close()`",
@@ -30973,6 +32575,14 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/session",
         "function": "File.Validate",
+        "fingerprint": "90271d920c5400dd",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `validTree()` lacking guarding; sliced into via the assignment(s): - `validTree(...)` to `leaves` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/session",
+        "function": "File.Validate",
         "fingerprint": "d331b6df79a677f4",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from local variable `byID` lacking guarding; dereferenced",
         "count": 1
@@ -30983,6 +32593,14 @@
         "function": "ReadCodexQuestions",
         "fingerprint": "30ab6cbc38c1f2ca",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `questions` sliced into (Same nil source could also cause potential nil panic(s) at 5 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/session",
+        "function": "TestMoveAsideKeepsEveryUnusableFile",
+        "fingerprint": "dbc9366a765daa20",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `backups` sliced into (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -31584,8 +33202,10 @@
         "internal/api/agent_explain.go",
         "internal/api/agent_prompt.go",
         "internal/api/api.go",
+        "internal/api/api_coverage_test.go",
         "internal/api/api_test.go",
         "internal/api/browser.go",
+        "internal/api/browser_url_test.go",
         "internal/api/client_view.go",
         "internal/api/comms.go",
         "internal/api/decision.go",
@@ -31594,6 +33214,7 @@
         "internal/api/graphics.go",
         "internal/api/graphics_frame_test.go",
         "internal/api/guard_approval_test.go",
+        "internal/api/guard_approver.go",
         "internal/api/guard_grants.go",
         "internal/api/guard_identity.go",
         "internal/api/ids.go",
@@ -31611,6 +33232,13 @@
         "internal/api/types.go",
         "internal/api/upgrade.go",
         "internal/api/worktree.go"
+      ],
+      "github.com/kazuph/ikesu/internal/approver": [
+        "internal/approver/approver.go",
+        "internal/approver/approver_test.go",
+        "internal/approver/keychain_darwin.go",
+        "internal/approver/keychain_darwin_test.go",
+        "internal/approver/state.go"
       ],
       "github.com/kazuph/ikesu/internal/assure/checked": [
         "internal/assure/checked/checked.go",
@@ -31646,11 +33274,14 @@
         "internal/bridge/android/registry.go",
         "internal/bridge/android/registry_resolved_test.go",
         "internal/bridge/android/relay.go",
+        "internal/bridge/android/relay_client_test.go",
         "internal/bridge/android/relay_e2e_test.go",
+        "internal/bridge/android/robustness_test.go",
         "internal/bridge/android/runtime.go",
         "internal/bridge/android/runtime_absence_test.go",
         "internal/bridge/android/screen.go",
-        "internal/bridge/android/screen_test.go"
+        "internal/bridge/android/screen_test.go",
+        "internal/bridge/android/session_order_test.go"
       ],
       "github.com/kazuph/ikesu/internal/bridge/core": [
         "internal/bridge/core/attachments.go",
@@ -31728,6 +33359,8 @@
         "internal/cli/decision_watch_test.go",
         "internal/cli/distribution.go",
         "internal/cli/guard.go",
+        "internal/cli/guard_approver.go",
+        "internal/cli/guard_approver_test.go",
         "internal/cli/guard_audit.go",
         "internal/cli/guard_audit_test.go",
         "internal/cli/guard_grants.go",
@@ -31743,8 +33376,10 @@
         "internal/cli/guard_test.go",
         "internal/cli/help.go",
         "internal/cli/helpers.go",
-        "internal/cli/job_notice_test.go",
+        "internal/cli/list_args_test.go",
+        "internal/cli/live_handoff_timeout_test.go",
         "internal/cli/log_pane_test.go",
+        "internal/cli/log_subcommand_test.go",
         "internal/cli/machine.go",
         "internal/cli/machine_global.go",
         "internal/cli/machine_global_test.go",
@@ -31818,6 +33453,7 @@
         "internal/client/graphics_file_test.go",
         "internal/client/idle_panes.go",
         "internal/client/idle_panes_test.go",
+        "internal/client/input_order_test.go",
         "internal/client/koi_animation.go",
         "internal/client/koi_revision3_test.go",
         "internal/client/koi_test.go",
@@ -31855,6 +33491,7 @@
         "internal/client/machine_pending_input_test.go",
         "internal/client/machine_preset_edge_test.go",
         "internal/client/machine_render.go",
+        "internal/client/machine_render_error_test.go",
         "internal/client/machine_resize_test.go",
         "internal/client/machine_right.go",
         "internal/client/machine_right_test.go",
@@ -31920,6 +33557,7 @@
         "internal/client/ssh_stderr_test.go",
         "internal/client/ssh_test.go",
         "internal/client/stage6b_clipboard_test.go",
+        "internal/client/stale_event_test.go",
         "internal/client/tab_drag.go",
         "internal/client/tab_mouse.go",
         "internal/client/tab_mouse_test.go",
@@ -31945,6 +33583,7 @@
         "internal/config/config_test.go",
         "internal/config/decisions.go",
         "internal/config/decisions_test.go",
+        "internal/config/decode_fuzz_test.go",
         "internal/config/default.go",
         "internal/config/default_transparent_test.go",
         "internal/config/edit.go",
@@ -31957,6 +33596,7 @@
         "internal/config/pane_keys.go",
         "internal/config/plugin_keys.go",
         "internal/config/plugin_keys_test.go",
+        "internal/config/read_file.go",
         "internal/config/reload.go",
         "internal/config/reload_test.go",
         "internal/config/remote_test.go",
@@ -31964,6 +33604,8 @@
         "internal/config/rename_test.go",
         "internal/config/runaway.go",
         "internal/config/runaway_test.go",
+        "internal/config/save_lock.go",
+        "internal/config/save_lock_test.go",
         "internal/config/scrollbar.go",
         "internal/config/scrollbar_test.go",
         "internal/config/settings_test.go",
@@ -31971,6 +33613,7 @@
         "internal/config/sidebar_test.go",
         "internal/config/sidebar_tokens.go",
         "internal/config/sidebar_tokens_test.go",
+        "internal/config/size_limit_test.go",
         "internal/config/stage2_bindings_test.go",
         "internal/config/stage2_chord_bench_test.go",
         "internal/config/stage2_chord_test.go",
@@ -31984,7 +33627,8 @@
       "github.com/kazuph/ikesu/internal/copybuf": [
         "internal/copybuf/copybuf.go",
         "internal/copybuf/copybuf_test.go",
-        "internal/copybuf/main_test.go"
+        "internal/copybuf/main_test.go",
+        "internal/copybuf/motion_bounds_test.go"
       ],
       "github.com/kazuph/ikesu/internal/detect": [
         "internal/detect/activity.go",
@@ -32024,6 +33668,8 @@
         "internal/dispatch/job_files_test.go",
         "internal/dispatch/job_lookup_test.go",
         "internal/dispatch/legacy_generation.go",
+        "internal/dispatch/log_tail.go",
+        "internal/dispatch/log_tail_test.go",
         "internal/dispatch/main_test.go",
         "internal/dispatch/open_concurrent_test.go",
         "internal/dispatch/pane_reservations.go",
@@ -32104,6 +33750,7 @@
         "internal/guard/approved_invocation.go",
         "internal/guard/approved_invocation_test.go",
         "internal/guard/approved_process_darwin.go",
+        "internal/guard/approver_tier_test.go",
         "internal/guard/asks.go",
         "internal/guard/asks_test.go",
         "internal/guard/assets.go",
@@ -32123,6 +33770,12 @@
         "internal/guard/coverage_test.go",
         "internal/guard/danger_line_reason_test.go",
         "internal/guard/day_record_test.go",
+        "internal/guard/day_scope.go",
+        "internal/guard/day_scope_test.go",
+        "internal/guard/decide.go",
+        "internal/guard/decide_exhaustive_test.go",
+        "internal/guard/decide_legacy_test.go",
+        "internal/guard/decide_test.go",
         "internal/guard/decision_log.go",
         "internal/guard/decision_log_test.go",
         "internal/guard/direnv_env.go",
@@ -32153,7 +33806,9 @@
         "internal/guard/impact_stat_darwin.go",
         "internal/guard/impact_test.go",
         "internal/guard/integration_exec_test.go",
+        "internal/guard/job.go",
         "internal/guard/job_notice_test.go",
+        "internal/guard/job_test.go",
         "internal/guard/line.go",
         "internal/guard/line_claim_test.go",
         "internal/guard/line_test.go",
@@ -32162,6 +33817,8 @@
         "internal/guard/marker_boundary_test.go",
         "internal/guard/move.go",
         "internal/guard/move_test.go",
+        "internal/guard/outside_handoff.go",
+        "internal/guard/outside_handoff_test.go",
         "internal/guard/owner_cache_test.go",
         "internal/guard/param_panic_test.go",
         "internal/guard/path_rejection_test.go",
@@ -32276,12 +33933,15 @@
         "internal/input/input_test.go",
         "internal/input/main_test.go",
         "internal/input/mouse_negative_test.go",
+        "internal/input/paste_bound_test.go",
+        "internal/input/pending_bound_test.go",
         "internal/input/pending_bytes_test.go",
         "internal/input/stream_test.go",
         "internal/input/string_utf8_test.go",
         "internal/input/timing_test.go"
       ],
       "github.com/kazuph/ikesu/internal/kitty": [
+        "internal/kitty/bounds_test.go",
         "internal/kitty/diacritics.go",
         "internal/kitty/media.go",
         "internal/kitty/media_test.go",
@@ -32324,6 +33984,7 @@
         "internal/machine/approval_stream.go",
         "internal/machine/approval_test.go",
         "internal/machine/catalog.go",
+        "internal/machine/catalog_corrupt_test.go",
         "internal/machine/catalog_ensure_test.go",
         "internal/machine/catalog_test.go",
         "internal/machine/managed_ssh.go",
@@ -32342,10 +34003,13 @@
       ],
       "github.com/kazuph/ikesu/internal/model": [
         "internal/model/apply.go",
+        "internal/model/apply_layout_replace_test.go",
         "internal/model/focus_stability_test.go",
         "internal/model/geometry.go",
         "internal/model/handoff.go",
         "internal/model/import_session.go",
+        "internal/model/last_workspace_test.go",
+        "internal/model/lifecycle_property_test.go",
         "internal/model/main_test.go",
         "internal/model/model.go",
         "internal/model/model_test.go",
@@ -32356,6 +34020,7 @@
         "internal/model/pane_gaps_test.go",
         "internal/model/pane_label_reuse_test.go",
         "internal/model/pane_numbering_test.go",
+        "internal/model/pane_ref.go",
         "internal/model/plugin_popup_test.go",
         "internal/model/popup.go",
         "internal/model/popup_test.go",
@@ -32399,9 +34064,12 @@
         "internal/platform/platform.go",
         "internal/platform/platform_darwin.go",
         "internal/platform/platform_darwin_test.go",
-        "internal/platform/procstart_darwin_test.go"
+        "internal/platform/procstart_darwin_test.go",
+        "internal/platform/session_test.go"
       ],
       "github.com/kazuph/ikesu/internal/plugin": [
+        "internal/plugin/action_output.go",
+        "internal/plugin/action_output_test.go",
         "internal/plugin/actions.go",
         "internal/plugin/actions_test.go",
         "internal/plugin/bin_path.go",
@@ -32411,6 +34079,7 @@
         "internal/plugin/config_path_test.go",
         "internal/plugin/install.go",
         "internal/plugin/install_test.go",
+        "internal/plugin/isolation_test.go",
         "internal/plugin/links.go",
         "internal/plugin/links_test.go",
         "internal/plugin/main_test.go",
@@ -32459,6 +34128,7 @@
         "internal/render/features_blue_test.go",
         "internal/render/features_ime_test.go",
         "internal/render/frame.go",
+        "internal/render/frame_bounds_test.go",
         "internal/render/graphics.go",
         "internal/render/graphics_clip_test.go",
         "internal/render/graphics_native.go",
@@ -32628,6 +34298,7 @@
         "internal/render/theme_custom.go",
         "internal/render/theme_custom_test.go",
         "internal/render/viewport.go",
+        "internal/render/width_agreement_test.go",
         "internal/render/window_title.go",
         "internal/render/window_title_parity_test.go",
         "internal/render/window_title_safety_test.go",
@@ -32694,8 +34365,10 @@
         "internal/runtime/missed_changes_test.go",
         "internal/runtime/notify_test.go",
         "internal/runtime/osc.go",
+        "internal/runtime/osc_c1_utf8_test.go",
         "internal/runtime/osc_utf8_tap_test.go",
         "internal/runtime/osc_utf8_title_test.go",
+        "internal/runtime/pane_bytes_safety_test.go",
         "internal/runtime/pane_file_link_test.go",
         "internal/runtime/pane_io_test.go",
         "internal/runtime/pane_link.go",
@@ -32703,6 +34376,7 @@
         "internal/runtime/pane_link_hardwrap_test.go",
         "internal/runtime/pane_link_long_test.go",
         "internal/runtime/pane_link_test.go",
+        "internal/runtime/pane_panic_test.go",
         "internal/runtime/parity_read_resize_test.go",
         "internal/runtime/parity_resize_test.go",
         "internal/runtime/preview_line_test.go",
@@ -32843,6 +34517,7 @@
         "internal/server/endpoint_test.go",
         "internal/server/endpoint_view_config_test.go",
         "internal/server/events.go",
+        "internal/server/events_subscribe_deadline_test.go",
         "internal/server/events_type_test.go",
         "internal/server/focus_stability_test.go",
         "internal/server/graphics.go",
@@ -32866,9 +34541,15 @@
         "internal/server/graphics_text_failure_test.go",
         "internal/server/graphics_text_test.go",
         "internal/server/graphics_writer.go",
+        "internal/server/graphics_writer_test.go",
         "internal/server/grok_packet_test.go",
+        "internal/server/guard_answer.go",
+        "internal/server/guard_answer_test.go",
+        "internal/server/guard_approver.go",
+        "internal/server/guard_approver_test.go",
         "internal/server/guard_bridge.go",
         "internal/server/guard_bridge_test.go",
+        "internal/server/guard_day_scope_test.go",
         "internal/server/guard_execution.go",
         "internal/server/guard_execution_test.go",
         "internal/server/guard_grants.go",
@@ -32876,6 +34557,8 @@
         "internal/server/guard_identity.go",
         "internal/server/guard_identity_test.go",
         "internal/server/guard_line_approval_test.go",
+        "internal/server/guard_provenance.go",
+        "internal/server/guard_provenance_test.go",
         "internal/server/guard_reload_barrier_test.go",
         "internal/server/guard_stopping_retry_test.go",
         "internal/server/handlers.go",
@@ -32893,12 +34576,15 @@
         "internal/server/handlers_worktree.go",
         "internal/server/handlers_worktree_test.go",
         "internal/server/handoff.go",
+        "internal/server/handoff_commit_test.go",
         "internal/server/handoff_disconnect_test.go",
         "internal/server/handoff_listener_test.go",
+        "internal/server/handoff_mail_ack_test.go",
         "internal/server/idle_activity_test.go",
         "internal/server/ids.go",
         "internal/server/import_herdr.go",
         "internal/server/import_herdr_test.go",
+        "internal/server/input_order_test.go",
         "internal/server/job_boot_test.go",
         "internal/server/job_cache.go",
         "internal/server/job_loss.go",
@@ -32909,11 +34595,17 @@
         "internal/server/job_startup_test.go",
         "internal/server/job_supervisor.go",
         "internal/server/jobs.go",
+        "internal/server/jobs_legacy_runner_test.go",
         "internal/server/jobs_log.go",
+        "internal/server/jobs_orphan_notice_test.go",
         "internal/server/jobs_process_darwin.go",
+        "internal/server/jobs_resume_cancel_test.go",
         "internal/server/jobs_sidebar_test.go",
+        "internal/server/jobs_start_abort_test.go",
         "internal/server/jobs_test.go",
+        "internal/server/jobs_unmanaged_identity_test.go",
         "internal/server/keys.go",
+        "internal/server/last_close_api_test.go",
         "internal/server/latency.go",
         "internal/server/latency_test.go",
         "internal/server/ledger_blocked_test.go",
@@ -32924,6 +34616,9 @@
         "internal/server/listeners.go",
         "internal/server/loop_stall.go",
         "internal/server/mail.go",
+        "internal/server/mail_ack_shutdown_test.go",
+        "internal/server/mail_agent_gate_test.go",
+        "internal/server/mail_closed_pane_test.go",
         "internal/server/mail_delta_test.go",
         "internal/server/mail_idle_test.go",
         "internal/server/mail_offload_test.go",
@@ -32931,6 +34626,7 @@
         "internal/server/mail_reuse_integration_test.go",
         "internal/server/mail_shutdown_race_test.go",
         "internal/server/mail_slow_pty_test.go",
+        "internal/server/mail_stale_report_test.go",
         "internal/server/mail_typing_test.go",
         "internal/server/main_test.go",
         "internal/server/motion_batch.go",
@@ -32942,6 +34638,7 @@
         "internal/server/notify_body_test.go",
         "internal/server/pane_history.go",
         "internal/server/pane_history_test.go",
+        "internal/server/pane_label_id_form_test.go",
         "internal/server/pane_label_reuse_test.go",
         "internal/server/pane_metadata.go",
         "internal/server/pane_metadata_test.go",
@@ -32963,10 +34660,13 @@
         "internal/server/plugins_test.go",
         "internal/server/prompt_order_test.go",
         "internal/server/proto.go",
+        "internal/server/proto_limit_test.go",
         "internal/server/prune_workspaces.go",
         "internal/server/read_ansi_test.go",
         "internal/server/reload_config.go",
         "internal/server/reload_config_test.go",
+        "internal/server/report_agent_identity_test.go",
+        "internal/server/report_agent_reject_test.go",
         "internal/server/restore.go",
         "internal/server/restore_interrupted.go",
         "internal/server/restore_interrupted_test.go",
@@ -33028,6 +34728,8 @@
         "internal/server/stage5_close_failure_test.go",
         "internal/server/stale_mail_test.go",
         "internal/server/stopping_api_test.go",
+        "internal/server/timeout_ms.go",
+        "internal/server/timeout_ms_test.go",
         "internal/server/upgrade_job.go",
         "internal/server/upgrade_job_test.go",
         "internal/server/viewer_input.go",
@@ -33046,6 +34748,8 @@
         "internal/session/claude_runtime.go",
         "internal/session/codex_questions.go",
         "internal/session/codex_questions_test.go",
+        "internal/session/durable.go",
+        "internal/session/durable_test.go",
         "internal/session/history.go",
         "internal/session/history_test.go",
         "internal/session/main_test.go",
@@ -33242,6 +34946,7 @@
         "internal/tui/qwen_packet_test.go",
         "internal/tui/reload_config.go",
         "internal/tui/reload_config_test.go",
+        "internal/tui/report_agent_exit_test.go",
         "internal/tui/reported_blocker.go",
         "internal/tui/reported_blocker_test.go",
         "internal/tui/resize_input.go",
@@ -33376,7 +35081,8 @@
       "github.com/kazuph/ikesu/internal/weblink": [
         "internal/weblink/open.go",
         "internal/weblink/span.go",
-        "internal/weblink/url.go"
+        "internal/weblink/url.go",
+        "internal/weblink/url_test.go"
       ],
       "github.com/kazuph/ikesu/internal/worktree": [
         "internal/worktree/git.go",
@@ -33384,6 +35090,7 @@
         "internal/worktree/main_test.go",
         "internal/worktree/prune.go",
         "internal/worktree/prune_test.go",
+        "internal/worktree/remove_nested_test.go",
         "internal/worktree/source.go"
       ],
       "github.com/kazuph/ikesu/tests/e2e": [
@@ -33495,8 +35202,10 @@
         "internal/api/agent_explain.go",
         "internal/api/agent_prompt.go",
         "internal/api/api.go",
+        "internal/api/api_coverage_test.go",
         "internal/api/api_test.go",
         "internal/api/browser.go",
+        "internal/api/browser_url_test.go",
         "internal/api/client_view.go",
         "internal/api/comms.go",
         "internal/api/decision.go",
@@ -33505,6 +35214,7 @@
         "internal/api/graphics.go",
         "internal/api/graphics_frame_test.go",
         "internal/api/guard_approval_test.go",
+        "internal/api/guard_approver.go",
         "internal/api/guard_grants.go",
         "internal/api/guard_identity.go",
         "internal/api/ids.go",
@@ -33522,6 +35232,12 @@
         "internal/api/types.go",
         "internal/api/upgrade.go",
         "internal/api/worktree.go"
+      ],
+      "github.com/kazuph/ikesu/internal/approver": [
+        "internal/approver/approver.go",
+        "internal/approver/approver_test.go",
+        "internal/approver/keychain_other.go",
+        "internal/approver/state.go"
       ],
       "github.com/kazuph/ikesu/internal/assure/checked": [
         "internal/assure/checked/checked.go",
@@ -33557,11 +35273,14 @@
         "internal/bridge/android/registry.go",
         "internal/bridge/android/registry_resolved_test.go",
         "internal/bridge/android/relay.go",
+        "internal/bridge/android/relay_client_test.go",
         "internal/bridge/android/relay_e2e_test.go",
+        "internal/bridge/android/robustness_test.go",
         "internal/bridge/android/runtime.go",
         "internal/bridge/android/runtime_absence_test.go",
         "internal/bridge/android/screen.go",
-        "internal/bridge/android/screen_test.go"
+        "internal/bridge/android/screen_test.go",
+        "internal/bridge/android/session_order_test.go"
       ],
       "github.com/kazuph/ikesu/internal/bridge/core": [
         "internal/bridge/core/attachments.go",
@@ -33639,6 +35358,8 @@
         "internal/cli/decision_watch_test.go",
         "internal/cli/distribution.go",
         "internal/cli/guard.go",
+        "internal/cli/guard_approver.go",
+        "internal/cli/guard_approver_test.go",
         "internal/cli/guard_audit.go",
         "internal/cli/guard_audit_test.go",
         "internal/cli/guard_grants.go",
@@ -33654,8 +35375,10 @@
         "internal/cli/guard_test.go",
         "internal/cli/help.go",
         "internal/cli/helpers.go",
-        "internal/cli/job_notice_test.go",
+        "internal/cli/list_args_test.go",
+        "internal/cli/live_handoff_timeout_test.go",
         "internal/cli/log_pane_test.go",
+        "internal/cli/log_subcommand_test.go",
         "internal/cli/machine.go",
         "internal/cli/machine_global.go",
         "internal/cli/machine_global_test.go",
@@ -33729,6 +35452,7 @@
         "internal/client/graphics_file_test.go",
         "internal/client/idle_panes.go",
         "internal/client/idle_panes_test.go",
+        "internal/client/input_order_test.go",
         "internal/client/koi_animation.go",
         "internal/client/koi_revision3_test.go",
         "internal/client/koi_test.go",
@@ -33766,6 +35490,7 @@
         "internal/client/machine_pending_input_test.go",
         "internal/client/machine_preset_edge_test.go",
         "internal/client/machine_render.go",
+        "internal/client/machine_render_error_test.go",
         "internal/client/machine_resize_test.go",
         "internal/client/machine_right.go",
         "internal/client/machine_right_test.go",
@@ -33831,6 +35556,7 @@
         "internal/client/ssh_stderr_test.go",
         "internal/client/ssh_test.go",
         "internal/client/stage6b_clipboard_test.go",
+        "internal/client/stale_event_test.go",
         "internal/client/tab_drag.go",
         "internal/client/tab_mouse.go",
         "internal/client/tab_mouse_test.go",
@@ -33855,6 +35581,7 @@
         "internal/config/config_test.go",
         "internal/config/decisions.go",
         "internal/config/decisions_test.go",
+        "internal/config/decode_fuzz_test.go",
         "internal/config/default.go",
         "internal/config/default_transparent_test.go",
         "internal/config/edit.go",
@@ -33867,6 +35594,7 @@
         "internal/config/pane_keys.go",
         "internal/config/plugin_keys.go",
         "internal/config/plugin_keys_test.go",
+        "internal/config/read_file.go",
         "internal/config/reload.go",
         "internal/config/reload_test.go",
         "internal/config/remote_test.go",
@@ -33874,6 +35602,8 @@
         "internal/config/rename_test.go",
         "internal/config/runaway.go",
         "internal/config/runaway_test.go",
+        "internal/config/save_lock.go",
+        "internal/config/save_lock_test.go",
         "internal/config/scrollbar.go",
         "internal/config/scrollbar_test.go",
         "internal/config/settings_test.go",
@@ -33881,6 +35611,7 @@
         "internal/config/sidebar_test.go",
         "internal/config/sidebar_tokens.go",
         "internal/config/sidebar_tokens_test.go",
+        "internal/config/size_limit_test.go",
         "internal/config/stage2_bindings_test.go",
         "internal/config/stage2_chord_bench_test.go",
         "internal/config/stage2_chord_test.go",
@@ -33894,7 +35625,8 @@
       "github.com/kazuph/ikesu/internal/copybuf": [
         "internal/copybuf/copybuf.go",
         "internal/copybuf/copybuf_test.go",
-        "internal/copybuf/main_test.go"
+        "internal/copybuf/main_test.go",
+        "internal/copybuf/motion_bounds_test.go"
       ],
       "github.com/kazuph/ikesu/internal/detect": [
         "internal/detect/activity.go",
@@ -33934,6 +35666,8 @@
         "internal/dispatch/job_files_test.go",
         "internal/dispatch/job_lookup_test.go",
         "internal/dispatch/legacy_generation.go",
+        "internal/dispatch/log_tail.go",
+        "internal/dispatch/log_tail_test.go",
         "internal/dispatch/main_test.go",
         "internal/dispatch/open_concurrent_test.go",
         "internal/dispatch/pane_reservations.go",
@@ -34013,6 +35747,7 @@
         "internal/guard/approved_invocation.go",
         "internal/guard/approved_invocation_test.go",
         "internal/guard/approved_process_linux.go",
+        "internal/guard/approver_tier_test.go",
         "internal/guard/asks.go",
         "internal/guard/asks_test.go",
         "internal/guard/assets.go",
@@ -34032,6 +35767,12 @@
         "internal/guard/coverage_test.go",
         "internal/guard/danger_line_reason_test.go",
         "internal/guard/day_record_test.go",
+        "internal/guard/day_scope.go",
+        "internal/guard/day_scope_test.go",
+        "internal/guard/decide.go",
+        "internal/guard/decide_exhaustive_test.go",
+        "internal/guard/decide_legacy_test.go",
+        "internal/guard/decide_test.go",
         "internal/guard/decision_log.go",
         "internal/guard/decision_log_test.go",
         "internal/guard/direnv_env.go",
@@ -34062,7 +35803,9 @@
         "internal/guard/impact_stat_linux.go",
         "internal/guard/impact_test.go",
         "internal/guard/integration_exec_test.go",
+        "internal/guard/job.go",
         "internal/guard/job_notice_test.go",
+        "internal/guard/job_test.go",
         "internal/guard/line.go",
         "internal/guard/line_claim_test.go",
         "internal/guard/line_test.go",
@@ -34071,6 +35814,8 @@
         "internal/guard/marker_boundary_test.go",
         "internal/guard/move.go",
         "internal/guard/move_test.go",
+        "internal/guard/outside_handoff.go",
+        "internal/guard/outside_handoff_test.go",
         "internal/guard/owner_cache_test.go",
         "internal/guard/param_panic_test.go",
         "internal/guard/path_rejection_test.go",
@@ -34181,12 +35926,15 @@
         "internal/input/input_test.go",
         "internal/input/main_test.go",
         "internal/input/mouse_negative_test.go",
+        "internal/input/paste_bound_test.go",
+        "internal/input/pending_bound_test.go",
         "internal/input/pending_bytes_test.go",
         "internal/input/stream_test.go",
         "internal/input/string_utf8_test.go",
         "internal/input/timing_test.go"
       ],
       "github.com/kazuph/ikesu/internal/kitty": [
+        "internal/kitty/bounds_test.go",
         "internal/kitty/diacritics.go",
         "internal/kitty/media.go",
         "internal/kitty/media_test.go",
@@ -34229,6 +35977,7 @@
         "internal/machine/approval_stream.go",
         "internal/machine/approval_test.go",
         "internal/machine/catalog.go",
+        "internal/machine/catalog_corrupt_test.go",
         "internal/machine/catalog_ensure_test.go",
         "internal/machine/catalog_test.go",
         "internal/machine/managed_ssh.go",
@@ -34247,10 +35996,13 @@
       ],
       "github.com/kazuph/ikesu/internal/model": [
         "internal/model/apply.go",
+        "internal/model/apply_layout_replace_test.go",
         "internal/model/focus_stability_test.go",
         "internal/model/geometry.go",
         "internal/model/handoff.go",
         "internal/model/import_session.go",
+        "internal/model/last_workspace_test.go",
+        "internal/model/lifecycle_property_test.go",
         "internal/model/main_test.go",
         "internal/model/model.go",
         "internal/model/model_test.go",
@@ -34261,6 +36013,7 @@
         "internal/model/pane_gaps_test.go",
         "internal/model/pane_label_reuse_test.go",
         "internal/model/pane_numbering_test.go",
+        "internal/model/pane_ref.go",
         "internal/model/plugin_popup_test.go",
         "internal/model/popup.go",
         "internal/model/popup_test.go",
@@ -34303,9 +36056,12 @@
         "internal/platform/pasteboard.go",
         "internal/platform/platform.go",
         "internal/platform/platform_linux.go",
-        "internal/platform/procstart_linux_test.go"
+        "internal/platform/procstart_linux_test.go",
+        "internal/platform/session_test.go"
       ],
       "github.com/kazuph/ikesu/internal/plugin": [
+        "internal/plugin/action_output.go",
+        "internal/plugin/action_output_test.go",
         "internal/plugin/actions.go",
         "internal/plugin/actions_test.go",
         "internal/plugin/bin_path.go",
@@ -34315,6 +36071,7 @@
         "internal/plugin/config_path_test.go",
         "internal/plugin/install.go",
         "internal/plugin/install_test.go",
+        "internal/plugin/isolation_test.go",
         "internal/plugin/links.go",
         "internal/plugin/links_test.go",
         "internal/plugin/main_test.go",
@@ -34363,6 +36120,7 @@
         "internal/render/features_blue_test.go",
         "internal/render/features_ime_test.go",
         "internal/render/frame.go",
+        "internal/render/frame_bounds_test.go",
         "internal/render/graphics.go",
         "internal/render/graphics_clip_test.go",
         "internal/render/graphics_native.go",
@@ -34532,6 +36290,7 @@
         "internal/render/theme_custom.go",
         "internal/render/theme_custom_test.go",
         "internal/render/viewport.go",
+        "internal/render/width_agreement_test.go",
         "internal/render/window_title.go",
         "internal/render/window_title_parity_test.go",
         "internal/render/window_title_safety_test.go",
@@ -34597,8 +36356,10 @@
         "internal/runtime/missed_changes_test.go",
         "internal/runtime/notify_test.go",
         "internal/runtime/osc.go",
+        "internal/runtime/osc_c1_utf8_test.go",
         "internal/runtime/osc_utf8_tap_test.go",
         "internal/runtime/osc_utf8_title_test.go",
+        "internal/runtime/pane_bytes_safety_test.go",
         "internal/runtime/pane_file_link_test.go",
         "internal/runtime/pane_io_test.go",
         "internal/runtime/pane_link.go",
@@ -34606,6 +36367,7 @@
         "internal/runtime/pane_link_hardwrap_test.go",
         "internal/runtime/pane_link_long_test.go",
         "internal/runtime/pane_link_test.go",
+        "internal/runtime/pane_panic_test.go",
         "internal/runtime/parity_read_resize_test.go",
         "internal/runtime/parity_resize_test.go",
         "internal/runtime/preview_line_test.go",
@@ -34747,6 +36509,7 @@
         "internal/server/endpoint_test.go",
         "internal/server/endpoint_view_config_test.go",
         "internal/server/events.go",
+        "internal/server/events_subscribe_deadline_test.go",
         "internal/server/events_type_test.go",
         "internal/server/focus_stability_test.go",
         "internal/server/graphics.go",
@@ -34770,9 +36533,15 @@
         "internal/server/graphics_text_failure_test.go",
         "internal/server/graphics_text_test.go",
         "internal/server/graphics_writer.go",
+        "internal/server/graphics_writer_test.go",
         "internal/server/grok_packet_test.go",
+        "internal/server/guard_answer.go",
+        "internal/server/guard_answer_test.go",
+        "internal/server/guard_approver.go",
+        "internal/server/guard_approver_test.go",
         "internal/server/guard_bridge.go",
         "internal/server/guard_bridge_test.go",
+        "internal/server/guard_day_scope_test.go",
         "internal/server/guard_execution.go",
         "internal/server/guard_execution_test.go",
         "internal/server/guard_grants.go",
@@ -34780,6 +36549,8 @@
         "internal/server/guard_identity.go",
         "internal/server/guard_identity_test.go",
         "internal/server/guard_line_approval_test.go",
+        "internal/server/guard_provenance.go",
+        "internal/server/guard_provenance_test.go",
         "internal/server/guard_reload_barrier_test.go",
         "internal/server/guard_stopping_retry_test.go",
         "internal/server/handlers.go",
@@ -34797,12 +36568,15 @@
         "internal/server/handlers_worktree.go",
         "internal/server/handlers_worktree_test.go",
         "internal/server/handoff.go",
+        "internal/server/handoff_commit_test.go",
         "internal/server/handoff_disconnect_test.go",
         "internal/server/handoff_listener_test.go",
+        "internal/server/handoff_mail_ack_test.go",
         "internal/server/idle_activity_test.go",
         "internal/server/ids.go",
         "internal/server/import_herdr.go",
         "internal/server/import_herdr_test.go",
+        "internal/server/input_order_test.go",
         "internal/server/job_boot_test.go",
         "internal/server/job_cache.go",
         "internal/server/job_loss.go",
@@ -34813,11 +36587,17 @@
         "internal/server/job_startup_test.go",
         "internal/server/job_supervisor.go",
         "internal/server/jobs.go",
+        "internal/server/jobs_legacy_runner_test.go",
         "internal/server/jobs_log.go",
+        "internal/server/jobs_orphan_notice_test.go",
         "internal/server/jobs_process_linux.go",
+        "internal/server/jobs_resume_cancel_test.go",
         "internal/server/jobs_sidebar_test.go",
+        "internal/server/jobs_start_abort_test.go",
         "internal/server/jobs_test.go",
+        "internal/server/jobs_unmanaged_identity_test.go",
         "internal/server/keys.go",
+        "internal/server/last_close_api_test.go",
         "internal/server/latency.go",
         "internal/server/latency_test.go",
         "internal/server/ledger_blocked_test.go",
@@ -34828,6 +36608,9 @@
         "internal/server/listeners.go",
         "internal/server/loop_stall.go",
         "internal/server/mail.go",
+        "internal/server/mail_ack_shutdown_test.go",
+        "internal/server/mail_agent_gate_test.go",
+        "internal/server/mail_closed_pane_test.go",
         "internal/server/mail_delta_test.go",
         "internal/server/mail_idle_test.go",
         "internal/server/mail_offload_test.go",
@@ -34835,6 +36618,7 @@
         "internal/server/mail_reuse_integration_test.go",
         "internal/server/mail_shutdown_race_test.go",
         "internal/server/mail_slow_pty_test.go",
+        "internal/server/mail_stale_report_test.go",
         "internal/server/mail_typing_test.go",
         "internal/server/main_test.go",
         "internal/server/motion_batch.go",
@@ -34846,6 +36630,7 @@
         "internal/server/notify_body_test.go",
         "internal/server/pane_history.go",
         "internal/server/pane_history_test.go",
+        "internal/server/pane_label_id_form_test.go",
         "internal/server/pane_label_reuse_test.go",
         "internal/server/pane_metadata.go",
         "internal/server/pane_metadata_test.go",
@@ -34867,10 +36652,13 @@
         "internal/server/plugins_test.go",
         "internal/server/prompt_order_test.go",
         "internal/server/proto.go",
+        "internal/server/proto_limit_test.go",
         "internal/server/prune_workspaces.go",
         "internal/server/read_ansi_test.go",
         "internal/server/reload_config.go",
         "internal/server/reload_config_test.go",
+        "internal/server/report_agent_identity_test.go",
+        "internal/server/report_agent_reject_test.go",
         "internal/server/restore.go",
         "internal/server/restore_interrupted.go",
         "internal/server/restore_interrupted_test.go",
@@ -34932,6 +36720,8 @@
         "internal/server/stage5_close_failure_test.go",
         "internal/server/stale_mail_test.go",
         "internal/server/stopping_api_test.go",
+        "internal/server/timeout_ms.go",
+        "internal/server/timeout_ms_test.go",
         "internal/server/upgrade_job.go",
         "internal/server/upgrade_job_test.go",
         "internal/server/viewer_input.go",
@@ -34950,6 +36740,8 @@
         "internal/session/claude_runtime.go",
         "internal/session/codex_questions.go",
         "internal/session/codex_questions_test.go",
+        "internal/session/durable.go",
+        "internal/session/durable_test.go",
         "internal/session/history.go",
         "internal/session/history_test.go",
         "internal/session/main_test.go",
@@ -35146,6 +36938,7 @@
         "internal/tui/qwen_packet_test.go",
         "internal/tui/reload_config.go",
         "internal/tui/reload_config_test.go",
+        "internal/tui/report_agent_exit_test.go",
         "internal/tui/reported_blocker.go",
         "internal/tui/reported_blocker_test.go",
         "internal/tui/resize_input.go",
@@ -35280,7 +37073,8 @@
       "github.com/kazuph/ikesu/internal/weblink": [
         "internal/weblink/open.go",
         "internal/weblink/span.go",
-        "internal/weblink/url.go"
+        "internal/weblink/url.go",
+        "internal/weblink/url_test.go"
       ],
       "github.com/kazuph/ikesu/internal/worktree": [
         "internal/worktree/git.go",
@@ -35288,6 +37082,7 @@
         "internal/worktree/main_test.go",
         "internal/worktree/prune.go",
         "internal/worktree/prune_test.go",
+        "internal/worktree/remove_nested_test.go",
         "internal/worktree/source.go"
       ],
       "github.com/kazuph/ikesu/tests/e2e": [
@@ -35576,7 +37371,7 @@
   ],
   "specs": {
     "github.com/kazuph/ikesu/internal/cli": {
-      "sha256": "1581800897c41d46fa77915c443f1e96fbc161e201497e6486ea95715f5adaac",
+      "sha256": "7d5b7abe19fac485e495df4c609b95581174e2c71f4035767953cd13d7ec8db7",
       "files": [
         "internal/cli/agent_explain_test.go",
         "internal/cli/agent_prompt_test.go",
@@ -35591,6 +37386,7 @@
         "internal/cli/decision_watch_catalog_test.go",
         "internal/cli/decision_watch_test.go",
         "internal/cli/distribution_signature_darwin_test.go",
+        "internal/cli/guard_approver_test.go",
         "internal/cli/guard_audit_test.go",
         "internal/cli/guard_identity_test.go",
         "internal/cli/guard_log_test.go",
@@ -35599,8 +37395,10 @@
         "internal/cli/guard_sandbox_test.go",
         "internal/cli/guard_stop_test.go",
         "internal/cli/guard_test.go",
-        "internal/cli/job_notice_test.go",
+        "internal/cli/list_args_test.go",
+        "internal/cli/live_handoff_timeout_test.go",
         "internal/cli/log_pane_test.go",
+        "internal/cli/log_subcommand_test.go",
         "internal/cli/machine_global_test.go",
         "internal/cli/machine_run_test.go",
         "internal/cli/machine_test.go",
@@ -35634,7 +37432,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/render": {
-      "sha256": "f153b31125dbdfc556dd7afb123cefe1f6ccd944ed9acb8cd3a360cf3d9f428e",
+      "sha256": "8e40ef5e2664bfb623b05c130bee254d4e1810d9be5c54c2c8b16f093afb73a8",
       "files": [
         "internal/render/agent_priority_test.go",
         "internal/render/agent_ui_contract_test.go",
@@ -35662,6 +37460,7 @@
         "internal/render/endpoint_tab_boundaries_test.go",
         "internal/render/features_blue_test.go",
         "internal/render/features_ime_test.go",
+        "internal/render/frame_bounds_test.go",
         "internal/render/graphics_clip_test.go",
         "internal/render/graphics_native_test.go",
         "internal/render/graphics_overlay_test.go",
@@ -35773,6 +37572,7 @@
         "internal/render/tab_status_test.go",
         "internal/render/theme_contrast_test.go",
         "internal/render/theme_custom_test.go",
+        "internal/render/width_agreement_test.go",
         "internal/render/window_title_parity_test.go",
         "internal/render/window_title_safety_test.go",
         "internal/render/window_title_test.go",
@@ -35783,7 +37583,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/tui": {
-      "sha256": "8fe4f6dfce3b8bfb616c2d544d5e919ef18ffdec7b66822febab92b4332a3f62",
+      "sha256": "77ae16ffd46cc4c855dee3e23c4111b8b1c4a46510b48d52b3c240f33973fcca",
       "files": [
         "internal/tui/agent_ui_dialog_test.go",
         "internal/tui/agent_ui_load_test.go",
@@ -35876,6 +37676,7 @@
         "internal/tui/prune_workspaces_test.go",
         "internal/tui/qwen_packet_test.go",
         "internal/tui/reload_config_test.go",
+        "internal/tui/report_agent_exit_test.go",
         "internal/tui/reported_blocker_test.go",
         "internal/tui/resize_input_test.go",
         "internal/tui/restore_failure_test.go",
@@ -35998,5 +37799,5 @@
       ]
     }
   },
-  "assumptions": "92ae5aae4694d9b3b0376936a9522e31b83cba04e901fb7ca24a0ef21d97845b"
+  "assumptions": "1d3fd99325eaa99adad99ea4d72f8729e95e735702df37a1205809bd4263d43f"
 }

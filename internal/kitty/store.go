@@ -39,7 +39,41 @@ type Store struct {
 	NextID     uint32
 	ChunkKeys  map[string]string
 	ChunkData  []byte
+
+	// tick and used order images by their last transmit or placement, so
+	// the least recently used ones go first when a bound is exceeded.
+	tick uint64
+	used map[uint32]uint64
+	// limits overrides the default bounds (tests use small ones).
+	limits *storeLimits
 }
+
+type storeLimits struct{ images, placements, bytes int }
+
+var defaultLimits = storeLimits{images: MaxImages, placements: MaxPlacements, bytes: MaxStoreBytes}
+
+// Bounds on what one pane may keep. A pane decides what it sends, so the
+// store evicts instead of growing with every image the pane ever showed.
+const (
+	// MaxImageBytes bounds one image's pixel data and its (compressed)
+	// transfer: 64 MiB is a 4096x4096 RGBA image or a 5K screenshot.
+	MaxImageBytes = 64 << 20
+	// MaxStoreBytes bounds the pixel data of all images, like kitty's own
+	// per-screen storage quota (320 MB).
+	MaxStoreBytes = 320 << 20
+	// MaxImages and MaxPlacements bound the counts; past them the least
+	// recently used image (with its placements) and the oldest placement
+	// are dropped. MaxImages leaves room for the renderer's own sprite
+	// cache (7680 koi frames) when a Store models the host terminal.
+	MaxImages     = 8192
+	MaxPlacements = 4096
+)
+
+// MaxPlacementCells bounds a placement's columns and rows. No terminal
+// screen is that large, so a bigger request only scales the image further;
+// the bound keeps a pane-supplied c/r (up to 2^32) from driving the cursor
+// advance and render geometry.
+const MaxPlacementCells = 4096
 
 func number(keys map[string]string, key string, fallback int) int {
 	if value, ok := keys[key]; ok {
@@ -86,6 +120,11 @@ func (s *Store) Handle(data []byte, x, y, cellW, cellH int, alt bool) (string, i
 		s.ChunkKeys = nil
 		s.ChunkData = nil
 		return reply(keys, "EINVAL:invalid base64"), 0, 0, true
+	}
+	if len(s.ChunkData)+len(payload) > MaxImageBytes {
+		s.ChunkKeys = nil
+		s.ChunkData = nil
+		return reply(keys, "EFBIG:image data too large"), 0, 0, true
 	}
 	payload = append(s.ChunkData, payload...)
 	if number(keys, "m", 0) == 1 {
@@ -143,6 +182,7 @@ func (s *Store) Handle(data []byte, x, y, cellW, cellH int, alt bool) (string, i
 		s.Placements = kept
 		if mode == "I" {
 			delete(s.Images, id)
+			delete(s.used, id)
 		}
 		if mode == "A" {
 			for imageID := range s.Images {
@@ -152,6 +192,7 @@ func (s *Store) Handle(data []byte, x, y, cellW, cellH int, alt bool) (string, i
 				}
 				if !used {
 					delete(s.Images, imageID)
+					delete(s.used, imageID)
 				}
 			}
 		}
@@ -166,6 +207,17 @@ func (s *Store) Handle(data []byte, x, y, cellW, cellH int, alt bool) (string, i
 		if err != nil {
 			return reply(keys, err.Error()), 0, 0, true
 		}
+		format, width, height := number(keys, "f", 32), number(keys, "s", 0), number(keys, "v", 0)
+		limit := uint64(MaxImageBytes)
+		if format == 24 || format == 32 {
+			// Raw pixels must be exactly width*height*bpp bytes, so the
+			// declared size bounds both the check and the inflation.
+			declared := uint64(max(width, 0)) * uint64(max(height, 0)) * uint64(format/8)
+			if declared > MaxImageBytes {
+				return reply(keys, "EFBIG:image dimensions too large"), 0, 0, true
+			}
+			limit = declared
+		}
 		if compression := keys["o"]; compression != "" {
 			if compression != "z" {
 				return reply(keys, "ENOTSUP:unsupported compression"), 0, 0, true
@@ -174,14 +226,31 @@ func (s *Store) Handle(data []byte, x, y, cellW, cellH int, alt bool) (string, i
 			if e != nil {
 				return reply(keys, "EINVAL:invalid zlib data"), 0, 0, true
 			}
-			payload, err = io.ReadAll(reader)
+			// Inflate at most one byte past the bound, so a compression
+			// bomb is refused there instead of expanding.
+			payload, err = io.ReadAll(io.LimitReader(reader, int64(limit)+1))
 			reader.Close()
 			if err != nil {
 				return reply(keys, "EINVAL:invalid zlib data"), 0, 0, true
 			}
+			if uint64(len(payload)) > limit {
+				if limit == MaxImageBytes {
+					return reply(keys, "EFBIG:image data too large"), 0, 0, true
+				}
+				return reply(keys, "EINVAL:incorrect pixel data size"), 0, 0, true
+			}
 		}
-		image = Image{ID: id, Format: number(keys, "f", 32), Width: number(keys, "s", 0), Height: number(keys, "v", 0), Data: payload}
+		image = Image{ID: id, Format: format, Width: width, Height: height, Data: payload}
 		if image.Format == 100 {
+			// Check the declared dimensions before decoding: a small PNG can
+			// declare an image of gigabytes.
+			config, e := png.DecodeConfig(bytes.NewReader(payload))
+			if e != nil {
+				return reply(keys, "EINVAL:invalid PNG"), 0, 0, true
+			}
+			if config.Width <= 0 || config.Height <= 0 || uint64(config.Width)*uint64(config.Height)*4 > MaxImageBytes {
+				return reply(keys, "EFBIG:image dimensions too large"), 0, 0, true
+			}
 			decoded, e := png.Decode(bytes.NewReader(payload))
 			if e != nil {
 				return reply(keys, "EINVAL:invalid PNG"), 0, 0, true
@@ -203,7 +272,7 @@ func (s *Store) Handle(data []byte, x, y, cellW, cellH int, alt bool) (string, i
 	if action == "p" && image.Width == 0 {
 		return reply(keys, "ENOENT:image not found"), 0, 0, true
 	}
-	cols, rows := number(keys, "c", 0), number(keys, "r", 0)
+	cols, rows := min(number(keys, "c", 0), MaxPlacementCells), min(number(keys, "r", 0), MaxPlacementCells)
 	virtual := number(keys, "U", 0)
 	if virtual < 0 || virtual > 1 {
 		return reply(keys, "EINVAL:invalid virtual placement"), 0, 0, true
@@ -224,6 +293,7 @@ func (s *Store) Handle(data []byte, x, y, cellW, cellH int, alt bool) (string, i
 			} else {
 				rows = (cols*cellW*image.Height + image.Width*cellH - 1) / (image.Width * cellH)
 			}
+			cols, rows = min(cols, MaxPlacementCells), min(rows, MaxPlacementCells)
 		}
 	}
 	if action != "p" {
@@ -247,6 +317,10 @@ func (s *Store) Handle(data []byte, x, y, cellW, cellH int, alt bool) (string, i
 		s.Placements = kept
 		s.Images[id] = image
 	}
+	s.touch(id)
+	if action == "t" {
+		s.evict(id)
+	}
 	if action == "T" || action == "p" {
 		pid := uint32(number(keys, "p", 0))
 		if pid != 0 {
@@ -261,11 +335,64 @@ func (s *Store) Handle(data []byte, x, y, cellW, cellH int, alt bool) (string, i
 		s.Placements = append(s.Placements, Placement{Image: image, ID: pid, X: x, Y: y, Cols: cols, Rows: rows, Z: number(keys, "z", 0), Alternate: alt, Virtual: virtual == 1,
 			SourceX: number(keys, "x", 0), SourceY: number(keys, "y", 0), SourceWidth: number(keys, "w", 0), SourceHeight: number(keys, "h", 0),
 			OffsetX: number(keys, "X", 0), OffsetY: number(keys, "Y", 0)})
+		s.evict(id)
 		if virtual == 0 && number(keys, "C", 0) == 0 {
 			return reply(keys, "OK"), cols, rows, true
 		}
 	}
 	return reply(keys, "OK"), 0, 0, true
+}
+
+// touch marks image id as the most recently used.
+func (s *Store) touch(id uint32) {
+	if s.used == nil {
+		s.used = map[uint32]uint64{}
+	}
+	s.tick++
+	s.used[id] = s.tick
+}
+
+// evict drops the oldest placements and the least recently used images (with
+// their placements, which share the pixel data) until the store is within
+// its bounds. keep is the image just transmitted or placed.
+func (s *Store) evict(keep uint32) {
+	limits := &defaultLimits
+	if s.limits != nil {
+		limits = s.limits
+	}
+	if extra := len(s.Placements) - limits.placements; extra > 0 {
+		s.Placements = append(s.Placements[:0], s.Placements[extra:]...)
+	}
+	for {
+		total := 0
+		for _, image := range s.Images {
+			total += len(image.Data)
+		}
+		if len(s.Images) <= limits.images && total <= limits.bytes {
+			return
+		}
+		victim, oldest, found := uint32(0), uint64(0), false
+		for id := range s.Images {
+			if id == keep {
+				continue
+			}
+			if tick := s.used[id]; !found || tick < oldest || tick == oldest && id < victim {
+				victim, oldest, found = id, tick, true
+			}
+		}
+		if !found {
+			return
+		}
+		delete(s.Images, victim)
+		delete(s.used, victim)
+		kept := s.Placements[:0]
+		for _, p := range s.Placements {
+			if p.Image.ID != victim {
+				kept = append(kept, p)
+			}
+		}
+		s.Placements = kept
+	}
 }
 
 func reply(keys map[string]string, message string) string {

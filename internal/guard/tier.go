@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"path/filepath"
 	"strings"
 )
 
@@ -117,7 +118,50 @@ func (i Input) unknownValue(v string) bool {
 	return v == unresolvedPlaceholder || i.unknownWords[v]
 }
 
+// registryPublishers は、引数に publish（twine は upload）があれば公開のパッケージレジストリへ
+// 出すコマンド。公開レジストリへの公開は取り消せない（npm は 72 時間後に unpublish できず、
+// crates.io は yank しかできない）ので、--env・-e・--target などの値（npm では npm の設定、
+// cargo ではビルド先の三つ組）が dev でも L2 にしない（BUG-3、2026-12-14）。
+// npx・bunx などの起動役は、その後ろのコマンドが何でも publish の語で公開と見なす（fail closed）。
+var registryPublishers = map[string]string{
+	"npm": "publish", "pnpm": "publish", "yarn": "publish", "bun": "publish", "cargo": "publish",
+	"lerna": "publish", "changeset": "publish", "vsce": "publish", "ovsx": "publish", "poetry": "publish",
+	"uv": "publish", "hatch": "publish", "pdm": "publish", "flit": "publish", "dart": "publish",
+	"flutter": "publish", "jsr": "publish", "deno": "publish", "gem": "push", "twine": "upload",
+	"npx": "publish", "bunx": "publish", "pnpx": "publish", "uvx": "publish", "pipx": "publish",
+}
+
+// registryPublish は、i が公開のパッケージレジストリへの公開か。
+func registryPublish(i Input) bool {
+	cmd := strings.ToLower(filepath.Base(i.Command))
+	word, ok := registryPublishers[cmd]
+	if !ok {
+		return false
+	}
+	// npm は一意な前置き（pu・pub・publ…）を publish と読む（npm 11 の lib/utils/cmd-list.js の
+	// deref が abbrev で解決する。2026-12-14 レビュー）。npx などの起動役は、npm の後ろだけ読む。
+	npm := cmd == "npm"
+	for _, a := range i.Args {
+		low := strings.ToLower(a)
+		if low == word || word != "publish" && low == "publish" || npm && npmPublishAbbrev(low) {
+			return true
+		}
+		if strings.ToLower(filepath.Base(a)) == "npm" {
+			npm = true
+		}
+	}
+	return false
+}
+
+// npmPublishAbbrev は、npm が publish と読む略記か（2文字以上の publish の前置き）。
+func npmPublishAbbrev(a string) bool {
+	return len(a) >= 2 && strings.HasPrefix("publish", a)
+}
+
 func destinationTier(i Input) (int, string) {
+	if registryPublish(i) {
+		return TierL3, DestProd
+	}
 	for _, a := range i.Args {
 		if strings.Contains(strings.ToLower(a), "prod") {
 			return TierL3, DestProd

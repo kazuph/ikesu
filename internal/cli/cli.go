@@ -157,6 +157,12 @@ func (r *runner) socketPath() string {
 
 const requestTimeout = 15 * time.Second
 
+// liveHandoffTimeout bounds server.live_handoff. The server bounds each
+// stage at 30 s (accepted input, the session-ledger wait, the transfer,
+// the final message), then flushes display clients; past this the request
+// fails closed and the server's own deadlines roll the handoff back.
+var liveHandoffTimeout = 3 * time.Minute
+
 // request sends one API request and returns the raw response line. Any
 // transport failure is converted into a server_not_running error response,
 // matching herdr's CLI behavior.
@@ -194,11 +200,16 @@ func (r *runner) requestBefore(id, method string, params any, deadline time.Time
 		return nil, err
 	}
 	defer conn.Close()
+	if method == api.MethodServerLiveHandoff {
+		if limit := time.Now().Add(liveHandoffTimeout); deadline.IsZero() || limit.Before(deadline) {
+			deadline = limit
+		}
+	}
 	if deadline.IsZero() {
 		deadline = time.Now().Add(requestTimeout)
 	}
 	_ = conn.SetDeadline(deadline)
-	if method == api.MethodServerProfile || method == api.MethodPaneWaitForOutput || method == api.MethodDecisionWait || method == api.MethodServerLiveHandoff {
+	if method == api.MethodServerProfile || method == api.MethodPaneWaitForOutput || method == api.MethodDecisionWait {
 		_ = conn.SetDeadline(time.Time{})
 	}
 	if method == api.MethodAgentPrompt {

@@ -27,11 +27,13 @@ const (
 )
 
 // subscriptionKinds maps the dotted subscription names to emit kinds
-// (schema Subscription oneOf). Unknown names are rejected.
+// (schema Subscription oneOf). Unknown names are rejected. The first two
+// lines are ikesu additions (not in the herdr schema); every kind passed to
+// emitEvent must have a name here or subscribers cannot receive it.
 var subscriptionKinds = func() map[string]bool {
 	names := []string{
 		"decision.created", "decision.resolved", "client.view_changed",
-		"browser.updated",
+		"browser.updated", "pane.metadata_updated",
 		"workspace.created", "workspace.updated", "workspace.metadata_updated",
 		"workspace.renamed", "workspace.moved", "workspace.closed",
 		"workspace.focused",
@@ -188,6 +190,14 @@ func (s *Server) afterExec(cmd model.Command, prev *model.StateSnap) {
 	}
 	if len(enteredSpace) > 0 {
 		s.guardPanesMoved(enteredSpace)
+	}
+	// Mail queued for a pane that just closed can never be delivered: sweep
+	// so it fails and stops reserving the pane id.
+	for pid := range prev.Panes {
+		if wi, _ := st.FindPane(pid); wi < 0 {
+			s.requestMailSweep()
+			break
+		}
 	}
 
 	prevWs := map[model.WorkspaceID]model.WsSnap{}
@@ -600,12 +610,21 @@ func (s *Server) serveEvents(conn net.Conn, req *api.Request) {
 	}
 }
 
+// eventWriteTimeout bounds one event write to a subscriber. A subscriber
+// that stops reading misses it and is dropped instead of holding its
+// goroutine and subscription forever. It matches the display clients'
+// clientWriteTimeout.
+var eventWriteTimeout = 5 * time.Second
+
 func writeEvent(conn net.Conn, env api.EventEnvelope) bool {
 	b, err := json.Marshal(env)
 	if err != nil {
 		return true
 	}
 	b = append(b, '\n')
+	if err := conn.SetWriteDeadline(time.Now().Add(eventWriteTimeout)); err != nil {
+		return false
+	}
 	_, err = conn.Write(b)
 	return err == nil
 }
@@ -671,9 +690,9 @@ func (s *Server) eventsWait(ctx context.Context, req *api.Request) api.Response 
 		}
 		return true
 	}
-	timeout := eventWaitDefault
-	if p.TimeoutMs != nil {
-		timeout = time.Duration(*p.TimeoutMs) * time.Millisecond
+	timeout, ok := timeoutMS(p.TimeoutMs, eventWaitDefault)
+	if !ok {
+		return api.Failure(req.ID, api.ErrInvalidRequest, timeoutMSTooLarge)
 	}
 	w := &eventWaiter{match: match, ch: make(chan api.EventEnvelope, 1)}
 	s.evMu.Lock()
@@ -756,9 +775,9 @@ func (s *Server) waitForOutput(ctx context.Context, req *api.Request) api.Respon
 			limit = 1000
 		}
 	}
-	timeout := eventWaitDefault
-	if p.TimeoutMs != nil {
-		timeout = time.Duration(*p.TimeoutMs) * time.Millisecond
+	timeout, ok := timeoutMS(p.TimeoutMs, eventWaitDefault)
+	if !ok {
+		return api.Failure(req.ID, api.ErrInvalidRequest, timeoutMSTooLarge)
 	}
 	deadline := time.Now().Add(timeout)
 	matches := func(line string) bool {

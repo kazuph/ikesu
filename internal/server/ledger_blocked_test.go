@@ -510,7 +510,9 @@ func TestLiveHandoffStartsTransferDeadlineAfterLedger(t *testing.T) {
 	teststate.Lock(t)
 	setLedgerTestTimeouts(t, 50*time.Millisecond, ledgerShutdownWait)
 	original := handoffTransferWait
-	handoffTransferWait = time.Second
+	// The importer must connect within this budget; 1 s was too short for
+	// a race-built importer while the other handoff tests spawn theirs.
+	handoffTransferWait = 2 * time.Second
 	defer func() { handoffTransferWait = original }()
 	dir, done := startLedgerTestEndpoint(t)
 	writer := lockTestLedger(t, "test")
@@ -707,4 +709,53 @@ func captureLedgerStderr(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return logFile.Name()
+}
+
+// LiveHandoff: the ledger wait before the transfer is bounded. A ledger
+// write that never finishes fails the handoff closed: the request gets
+// handoff_failed and the original server keeps serving.
+func TestLiveHandoffLedgerWaitIsBounded(t *testing.T) {
+	if teststate.RunIsolatedParallel(t) {
+		return
+	}
+	teststate.Lock(t)
+	setLedgerTestTimeouts(t, 50*time.Millisecond, ledgerShutdownWait)
+	original := handoffLedgerWait
+	handoffLedgerWait = 300 * time.Millisecond
+	defer func() { handoffLedgerWait = original }()
+	dir, done := startLedgerTestEndpoint(t)
+	writer := lockTestLedger(t, "test")
+	defer func() {
+		_ = writer.Close()
+		stopServer(t, dir, done)
+	}()
+	var before api.PongResult
+	apiOK(t, dir, api.MethodPing, api.EmptyParams{}, &before)
+	reportAgent(t, dir, "p1", "codex", "handoff-ledger-bounded")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, rd := decisionStream(t, dir, api.MethodServerLiveHandoff, api.ServerLiveHandoffParams{ImportExe: &exe})
+	defer conn.Close()
+	waitLedgerLog(t, api.LogPath(dir), "event=handoff.ledger_wait", 1, 2*time.Second)
+	if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var response api.Response
+	if err := json.NewDecoder(rd).Decode(&response); err != nil {
+		t.Fatalf("live-handoff did not answer while the ledger stayed locked: %v", err)
+	}
+	if response.Err == nil || response.Err.Code != "handoff_failed" {
+		t.Fatalf("live-handoff with a locked ledger: %+v", response.Err)
+	}
+	var after api.PongResult
+	apiOK(t, dir, api.MethodPing, api.EmptyParams{}, &after)
+	if after.Generation != before.Generation {
+		t.Fatalf("API owner changed after a refused handoff: %+v, want %+v", after, before)
+	}
+	if err := writer.Exec("COMMIT"); err != nil {
+		t.Fatal(err)
+	}
+	waitLedgerRow(t, "test", "handoff-ledger-bounded")
 }

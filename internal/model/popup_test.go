@@ -28,6 +28,9 @@ func TestG2PopupStableOwnerReorderAndShutdownExactlyOnce(t *testing.T) {
 	if s.Popup == nil || !s.Popup.ResizeLocked {
 		t.Fatal("background close cleared popup state")
 	}
+	// The owner is now the final workspace; closing it needs the home
+	// workspace the screen and API add first (ClosesLastWorkspace).
+	s.Apply(CmdNewWorkspace{Cwd: "/tmp/home", NoFocus: true})
 	count := 0
 	for _, effect := range s.Apply(CmdCloseWorkspace{Index: 0}) {
 		if k, ok := effect.(EffKillPane); ok && k.Pane == pid {
