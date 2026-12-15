@@ -33,7 +33,13 @@ func TestAgySingleQuestionDetection(t *testing.T) {
 	}
 	screen := string(b)
 	quota := "Gemini 5h 3% (2h31m) · wk 6% (6d16h) │ Claude/GPT 5h 0% (<1m) · wk 50% (1d22h)\n"
-	for name, s := range map[string]string{"plain": screen, "with quota": strings.TrimRight(screen, "\n") + "\n" + quota} {
+	// 2026-12-15 (p17): a percentage with nothing to reset shows no "(…)".
+	bareQuota := "Gemini 5h 77% (36m) · wk 35% (4d17h) │ Claude/GPT 5h 0% · wk 0%\n"
+	for name, s := range map[string]string{
+		"plain":                      screen,
+		"with quota":                 strings.TrimRight(screen, "\n") + "\n" + quota,
+		"with quota lacking a reset": strings.TrimRight(screen, "\n") + "\n" + bareQuota,
+	} {
 		if d := Detect("agy", Input{Screen: s}); d.State != Blocked || d.RuleID != "question_prompt" {
 			t.Fatalf("%s: %+v", name, d)
 		}
