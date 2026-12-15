@@ -56,7 +56,9 @@ func shellQuote(arg string) string {
 			break
 		}
 	}
-	if bare {
+	// zsh expands a leading = to a command path (EQUALS) and a leading %
+	// names a job, so such a word is quoted too.
+	if bare && !strings.HasPrefix(arg, "=") && !strings.HasPrefix(arg, "%") {
 		return arg
 	}
 	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
