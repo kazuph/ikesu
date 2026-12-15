@@ -262,7 +262,9 @@ func Check(l Ledger, r Repo) error {
 }
 
 // Regressions lists entries that the head removed or moved to a weaker
-// class, or whose evidence the head dropped. Callers fail the audit on each.
+// class, evidence or properties the head dropped, run configurations it
+// dropped and covered packages it moved to the exclusions. Callers fail the
+// audit on each.
 func Regressions(base, head Ledger) []string {
 	byID := map[string]Entry{}
 	for _, e := range head.Entries {
@@ -286,6 +288,27 @@ func Regressions(base, head Ledger) []string {
 			if !have[Evidence{Kind: ev.Kind, Ref: ev.Ref}] {
 				out = append(out, fmt.Sprintf("証跡の削除: %s %s %s", b.ID, ev.Kind, ev.Ref))
 			}
+		}
+		// A property the entry no longer promises is no longer checked
+		// against its evidence.
+		for _, p := range b.Properties {
+			if !slices.Contains(h.Properties, p) {
+				out = append(out, fmt.Sprintf("性質の削除: %s %s", b.ID, p))
+			}
+		}
+	}
+	// A package that an entry covered in the base and that the head lists as
+	// excluded has lost its coverage entry. A new package excluded from the
+	// start was never covered, so it is not a regression.
+	covered := map[string]bool{}
+	for _, e := range base.Entries {
+		for _, p := range e.Packages {
+			covered[p] = true
+		}
+	}
+	for _, x := range head.Exclusions {
+		if covered[x.Package] {
+			out = append(out, "パッケージの除外への移動: "+x.Package)
 		}
 	}
 	for cfg, jobs := range base.Configs {
