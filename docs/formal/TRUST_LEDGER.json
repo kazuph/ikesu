@@ -37645,7 +37645,7 @@
   ],
   "specs": {
     "github.com/kazuph/ikesu/internal/cli": {
-      "sha256": "7d5b7abe19fac485e495df4c609b95581174e2c71f4035767953cd13d7ec8db7",
+      "sha256": "4a0a72c7e6a7b97ecd12dbea87a41b4bb276e48e017de2fec34e5aee2d0fe693",
       "files": [
         "internal/cli/agent_explain_test.go",
         "internal/cli/agent_prompt_test.go",
