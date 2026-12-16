@@ -24,6 +24,13 @@ func (a *App) mobileMouse(ev input.Event) bool {
 	if !a.mobileSwitcher {
 		return m.Y < 2
 	}
+	if m.Y < 2 {
+		// The open switcher's header reads "switch / × close": a tap closes it.
+		if ev.Kind == input.KindMouseClick && m.Button == uv.MouseLeft {
+			a.mobileSwitcher = false
+		}
+		return true
+	}
 	if ev.Kind == input.KindMouseWheel {
 		if m.Button == uv.MouseWheelUp {
 			a.mobileScroll -= 2
