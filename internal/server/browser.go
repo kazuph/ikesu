@@ -40,6 +40,25 @@ func cloneBrowserState(st api.BrowserState, wsID string) api.BrowserState {
 	return out
 }
 
+// setBrowserWorkspaceOpen tells the screens beside the desktop browser which
+// spaces it is open for, so their right sidebar can give way to the panes.
+func (s *Server) setBrowserWorkspaceOpen(wsID string, open bool) {
+	id, ok := parseWorkspaceID(wsID)
+	if !ok {
+		return
+	}
+	next := maps.Clone(s.app.State().BrowserOpen)
+	if next == nil {
+		next = map[int]bool{}
+	}
+	if open {
+		next[id] = true
+	} else {
+		delete(next, id)
+	}
+	s.app.SetBrowserOpen(next)
+}
+
 func (h *browserHub) deleteWorkspaceURL(wsID string) {
 	if !h.init || wsID == "" || h.state.WorkspaceURLs == nil {
 		return
@@ -215,6 +234,8 @@ func (s *Server) browserRequestOnLoop(req *api.Request) api.Response {
 
 	if wsID != "" {
 		s.browser.state.WorkspaceID = wsID
+		// Ikesu.app applies each command's open state to the space it names.
+		s.setBrowserWorkspaceOpen(wsID, s.browser.state.Open)
 	}
 	s.browser.state.Revision++
 	s.browser.state.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
