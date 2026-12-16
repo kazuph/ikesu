@@ -107,9 +107,12 @@ func MobileOffsetWithForeignOyagoi(s *model.AppState, menu []MenuItem, offset, o
 	return max(0, min(offset, max(0, len(MobileRowsWithForeignOyagoi(s, menu, oyagoi, foreign, generation...))-MobileViewport(s).H)))
 }
 
+// MobileSwitchWidth is the ≡ button at the header's left edge, its divider included.
+const MobileSwitchWidth = 4
+
 func MobileSwitchRect(s *model.AppState) layout.Rect {
-	// Observed distribution header reserves its rightmost ten columns for switch.
-	return layout.Rect{X: max(0, s.Cols-10), Y: 0, W: min(10, s.Cols), H: min(2, s.Rows)}
+	// The ≡ button opens the space switcher from the top-left corner.
+	return layout.Rect{X: 0, Y: 0, W: min(MobileSwitchWidth, s.Cols), H: min(2, s.Rows)}
 }
 
 func MobileViewport(s *model.AppState) layout.Rect {
@@ -133,9 +136,12 @@ func drawMobile(f *Frame, in Input, out *Output) {
 		switchFill.Fg = f.Palette.Text
 	}
 	f.Fill(switcher.X, 0, switcher.W, min(2, s.Rows), " ", switchFill)
+	divider := switcher.X + switcher.W - 1
 	for y := 0; y < min(2, s.Rows); y++ {
-		f.Set(switcher.X, y, "│", uv.Style{Fg: f.Palette.PanelBG, Bg: f.Palette.Surface})
+		f.Set(divider, y, "│", uv.Style{Fg: f.Palette.PanelBG, Bg: f.Palette.Surface})
 	}
+	// Header text starts after the button; ox is the old left edge.
+	ox := switcher.X + switcher.W
 	name := "spaces"
 	if w := s.ActiveWorkspace(); w != nil {
 		name = in.WorkspaceNames[s.Active]
@@ -143,35 +149,37 @@ func drawMobile(f *Frame, in Input, out *Output) {
 			name = WorkspaceDisplayName(w, in.Panes)
 		}
 	}
+	icon := "≡"
+	if in.MobileSwitcher {
+		// The same button closes the open switcher.
+		icon = "×"
+	}
+	f.Text(switcher.X+1, 0, icon, uv.Style{Fg: f.Palette.Text, Bg: f.Palette.Surface, Attrs: uv.AttrBold}, divider)
 	if in.MobileSwitcher {
 		if in.ServerUI {
-			f.Fill(0, 1, switcher.X, 1, " ", uv.Style{Bg: f.Palette.PopupBG})
+			f.Fill(ox, 1, max(0, s.Cols-ox), 1, " ", uv.Style{Bg: f.Palette.PopupBG})
 		}
-		f.Fill(switcher.X+1, 0, max(0, switcher.W-1), 1, " ", uv.Style{Fg: f.Palette.Overlay1, Bg: f.Palette.Surface, Attrs: uv.AttrBold})
-		f.Fill(switcher.X+1, 1, max(0, switcher.W-1), 1, " ", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.Surface, Attrs: uv.AttrBold})
-		f.Fill(0, 0, switcher.X, 1, " ", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG, Attrs: uv.AttrBold})
-		f.Text(0, 0, " switch", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG, Attrs: uv.AttrBold}, switcher.X)
-		f.Text(switcher.X+1, 0, "  close", uv.Style{Fg: f.Palette.Overlay1, Bg: f.Palette.Surface, Attrs: uv.AttrBold}, s.Cols)
-		f.Text(switcher.X+1, 1, "    ×", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.Surface, Attrs: uv.AttrBold}, s.Cols)
+		f.Fill(ox, 0, max(0, s.Cols-ox), 1, " ", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG, Attrs: uv.AttrBold})
+		f.Text(ox, 0, " switch", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG, Attrs: uv.AttrBold}, s.Cols)
+		f.Text(ox, 1, " × close", uv.Style{Fg: f.Palette.Overlay1, Bg: f.Palette.PopupBG}, s.Cols)
 	} else {
-		f.Fill(switcher.X+1, 1, max(0, switcher.W-1), 1, " ", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.Surface, Attrs: uv.AttrBold})
-		f.Text(switcher.X+1, 1, " switch", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.Surface, Attrs: uv.AttrBold}, s.Cols)
 		glyph := wsGlyph(s, s.Active, in)
 		if glyph.Rune == " " {
 			glyph.Rune = "·"
 		}
-		f.Text(1, 0, glyph.Rune, uv.Style{Fg: f.ThemeColor(glyph.Color), Bg: f.Palette.PopupBG}, switcher.X)
-		nameEnd := switcher.X
+		f.Text(ox+1, 0, glyph.Rune, uv.Style{Fg: f.ThemeColor(glyph.Color), Bg: f.Palette.PopupBG}, s.Cols)
+		nameEnd := s.Cols
 		if w := s.ActiveWorkspace(); w != nil {
 			label := fmt.Sprintf(" tab %d", w.ActiveTab+1)
 			if len(w.Tabs) > 1 {
 				label += fmt.Sprintf(" · %d/%d", w.ActiveTab+1, len(w.Tabs))
 			}
-			labelX := switcher.X - ansi.StringWidth(label) - 1
-			nameEnd = labelX - 1
-			f.Text(labelX, 0, label, uv.Style{Fg: f.Palette.Overlay1, Bg: f.Palette.PopupBG}, switcher.X)
+			if labelX := s.Cols - ansi.StringWidth(label) - 1; labelX > ox+1 {
+				nameEnd = labelX - 1
+				f.Text(labelX, 0, label, uv.Style{Fg: f.Palette.Overlay1, Bg: f.Palette.PopupBG}, s.Cols)
+			}
 		}
-		f.Text(3, 0, truncate(name, max(0, nameEnd-3)), uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG, Attrs: uv.AttrBold}, nameEnd)
+		f.Text(ox+3, 0, truncate(name, max(0, nameEnd-ox-3)), uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG, Attrs: uv.AttrBold}, max(ox, nameEnd))
 		counts := map[string]int{}
 		for _, pane := range in.Panes {
 			if pane != nil && pane.Status.Key != "" && pane.Status.Key != "unknown" {
@@ -202,23 +210,24 @@ func drawMobile(f *Frame, in Input, out *Output) {
 			primary = "idle"
 			summary = "all idle"
 		}
-		summaryX := 1
-		if primary == "" && ansi.StringWidth(summary) > max(0, switcher.X-2) {
-			f.Set(1, 1, " ", uv.Style{Fg: f.Palette.Dim, Bg: f.Palette.PopupBG})
-			summary, summaryX = "…", 2
+		summaryX := ox + 1
+		if primary == "" && ansi.StringWidth(summary) > max(0, s.Cols-ox-2) {
+			f.Set(ox+1, 1, " ", uv.Style{Fg: f.Palette.Dim, Bg: f.Palette.PopupBG})
+			summary, summaryX = "…", ox+2
 			style.Fg = f.Palette.Dim
 		}
-		x := f.Text(summaryX, 1, summary, style, switcher.X)
+		x := f.Text(summaryX, 1, summary, style, s.Cols)
 		if in.ServerUI {
 			for _, key := range []string{"blocked", "working", "done", "idle"} {
 				if key == primary || counts[key] == 0 {
 					continue
 				}
-				x = f.Text(x, 1, " · ", uv.Style{Fg: f.Palette.Dim, Bg: f.Palette.PopupBG}, switcher.X)
-				x = f.Text(x, 1, fmt.Sprintf("%d %s", counts[key], key), uv.Style{Fg: f.Palette.Overlay1, Bg: f.Palette.PopupBG}, switcher.X)
+				x = f.Text(x, 1, " · ", uv.Style{Fg: f.Palette.Dim, Bg: f.Palette.PopupBG}, s.Cols)
+				x = f.Text(x, 1, fmt.Sprintf("%d %s", counts[key], key), uv.Style{Fg: f.Palette.Overlay1, Bg: f.Palette.PopupBG}, s.Cols)
 			}
-			if counts["blocked"] > 0 {
-				f.Set(s.Cols-1, 0, "●", uv.Style{Fg: f.Palette.Red, Bg: f.Palette.Surface})
+			if counts["blocked"] > 0 && divider-1 > switcher.X+1 {
+				// A badge in the button's top-right corner, beside ≡.
+				f.Set(divider-1, 0, "●", uv.Style{Fg: f.Palette.Red, Bg: f.Palette.Surface})
 			}
 		}
 	}

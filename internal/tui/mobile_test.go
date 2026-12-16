@@ -1,11 +1,14 @@
 package tui
 
 import (
+	"bytes"
+
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/input"
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/render"
+	"github.com/kazuph/ikesu/internal/runtime"
 	"github.com/kazuph/ikesu/internal/teststate"
 	"reflect"
 	"testing"
@@ -132,5 +135,36 @@ func TestMobileTapOnActiveSpaceOpensItsMenu(t *testing.T) {
 	tap(1)
 	if a.st.Active != 1 || a.menu == nil || a.menu.kind != menuWorkspace || a.menu.ws != 1 || a.mobileSwitcher {
 		t.Fatal("second tap on the shown space did not open its menu")
+	}
+}
+
+// The ≡ button at the top-left opens and closes the switcher; the old
+// top-right corner no longer opens it, and the open header closes it.
+func TestMobileHamburgerAtTopLeftTogglesSwitcher(t *testing.T) {
+	a := NewApp(model.New(t.TempDir(), 60, 30), runtime.NewSupervisor(), &bytes.Buffer{}, "")
+	a.setSidebarConfig(config.Config{}, true)
+	sw := render.MobileSwitchRect(a.st)
+	if sw.X != 0 || sw.W != render.MobileSwitchWidth {
+		t.Fatalf("switch rect %+v", sw)
+	}
+	sidebarEvent(a, input.KindMouseClick, a.st.Cols-2, 1)
+	if a.mobileSwitcher {
+		t.Fatal("the old top-right corner still opens the switcher")
+	}
+	sidebarEvent(a, input.KindMouseClick, sw.X+1, 0)
+	if !a.mobileSwitcher {
+		t.Fatal("≡ did not open the switcher")
+	}
+	sidebarEvent(a, input.KindMouseClick, sw.X+1, 0)
+	if a.mobileSwitcher {
+		t.Fatal("× in the same place did not close the switcher")
+	}
+	sidebarEvent(a, input.KindMouseClick, sw.X+sw.W-1, 1)
+	if !a.mobileSwitcher {
+		t.Fatal("the button's divider column is part of the button")
+	}
+	sidebarEvent(a, input.KindMouseClick, sw.X+sw.W+3, 1)
+	if a.mobileSwitcher {
+		t.Fatal("× close under the title did not close the switcher")
 	}
 }

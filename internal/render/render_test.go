@@ -144,7 +144,7 @@ func TestRenderMobileStatusCountsAndHeader(t *testing.T) {
 	snap.Status = StatusGlyph{Key: "working", Rune: "◐", Color: Yellow}
 	out := Compose(Input{State: s, Panes: map[int]*PaneSnap{pid: snap}})
 	text := screenText(t, out, 100, 24)
-	for _, want := range []string{"◐", "1 working", "switch"} {
+	for _, want := range []string{"◐", "1 working", "≡"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q in:\n%s", want, text)
 		}
