@@ -19,6 +19,8 @@ type Config struct {
 	DangerWords       []string `toml:"danger_words"`
 	ProtectedPatterns []string `toml:"protected_patterns"`
 	WranglerAllow     []string `toml:"wrangler_allow"`
+	// AWSSpaceProfiles は使わない（2026-12-16 から、aws のプロファイルは設定に書かず確認のたびに選ぶ）。
+	// サーバーとペインの間で受け渡す方針の JSON の形を、バージョンの違うもの同士で保つために残している。
 	AWSSpaceProfiles  []string `toml:"aws_space_profiles"`
 	AskTimeoutSeconds *int     `toml:"ask_timeout_seconds"`
 }
@@ -399,7 +401,7 @@ func commandRules(c Config, i Input, cmd string, a []string) Verdict {
 			return askAt("http-write", "HTTPの書き込みには承認が必要です。", tier, DestHTTP)
 		}
 	case "aws":
-		return awsAsk(c, i)
+		return awsAsk(i)
 	case "wrangler":
 		// types (and its --check) reads the config and asks a workerd it starts
 		// on localhost; on 2026-11-26 it succeeded under sandbox-exec with every

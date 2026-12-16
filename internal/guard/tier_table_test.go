@@ -411,9 +411,10 @@ func TestTierTableNpmPublishAbbreviations(t *testing.T) {
 	runTierCases(t, cases)
 }
 
-var awsProfileConfig = Config{AWSSpaceProfiles: []string{"team-ro", "ops.ro"}}
+// 設定には何も書かない。古い設定 aws_space_profiles が残っていても、判定は変わらない。
+var awsProfileConfig = Config{}
 
-// aws_space_profiles に載せたプロファイルを --profile でちょうど1つ指定した aws だけ L2（宛先 aws-profile）。
+// --profile でプロファイルをちょうど1つ指定した aws だけ L2（宛先 aws-profile）。どのプロファイルでもよい。
 // それ以外は今までどおり（ループバックの --endpoint-url は L1、ほかは L3）。
 func TestAWSSpaceProfileTier(t *testing.T) {
 	t.Parallel()
@@ -432,11 +433,24 @@ func TestAWSSpaceProfileTier(t *testing.T) {
 		{awsProfileConfig, l2(`aws --profile ops.ro ec2 describe-instances --region ap-northeast-1`, "ops.ro")},
 		{awsProfileConfig, l2(`aws --profile team-ro ec2 describe-instances | jq .`, "team-ro")},
 		{awsProfileConfig, l2(`AWS_REGION=us-east-1 aws --profile team-ro s3 ls`, "team-ro")},
-		// 載っていない・大文字小文字が違う・設定が空。
-		{awsProfileConfig, askCase(`aws --profile other-ro s3 ls`, "aws", TierL3, DestUnknown)},
-		{awsProfileConfig, askCase(`aws --profile Team-ro s3 ls`, "aws", TierL3, DestUnknown)},
-		{Config{}, askCase(`aws --profile team-ro s3 ls`, "aws", TierL3, DestUnknown)},
-		{Config{AWSSpaceProfiles: []string{}}, askCase(`aws --profile team-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		// 戻せない操作は、プロファイルを指定しても毎回聞く（L3）。
+		{awsProfileConfig, askCase(`aws --profile team-ro dynamodb delete-table --table-name t`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile team-ro ec2 terminate-instances --instance-ids i-1`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile team-ro s3 rm s3://b/k`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile team-ro s3 rb s3://b`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile team-ro s3 mv s3://b/k s3://b/l`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile team-ro s3 sync . s3://b --delete`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile team-ro iam remove-user-from-group --user-name u --group-name g`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile team-ro sqs purge-queue --queue-url q`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile team-ro ecs deregister-task-definition --task-definition t:1`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile team-ro cloudformation DELETE-stack --stack-name s`, "aws", TierL3, DestUnknown)},
+		// プロファイル名そのものに語があっても、操作でなければ L2。
+		{awsProfileConfig, l2(`aws --profile delete-ro s3 ls`, "delete-ro")},
+		{awsProfileConfig, l2(`aws --profile=rm s3 ls`, "rm")},
+		// 設定に書かなくても、どのプロファイルでも L2。古い設定の一覧は見ない。
+		{awsProfileConfig, l2(`aws --profile other-ro s3 ls`, "other-ro")},
+		{Config{AWSSpaceProfiles: []string{"team-ro"}}, l2(`aws --profile other-ro s3 ls`, "other-ro")},
+		{Config{AWSSpaceProfiles: []string{}}, l2(`aws --profile team-ro s3 ls`, "team-ro")},
 		// 省略形・2回・値なし・空・未確定。
 		{awsProfileConfig, askCase(`aws --prof team-ro s3 ls`, "aws", TierL3, DestUnknown)},
 		{awsProfileConfig, askCase(`aws --pro=team-ro s3 ls`, "aws", TierL3, DestUnknown)},
@@ -494,8 +508,8 @@ func TestAWSSpaceProfileTier(t *testing.T) {
 				if v.GrantClass != tc.tierRule {
 					t.Fatalf("%q class=%q want %q", tc.line, v.GrantClass, tc.tierRule)
 				}
-				if want := strings.TrimPrefix(tc.tierRule, "aws-profile."); !strings.Contains(v.Reason, "aws_space_profiles") || !strings.Contains(v.Reason, want) {
-					t.Fatalf("%q reason %q does not name the profile and aws_space_profiles", tc.line, v.Reason)
+				if want := strings.TrimPrefix(tc.tierRule, "aws-profile."); !strings.Contains(v.Reason, "このプロファイルに限って") || !strings.Contains(v.Reason, want) {
+					t.Fatalf("%q reason %q does not name the profile and say the grant covers only it", tc.line, v.Reason)
 				}
 			}
 		})
@@ -545,7 +559,7 @@ func TestAWSSpaceProfileGrantsPerProfile(t *testing.T) {
 	base, _, _ := tierPane(t, false)
 	root := t.TempDir()
 	now := time.Now()
-	c := Config{AWSSpaceProfiles: []string{"team-ro", "ops.ro"}}
+	c := Config{}
 	judge := func(line string, grants []api.GuardSpaceGrant) (Verdict, []string, []api.GuardSpaceGrant) {
 		t.Helper()
 		i, v, err := lineVerdict(c, base, line)
@@ -583,7 +597,7 @@ func TestAWSSpaceProfileGrantsPerProfile(t *testing.T) {
 		t.Fatalf("one profile's grant covered a line with two: classes=%v matched=%v", classes, matched)
 	}
 	// L3 の aws には、許可があっても出さず、覆わない。
-	for _, line := range []string{`aws --profile other-ro s3 ls`, `AWS_PROFILE=other-ro aws --profile team-ro s3 ls`, `aws --profile team-ro configure list`} {
+	for _, line := range []string{`aws s3 ls`, `AWS_PROFILE=other-ro aws --profile team-ro s3 ls`, `aws --profile team-ro configure list`} {
 		v, classes, matched := judge(line, teamGrant)
 		if v.Tier != TierL3 || len(classes) != 0 || len(matched) != 0 {
 			t.Fatalf("%q: tier=%d classes=%v matched=%v", line, v.Tier, classes, matched)
@@ -594,15 +608,27 @@ func TestAWSSpaceProfileGrantsPerProfile(t *testing.T) {
 	}
 }
 
-// スペース許可の class に使えない名前（大文字・記号・長すぎる）は L3 のまま。
+// スペース許可の class にそのまま使えない名前（大文字・記号・長すぎる）も L2。class は名前の
+// ハッシュにし、別の名前（大文字小文字だけ違う名前・そのまま使える名前）の class とは重ならない。
 func TestAWSSpaceProfileClassNames(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("a", 64)
-	c := Config{AWSSpaceProfiles: []string{"Upper", "with space", "a:b", long, "ok_1"}}
-	for profile, tier := range map[string]int{"Upper": TierL3, "with space": TierL3, "a:b": TierL3, long: TierL3, "ok_1": TierL2} {
-		v := awsAsk(c, Input{Command: "aws", Args: []string{"--profile", profile, "s3", "ls"}})
-		if v.Tier != tier {
-			t.Errorf("%q: tier %d want %d", profile, v.Tier, tier)
+	seen := map[string]string{}
+	for _, profile := range []string{"Upper", "upper", "with space", "a:b", long, "ok_1", "h-0123456789abcdef"} {
+		v := awsAsk(Input{Command: "aws", Args: []string{"--profile", profile, "s3", "ls"}})
+		if v.Tier != TierL2 || v.Dest != DestAWSProfile || !api.GuardGrantClass(v.GrantClass) {
+			t.Fatalf("%q: tier %d dest %q class %q", profile, v.Tier, v.Dest, v.GrantClass)
+		}
+		plain := api.GuardGrantClass("aws-profile." + profile)
+		if plain != (v.GrantClass == "aws-profile."+profile) || !plain != strings.HasPrefix(v.GrantClass, "aws-profile-h.") {
+			t.Fatalf("%q: class %q", profile, v.GrantClass)
+		}
+		if other, ok := seen[v.GrantClass]; ok {
+			t.Fatalf("%q and %q share class %q", profile, other, v.GrantClass)
+		}
+		seen[v.GrantClass] = profile
+		if again := awsAsk(Input{Command: "aws", Args: []string{"--profile=" + profile, "s3", "ls"}}); again.GrantClass != v.GrantClass {
+			t.Fatalf("%q: class %q then %q", profile, v.GrantClass, again.GrantClass)
 		}
 	}
 }
