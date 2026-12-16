@@ -107,7 +107,9 @@ func TestSPECExactCopilotFootersAndAnimatedSummary(t *testing.T) {
 		if !strings.Contains(summary.String(), frame) {
 			t.Fatal("summary spinner", summary.String())
 		}
-		if mobileOut.Frame.Cell(1, 1).Content != "1" || mobileOut.Frame.Cell(3, 1).Content != "w" {
+		// The summary follows the ≡ button at the header's left edge.
+		sw := render.MobileSwitchRect(&mobile)
+		if ox := sw.X + sw.W; mobileOut.Frame.Cell(ox+1, 1).Content != "1" || mobileOut.Frame.Cell(ox+3, 1).Content != "w" {
 			t.Fatal("mobile header must retain working count")
 		}
 		var sidebar strings.Builder

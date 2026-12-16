@@ -65,7 +65,7 @@ func (m *machineClient) dragInput(event input.Event) error {
 	onOtherMachine := false
 	for i := range m.sidebar.Hits {
 		hit := &m.sidebar.Hits[i]
-		if hit.Right || !contains(hit.Rect.X, hit.Rect.Y, hit.Rect.W, hit.Rect.H, event.Mouse.X, event.Mouse.Y) {
+		if hit.Right || hit.Check || !contains(hit.Rect.X, hit.Rect.Y, hit.Rect.W, hit.Rect.H, event.Mouse.X, event.Mouse.Y) {
 			continue
 		}
 		if hit.Machine != d.id {

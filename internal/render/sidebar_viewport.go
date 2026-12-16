@@ -21,7 +21,13 @@ type SidebarPosition struct {
 type SidebarView struct {
 	Rows              []SidebarPosition
 	Workspace, Agents SidebarViewport
-	workspaceRows     []SidebarRow
+	// CheckAbove and CheckBelow are the "↑ check" and "↓ check" lines; each
+	// takes the list's first or last row when a space hidden on that side
+	// waits for the human.
+	CheckAbove, CheckBelow SidebarCheck
+	workspaceRows          []SidebarRow
+	// stickyCards scrolls card rows only; headings stay.
+	stickyCards bool
 }
 
 // SidebarSplitY is retained as the workspace footer anchor; there is no panel split.
@@ -41,11 +47,84 @@ func SidebarWorkspaceRect(s *model.AppState) layout.Rect {
 }
 
 func sidebarViewFor(s *model.AppState, panes map[int]*PaneSnap, cfg config.Config, workspaceScroll, agentScroll int, serverUI bool, selected *int, rightPanel *SidebarPanel) SidebarView {
+	full := SidebarWorkspaceRect(s)
+	// Reserving a check row only shrinks the list, which hides no fewer
+	// spaces on either side, so the reservations settle within three passes.
+	top, bottom := 0, 0
+	for pass := 0; ; pass++ {
+		view := sidebarViewLayout(s, panes, cfg, workspaceScroll, agentScroll, serverUI, selected, rightPanel, top, bottom)
+		if full.H < sidebarCheckMinRows {
+			return view
+		}
+		above, below := view.hiddenAttention(s, panes)
+		nextTop, nextBottom := top, bottom
+		if len(above.Glyphs) > 0 {
+			nextTop = 1
+		}
+		if len(below.Glyphs) > 0 {
+			nextBottom = 1
+		}
+		if nextTop == top && nextBottom == bottom || pass >= 2 {
+			r := view.Workspace.Rect
+			if top > 0 {
+				above.Rect = layout.Rect{X: r.X, Y: r.Y - 1, W: r.W, H: 1}
+				view.CheckAbove = above
+			}
+			if bottom > 0 {
+				below.Rect = layout.Rect{X: r.X, Y: r.Y + r.H, W: r.W, H: 1}
+				view.CheckBelow = below
+			}
+			return view
+		}
+		top, bottom = nextTop, nextBottom
+	}
+}
+
+// hiddenAttention collects the spaces that wait for the human but have no
+// visible name row, split by the side they are hidden on, in list order.
+func (v *SidebarView) hiddenAttention(s *model.AppState, panes map[int]*PaneSnap) (above, below SidebarCheck) {
+	r := v.Workspace.Rect
+	visible := make([]bool, len(s.Workspaces))
+	for _, pos := range v.Rows {
+		if !pos.Right && pos.Row.Kind == RowWorkspace && pos.Row.Ws >= 0 && pos.Row.Ws < len(visible) && pos.Y >= r.Y && pos.Y < r.Y+r.H {
+			visible[pos.Row.Ws] = true
+		}
+	}
+	in := Input{Panes: panes}
+	maxOffset := max(0, v.Workspace.Total-r.H)
+	scrolled := 0 // rows the offset counts before this one
+	for _, row := range v.workspaceRows {
+		at := scrolled
+		if !v.stickyCards || row.Kind != RowSection && row.Kind != RowRule {
+			scrolled++
+		}
+		if row.Kind != RowWorkspace || row.Ws < 0 || row.Ws >= len(visible) || visible[row.Ws] {
+			continue
+		}
+		g := wsGlyph(s, row.Ws, in)
+		if !spaceNeedsAttention(g) {
+			continue
+		}
+		side := &below
+		if at < v.Workspace.Offset {
+			side = &above
+		}
+		if len(side.Glyphs) == 0 {
+			side.Scroll = min(at, maxOffset)
+		}
+		side.Glyphs = append(side.Glyphs, g)
+	}
+	return above, below
+}
+
+func sidebarViewLayout(s *model.AppState, panes map[int]*PaneSnap, cfg config.Config, workspaceScroll, agentScroll int, serverUI bool, selected *int, rightPanel *SidebarPanel, checkTop, checkBottom int) SidebarView {
 	a := s.SidebarArea()
 	view := SidebarView{
 		Workspace: SidebarViewport{Rect: SidebarWorkspaceRect(s)},
 		Agents:    SidebarViewport{Rect: RightSidebarListRect(s, rightPanel)},
 	}
+	view.Workspace.Rect.Y += checkTop
+	view.Workspace.Rect.H = max(0, view.Workspace.Rect.H-checkTop-checkBottom)
 	if serverUI {
 		if len(cfg.UI.Sidebar.Agents.Rows) == 0 {
 			cfg.UI.Sidebar.Agents.Rows = [][]config.SidebarToken{{{Token: "workspace"}}, {{Token: "agent"}}}
@@ -53,6 +132,7 @@ func sidebarViewFor(s *model.AppState, panes map[int]*PaneSnap, cfg config.Confi
 	}
 	rows := sidebarRows(s, panes, cfg, selected)
 	stickyCards := serverUI || (s.WorkspaceDensity == "slim" && cfg.UI.Sidebar.Spaces.Rows == nil)
+	view.stickyCards = stickyCards
 	sep := len(rows)
 	for i, r := range rows {
 		if r.Kind == RowSep {
