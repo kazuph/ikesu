@@ -8367,7 +8367,7 @@
         {
           "kind": "exhaustive",
           "ref": "internal/guard.TestDecideExhaustive",
-          "note": "decide が求める事実だけを全値に分けて深さ優先で全列挙（判定6×ティア6×真偽の組×返事12種…）し、葉ごとに上の性質を検査"
+          "note": "decide が求める事実だけを全値に分けて深さ優先で全列挙（判定6×ティア6×真偽の組×返事15種…）し、葉ごとに上の性質を検査"
         },
         {
           "kind": "go-test",
@@ -8376,6 +8376,10 @@
         {
           "kind": "go-test",
           "ref": "internal/guard.TestDecideOptionsNoGrantsAtL3"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/guard.TestDecisionOptionsSpaceDurationGroup"
         },
         {
           "kind": "go-test",

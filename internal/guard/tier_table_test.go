@@ -553,7 +553,7 @@ func TestAWSSpaceProfileShimEnv(t *testing.T) {
 	}
 }
 
-// L2 の確認には 12時間・24時間任せるが出て、許可はプロファイルごと（team-ro の許可で other は通らない）。
+// L2 の確認には 任せる（1・3・6・12・24時間）が出て、許可はプロファイルごと（team-ro の許可で other は通らない）。
 func TestAWSSpaceProfileGrantsPerProfile(t *testing.T) {
 	t.Parallel()
 	base, _, _ := tierPane(t, false)

@@ -17,6 +17,27 @@ struct DialogOption: Decodable {
   let description: String?
   let preview: String?
   let preview_unavailable: Bool?
+  // Options sharing a group are alternatives of one choice (the hours of
+  // 任せる): one card with a pulldown of choice_label and group_label as its title.
+  let group: String?
+  let group_label: String?
+  let choice_label: String?
+}
+
+// The cards a spec shows: each slot is one card. Options sharing a non-empty
+// group form one slot at the place of the first of them, in their order (the
+// first is the pulldown's default); every other option is a slot of its own.
+func optionSlots(_ options: [DialogOption]) -> [[DialogOption]] {
+  var slots: [[DialogOption]] = []
+  var at: [String: Int] = [:]
+  for option in options {
+    if let group = option.group, !group.isEmpty {
+      if let slot = at[group] { slots[slot].append(option); continue }
+      at[group] = slots.count
+    }
+    slots.append([option])
+  }
+  return slots
 }
 
 struct DialogDetail: Decodable {
@@ -408,23 +429,53 @@ final class ChoiceScrollView: NSScrollView {
   }
 }
 
+final class FirstClickPopUpButton: NSPopUpButton {
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override var needsPanelToBecomeKey: Bool { true }
+}
+
 // One option: number, label, description and preview in a clickable card.
+// A grouped slot (several choices) is one card: its group_label and a
+// pulldown of the choices; the card answers with the chosen one.
 final class OptionCard: NSView {
-  let option: DialogOption
+  let choices: [DialogOption]
   let index: Int
   let multi: Bool
   var checked = false { didSet { refresh() } }
   var onClick: ((OptionCard) -> Void)?
+  var onChoiceChange: ((OptionCard) -> Void)?
+  private(set) var choicePopup: FirstClickPopUpButton?
   private var hovering = false { didSet { refresh() } }
   private var descriptionField: RichTextLabel?
   private let mark = NSTextField(labelWithString: "")
   private let box = FirstClickImageView()
 
-  init(option: DialogOption, index: Int, multi: Bool) {
-    self.option = option
+  /// The option this card answers with: the pulldown's choice for a group.
+  var option: DialogOption {
+    let at = choicePopup?.indexOfSelectedItem ?? 0
+    return choices[at >= 0 && at < choices.count ? at : 0]
+  }
+
+  /// Shows the choice with this id (a grouped card); false when the card has none.
+  @discardableResult
+  func choose(id: String) -> Bool {
+    guard let at = choices.firstIndex(where: { $0.id == id }) else { return false }
+    choicePopup?.selectItem(at: at)
+    return true
+  }
+
+  convenience init(option: DialogOption, index: Int, multi: Bool) {
+    self.init(choices: [option], index: index, multi: multi)
+  }
+
+  init(choices: [DialogOption], index: Int, multi: Bool) {
+    precondition(!choices.isEmpty)
+    self.choices = choices
     self.index = index
     self.multi = multi
     super.init(frame: .zero)
+    let option = choices[0]
+    let grouped = choices.count > 1
     translatesAutoresizingMaskIntoConstraints = false
     wantsLayer = true
     layer?.cornerRadius = 8
@@ -440,18 +491,36 @@ final class OptionCard: NSView {
     stack.spacing = 4
     stack.translatesAutoresizingMaskIntoConstraints = false
     let shortcut = index < 9 ? "  ⌘\(index + 1)" : ""
-    let title = label(option.label + shortcut, size: Look.base + 1, weight: .semibold, selectable: false)
+    let heading = grouped ? (option.group_label.flatMap { $0.isEmpty ? nil : $0 } ?? "選ぶ") : option.label
+    let title = label(heading + shortcut, size: Look.base + 1, weight: .semibold, selectable: false)
     stack.addArrangedSubview(title)
-    if let d = option.description, !d.isEmpty {
+    if grouped {
+      // One pulldown for the choices (the hours), first = default; picking one selects the card.
+      let popup = FirstClickPopUpButton(frame: .zero, pullsDown: false)
+      popup.translatesAutoresizingMaskIntoConstraints = false
+      popup.font = NSFont.systemFont(ofSize: Look.base)
+      for choice in choices {
+        popup.addItem(withTitle: choice.choice_label.flatMap { $0.isEmpty ? nil : $0 } ?? choice.label)
+        popup.lastItem?.representedObject = choice.id
+      }
+      popup.selectItem(at: 0)
+      popup.target = self
+      popup.action = #selector(choiceChanged(_:))
+      popup.setAccessibilityLabel(heading)
+      popup.toolTip = "選んでから「回答する」で送ります"
+      choicePopup = popup
+      stack.addArrangedSubview(popup)
+    }
+    if !grouped, let d = option.description, !d.isEmpty {
       let field = richLabel(d, size: Look.small + 1, color: .secondaryLabelColor, selectable: false)
       descriptionField = field
       stack.addArrangedSubview(field)
     }
-    if let p = option.preview, !p.isEmpty {
+    if !grouped, let p = option.preview, !p.isEmpty {
       let box = previewScroll(p)
       stack.addArrangedSubview(box)
       box.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-    } else if option.preview_unavailable == true {
+    } else if !grouped, option.preview_unavailable == true {
       stack.addArrangedSubview(label("プレビューあり（エージェントの画面で確認）", size: Look.small, color: .tertiaryLabelColor, selectable: false))
     }
     addSubview(mark)
@@ -481,6 +550,8 @@ final class OptionCard: NSView {
   }
 
   required init?(coder: NSCoder) { fatalError() }
+
+  @objc private func choiceChanged(_ sender: NSPopUpButton) { onChoiceChange?(self) }
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override var needsPanelToBecomeKey: Bool { true }
@@ -973,6 +1044,14 @@ final class DialogController: NSObject, NSWindowDelegate {
     saveDraft()
   }
 
+  // Picking a choice in a grouped card's pulldown (the hours) also selects
+  // that card; it never sends.
+  func cardChoiceChanged(_ card: OptionCard) {
+    if !card.checked { cardClicked(card); return }
+    refreshSubmit()
+    saveDraft()
+  }
+
   func refreshSubmit() {
     let ready = !checkedIds().isEmpty || !answerText().isEmpty || !attachments.isEmpty
     submitButton.isEnabled = ready && !answerPending && attachmentLoading == 0
@@ -1389,7 +1468,8 @@ final class DialogController: NSObject, NSWindowDelegate {
     // Up to four options share one row. More wrap into rows of four inside a
     // scroll area whose height is capped when sizing the window, so many
     // options never push the window (and its buttons) below the screen.
-    let wrapChoices = spec.options.count > ChoiceLook.perRow
+    let slots = optionSlots(spec.options)
+    let wrapChoices = slots.count > ChoiceLook.perRow
     var choiceRows: [NSStackView] = []
     func choiceRow() -> NSStackView {
       let row = NSStackView()
@@ -1404,14 +1484,15 @@ final class DialogController: NSObject, NSWindowDelegate {
     let fixedChoices = choiceRow()
     if !spec.options.isEmpty {
       let hint = spec.kind == "command_guard"
-        ? "⌘1〜⌘\(min(spec.options.count, 9)) で選んで ⌘↩ で送信。選んだだけでは送りません。"
+        ? "⌘1〜⌘\(min(slots.count, 9)) で選んで ⌘↩ で送信。選んだだけでは送りません。"
         : spec.multi_select
-        ? "当てはまるものを選んで（複数可・⌘1〜⌘\(min(spec.options.count, 9)) でも可）、右下の「回答する」か ⌘↩ で送ります。"
-        : "1つ選んで（⌘1〜⌘\(min(spec.options.count, 9)) でも可）、右下の「回答する」か ⌘↩ で送ります。選んだだけでは送りません。もう一度押すと選択を外せます。"
+        ? "当てはまるものを選んで（複数可・⌘1〜⌘\(min(slots.count, 9)) でも可）、右下の「回答する」か ⌘↩ で送ります。"
+        : "1つ選んで（⌘1〜⌘\(min(slots.count, 9)) でも可）、右下の「回答する」か ⌘↩ で送ります。選んだだけでは送りません。もう一度押すと選択を外せます。"
       full(label(hint, size: Look.small, color: .secondaryLabelColor, selectable: false))
-      for (i, option) in spec.options.enumerated() {
-        let card = OptionCard(option: option, index: i, multi: spec.multi_select)
+      for (i, choices) in slots.enumerated() {
+        let card = OptionCard(choices: choices, index: i, multi: spec.multi_select)
         card.onClick = { [weak self] c in self?.cardClicked(c) }
+        card.onChoiceChange = { [weak self] c in self?.cardChoiceChanged(c) }
         cards.append(card)
         if wrapChoices && i > 0 && i % ChoiceLook.perRow == 0 { _ = choiceRow() }
         choiceRows[choiceRows.count - 1].addArrangedSubview(card)
@@ -1664,7 +1745,11 @@ final class DialogController: NSObject, NSWindowDelegate {
       root.translatesAutoresizingMaskIntoConstraints = false
     }
     if let draft = spec.draft {
-      for card in cards { card.checked = draft.option_ids.contains(card.option.id) }
+      for card in cards {
+        let picked = card.choices.first { draft.option_ids.contains($0.id) }
+        if let picked { card.choose(id: picked.id) }
+        card.checked = picked != nil
+      }
       textView?.string = draft.text
       attachments = draft.attachments ?? []
       refreshAttachments()
