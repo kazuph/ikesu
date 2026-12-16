@@ -2115,13 +2115,6 @@
       {
         "kind": "discarded-error",
         "path": "internal/bridge/core/attachments.go",
-        "decl": "RichService.CacheVideo",
-        "ordinal": 1,
-        "text": "os.Remove(cacheFile)"
-      },
-      {
-        "kind": "discarded-error",
-        "path": "internal/bridge/core/attachments.go",
         "decl": "RichService.Load",
         "ordinal": 1,
         "text": "os.Remove(f)"
@@ -2139,6 +2132,13 @@
         "decl": "RichService.cacheEmptyFile",
         "ordinal": 1,
         "text": "unix.Close(fd)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/bridge/core/attachments.go",
+        "decl": "RichService.cacheMedia",
+        "ordinal": 1,
+        "text": "os.Remove(cacheFile)"
       },
       {
         "kind": "discarded-error",
@@ -7864,16 +7864,16 @@
       {
         "kind": "discarded-result",
         "path": "internal/bridge/core/attachments.go",
-        "decl": "RichService.CacheVideo",
-        "ordinal": 2,
-        "text": "result 2 of json.Marshal(map[string]any{\"action\": \"video\", \"path\": source})"
+        "decl": "RichService.Cleanup",
+        "ordinal": 3,
+        "text": "result 2 of r.remote(ctx, m.Name(), map[string]any{\"action\": \"cleanup\", \"now\": nowMS, \"retention\": retentionMS})"
       },
       {
         "kind": "discarded-result",
         "path": "internal/bridge/core/attachments.go",
-        "decl": "RichService.Cleanup",
-        "ordinal": 3,
-        "text": "result 2 of r.remote(ctx, m.Name(), map[string]any{\"action\": \"cleanup\", \"now\": nowMS, \"retention\": retentionMS})"
+        "decl": "RichService.cacheMedia",
+        "ordinal": 2,
+        "text": "result 2 of json.Marshal(map[string]any{\"action\": \"video\", \"path\": source})"
       },
       {
         "kind": "discarded-result",
@@ -14628,16 +14628,16 @@
       {
         "kind": "discarded-result",
         "path": "internal/bridge/core/attachments.go",
-        "decl": "RichService.CacheVideo",
-        "ordinal": 2,
-        "text": "result 2 of json.Marshal(map[string]any{\"action\": \"video\", \"path\": source})"
+        "decl": "RichService.Cleanup",
+        "ordinal": 3,
+        "text": "result 2 of r.remote(ctx, m.Name(), map[string]any{\"action\": \"cleanup\", \"now\": nowMS, \"retention\": retentionMS})"
       },
       {
         "kind": "discarded-result",
         "path": "internal/bridge/core/attachments.go",
-        "decl": "RichService.Cleanup",
-        "ordinal": 3,
-        "text": "result 2 of r.remote(ctx, m.Name(), map[string]any{\"action\": \"cleanup\", \"now\": nowMS, \"retention\": retentionMS})"
+        "decl": "RichService.cacheMedia",
+        "ordinal": 2,
+        "text": "result 2 of json.Marshal(map[string]any{\"action\": \"video\", \"path\": source})"
       },
       {
         "kind": "discarded-result",
@@ -33613,6 +33613,7 @@
         "internal/bridge/android/bridge_test.go",
         "internal/bridge/android/devices.go",
         "internal/bridge/android/hub.go",
+        "internal/bridge/android/media_catalog_audio_test.go",
         "internal/bridge/android/media_fetch.go",
         "internal/bridge/android/messages.go",
         "internal/bridge/android/noise.go",
@@ -33636,6 +33637,7 @@
         "internal/bridge/core/core_test.go",
         "internal/bridge/core/daemon.go",
         "internal/bridge/core/rich.go",
+        "internal/bridge/core/rich_audio_test.go",
         "internal/bridge/core/rich_image_tab_test.go",
         "internal/bridge/core/rich_page_test.go",
         "internal/bridge/core/spec.go",
@@ -35636,6 +35638,7 @@
         "internal/bridge/android/bridge_test.go",
         "internal/bridge/android/devices.go",
         "internal/bridge/android/hub.go",
+        "internal/bridge/android/media_catalog_audio_test.go",
         "internal/bridge/android/media_fetch.go",
         "internal/bridge/android/messages.go",
         "internal/bridge/android/noise.go",
@@ -35659,6 +35662,7 @@
         "internal/bridge/core/core_test.go",
         "internal/bridge/core/daemon.go",
         "internal/bridge/core/rich.go",
+        "internal/bridge/core/rich_audio_test.go",
         "internal/bridge/core/rich_image_tab_test.go",
         "internal/bridge/core/rich_page_test.go",
         "internal/bridge/core/spec.go",
