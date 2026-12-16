@@ -77,4 +77,16 @@ final class DecisionDialogStateTests: XCTestCase {
         state.updateText("補足")
         XCTAssertEqual(state.submissionPayload(), DecisionSubmissionPayload(decisionID: "d1", optionIDs: ["1", "2"], text: "補足"))
     }
+
+    func testDecisionOptionDecodesGroup() throws {
+        let json = """
+        [{"id": "approve", "label": "承認", "role": "approve"},
+         {"id": "space_1h", "label": "1時間任せる（このスペースの rm）", "role": "approve", "group": "space", "group_label": "任せる（このスペースの rm）"}]
+        """
+        let options = try JSONDecoder().decode([DecisionOption].self, from: Data(json.utf8))
+        XCTAssertNil(options[0].group)
+        XCTAssertNil(options[0].groupLabel)
+        XCTAssertEqual(options[1].group, "space")
+        XCTAssertEqual(options[1].groupLabel, "任せる（このスペースの rm）")
+    }
 }

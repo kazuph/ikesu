@@ -146,7 +146,7 @@ func TestGuardSpaceGrantAuthorization(t *testing.T) {
 		}
 	}
 	// The space grants replace the day permit where they are offered.
-	l2SpaceOpts := []string{"approve", api.GuardSpace12h, api.GuardSpace24h, "reject"}
+	l2SpaceOpts := append(append([]string{"approve"}, api.GuardSpaceOptions...), "reject")
 	l2Opts := []string{"approve", "day_allow", "reject"}
 	plainOpts := []string{"approve", "reject"}
 	// L3 は毎回聞く（2026-12-14 店長の決定）: rm・mv・委ねる（source）は L3 なので、grant class が

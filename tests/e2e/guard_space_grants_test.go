@@ -73,18 +73,21 @@ func TestGuardSpaceGrantAcrossHandoff(t *testing.T) {
 		}
 		s.send("\x02a")
 		s.waitFor("space grant choices on the approval screen", 3*time.Second, func(text string) bool {
-			return strings.Contains(text, "12時間任せる") && strings.Contains(text, "24時間任せる")
+			return strings.Contains(text, "任せる（このスペース") && strings.Contains(text, "◀ 1時間 ▶")
 		})
-		// 承認画面の並びは 承認・（1日許可）・12時間・24時間・却下。一覧の d からはスペース許可が
-		// 抜かれているが、1日許可は残る。
+		// 承認画面の並びは 承認・（1日許可）・任せる・却下。任せるは1行で、時間（1・3・6・12・24時間、
+		// 既定は1時間）を ←→ で選ぶ。一覧の d からはスペース許可が抜かれているが、1日許可は残る。
 		key := 2
 		if slices.ContainsFunc(d.Options, func(o api.DecisionOption) bool { return o.ID == "day_allow" }) {
 			key++
 		}
-		if option == api.GuardSpace24h {
-			key++
+		s.send(strconv.Itoa(key))
+		for i := 1; i <= slices.Index(api.GuardSpaceOptions, option); i++ {
+			hours := fmt.Sprintf("◀ %d時間 ▶", int(api.GuardSpaceDuration(api.GuardSpaceOptions[i])/time.Hour))
+			s.send("\x1b[C")
+			s.waitFor(hours+" on the approval screen", 3*time.Second, func(text string) bool { return strings.Contains(text, hours) })
 		}
-		s.send(strconv.Itoa(key) + "\r")
+		s.send("\r")
 	}
 	check := func(command, name string) string {
 		t.Helper()

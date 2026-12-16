@@ -609,4 +609,67 @@ final class MacDialogUnificationTests: XCTestCase {
         controller.close()
         XCTAssertNil(controller.fullscreenVideoSession)
     }
+
+    /// The guard's space grants (1・3・6・12・24時間, one group) are one card: 任せる with
+    /// an hours pulldown defaulting to 1時間, so the row holds 承認・任せる・却下
+    /// instead of wrapping. The card answers with the chosen hours' option id.
+    @MainActor
+    func testGroupedOptionsAreOneCardWithHoursPulldown() throws {
+        let button = "任せる（このスペースの http-write）"
+        let hours = ["1", "3", "6", "12", "24"]
+        let grouped = hours.map { h in
+            "{\"id\": \"space_\(h)h\", \"label\": \"\(h)時間\(button)\", \"group\": \"space\", \"group_label\": \"\(button)\", \"choice_label\": \"\(h)時間\"}"
+        }.joined(separator: ",")
+        func make(draft: String = "") throws -> DialogController {
+            let specJSON = """
+            {
+              "kind": "command_guard",
+              "window_title": "判断待ち",
+              "title": "実行確認: curl",
+              "options": [{"id": "approve", "label": "承認"}, \(grouped), {"id": "reject", "label": "却下"}],
+              "multi_select": false,
+              "allow_text": true\(draft)
+            }
+            """
+            let spec = try JSONDecoder().decode(DialogSpec.self, from: Data(specJSON.utf8))
+            let controller = DialogController(spec: spec, specPath: "/tmp/ikesu-group-test.json")
+            controller.build()
+            return controller
+        }
+        let controller = try make()
+        var emitted: [[String: Any]] = []
+        controller.onEmit = { emitted.append($0) }
+        XCTAssertEqual(controller.cards.map(\.option.id), ["approve", "space_1h", "reject"])
+        let card = controller.cards[1]
+        let popup = try XCTUnwrap(card.choicePopup)
+        XCTAssertEqual(popup.itemTitles, hours.map { "\($0)時間" })
+        XCTAssertEqual(popup.indexOfSelectedItem, 0)
+        XCTAssertNil(controller.cards[0].choicePopup)
+        XCTAssertNil(controller.cards[2].choicePopup)
+
+        // ⌘2 picks the grouped card at its default; picking 12時間 keeps it selected.
+        controller.cardClicked(card)
+        XCTAssertEqual(controller.checkedIds(), ["space_1h"])
+        popup.selectItem(at: 3)
+        controller.cardChoiceChanged(card)
+        XCTAssertEqual(controller.checkedIds(), ["space_12h"])
+        controller.submit()
+        let answer = emitted.first { ($0["result"] as? String) == "answer" }
+        XCTAssertEqual(answer?["option_ids"] as? [String], ["space_12h"])
+        controller.close()
+
+        // Choosing hours on an unselected card selects it; a saved draft restores the hours.
+        let other = try make()
+        other.onEmit = { _ in }
+        other.cardClicked(other.cards[0])
+        other.cards[1].choicePopup?.selectItem(at: 4)
+        other.cardChoiceChanged(other.cards[1])
+        XCTAssertEqual(other.checkedIds(), ["space_24h"])
+        other.close()
+        let restored = try make(draft: ", \"draft\": {\"option_ids\": [\"space_6h\"], \"text\": \"\"}")
+        restored.onEmit = { _ in }
+        XCTAssertEqual(restored.checkedIds(), ["space_6h"])
+        XCTAssertEqual(restored.cards[1].choicePopup?.titleOfSelectedItem, "6時間")
+        restored.close()
+    }
 }
