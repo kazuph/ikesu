@@ -125,35 +125,77 @@ func (s *approvalState) current() *api.Decision {
 	return nil
 }
 
+// optionSlot is the index in api.DecisionOptionSlots of the option with id, or -1.
+// Options sharing a Group are one slot: one row with a choice of hours.
+func optionSlot(slots [][]int, options []api.DecisionOption, id string) int {
+	for n, slot := range slots {
+		for _, i := range slot {
+			if options[i].ID == id {
+				return n
+			}
+		}
+	}
+	return -1
+}
+
+// selectOption selects the slot with that number. A grouped slot selects its
+// first (default) choice unless one of its choices is already selected.
 func (s *approvalState) selectOption(number int) {
 	d := s.current()
-	if d != nil && number > 0 && number <= len(d.Options) {
-		s.selected = d.Options[number-1].ID
+	if d == nil {
+		return
+	}
+	slots := api.DecisionOptionSlots(d.Options)
+	if number > 0 && number <= len(slots) && optionSlot(slots, d.Options, s.selected) != number-1 {
+		s.selected = d.Options[slots[number-1][0]].ID
 	}
 }
 
-// moveSelection selects the option above (-1) or below (+1) the current one;
-// with nothing selected, down picks the first option and up the last.
+// moveSelection selects the slot above (-1) or below (+1) the current one;
+// with nothing selected, down picks the first slot and up the last.
 func (s *approvalState) moveSelection(step int) {
 	d := s.current()
 	if d == nil || len(d.Options) == 0 {
 		return
 	}
-	at := -1
-	for i, option := range d.Options {
-		if option.ID == s.selected {
-			at = i
-		}
-	}
+	slots := api.DecisionOptionSlots(d.Options)
+	at := optionSlot(slots, d.Options, s.selected)
+	next := at
 	switch {
 	case at < 0 && step > 0:
-		at = 0
+		next = 0
 	case at < 0:
-		at = len(d.Options) - 1
+		next = len(slots) - 1
 	default:
-		at = min(len(d.Options)-1, max(0, at+step))
+		next = min(len(slots)-1, max(0, at+step))
 	}
-	s.selected, s.follow = d.Options[at].ID, true
+	if next != at {
+		s.selected = d.Options[slots[next][0]].ID
+	}
+	s.follow = true
+}
+
+// moveChoice picks the previous (-1) or next (+1) choice of the selected
+// grouped slot (the hours of 任せる); other slots ignore it.
+func (s *approvalState) moveChoice(step int) bool {
+	d := s.current()
+	if d == nil {
+		return false
+	}
+	slots := api.DecisionOptionSlots(d.Options)
+	at := optionSlot(slots, d.Options, s.selected)
+	if at < 0 || len(slots[at]) < 2 {
+		return false
+	}
+	slot := slots[at]
+	for k, i := range slot {
+		if d.Options[i].ID == s.selected {
+			s.selected = d.Options[slot[min(len(slot)-1, max(0, k+step))]].ID
+			break
+		}
+	}
+	s.follow = true
+	return true
 }
 
 func (s *approvalState) selectedReject() bool {
