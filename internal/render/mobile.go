@@ -5,107 +5,8 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/kazuph/ikesu/internal/layout"
-	"github.com/kazuph/ikesu/internal/machine"
 	"github.com/kazuph/ikesu/internal/model"
 )
-
-// Rows are shared by drawing and tapping; list headings have no hit action.
-func MobileRows(s *model.AppState, menu []MenuItem, oyagoi ...int) []SidebarRow {
-	hq := 0
-	if len(oyagoi) > 0 {
-		hq = oyagoi[0]
-	}
-	return mobileRows(s, menu, hq, nil)
-}
-
-func mobileRows(s *model.AppState, menu []MenuItem, hq int, generation *string) []SidebarRow {
-	rows := []SidebarRow{}
-	matched := false
-	for i, ws := range s.Workspaces {
-		if hq > 0 && ws.ID == hq && (generation == nil || *generation != "" && ws.Generation == *generation) {
-			rows = append(rows, SidebarRow{Kind: RowMobileOyagoi}, SidebarRow{Kind: RowWorkspace, Ws: i}, SidebarRow{Kind: RowGit, Ws: i})
-			matched = true
-			break
-		}
-	}
-	if hq > 0 && !matched {
-		hq = 0
-	}
-	if hq == 0 {
-		rows = append(rows, SidebarRow{Kind: RowMobileSpaces}, SidebarRow{Kind: RowMobileNewWorkspace})
-	}
-	for _, sec := range model.SectionOrder {
-		if hq != 0 && sec == model.SectionWork {
-			rows = append(rows, SidebarRow{Kind: RowMobileSpaces}, SidebarRow{Kind: RowMobileNewWorkspace})
-		}
-		found := false
-		for i, w := range s.Workspaces {
-			if w.ID != hq && w.SidebarSection() == sec && !s.WorktreeHidden(i) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			continue
-		}
-		rows = append(rows, SidebarRow{Kind: RowSection, Section: sec})
-		if s.CollapsedSections[sec] {
-			continue
-		}
-		for i, w := range s.Workspaces {
-			if w.ID != hq && w.SidebarSection() == sec && !s.WorktreeHidden(i) {
-				rows = append(rows, SidebarRow{Kind: RowWorkspace, Ws: i}, SidebarRow{Kind: RowGit, Ws: i})
-			}
-		}
-	}
-	rows = append(rows, SidebarRow{Kind: RowMobileTabs}, SidebarRow{Kind: RowMobileNewTab})
-	if ws := s.ActiveWorkspace(); ws != nil {
-		for i := range ws.Tabs {
-			rows = append(rows, SidebarRow{Kind: RowMobileTab, Line: i})
-			if s.PhoneTabRows {
-				rows = append(rows, SidebarRow{Kind: RowMobileTab, Line: i, Continuation: true})
-			}
-		}
-	}
-	rows = append(rows, SidebarRow{Kind: RowMobileMenu})
-	for i := range menu {
-		rows = append(rows, SidebarRow{Kind: RowMobileMenuItem, Line: i})
-	}
-	return rows
-}
-
-func MobileRowsWithForeignOyagoi(s *model.AppState, menu []MenuItem, oyagoi int, foreign string, generation ...string) []SidebarRow {
-	if foreign != "" && oyagoi == 0 {
-		rows := MobileRows(s, menu, -1)
-		return append([]SidebarRow{{Kind: RowMobileOyagoi}, {Kind: RowMobileForeignOyagoi}}, rows...)
-	}
-	if len(generation) != 0 {
-		return mobileRows(s, menu, oyagoi, &generation[0])
-	}
-	return MobileRows(s, menu, oyagoi)
-}
-
-func MobileRowsWithCollapsedOyagoi(s *model.AppState, menu []MenuItem, oyagoi int, foreign string, collapsed bool, generation string) []SidebarRow {
-	rows := MobileRowsWithForeignOyagoi(s, menu, oyagoi, foreign, generation)
-	if !collapsed {
-		return rows
-	}
-	for i, row := range rows {
-		if row.Kind != RowMobileOyagoi {
-			continue
-		}
-		end := i + 1
-		for end < len(rows) && (rows[end].Kind == RowWorkspace || rows[end].Kind == RowGit || rows[end].Kind == RowMobileForeignOyagoi) {
-			end++
-		}
-		return append(rows[:i+1], rows[end:]...)
-	}
-	return rows
-}
-
-func MobileOffsetWithForeignOyagoi(s *model.AppState, menu []MenuItem, offset, oyagoi int, foreign string, generation ...string) int {
-	return max(0, min(offset, max(0, len(MobileRowsWithForeignOyagoi(s, menu, oyagoi, foreign, generation...))-MobileViewport(s).H)))
-}
 
 // MobileSwitchWidth is the ≡ button at the header's left edge, with the
 // blank cells around the icon (no divider line).
@@ -116,15 +17,78 @@ func MobileSwitchRect(s *model.AppState) layout.Rect {
 	return layout.Rect{X: 0, Y: 0, W: min(MobileSwitchWidth, s.Cols), H: min(2, s.Rows)}
 }
 
-func MobileViewport(s *model.AppState) layout.Rect {
-	return layout.Rect{X: 0, Y: 3, W: s.Cols, H: max(0, s.Rows-3)}
+func mobileTabLabel(w *model.Workspace) string {
+	label := fmt.Sprintf(" tab %d", w.ActiveTab+1)
+	if len(w.Tabs) > 1 {
+		label += fmt.Sprintf(" · %d/%d", w.ActiveTab+1, len(w.Tabs))
+	}
+	return label
 }
 
-func MobileOffset(s *model.AppState, menu []MenuItem, offset int, oyagoi ...int) int {
-	return max(0, min(offset, max(0, len(MobileRows(s, menu, oyagoi...))-MobileViewport(s).H)))
+// MobileTabLabelRect is the header's " tab N · i/n" label while the switcher
+// is closed; a tap on it moves to the next tab.
+func MobileTabLabelRect(s *model.AppState) layout.Rect {
+	w := s.ActiveWorkspace()
+	if w == nil || s.Rows < 1 {
+		return layout.Rect{}
+	}
+	label := mobileTabLabel(w)
+	width := ansi.StringWidth(label)
+	ox := MobileSwitchRect(s).X + MobileSwitchRect(s).W
+	if x := s.Cols - width - 1; x > ox+1 {
+		return layout.Rect{X: x, Y: 0, W: width, H: 1}
+	}
+	return layout.Rect{}
 }
 
-func drawMobile(f *Frame, in Input, out *Output) {
+// MobileHeaderRows is the narrow layout's header above the panes and the switcher.
+const MobileHeaderRows = 2
+
+// MobileSwitcherRect is the screen the open switcher covers below the header.
+func MobileSwitcherRect(s *model.AppState) layout.Rect {
+	return layout.Rect{X: 0, Y: MobileHeaderRows, W: s.Cols, H: max(0, s.Rows-MobileHeaderRows)}
+}
+
+// UseSwitcherSidebar puts s into the geometry in which the open switcher
+// draws and hit-tests the regular left sidebar, with every sidebar setting
+// unchanged: the sidebar is the whole switcher, row 0 is the screen's row
+// MobileHeaderRows, and its border column lies just past the right edge.
+// panel is the left plugin block the sidebar keeps at its bottom. restore
+// puts back the fields it changed.
+func UseSwitcherSidebar(s *model.AppState, panel *SidebarPanel) (restore func()) {
+	saved := *s
+	restore = func() {
+		s.Cols, s.Rows, s.MobileWidthThreshold = saved.Cols, saved.Rows, saved.MobileWidthThreshold
+		s.SidebarVisible, s.SidebarHidden, s.SidebarCollapsedHidden = saved.SidebarVisible, saved.SidebarHidden, saved.SidebarCollapsedHidden
+		s.SidebarSize, s.SidebarMin, s.SidebarMax = saved.SidebarSize, saved.SidebarMin, saved.SidebarMax
+		s.SidebarPresetActive, s.RightSidebarMode, s.Portrait = saved.SidebarPresetActive, saved.RightSidebarMode, saved.Portrait
+		s.SidebarPanelRows = saved.SidebarPanelRows
+	}
+	rect := MobileSwitcherRect(s)
+	width := rect.W + 1 // the border column is not on screen
+	lo, _, _ := s.SidebarBounds()
+	s.Cols, s.Rows, s.MobileWidthThreshold = width, rect.H, 0
+	s.SidebarVisible, s.SidebarHidden, s.SidebarCollapsedHidden = true, false, false
+	s.SidebarSize, s.SidebarMin, s.SidebarMax = width, min(lo, width), width
+	s.SidebarPresetActive, s.RightSidebarMode, s.Portrait = false, "hidden", false
+	s.SidebarPanelRows = 0
+	if panel != nil {
+		s.SidebarPanelRows = SidebarPanelRows(panel, max(0, s.SidebarArea().H-5))
+	}
+	return restore
+}
+
+// MobileSwitcherInput is what the open switcher draws: the regular left
+// sidebar with the user's sidebar settings, in UseSwitcherSidebar's
+// coordinates.
+func MobileSwitcherInput(in Input) Input {
+	s := *in.State
+	UseSwitcherSidebar(&s, in.SidebarPanel)
+	in.State = &s
+	return in
+}
+
+func drawMobile(f *Frame, in Input, out *Output, machines *MachineSidebar) {
 	s := in.State
 	header := uv.Style{Bg: f.Palette.PopupBG}
 	if in.ServerUI {
@@ -169,15 +133,9 @@ func drawMobile(f *Frame, in Input, out *Output) {
 		}
 		f.Text(ox+1, 0, glyph.Rune, uv.Style{Fg: f.ThemeColor(glyph.Color), Bg: f.Palette.PopupBG}, s.Cols)
 		nameEnd := s.Cols
-		if w := s.ActiveWorkspace(); w != nil {
-			label := fmt.Sprintf(" tab %d", w.ActiveTab+1)
-			if len(w.Tabs) > 1 {
-				label += fmt.Sprintf(" · %d/%d", w.ActiveTab+1, len(w.Tabs))
-			}
-			if labelX := s.Cols - ansi.StringWidth(label) - 1; labelX > ox+1 {
-				nameEnd = labelX - 1
-				f.Text(labelX, 0, label, uv.Style{Fg: f.Palette.Overlay1, Bg: f.Palette.PopupBG}, s.Cols)
-			}
+		if r := MobileTabLabelRect(s); r.W > 0 {
+			nameEnd = r.X - 1
+			f.Text(r.X, 0, mobileTabLabel(s.ActiveWorkspace()), uv.Style{Fg: f.Palette.Overlay1, Bg: f.Palette.PopupBG}, s.Cols)
 		}
 		f.Text(ox+3, 0, truncate(name, max(0, nameEnd-ox-3)), uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG, Attrs: uv.AttrBold}, max(ox, nameEnd))
 		counts := map[string]int{}
@@ -235,142 +193,45 @@ func drawMobile(f *Frame, in Input, out *Output) {
 		return
 	}
 	out.AnchorVisible = false
-	viewport := MobileViewport(s)
-	f.Fill(0, 2, s.Cols, max(0, s.Rows-2), " ", uv.Style{Bg: f.Palette.PopupBG})
-	f.Text(0, 2, stringRule(s.Cols), uv.Style{Fg: f.Palette.PanelBG, Bg: f.Palette.PopupBG}, s.Cols)
-	rows := MobileRowsWithCollapsedOyagoi(s, in.MobileMenu, in.MobileOyagoi, in.MobileForeignOyagoi, in.MobileOyagoiCollapsed, in.MobileOyagoiGeneration)
-	off := max(0, min(in.MobileScroll, max(0, len(rows)-MobileViewport(s).H)))
-	for n := 0; n < viewport.H && n+off < len(rows); n++ {
-		row, y := rows[n+off], viewport.Y+n
-		bg := f.Palette.PopupBG
-		if (row.Kind == RowWorkspace || row.Kind == RowGit) && row.Ws == s.Active {
-			bg = f.Palette.Surface
-		}
-		if row.Kind == RowMobileTab && s.ActiveWorkspace() != nil && row.Line == s.ActiveWorkspace().ActiveTab {
-			bg = highlighted(f.Palette.PanelBG)
-		}
-		f.Fill(1, y, max(0, s.Cols-1), 1, " ", uv.Style{Bg: bg})
-		switch row.Kind {
-		case RowMobileSpaces, RowMobileTabs, RowMobileMenu, RowSection, RowMobileOyagoi:
-			label := " spaces"
-			switch row.Kind {
-			case RowMobileTabs:
-				label = " tabs"
-			case RowMobileMenu:
-				label = " menu"
-			case RowMobileOyagoi:
-				arrow := "▾"
-				if in.MobileOyagoiCollapsed {
-					arrow = "▸"
-				}
-				label = " " + arrow + " 🎏 HQ"
-			case RowSection:
-				arrow := "▾"
-				if s.CollapsedSections[row.Section] {
-					arrow = "▸"
-				}
-				label = " " + arrow + " " + row.Section.Label()
-			case RowWorkspace, RowAgent, RowSep, RowTitle, RowRule, RowBlank, RowGit,
-				RowCardBlank, RowJob, RowMobileSpaces, RowMobileNewWorkspace, RowMobileNewTab,
-				RowMobileTab, RowMobileMenuItem, RowMobileForeignOyagoi:
-			}
-			style := uv.Style{Fg: f.Palette.Overlay1, Bg: bg, Attrs: uv.AttrBold, Underline: uv.UnderlineSingle}
-			f.Fill(1, y, max(0, s.Cols-2), 1, " ", style)
-			f.Text(1, y, truncate(label, max(0, s.Cols-2)), style, max(1, s.Cols-1))
-		case RowMobileNewWorkspace, RowMobileNewTab:
-			label := "  + new workspace"
-			if row.Kind == RowMobileNewTab {
-				label = "  + new tab"
-			}
-			style := uv.Style{Fg: f.Palette.Accent, Bg: bg, Attrs: uv.AttrBold}
-			f.Fill(1, y, max(0, s.Cols-1), 1, " ", style)
-			f.Text(1, y, label, style, s.Cols)
-		case RowWorkspace:
-			if in.ServerUI {
-				f.Text(1, y, "  ", uv.Style{Fg: f.Palette.Dim, Bg: bg}, s.Cols)
-			}
-			glyph := wsGlyph(s, row.Ws, in)
-			if glyph.Rune == " " {
-				glyph.Rune = "·"
-			}
-			f.Text(3, y, glyph.Rune, uv.Style{Fg: f.ThemeColor(glyph.Color), Bg: bg}, s.Cols)
-			name := in.WorkspaceNames[row.Ws]
-			if name == "" || s.Workspaces[row.Ws].CustomName {
-				name = WorkspaceDisplayName(s.Workspaces[row.Ws], in.Panes)
-			}
-			if in.ServerUI {
-				name = machine.LocalLabel + " · " + name
-			}
-			f.Text(5, y, truncate(name, max(0, s.Cols-5)), uv.Style{Fg: f.Palette.Text, Bg: bg, Attrs: uv.AttrBold}, s.Cols)
-		case RowMobileForeignOyagoi:
-			f.Text(3, y, truncate(in.MobileForeignOyagoi, max(0, s.Cols-3)), uv.Style{Fg: f.Palette.Text, Bg: bg, Attrs: uv.AttrBold}, s.Cols)
-		case RowGit:
-			ws := s.Workspaces[row.Ws]
-			branch := in.Git[row.Ws].Branch
-			if branch == "" {
-				branch = "shell"
-			}
-			label := fmt.Sprintf("  %s · tab %d", branch, ws.ActiveTab+1)
-			if len(ws.Tabs) > 1 {
-				label += fmt.Sprintf(" · %d/%d", ws.ActiveTab+1, len(ws.Tabs))
-			}
-			style := uv.Style{Fg: f.Palette.Dim, Bg: bg}
-			f.Fill(1, y, max(0, s.Cols-1), 1, " ", style)
-			f.Text(1, y, truncate(label, max(0, s.Cols-1)), style, s.Cols)
-		case RowMobileTab:
-			if row.Continuation {
-				break
-			}
-			if in.ServerUI {
-				f.Text(1, y, "  ", uv.Style{Fg: f.Palette.Text, Bg: bg, Attrs: uv.AttrBold}, s.Cols)
-			}
-			ws := s.ActiveWorkspace()
-			name := ws.Tabs[row.Line].Name
-			if name == "" {
-				name = fmt.Sprintf("tab %d", row.Line+1)
-			}
-			f.Text(3, y, truncate(name, max(0, s.Cols-3)), uv.Style{Fg: f.Palette.Text, Bg: bg, Attrs: uv.AttrBold}, s.Cols)
-		case RowMobileMenuItem:
-			item := in.MobileMenu[row.Line]
-			label := item.Label
-			if item.Separator {
-				label = "--"
-			}
-			style := uv.Style{Fg: f.Palette.Overlay1, Bg: bg}
-			if !in.ServerUI {
-				f.Fill(1, y, max(0, s.Cols-1), 1, " ", style)
-			}
-			f.Text(1, y, "  "+truncate(label, max(0, s.Cols-3)), style, s.Cols)
-		case RowAgent, RowSep, RowTitle, RowRule, RowBlank, RowCardBlank, RowJob:
-		}
-		if row.Kind == RowWorkspace && row.Ws == s.Active || row.Kind == RowMobileTab && row.Line == s.ActiveWorkspace().ActiveTab {
-			for x := 3; x < s.Cols; x++ {
-				cell := f.Cell(x, y)
-				if cell.Content != " " && cell.Content != "" {
-					cell.Style.Underline = uv.UnderlineSingle
-				}
-			}
-		}
-	}
-	if len(rows) > viewport.H && viewport.H > 0 {
-		// Cell coverage is rounded upward, with the start at the proportional row.
-		height := (viewport.H*viewport.H + len(rows) - 1) / len(rows)
-		top := off * viewport.H / len(rows)
-		for n := 0; n < viewport.H; n++ {
-			glyph, fg := "│", f.Palette.PanelBG
-			if n >= top && n < top+height {
-				glyph, fg = "▌", f.Palette.Accent
-			}
-			f.Set(0, viewport.Y+n, glyph, uv.Style{Fg: fg, Bg: f.Palette.PopupBG})
-		}
-	}
-
+	drawSwitcherSidebar(f, in, machines)
 }
 
-func stringRule(width int) string {
-	s := ""
-	for i := 0; i < width; i++ {
-		s += "─"
+// drawSwitcherSidebar draws the regular left sidebar (or the composed
+// machine list) into the switcher, the same rows and styles the wide
+// layout shows. Machine hit areas move with it.
+func drawSwitcherSidebar(f *Frame, in Input, machines *MachineSidebar) {
+	rect := MobileSwitcherRect(in.State)
+	if rect.W <= 0 || rect.H <= 0 {
+		return
 	}
-	return s
+	sw := MobileSwitcherInput(in)
+	sub := NewFrame(sw.State.Cols, sw.State.Rows)
+	sub.Palette = f.Palette
+	drawSidebar(sub, sw.State, sw)
+	if machines != nil {
+		machines.draw(sub, sw)
+		for i := range machines.Hits {
+			h := &machines.Hits[i]
+			h.Rect.Y += rect.Y
+			if h.SectionNew.W > 0 {
+				h.SectionNew.Y += rect.Y
+			}
+			if h.koiLane.W > 0 {
+				h.koiLane.Y += rect.Y
+			}
+		}
+	}
+	if !sw.LegacySidebarControls {
+		drawSidebarMenu(sub, sw.State, sw.ServerUI, sw.SidebarMenuRight)
+	}
+	for y := 0; y < rect.H; y++ {
+		for x := 0; x < rect.W; x++ {
+			cell := *sub.Cell(x, y)
+			if cell.Width == 2 && x+1 >= rect.W {
+				// A wide glyph cut by the screen edge leaves its ground.
+				cell = uv.Cell{Content: " ", Width: 1, Style: uv.Style{Bg: cell.Style.Bg}}
+			}
+			*f.Cell(rect.X+x, rect.Y+y) = cell
+		}
+	}
 }

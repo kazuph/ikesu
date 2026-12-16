@@ -45,6 +45,9 @@ func (v *Viewer) SelectWorkspace(a *App, id int) bool {
 		if workspace.ID == id {
 			v.with(a, func(ui *App) {
 				before := ui.currentSizeTab()
+				// A space chosen in the client's composed list closes the
+				// narrow switcher it was chosen from.
+				ui.mobileSwitcher = false
 				_ = ui.exec(model.CmdSelectWorkspace{Index: index})
 				if ui.currentSizeTab() != before || v.mobileAutoFit() {
 					v.sizeOnTabEntry(ui, before)
@@ -58,12 +61,12 @@ func (v *Viewer) SelectWorkspace(a *App, id int) bool {
 
 // NewWorkspace creates a workspace using this viewer's current selection and cwd.
 func (v *Viewer) NewWorkspace(a *App) {
-	v.with(a, func(ui *App) { ui.newWorkspace() })
+	v.with(a, func(ui *App) { ui.mobileSwitcher = false; ui.newWorkspace() })
 }
 
 // NewSectionWorkspace creates a workspace in the requested sidebar section.
 func (v *Viewer) NewSectionWorkspace(a *App, section model.Section) {
-	v.with(a, func(ui *App) { ui.newSectionWorkspace(section) })
+	v.with(a, func(ui *App) { ui.mobileSwitcher = false; ui.newSectionWorkspace(section) })
 }
 
 // ToggleSection folds or unfolds a sidebar section regardless of scroll offset.

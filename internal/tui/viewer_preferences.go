@@ -67,6 +67,11 @@ func (a *App) saveViewPreferences() {
 	if a.preferenceSave == nil {
 		return
 	}
+	if a.switcherGeometry {
+		// The switcher's borrowed geometry is not the user's preference.
+		a.switcherPreferences = true
+		return
+	}
 	p := endpoint.ViewPreferences{SidebarPresetActive: a.st.SidebarPresetActive, SidebarWidth: a.st.SidebarSize, SidebarManual: a.st.SidebarManual,
 		SidebarCollapsed: !a.st.SidebarVisible, SidebarHidden: a.st.SidebarHidden, RightSidebarMode: a.st.RightSidebarMode, RightSidebarWidth: a.st.RightSidebarSize, RightSidebarManual: a.st.RightSidebarManual}
 	if p.SidebarWidth <= 0 {

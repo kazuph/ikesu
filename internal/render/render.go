@@ -382,7 +382,7 @@ func composeInto(in Input, machines *MachineSidebar, version string, notice bool
 	drawActionBar(f, s, in, out)
 	drawClientVersion(f, in, version, notice, out)
 	if s.Mobile() {
-		drawMobile(f, in, out)
+		drawMobile(f, in, out, machines)
 	}
 	if in.ServerUI && in.Copy != nil {
 		x := 0

@@ -77,6 +77,10 @@ func applyPersistentBackground(f *Frame, in Input, tabs []layout.Rect) {
 		}
 	}
 	left, right := s.SidebarArea(), s.RightSidebarArea()
+	if s.Mobile() && in.MobileSwitcher {
+		// The open switcher is the left sidebar.
+		left = MobileSwitcherRect(s)
+	}
 	_, customSurface := in.SidebarConfig.Theme.Custom["surface0"]
 	for y := 0; y < f.H; y++ {
 		for x := 0; x < f.W; x++ {
@@ -143,7 +147,7 @@ func applyPersistentBackground(f *Frame, in Input, tabs []layout.Rect) {
 			if in.bandedSidebars && (left.Contains(x, y) || right.Contains(x, y)) {
 				continue
 			}
-			if !(s.Mobile() && in.MobileSwitcher) && isHighlighted && cell.Content != " " && cell.Content != "" {
+			if isHighlighted && cell.Content != " " && cell.Content != "" {
 				cell.Style.Underline = uv.UnderlineSingle
 			}
 			if old != nil && (old == f.Palette.Accent || old == f.Palette.Mauve) && cell.Style.Fg != nil && (cell.Style.Fg == f.Palette.PanelBG || cell.Style.Fg == f.Palette.PopupBG || cell.Style.Fg == f.Palette.SurfDim) {
