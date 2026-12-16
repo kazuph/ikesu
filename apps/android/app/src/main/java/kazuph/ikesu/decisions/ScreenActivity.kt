@@ -461,11 +461,28 @@ class ScreenActivity : Activity() {
             for (key in row) line.addView(keyView(key, dp), LinearLayout.LayoutParams(0, (40 * dp).toInt(), 9f / row.size).apply { setMargins((1.5f * dp).toInt(), (1.5f * dp).toInt(), (1.5f * dp).toInt(), (1.5f * dp).toInt()) })
             keys.addView(line, LinearLayout.LayoutParams(-1, -2))
         }
-        // ふだんは1行（ESC・入力欄・📎・🎤）だけ。その上の行の真ん中のなだらかな弧 ⌒ で、ほかのキー3行を入力欄の上に出す
-        // （逆さの弧でしまう）。押せるのは弧の行の幅いっぱい。枠は付けない。
+        // ふだんは1行（ESC・入力欄・📎・🎤）だけ。その上の行の真ん中のなだらかな山形で、ほかのキー3行を入力欄の上に出す
+        // （下向きの山形でしまう）。押せるのは山形の行の幅いっぱい。枠は付けない。
         keys.visibility = View.GONE
-        keyHandle = TextView(this).apply {
-            textSize = 22f; setTextColor(GREEN); gravity = Gravity.CENTER; isSingleLine = true; setBackgroundColor(Color.BLACK); includeFontPadding = false
+        // 傘のようになだらかな山形を線で描く（閉じていると上向き、開いていると下向き）。待っている修飾キーは文字で右に出す。
+        keyHandle = object : TextView(this) {
+            private val line = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = GREEN; style = android.graphics.Paint.Style.STROKE; strokeWidth = 2.5f * dp
+                strokeCap = android.graphics.Paint.Cap.ROUND; strokeJoin = android.graphics.Paint.Join.ROUND
+            }
+            private val path = android.graphics.Path()
+            override fun onDraw(canvas: Canvas) {
+                super.onDraw(canvas)
+                val open = keyRows?.visibility == View.VISIBLE
+                val w = KeyPanel.CHEVRON_WIDTH_DP * dp; val h = KeyPanel.CHEVRON_HEIGHT_DP * dp
+                val cx = width / 2f; val cy = height / 2f
+                val tip = if (open) cy + h / 2 else cy - h / 2; val ends = if (open) cy - h / 2 else cy + h / 2
+                path.reset(); path.moveTo(cx - w / 2, ends); path.lineTo(cx, tip); path.lineTo(cx + w / 2, ends)
+                canvas.drawPath(path, line)
+            }
+        }.apply {
+            textSize = 13f; setTextColor(GREEN); gravity = Gravity.CENTER_VERTICAL or Gravity.END; isSingleLine = true
+            setBackgroundColor(Color.BLACK); includeFontPadding = false; setPadding(0, 0, (16 * dp).toInt(), 0)
             setOnClickListener {
                 keys.visibility = if (keys.visibility == View.VISIBLE) View.GONE else View.VISIBLE
                 markModifiers()
@@ -798,12 +815,11 @@ class ScreenActivity : Activity() {
     private fun markModifiers() {
         val dp = resources.displayMetrics.density
         for ((bit, v) in modifierViews) { val on = mods and bit != 0; v.background = keyBackground(on, dp); v.setTextColor(if (on) Color.BLACK else GREEN) }
-        // 閉じていても、待っている ⇧・CTRL などは弧の横に出す（次の1文字に付く）。
+        // 閉じていても、待っている ⇧・CTRL などは右に文字で出す（次の1文字に付く）。
         keyHandle?.apply {
             val open = keyRows?.visibility == View.VISIBLE
             text = KeyPanel.handleLabel(open, mods)
-            // 開いている間は、同じ弧を逆さにして「しまう」向きにする。
-            rotation = if (open) 180f else 0f
+            invalidate()
             contentDescription = if (open) "キーを閉じる" else "キーを開く"
             setTypeface(null, if (mods != 0 && !open) Typeface.BOLD else Typeface.NORMAL)
         }
