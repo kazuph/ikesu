@@ -379,6 +379,32 @@ func (m *machineClient) chooseWorkspaceSearch(item workspaceSearchItem) {
 	m.requestPending()
 }
 
+// drawSidebarSearchButton puts 🔍 on the sidebar's title row, top rows down
+// the screen, and returns its tap area.
+func drawSidebarSearchButton(f *render.Frame, in render.Input, top int) layout.Rect {
+	s := in.State
+	area := s.SidebarArea()
+	if !s.SidebarVisible || area.W < model.SidebarMinDefault {
+		return layout.Rect{}
+	}
+	for _, pos := range render.SidebarViewForInput(in).Rows {
+		if pos.Right || pos.Row.Kind != render.RowTitle {
+			continue
+		}
+		x, y := area.X+8, pos.Y+top
+		if x+2 <= area.X+area.W-1-len(render.WorkspaceDensityLabel(s.WorkspaceDensity)) {
+			style := uv.Style{Fg: f.Palette.Text}
+			if cell := f.Cell(x, y); cell != nil {
+				style.Bg = cell.Style.Bg
+			}
+			f.Text(x, y, "🔍", style, x+2)
+			return layout.Rect{X: x, Y: y, W: 2, H: 1}
+		}
+		break
+	}
+	return layout.Rect{}
+}
+
 // drawWorkspaceSearchUI paints the tappable 🔍 cells and the overlay.
 func (m *machineClient) drawWorkspaceSearchUI(out *render.Output, in render.Input) {
 	f := out.Frame
@@ -387,30 +413,11 @@ func (m *machineClient) drawWorkspaceSearchUI(out *render.Output, in render.Inpu
 	if s != nil && workspaceSearchCovered(in) {
 		// An overlay is open: no 🔍 and no tap target.
 	} else if s != nil && s.Mobile() && in.MobileSwitcher {
-		r := layout.Rect{X: 0, Y: 2, W: s.Cols, H: 1}
-		if s.Rows > 3 && r.W > 0 {
-			style := uv.Style{Fg: f.Palette.Accent, Bg: f.Palette.PopupBG, Attrs: uv.AttrBold}
-			f.Fill(r.X, r.Y, r.W, 1, " ", uv.Style{Bg: f.Palette.PopupBG})
-			f.Text(1, r.Y, " 🔍 search", style, s.Cols)
-			m.searchButtons.mobile = r
-		}
+		// The open switcher is the regular sidebar: 🔍 sits on its title row.
+		top := render.MobileSwitcherRect(s).Y
+		m.searchButtons.mobile = drawSidebarSearchButton(f, render.MobileSwitcherInput(in), top)
 	} else if s != nil && !s.Mobile() && s.SidebarVisible && s.SidebarArea().W >= model.SidebarMinDefault {
-		area := s.SidebarArea()
-		for _, pos := range render.SidebarViewForInput(in).Rows {
-			if pos.Right || pos.Row.Kind != render.RowTitle {
-				continue
-			}
-			x := area.X + 8
-			if x+2 <= area.X+area.W-1-len(render.WorkspaceDensityLabel(s.WorkspaceDensity)) {
-				style := uv.Style{Fg: f.Palette.Text}
-				if cell := f.Cell(x, pos.Y); cell != nil {
-					style.Bg = cell.Style.Bg
-				}
-				f.Text(x, pos.Y, "🔍", style, x+2)
-				m.searchButtons.sidebar = layout.Rect{X: x, Y: pos.Y, W: 2, H: 1}
-			}
-			break
-		}
+		m.searchButtons.sidebar = drawSidebarSearchButton(f, in, 0)
 	}
 	if m.search == nil {
 		return

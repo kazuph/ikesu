@@ -98,27 +98,23 @@ func TestOyagoiCollapsedHidesWorkspaceAndKeepsHeading(t *testing.T) {
 func TestMobileCollapsedOyagoiKeepsOtherSections(t *testing.T) {
 	s := testState(40, 30)
 	ws := s.Workspaces[0]
-	rows := MobileRowsWithCollapsedOyagoi(s, nil, ws.ID, "", true, ws.Generation)
-	heading := false
-	for _, row := range rows {
-		if row.Kind == RowMobileOyagoi {
-			heading = true
-		}
-		if (row.Kind == RowWorkspace || row.Kind == RowGit) && row.Ws == 0 {
-			t.Fatal("collapsed HQ row is visible")
-		}
+	ws.Name, ws.CustomName = "hq-space", true
+	got, want := oyagoiSwitcher(t, s, Oyagoi{Machine: "local", Workspace: ws.ID, Collapsed: true, HideOriginal: true})
+	sameLines(t, got, want)
+	heading := lineIndex(got, "🎏 HQ")
+	if heading < 0 || !strings.Contains(got[heading], "▸") {
+		t.Fatalf("collapsed HQ heading is missing:\n%s", joinLines(got))
 	}
-	if !heading {
-		t.Fatal("collapsed HQ heading is missing")
+	if strings.Contains(joinLines(got), "hq-space") {
+		t.Fatalf("collapsed HQ row is visible:\n%s", joinLines(got))
 	}
-	rows = MobileRowsWithCollapsedOyagoi(s, nil, 0, "foreign", true, "")
-	if len(rows) == 0 || rows[0].Kind != RowMobileOyagoi {
+	got, want = oyagoiSwitcher(t, testState(40, 30), Oyagoi{Machine: "remote", Workspace: 9, Offline: true, Collapsed: true})
+	sameLines(t, got, want)
+	if lineIndex(got, "🎏 HQ") < 0 {
 		t.Fatal("foreign HQ heading missing")
 	}
-	for _, row := range rows {
-		if row.Kind == RowMobileForeignOyagoi {
-			t.Fatal("collapsed foreign row is visible")
-		}
+	if lineIndex(got, "(offline)") >= 0 {
+		t.Fatalf("collapsed foreign row is visible:\n%s", joinLines(got))
 	}
 }
 

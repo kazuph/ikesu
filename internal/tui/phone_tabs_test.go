@@ -20,25 +20,23 @@ func TestPhoneSwitcherBothTabRowsSelect(t *testing.T) {
 	a.exec(model.CmdResize{Cols: 54, Rows: 20})
 	a.exec(model.CmdNewTab{Workspace: 0})
 	a.exec(model.CmdSelectTab{Workspace: 0, Tab: 0})
-	rows := render.MobileRows(a.st, a.mainMenuItems())
-	index := -1
-	for i, r := range rows {
-		if r.Kind == render.RowMobileTab && r.Line == 1 && !r.Continuation {
-			index = i
-			break
-		}
+	// The switcher is the regular sidebar, which has no tab rows; the
+	// header's tab label moves to the next tab.
+	label := render.MobileTabLabelRect(a.st)
+	if label.W == 0 {
+		t.Fatal("tab label absent")
 	}
-	if index < 0 {
-		t.Fatal("tab absent")
-	}
-	for _, delta := range []int{0, 1} {
-		a.exec(model.CmdSelectTab{Workspace: 0, Tab: 0})
-		a.mobileSwitcher = true
-		a.mobileScroll = index - 1
-		sidebarEvent(a, input.KindMouseClick, 4, render.MobileViewport(a.st).Y+1+delta)
-		if a.st.ActiveWorkspace().ActiveTab != 1 || a.mobileSwitcher {
-			t.Fatalf("row %d did not select", delta)
+	for _, tab := range []int{1, 0} {
+		sidebarEvent(a, input.KindMouseClick, label.X+1, label.Y)
+		if a.st.ActiveWorkspace().ActiveTab != tab || a.mobileSwitcher {
+			t.Fatalf("tap did not move to tab %d", tab)
 		}
+		label = render.MobileTabLabelRect(a.st)
+	}
+	a.mobileSwitcher = true
+	sidebarEvent(a, input.KindMouseClick, label.X+1, label.Y)
+	if a.st.ActiveWorkspace().ActiveTab != 0 || a.mobileSwitcher {
+		t.Fatal("the open switcher's header must close it, not change tabs")
 	}
 }
 

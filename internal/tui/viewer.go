@@ -40,6 +40,13 @@ func (v *Viewer) SetRightSidebarPlugins(supported bool) {
 	v.rightSidebarPlugins = supported
 }
 
+// SetBrowserBeside marks the screen of Ikesu.app, which shows the browser
+// beside the terminal: while the browser is open for the displayed space,
+// the right sidebar is hidden by default.
+func (v *Viewer) SetBrowserBeside(beside bool) {
+	v.display.browserBeside = beside
+}
+
 // SetSidebarPanelRules picks the plugin layout both ends draw and hit-test.
 func (v *Viewer) SetSidebarPanelRules(supported bool) {
 	v.panelRules = supported

@@ -96,6 +96,19 @@ type AppState struct {
 	// from that screen's size. It hides the right sidebar without touching
 	// its saved mode or width. Older servers never set it.
 	Portrait bool `json:"-"`
+
+	// BrowserOpen holds the spaces whose desktop browser (Ikesu.app) the
+	// server's browser commands left open. It is the same for every screen.
+	BrowserOpen map[WorkspaceID]bool `json:",omitempty"`
+	// BrowserGeneration counts the changes to BrowserOpen.
+	BrowserGeneration uint64 `json:",omitempty"`
+	// BrowserBeside is this screen's own: it is Ikesu.app's terminal, so the
+	// browser opened for the displayed space takes columns beside it.
+	BrowserBeside bool `json:",omitempty"`
+	// RightSidebarBrowserShown is this screen's own: the BrowserGeneration at
+	// which the user showed the right sidebar again while the browser hid it.
+	RightSidebarBrowserShown uint64 `json:",omitempty"`
+
 	// PaneLabels holds optional API-assigned pane names (pane.rename).
 	PaneLabels            map[PaneID]string
 	PaneGenerations       map[PaneID]string `json:"-"`
