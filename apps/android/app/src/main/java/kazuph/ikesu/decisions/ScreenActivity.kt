@@ -461,11 +461,11 @@ class ScreenActivity : Activity() {
             for (key in row) line.addView(keyView(key, dp), LinearLayout.LayoutParams(0, (40 * dp).toInt(), 9f / row.size).apply { setMargins((1.5f * dp).toInt(), (1.5f * dp).toInt(), (1.5f * dp).toInt(), (1.5f * dp).toInt()) })
             keys.addView(line, LinearLayout.LayoutParams(-1, -2))
         }
-        // ふだんは1行（ESC・入力欄・📎・🎤）だけ。その上の行の真ん中の ^ で、ほかのキー3行を入力欄の上に出す
-        // （v でしまう）。押せるのは ^ の行の幅いっぱい。枠は付けない。
+        // ふだんは1行（ESC・入力欄・📎・🎤）だけ。その上の行の真ん中のなだらかな弧 ⌒ で、ほかのキー3行を入力欄の上に出す
+        // （逆さの弧でしまう）。押せるのは弧の行の幅いっぱい。枠は付けない。
         keys.visibility = View.GONE
         keyHandle = TextView(this).apply {
-            textSize = 15f; setTextColor(GREEN); gravity = Gravity.CENTER; isSingleLine = true; setBackgroundColor(Color.BLACK)
+            textSize = 22f; setTextColor(GREEN); gravity = Gravity.CENTER; isSingleLine = true; setBackgroundColor(Color.BLACK); includeFontPadding = false
             setOnClickListener {
                 keys.visibility = if (keys.visibility == View.VISIBLE) View.GONE else View.VISIBLE
                 markModifiers()
@@ -798,10 +798,12 @@ class ScreenActivity : Activity() {
     private fun markModifiers() {
         val dp = resources.displayMetrics.density
         for ((bit, v) in modifierViews) { val on = mods and bit != 0; v.background = keyBackground(on, dp); v.setTextColor(if (on) Color.BLACK else GREEN) }
-        // 閉じていても、待っている ⇧・CTRL などは ^ の横に出す（次の1文字に付く）。
+        // 閉じていても、待っている ⇧・CTRL などは弧の横に出す（次の1文字に付く）。
         keyHandle?.apply {
             val open = keyRows?.visibility == View.VISIBLE
             text = KeyPanel.handleLabel(open, mods)
+            // 開いている間は、同じ弧を逆さにして「しまう」向きにする。
+            rotation = if (open) 180f else 0f
             contentDescription = if (open) "キーを閉じる" else "キーを開く"
             setTypeface(null, if (mods != 0 && !open) Typeface.BOLD else Typeface.NORMAL)
         }
