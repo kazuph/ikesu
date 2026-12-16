@@ -56,6 +56,9 @@ func (a *App) sidebarPress(m uv.Mouse) bool {
 		a.sidebarPreset(s.CyclePreset())
 		return true
 	}
+	if a.sidebarCheckPress(m) {
+		return true
+	}
 	r, ok := a.sidebarRowAt(m.X, m.Y)
 	if !ok {
 		return false
@@ -315,4 +318,17 @@ func (a *App) expandCollapsedSidebar() {
 	a.syncLayout()
 	a.saveViewPreferences()
 	a.changed()
+}
+
+// sidebarCheckPress scrolls the space list to the first hidden space that
+// waits for the human when its "↑ check" or "↓ check" line is clicked.
+func (a *App) sidebarCheckPress(m uv.Mouse) bool {
+	view := a.sidebarView()
+	for _, c := range []render.SidebarCheck{view.CheckAbove, view.CheckBelow} {
+		if c.Visible() && pointIn(m.X, m.Y, c.Rect) {
+			a.sidebarScroll = c.Scroll
+			return true
+		}
+	}
+	return false
 }

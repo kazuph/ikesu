@@ -140,7 +140,7 @@ func drawMobile(f *Frame, in Input, out *Output) {
 	for y := 0; y < min(2, s.Rows); y++ {
 		f.Set(divider, y, "│", uv.Style{Fg: f.Palette.PanelBG, Bg: f.Palette.Surface})
 	}
-	// Header text starts after the button; ox is the old left edge.
+	// The header text starts at ox, right after the button.
 	ox := switcher.X + switcher.W
 	name := "spaces"
 	if w := s.ActiveWorkspace(); w != nil {

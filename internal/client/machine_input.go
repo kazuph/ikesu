@@ -391,6 +391,16 @@ func (m *machineClient) input(event input.Event) error {
 					}
 					break
 				}
+				if hit.Check {
+					// "↑ check" / "↓ check" scrolls the composed list to the
+					// first hidden space that waits for the human.
+					if event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseLeft {
+						m.suppressRelease = true
+						m.sidebar.Scroll = max(0, min(hit.Scroll, m.sidebar.MaxScroll))
+						return m.paint()
+					}
+					return nil
+				}
 				if hit.Machine != "" && m.endpoints[hit.Machine] == nil {
 					return nil
 				}
