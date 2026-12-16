@@ -687,7 +687,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/assure/guarded | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/bridge/android | 45 | 60 | 22 | 83 | 60 | 22 | 83 |
 | github.com/kazuph/ikesu/internal/bridge/core | 34 | 8 | 2 | 9 | 8 | 2 | 9 |
-| github.com/kazuph/ikesu/internal/bridge/macdialog | 11 | 3 | 16 | 27 | 3 | 16 | 27 |
+| github.com/kazuph/ikesu/internal/bridge/macdialog | 13 | 4 | 17 | 27 | 4 | 17 | 27 |
 | github.com/kazuph/ikesu/internal/bridge/slack | 36 | 17 | 14 | 27 | 17 | 14 | 27 |
 | github.com/kazuph/ikesu/internal/childenv | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/claudeteam | 0 | 2 | 1 | 3 | 2 | 1 | 3 |
@@ -730,7 +730,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 805 | 956 | 795 | 1122 | 970 | 795 | 1124 |
+| 合計 | 807 | 957 | 796 | 1122 | 971 | 796 | 1124 |
 
 ## 有界全数検査 (1 件)
 
