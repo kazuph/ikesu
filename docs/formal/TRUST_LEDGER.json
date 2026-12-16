@@ -2297,6 +2297,20 @@
       {
         "kind": "discarded-error",
         "path": "internal/bridge/macdialog/host.go",
+        "decl": "NativeDialogHost.retire",
+        "ordinal": 1,
+        "text": "h.stdin.Close()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/bridge/macdialog/host.go",
+        "decl": "NativeDialogHost.retire",
+        "ordinal": 2,
+        "text": "cmd.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/bridge/macdialog/host.go",
         "decl": "SpawnHelperDialog",
         "ordinal": 1,
         "text": "c.Process.Signal(syscall.SIGTERM)"
@@ -7916,6 +7930,13 @@
         "decl": "fakeDialogHandle.emit",
         "ordinal": 1,
         "text": "result 2 of json.Marshal(v)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/bridge/macdialog/host.go",
+        "decl": "NativeDialogHost.retire",
+        "ordinal": 2,
+        "text": "result 2 of h.stdin.Write([]byte(`{\"op\":\"stop\"}` + \"\\n\"))"
       },
       {
         "kind": "discarded-result",
@@ -14683,6 +14704,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/bridge/macdialog/host.go",
+        "decl": "NativeDialogHost.retire",
+        "ordinal": 2,
+        "text": "result 2 of h.stdin.Write([]byte(`{\"op\":\"stop\"}` + \"\\n\"))"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/bridge/macdialog/runtime.go",
         "decl": "Run",
         "ordinal": 2,
@@ -21015,9 +21043,17 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/bridge/macdialog",
         "function": "NativeDialogHost",
-        "fingerprint": "37d1a6a56661e0e6",
-        "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 2
+        "fingerprint": "6851d5a71a029550",
+        "message": "may require checklocks annotation for mu, used with lock held 95% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/bridge/macdialog",
+        "function": "NativeDialogHost",
+        "fingerprint": "91507682be512714",
+        "message": "may require checklocks annotation for mu, used with lock held 90% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -27369,9 +27405,17 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/bridge/macdialog",
         "function": "NativeDialogHost",
-        "fingerprint": "37d1a6a56661e0e6",
-        "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 2
+        "fingerprint": "6851d5a71a029550",
+        "message": "may require checklocks annotation for mu, used with lock held 95% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/bridge/macdialog",
+        "function": "NativeDialogHost",
+        "fingerprint": "91507682be512714",
+        "message": "may require checklocks annotation for mu, used with lock held 90% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",

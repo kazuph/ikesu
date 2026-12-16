@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // DialogExit describes how a dialog window or host session ended.
@@ -123,6 +124,15 @@ type NativeDialogHost struct {
 	Binary    string
 	Directory string
 	Log       func(string)
+	// Resolve, when set, names the binary each new host process runs, so a
+	// panel installed while the bridge runs is used from the next process on.
+	// When it fails, the last binary is used again.
+	Resolve func() (string, error)
+	// IdleRetire, when positive, ends the host process once it has had no
+	// window for this long. The next decision starts a fresh process: a
+	// long-lived panel loses the input method (no caret, no conversion), and a
+	// panel installed meanwhile takes over.
+	IdleRetire time.Duration
 
 	mu       sync.Mutex
 	cmd      *exec.Cmd
@@ -130,6 +140,8 @@ type NativeDialogHost struct {
 	windows  map[string]*queuedHandle
 	exited   chan DialogExit
 	stopping bool
+	retiring bool
+	idle     *time.Timer
 }
 
 // NewNativeDialogHost constructs a NativeDialogHost for the given executable and spec directory.
@@ -148,6 +160,13 @@ func NewNativeDialogHost(binary, directory string, logFn func(string)) *NativeDi
 func (h *NativeDialogHost) ensureStartedLocked() error {
 	if h.cmd != nil {
 		return nil
+	}
+	if h.Resolve != nil {
+		if binary, err := h.Resolve(); err != nil {
+			h.Log(fmt.Sprintf("パネルを選び直せないため前のものを使います: %v", err))
+		} else if binary != "" {
+			h.Binary = binary
+		}
 	}
 	cmd := exec.Command(h.Binary, "--host", h.Directory)
 	stdin, err := cmd.StdinPipe()
@@ -201,6 +220,7 @@ func (h *NativeDialogHost) ensureStartedLocked() error {
 			evName, _ := ev["event"].(string)
 			if win != nil && evName == "closed" {
 				delete(h.windows, key)
+				h.scheduleRetireLocked(cmd)
 			}
 			h.mu.Unlock()
 			if win == nil {
@@ -240,6 +260,11 @@ func (h *NativeDialogHost) ensureStartedLocked() error {
 		if h.cmd == cmd {
 			h.cmd = nil
 			h.stdin = nil
+			h.retiring = false
+			if h.idle != nil {
+				h.idle.Stop()
+				h.idle = nil
+			}
 		}
 		h.mu.Unlock()
 
@@ -257,6 +282,43 @@ func (h *NativeDialogHost) ensureStartedLocked() error {
 	}()
 
 	return nil
+}
+
+// scheduleRetireLocked starts the idle countdown of cmd once it has no window.
+func (h *NativeDialogHost) scheduleRetireLocked(cmd *exec.Cmd) {
+	if h.IdleRetire <= 0 || len(h.windows) > 0 || h.cmd != cmd || h.stopping || h.retiring {
+		return
+	}
+	if h.idle != nil {
+		h.idle.Stop()
+	}
+	h.idle = time.AfterFunc(h.IdleRetire, func() { h.retire(cmd) })
+}
+
+// retire asks an idle cmd to quit. A window opened meanwhile keeps it.
+func (h *NativeDialogHost) retire(cmd *exec.Cmd) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.cmd != cmd || len(h.windows) > 0 || h.stopping || h.retiring || h.stdin == nil {
+		return
+	}
+	h.idle = nil
+	h.retiring = true
+	h.Log("判断待ちがないため、パネルを閉じます（次の判断待ちで新しく開きます）")
+	_, _ = h.stdin.Write([]byte(`{"op":"stop"}` + "\n"))
+	_ = h.stdin.Close()
+	h.stdin = nil
+	// A panel that does not quit is ended, so the next decision is not held.
+	exited := h.exited
+	go func() {
+		select {
+		case <-exited:
+		case <-time.After(5 * time.Second):
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+		}
+	}()
 }
 
 func (h *NativeDialogHost) send(msg map[string]any) {
@@ -282,6 +344,25 @@ func (h *NativeDialogHost) Open(specPath string) (DialogHandle, error) {
 	if h.stopping {
 		h.mu.Unlock()
 		return nil, errors.New("native host is stopping")
+	}
+	if _, exists := h.windows[key]; exists {
+		h.mu.Unlock()
+		return nil, fmt.Errorf("duplicate native window %s", key)
+	}
+	if h.idle != nil {
+		h.idle.Stop()
+		h.idle = nil
+	}
+	// A panel on its way out is waited for; the decision opens in a new one.
+	for h.retiring {
+		exited := h.exited
+		h.mu.Unlock()
+		<-exited
+		h.mu.Lock()
+		if h.stopping {
+			h.mu.Unlock()
+			return nil, errors.New("native host is stopping")
+		}
 	}
 	if _, exists := h.windows[key]; exists {
 		h.mu.Unlock()
