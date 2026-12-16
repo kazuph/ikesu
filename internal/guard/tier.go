@@ -1,6 +1,8 @@
 package guard
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -30,7 +32,7 @@ const (
 	DestGitHub   = "github"
 	DestHTTP     = "http"
 	DestUnknown  = "unknown"
-	// DestAWSProfile は、aws_space_profiles に載せたプロファイルを使う aws（L2）。
+	// DestAWSProfile は、--profile でプロファイルを1つに決めた aws（L2）。
 	DestAWSProfile = "aws-profile"
 )
 
@@ -226,16 +228,18 @@ func loopbackURL(s string) bool {
 // --endpoint-url があり、値が全部ループバックの http(s) URL で、省略形（--endpoint など）が
 // 無いときだけ。環境変数 AWS_ENDPOINT_URL は見ない（サービス別の AWS_ENDPOINT_URL_<サービス> が
 // 優先され、AWS_IGNORE_CONFIGURED_ENDPOINT_URLS で無視もでき、行の中の unset・export も追えないため）。
-// エミュレーターでなく、aws_space_profiles に載せたプロファイルを使うと確かめられたときは L2
-// （awsSpaceProfile）。それ以外は L3。
-func awsAsk(c Config, i Input) Verdict {
+// エミュレーターでなく、使うプロファイルが1つに決まると確かめられたときは L2
+// （awsSpaceProfile）。12時間・24時間任せるは、そのプロファイルにだけ効く。それ以外は L3。
+// どのプロファイルを任せるかは、確認のたびに人が選ぶ。設定ファイルには書かない（会社ごとの
+// プロファイル名が、公開した dotfiles などへ入ってしまうため。2026-12-16）。
+func awsAsk(i Input) Verdict {
 	v := awsEndpointAsk(i)
 	if v.effectiveTier() != TierL3 {
 		return v
 	}
-	if profile, ok := awsSpaceProfile(c, i); ok {
-		reason := "AWSコマンドには承認が必要です。プロファイル " + profile + " は aws_space_profiles に載っているため、12時間・24時間任せるを選べます。"
-		return askAt("aws", reason, TierL2, DestAWSProfile).withGrantClass(awsProfileClassPrefix + profile)
+	if profile, ok := awsSpaceProfile(i); ok {
+		reason := "AWSコマンドには承認が必要です。プロファイル " + profile + " を指定しているため、このプロファイルに限って12時間・24時間任せるを選べます。"
+		return askAt("aws", reason, TierL2, DestAWSProfile).withGrantClass(awsProfileClass(profile))
 	}
 	return v
 }
@@ -276,6 +280,21 @@ func awsEndpointAsk(i Input) Verdict {
 // スペース許可の class は、プロファイルごとに分ける（あるプロファイルの許可で、別のプロファイルを通さない）。
 const awsProfileClassPrefix = "aws-profile."
 
+// awsProfileHashedClassPrefix は、そのままでは class に使えない名前（大文字・記号・長い名前）の
+// class の前置き。awsProfileClassPrefix と1文字目から違うので、そのまま使う名前と重ならない。
+const awsProfileHashedClassPrefix = "aws-profile-h."
+
+// awsProfileClass は、プロファイルのスペース許可の class。名前がそのまま class に使えればそれを、
+// 使えなければ名前の SHA-256 の先頭16バイト（16進32文字）を使う。大文字小文字は区別する
+// （aws もプロファイル名の大文字小文字を区別する）。
+func awsProfileClass(profile string) string {
+	if class := awsProfileClassPrefix + profile; api.GuardGrantClass(class) {
+		return class
+	}
+	sum := sha256.Sum256([]byte(profile))
+	return awsProfileHashedClassPrefix + hex.EncodeToString(sum[:16])
+}
+
 // awsProfileEnv は、プロファイルの定義の場所・使うプロファイル・使う鍵・宛先を変える環境変数。
 // どれかが空でない値で入っていれば、--profile の名前だけでは使う権限が決まらない（L3 のまま）。
 // HOME は ~/.aws/config・~/.aws/credentials の場所を決める。AWS_ENDPOINT_URL_<サービス> も見る。
@@ -288,18 +307,17 @@ func awsProfileEnvName(name string) bool {
 	return slices.Contains(awsProfileEnv, name) || strings.HasPrefix(name, "AWS_ENDPOINT_URL_") || name == "HOME"
 }
 
-// awsSpaceProfile は、aws のコマンドが aws_space_profiles に載せたプロファイルを使うと確かめられたとき、
+// awsSpaceProfile は、aws のコマンドが使うプロファイルが1つに決まると確かめられたとき、
 // その名前を返す。次を全部満たすときだけ。決められないときは false（L3 のまま）。
 //   - そのコマンド自身の引数に --profile NAME か --profile=NAME がちょうど1つある。--profile の
 //     省略形（--prof など。aws は argparse の前置きの省略を受け付ける）は1つも無い。値は確定している。
-//   - NAME が aws_space_profiles のどれかと大文字小文字まで一致し、スペース許可の class に使える。
 //   - --endpoint-url もその省略形も無い。サブコマンド configure（プロファイルを書き換えられる）でない。
 //   - 引数・前置きの代入に未確定のものが無い。
 //   - プロファイルの定義の場所・使うプロファイル・鍵を変える環境変数（awsProfileEnv・HOME）が、
 //     コマンドの環境に空でない値で入っていない。行の中でそれを変えうる形（代入・export・source・eval・
 //     関数・cd など）も無い（awsEnvUncertain）。
-func awsSpaceProfile(c Config, i Input) (string, bool) {
-	if len(c.AWSSpaceProfiles) == 0 || i.Unresolved || i.UnresolvedArg || i.awsEnvUncertain {
+func awsSpaceProfile(i Input) (string, bool) {
+	if i.Unresolved || i.UnresolvedArg || i.awsEnvUncertain {
 		return "", false
 	}
 	const flag = "--profile"
@@ -332,7 +350,7 @@ func awsSpaceProfile(c Config, i Input) (string, bool) {
 		}
 		profile, found = value, true
 	}
-	if !found || profile == "" || !slices.Contains(c.AWSSpaceProfiles, profile) || !api.GuardGrantClass(awsProfileClassPrefix+profile) {
+	if !found || profile == "" {
 		return "", false
 	}
 	for name, value := range i.Env {
