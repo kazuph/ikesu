@@ -85,6 +85,10 @@ func (m *machineClient) approvalInputEvent(event input.Event) (bool, error) {
 				state.moveSelection(-1)
 			case key.Code == uv.KeyDown && key.Mod == 0:
 				state.moveSelection(1)
+			case key.Code == uv.KeyLeft && key.Mod == 0:
+				state.moveChoice(-1)
+			case key.Code == uv.KeyRight && key.Mod == 0:
+				state.moveChoice(1)
 			case key.Code == uv.KeyPgUp:
 				state.scrollBy(-5)
 			case key.Code == uv.KeyPgDown:

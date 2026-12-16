@@ -24,12 +24,15 @@ import android.text.Spanned
 import android.text.style.URLSpan
 import android.view.Gravity
 import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONArray
@@ -51,7 +54,9 @@ class MainActivity : Activity() {
                              val images: MutableList<ByteArray> = mutableListOf(), var cursor: CursorRef = CursorRef(),
                              var sequence: String? = null, var waitingReconnect: Boolean = false,
                              var uncertain: Boolean = false, var submittedItem: JSONObject? = null,
-                             var cursorNavigated: Boolean = false)
+                             var cursorNavigated: Boolean = false,
+                             /** A grouped row's chosen choice (the hours of 任せる), by group. */
+                             val choices: MutableMap<String, String> = mutableMapOf())
     private var selectedId: String? = null
     private var pendingCamera: Uri? = null
     private var pendingAttachmentId: String? = null
@@ -316,9 +321,18 @@ class MainActivity : Activity() {
         val field = commentView ?: return false
         return field.isAttachedToWindow && (field.hasFocus() || currentFocus === field)
     }
+    /** One id per option row for the cursor: a grouped row is named by its first (default) choice. */
     private fun optionIds(item: JSONObject): List<String> {
         val options = item.optJSONArray("options") ?: return emptyList()
-        return (0 until options.length()).map { options.optJSONObject(it)?.optString("id") ?: "" }
+        return optionSlots(item).map { options.optJSONObject(it[0])?.optString("id") ?: "" }
+    }
+    /** The option a row answers with: a grouped row's selected, else chosen, else first choice. */
+    private fun rowOptionId(item: JSONObject, draft: Draft, row: List<Int>): String {
+        val options = item.optJSONArray("options") ?: return ""
+        val ids = row.map { options.optJSONObject(it)?.optString("id").orEmpty() }
+        if (ids.size == 1) return ids[0]
+        ids.firstOrNull { it in draft.selected }?.let { return it }
+        return draft.choices[options.optJSONObject(row[0])?.optString("group").orEmpty()]?.takeIf { it in ids } ?: ids[0]
     }
     private fun cursorOf(item: JSONObject, draft: Draft): Int {
         val resolved = DetailCursor.resolve(draft.cursor, optionIds(item), item.optBoolean("allow_text"), draft.cursorNavigated)
@@ -440,19 +454,40 @@ class MainActivity : Activity() {
         for (i in 0 until mediaErrors.length()) mediaErrors.optString(i).takeIf { it.isNotEmpty() }?.let { block(text(it, 18f).apply { setTextColor(warn) }) }
         val options = item.optJSONArray("options") ?: JSONArray()
         val allowText = item.optBoolean("allow_text")
-        val slots = DetailCursor.slots(options.length(), allowText)
+        val optionRows = optionSlots(item)
+        val slots = DetailCursor.slots(optionRows.size, allowText)
         val cursor = cursorOf(item, draft)
         val multiSelect = item.optBoolean("multi_select")
         if (multiSelect) block(text(multiSelectGuide(draft.selected.size), 18f), 4)
-        for (i in 0 until options.length()) {
-            val option = options.optJSONObject(i) ?: continue
-            val optionId = option.optString("id")
-            val description = optionSupplement(option.optString("description"), option.optString("preview"), option.optBoolean("preview_unavailable"))
-            val row = optionRow(i, option.optString("label"), description, cursor == i, optionId in draft.selected, multiSelect) {
-                if (draft.sequence == null) {
-                    draft.cursor = CursorRef(Slot.OPTION, optionId)
-                    if (multiSelect) toggle(draft, optionId) else { draft.selected.clear(); draft.selected.add(optionId) }
-                    render()
+        for ((i, members) in optionRows.withIndex()) {
+            val option = options.optJSONObject(members[0]) ?: continue
+            val optionId = rowOptionId(item, draft, members)
+            val row = if (members.size > 1) {
+                // Options sharing a group (the hours of 任せる) are one row: its button text and a pulldown.
+                val group = option.optString("group")
+                val ids = members.map { options.optJSONObject(it)?.optString("id").orEmpty() }
+                val checked = ids.any { it in draft.selected }
+                val pick = { id: String, toggle: Boolean ->
+                    if (draft.sequence == null) {
+                        draft.cursor = CursorRef(Slot.OPTION, ids[0])
+                        draft.choices[group] = id
+                        val clear = toggle && checked
+                        if (multiSelect) draft.selected.removeAll(ids.toSet()) else draft.selected.clear()
+                        if (!clear || !multiSelect) draft.selected.add(id)
+                        render()
+                    }
+                }
+                choiceRow(i, groupHeading(option.optString("group_label")),
+                    members.map { options.optJSONObject(it)?.let { o -> choiceText(o.optString("choice_label"), o.optString("label")) }.orEmpty() },
+                    ids.indexOf(optionId), cursor == i, checked, multiSelect, draft.sequence == null, { k -> pick(ids[k], false) }) { pick(optionId, true) }
+            } else {
+                val description = optionSupplement(option.optString("description"), option.optString("preview"), option.optBoolean("preview_unavailable"))
+                optionRow(i, option.optString("label"), description, cursor == i, optionId in draft.selected, multiSelect) {
+                    if (draft.sequence == null) {
+                        draft.cursor = CursorRef(Slot.OPTION, optionId)
+                        if (multiSelect) toggle(draft, optionId) else { draft.selected.clear(); draft.selected.add(optionId) }
+                        render()
+                    }
                 }
             }
             block(row)
@@ -545,6 +580,38 @@ class MainActivity : Activity() {
             block(button(label) {
                 mediaOpener.openLocalPath(sourceId, detected.normalizedPath, detected.displayName)
             })
+        }
+    }
+    /** A grouped option row: heading (the group's button text) and a pulldown of its choices. */
+    private fun choiceRow(index: Int, heading: String, choices: List<String>, chosen: Int, focused: Boolean, checked: Boolean,
+                          multiSelect: Boolean, enabled: Boolean, onChoice: (Int) -> Unit, action: () -> Unit): View {
+        val color = if (focused) Color.BLACK else green
+        val at = chosen.coerceIn(0, choices.size - 1)
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(64)
+            background = frame(if (focused) green else Color.BLACK); setPadding(dp(16), dp(12), dp(16), dp(12))
+            addView(text(optionHeading(index, heading, multiSelect, checked)).apply { setTextIsSelectable(false); movementMethod = null; setTextColor(color) })
+            val spinner = Spinner(this@MainActivity, Spinner.MODE_DROPDOWN).apply {
+                adapter = object : ArrayAdapter<String>(this@MainActivity, android.R.layout.simple_spinner_item, choices) {
+                    override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View =
+                        (super.getView(position, convertView, parent) as TextView).apply { textSize = 22f * textScale; setTextColor(color) }
+                    override fun getDropDownView(position: Int, convertView: View?, parent: android.view.ViewGroup): View =
+                        (super.getDropDownView(position, convertView, parent) as TextView).apply {
+                            textSize = 22f * textScale; setTextColor(green); setBackgroundColor(Color.BLACK); setPadding(dp(16), dp(12), dp(16), dp(12))
+                        }
+                }
+                setPopupBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.BLACK))
+                setSelection(at, false)
+                isEnabled = enabled
+                contentDescription = heading
+                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                    // The spinner reports its first selection when laid out: only a changed one picks.
+                    override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) { if (position != at) onChoice(position) }
+                    override fun onNothingSelected(parent: AdapterView<*>?) {}
+                }
+            }
+            addView(spinner, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(4) })
+            setOnClickListener { action() }
         }
     }
     private fun optionRow(index: Int, label: String, description: String, focused: Boolean, checked: Boolean, multiSelect: Boolean = false, supplement: String = "", action: () -> Unit): View {
@@ -774,7 +841,7 @@ class MainActivity : Activity() {
             return
         }
         val item = current() ?: return
-        val count = DetailCursor.slots(item.optJSONArray("options")?.length() ?: 0, item.optBoolean("allow_text")).size
+        val count = DetailCursor.slots(optionSlots(item).size, item.optBoolean("allow_text")).size
         val draft = drafts.getOrPut(item.optString("id")) { Draft() }
         var index = cursorOf(item, draft)
         if (draft.cursorNavigated || delta < 0) index = (index + delta + count) % count
@@ -790,15 +857,16 @@ class MainActivity : Activity() {
         val item = current() ?: return
         val draft = drafts.getOrPut(item.optString("id")) { Draft() }
         if (draft.sequence != null) return
-        val options = item.optJSONArray("options") ?: JSONArray()
-        val slot = DetailCursor.slots(options.length(), item.optBoolean("allow_text")).getOrNull(cursorOf(item, draft)) ?: return
+        val rows = optionSlots(item)
+        val slot = DetailCursor.slots(rows.size, item.optBoolean("allow_text")).getOrNull(cursorOf(item, draft)) ?: return
         when (slot) {
             Slot.ANSWER -> { send(item, draft); return }
             Slot.LATER -> { if (DecisionState.send(JSONObject().put("type", "later").put("id", item.optString("id")))) { showList = true; render() }; return }
             Slot.COMMENT -> { commentView?.let { it.requestFocus(); (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(it, 0) }; return }
             Slot.OPTION -> {}
         }
-        val id = options.optJSONObject(cursorOf(item, draft))?.optString("id") ?: return
+        // A grouped row answers with its chosen choice (the hours of 任せる; the first unless picked).
+        val id = rows.getOrNull(cursorOf(item, draft))?.let { rowOptionId(item, draft, it) }?.takeIf { it.isNotEmpty() } ?: return
         if (item.optBoolean("multi_select")) { toggle(draft, id); render() }
         else { draft.selected.clear(); draft.selected.add(id); send(item, draft) }
     }

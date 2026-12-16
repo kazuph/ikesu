@@ -36,6 +36,12 @@ type SpecOption struct {
 	Description        string `json:"description"`
 	Preview            string `json:"preview"`
 	PreviewUnavailable bool   `json:"preview_unavailable"`
+	// Group, GroupLabel and ChoiceLabel carry api.DecisionOption's grouping:
+	// options sharing a Group are one control, a pulldown of ChoiceLabel plus
+	// one button labeled GroupLabel.
+	Group       string `json:"group,omitempty"`
+	GroupLabel  string `json:"group_label,omitempty"`
+	ChoiceLabel string `json:"choice_label,omitempty"`
 }
 
 // DialogAttachment identifies an attached image in a dialog draft or result.
