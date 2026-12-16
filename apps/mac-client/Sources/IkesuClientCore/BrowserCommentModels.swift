@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 public struct PaneListEnvelope: Codable, Equatable {
     public let id: String?
@@ -269,19 +270,30 @@ public struct BrowserReviewComment: Equatable, Identifiable {
     public let selection: BrowserSelectionContext
     public let comment: String
     public let attachments: [ReviewAttachment]
+    /// PNG of what the browser showed when the comment was started. Unlike
+    /// attachments it is optional context: a failed capture leaves it nil.
+    public let screenshot: URL?
 
     public init(
         id: UUID = UUID(),
         createdAt: Date = Date(),
         selection: BrowserSelectionContext,
         comment: String,
-        attachments: [ReviewAttachment] = []
+        attachments: [ReviewAttachment] = [],
+        screenshot: URL? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
         self.selection = selection
         self.comment = comment
         self.attachments = attachments
+        self.screenshot = screenshot
+    }
+
+    /// The same comment without its screenshot, for when the file is gone at send time.
+    public func droppingScreenshot() -> BrowserReviewComment {
+        BrowserReviewComment(id: id, createdAt: createdAt, selection: selection,
+                             comment: comment, attachments: attachments)
     }
 }
 
@@ -373,6 +385,9 @@ public enum BrowserCommentPromptFormatter {
                 lines.append("\(attachment.label): \(attachment.file.path)")
             }
         }
+        if let screenshot = item.screenshot {
+            lines.append("スクショ: \(screenshot.path)")
+        }
         return lines
     }
 
@@ -423,5 +438,47 @@ public enum BrowserCommentPromptFormatter {
         let prefix = before.isEmpty ? "" : "...\(before) "
         let suffix = after.isEmpty ? "" : " \(after)..."
         return "\(prefix)【\(trimmedQuote)】\(suffix)"
+    }
+}
+
+/// What ⌘V (or ⌘P) does in the browser comment input.
+public enum CommentPasteAction: Equatable {
+    /// Attach these image files (e.g. screenshots copied in Finder).
+    case imageFiles([URL])
+    /// Attach the raw image on the pasteboard (e.g. ⌃⇧⌘4 to the clipboard).
+    case imageData
+    /// Let the text view paste normally.
+    case text
+}
+
+public enum CommentPasteResolver {
+    /// Text wins over image data so copying from apps that add a picture of the
+    /// text (Office, Finder's file icon) still pastes text.
+    public static func resolve(fileURLs: [URL], hasPlainText: Bool, hasImageData: Bool) -> CommentPasteAction {
+        let files = fileURLs.filter(\.isFileURL)
+        if !files.isEmpty {
+            return files.allSatisfy(isImageFile) ? .imageFiles(files) : .text
+        }
+        if hasPlainText { return .text }
+        return hasImageData ? .imageData : .text
+    }
+
+    static func isImageFile(_ url: URL) -> Bool {
+        UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) ?? false
+    }
+}
+
+/// Badge on the toolbar comment button: comments still on the page (not yet
+/// dismissed with ✔), so they stay discoverable after their pins scroll away.
+public enum BrowserCommentBadge {
+    public static func remaining(_ comments: [BrowserReviewComment], onPage pageURL: String?) -> Int {
+        guard let pageURL, !pageURL.isEmpty else { return 0 }
+        return comments.filter { $0.selection.pageURL == pageURL }.count
+    }
+
+    /// nil hides the badge.
+    public static func label(for count: Int) -> String? {
+        guard count > 0 else { return nil }
+        return count > 99 ? "99+" : String(count)
     }
 }
