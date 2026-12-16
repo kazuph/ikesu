@@ -64,6 +64,10 @@ type MachineHit struct {
 	Fold bool
 	// Rule marks a right-list spacer that swallows clicks.
 	Rule bool
+	// Check is a "↑ check" or "↓ check" line; a click sets the left list's
+	// scroll to Scroll.
+	Check  bool
+	Scroll int
 	// koiLane starts after the left heading text and extends to the right edge.
 	koiLane layout.Rect
 }
@@ -310,27 +314,56 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 		lastCard++
 	}
 	numberWidth := len(strconv.Itoa(maxNumber))
-	m.MaxScroll = min(max(0, len(rows)-area.H), max(0, cards-lastCard))
+	// The check lines take the list's first or last row; reserving one only
+	// hides more spaces on either side, so the reservations settle quickly.
+	full := area
+	top, bottom := 0, 0
+	var ys []int
+	var above, below SidebarCheck
+	for pass := 0; ; pass++ {
+		area = layout.Rect{X: full.X, Y: full.Y + top, W: full.W, H: max(0, full.H-top-bottom)}
+		m.MaxScroll = min(max(0, len(rows)-area.H), max(0, cards-lastCard))
+		var scrolledAbove []bool
+		ys, scrolledAbove = placeMachineRows(rows, max(0, min(m.Scroll, m.MaxScroll)), area.Y, area.H, bands)
+		if full.H < sidebarCheckMinRows {
+			break
+		}
+		above, below = m.hiddenAttention(rows, ys, scrolledAbove)
+		nextTop, nextBottom := top, bottom
+		if len(above.Glyphs) > 0 {
+			nextTop = 1
+		}
+		if len(below.Glyphs) > 0 {
+			nextBottom = 1
+		}
+		if nextTop == top && nextBottom == bottom || pass >= 2 {
+			break
+		}
+		top, bottom = nextTop, nextBottom
+	}
 	m.Scroll = max(0, min(m.Scroll, m.MaxScroll))
-	f.Fill(area.X, area.Y, area.W, area.H, " ", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG})
+	f.Fill(full.X, full.Y, full.W, full.H, " ", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG})
+	for _, check := range []struct {
+		c     SidebarCheck
+		arrow string
+		y     int
+		on    bool
+	}{{above, "↑", full.Y, top > 0}, {below, "↓", area.Y + area.H, bottom > 0}} {
+		if !check.on || len(check.c.Glyphs) == 0 {
+			continue
+		}
+		check.c.Rect = layout.Rect{X: full.X, Y: check.y, W: full.W, H: 1}
+		check.c.Scroll = min(check.c.Scroll, m.MaxScroll)
+		drawSidebarCheck(f, check.c, check.arrow, nil)
+		machineRowBackground(f, full.X, check.y, full.W)
+		m.Hits = append(m.Hits, MachineHit{Rect: check.c.Rect, Check: true, Scroll: check.c.Scroll})
+	}
 	dropX, dropBoundary := area.X, -1
 	dropAtWorkspace := false
 	dropSectionX, dropSectionBoundary := area.X, -1
-	skip, y := m.Scroll, area.Y
 	for i, entry := range rows {
-		if y >= area.Y+area.H {
-			break
-		}
-		fixed := entry.fixed()
-		if !fixed && skip > 0 {
-			skip--
-			continue
-		}
-		if !bands && entry.row.Kind == RowRule && i+1 < len(rows) && rows[i+1].header && y+3 > area.Y+area.H {
-			break
-		}
-		if !fixed && y == area.Y+area.H-1 {
-			y++
+		y := ys[i]
+		if y < 0 {
 			continue
 		}
 		group := m.Groups[entry.group]
@@ -340,7 +373,6 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 			x, width = x+indent, width-indent
 		}
 		if entry.gap {
-			y++
 			continue
 		}
 		hit := MachineHit{Machine: group.ID, Row: entry.row, Rect: layout.Rect{X: x, Y: y, W: width, H: 1}, Header: entry.header, Oyagoi: entry.hqWorkspace}
@@ -484,7 +516,6 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 				}
 			}
 		}
-		y++
 	}
 	if dropBoundary < 0 && dropSectionBoundary >= 0 {
 		dropX, dropBoundary, dropAtWorkspace = dropSectionX, dropSectionBoundary, false
@@ -492,6 +523,82 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 	if dropBoundary >= area.Y && dropBoundary <= area.Y+area.H {
 		drawMachineInsertion(f, area, dropX, dropBoundary, dropAtWorkspace)
 	}
+}
+
+// placeMachineRows returns the row each entry is drawn on, or -1, and
+// which entries the scroll skipped above the list. Headings stay; the last
+// row is left blank rather than holding a card row.
+func placeMachineRows(rows []machineRow, scroll, top, height int, bands bool) (ys []int, above []bool) {
+	ys, above = make([]int, len(rows)), make([]bool, len(rows))
+	for i := range ys {
+		ys[i] = -1
+	}
+	skip, y, end := scroll, top, top+height
+	for i, entry := range rows {
+		if y >= end {
+			break
+		}
+		fixed := entry.fixed()
+		if !fixed && skip > 0 {
+			skip--
+			above[i] = true
+			continue
+		}
+		if !bands && entry.row.Kind == RowRule && i+1 < len(rows) && rows[i+1].header && y+3 > end {
+			break
+		}
+		if !fixed && y == end-1 {
+			y++
+			continue
+		}
+		ys[i] = y
+		y++
+	}
+	return ys, above
+}
+
+// hiddenAttention collects the spaces that wait for the human but have no
+// drawn name row, split by the side they are hidden on, in list order. A
+// space shown twice (its HQ card and its own row) counts once.
+func (m *MachineSidebar) hiddenAttention(rows []machineRow, ys []int, scrolledAbove []bool) (above, below SidebarCheck) {
+	type key struct {
+		group, ws int
+	}
+	seen := map[key]bool{}
+	for i, entry := range rows {
+		if entry.row.Kind == RowWorkspace && !entry.fixed() && !entry.offline && ys[i] >= 0 {
+			seen[key{entry.group, entry.row.Ws}] = true
+		}
+	}
+	scrolled := 0 // card rows the scroll counts before this one
+	for i, entry := range rows {
+		at := scrolled
+		if !entry.fixed() {
+			scrolled++
+		}
+		if entry.row.Kind != RowWorkspace || entry.fixed() || entry.offline || ys[i] >= 0 {
+			continue
+		}
+		in := m.Groups[entry.group].Input
+		k := key{entry.group, entry.row.Ws}
+		if in == nil || in.State == nil || entry.row.Ws < 0 || entry.row.Ws >= len(in.State.Workspaces) || seen[k] {
+			continue
+		}
+		seen[k] = true
+		g := wsGlyph(in.State, entry.row.Ws, *in)
+		if !spaceNeedsAttention(g) {
+			continue
+		}
+		side := &below
+		if scrolledAbove[i] {
+			side = &above
+		}
+		if len(side.Glyphs) == 0 {
+			side.Scroll = at
+		}
+		side.Glyphs = append(side.Glyphs, g)
+	}
+	return above, below
 }
 
 func (r SidebarRow) isWorkspaceCard() bool {
