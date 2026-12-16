@@ -433,6 +433,20 @@ func TestAWSSpaceProfileTier(t *testing.T) {
 		{awsProfileConfig, l2(`aws --profile ops.ro ec2 describe-instances --region ap-northeast-1`, "ops.ro")},
 		{awsProfileConfig, l2(`aws --profile team-ro ec2 describe-instances | jq .`, "team-ro")},
 		{awsProfileConfig, l2(`AWS_REGION=us-east-1 aws --profile team-ro s3 ls`, "team-ro")},
+		// 戻せない操作は、プロファイルを指定しても毎回聞く（L3）。
+		{awsProfileConfig, askCase(`aws --profile team-ro dynamodb delete-table --table-name t`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile team-ro ec2 terminate-instances --instance-ids i-1`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile team-ro s3 rm s3://b/k`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile team-ro s3 rb s3://b`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile team-ro s3 mv s3://b/k s3://b/l`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile team-ro s3 sync . s3://b --delete`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile team-ro iam remove-user-from-group --user-name u --group-name g`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile team-ro sqs purge-queue --queue-url q`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile team-ro ecs deregister-task-definition --task-definition t:1`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws --profile team-ro cloudformation DELETE-stack --stack-name s`, "aws", TierL3, DestUnknown)},
+		// プロファイル名そのものに語があっても、操作でなければ L2。
+		{awsProfileConfig, l2(`aws --profile delete-ro s3 ls`, "delete-ro")},
+		{awsProfileConfig, l2(`aws --profile=rm s3 ls`, "rm")},
 		// 設定に書かなくても、どのプロファイルでも L2。古い設定の一覧は見ない。
 		{awsProfileConfig, l2(`aws --profile other-ro s3 ls`, "other-ro")},
 		{Config{AWSSpaceProfiles: []string{"team-ro"}}, l2(`aws --profile other-ro s3 ls`, "other-ro")},

@@ -312,6 +312,7 @@ func awsProfileEnvName(name string) bool {
 //   - そのコマンド自身の引数に --profile NAME か --profile=NAME がちょうど1つある。--profile の
 //     省略形（--prof など。aws は argparse の前置きの省略を受け付ける）は1つも無い。値は確定している。
 //   - --endpoint-url もその省略形も無い。サブコマンド configure（プロファイルを書き換えられる）でない。
+//   - 消す・止める操作（awsIrreversible）でない。戻せない操作は、任せたプロファイルでも毎回聞く。
 //   - 引数・前置きの代入に未確定のものが無い。
 //   - プロファイルの定義の場所・使うプロファイル・鍵を変える環境変数（awsProfileEnv・HOME）が、
 //     コマンドの環境に空でない値で入っていない。行の中でそれを変えうる形（代入・export・source・eval・
@@ -333,6 +334,9 @@ func awsSpaceProfile(i Input) (string, bool) {
 			return "", false
 		}
 		if name != flag {
+			if awsIrreversible(args[n]) {
+				return "", false
+			}
 			continue
 		}
 		if found {
@@ -359,6 +363,28 @@ func awsSpaceProfile(i Input) (string, bool) {
 		}
 	}
 	return profile, true
+}
+
+// awsIrreversibleOps は、戻せない aws の操作名の前置き（delete-table・terminate-instances など）。
+var awsIrreversibleOps = []string{"delete", "terminate", "remove", "purge", "deregister", "destroy"}
+
+// awsIrreversible は、aws の引数が戻せない操作に見えるか。操作名の前置き（awsIrreversibleOps）・
+// s3 の rm・rb・mv（mv は元を消す）・sync などの --delete。値の中の語（テーブル名 delete-me など）
+// でも当たるが、そのときは毎回聞く側に倒す。
+func awsIrreversible(arg string) bool {
+	lower := strings.ToLower(arg)
+	if lower == "rm" || lower == "rb" || lower == "mv" || lower == "--delete" {
+		return true
+	}
+	if strings.HasPrefix(lower, "-") {
+		return false
+	}
+	for _, op := range awsIrreversibleOps {
+		if strings.HasPrefix(lower, op) {
+			return true
+		}
+	}
+	return false
 }
 
 // awsEnvChangingCommands は、今のシェルの変数・環境を変えうる組み込みと、中身を読まずに
