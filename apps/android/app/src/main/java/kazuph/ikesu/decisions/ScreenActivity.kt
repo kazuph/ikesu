@@ -475,7 +475,9 @@ class ScreenActivity : Activity() {
                 super.onDraw(canvas)
                 val open = keyRows?.visibility == View.VISIBLE
                 val w = KeyPanel.CHEVRON_WIDTH_DP * dp; val h = KeyPanel.CHEVRON_HEIGHT_DP * dp
-                val cx = width / 2f; val cy = height / 2f
+                // 1行の TextView は右寄せの文字に合わせて横にスクロールしている（scrollX）。描く位置はその分ずらして、
+                // いつも見えている幅の真ん中に置く（ずらさないと山形が画面の外に描かれて消える）。
+                val cx = scrollX + width / 2f; val cy = scrollY + height / 2f
                 val tip = if (open) cy + h / 2 else cy - h / 2; val ends = if (open) cy - h / 2 else cy + h / 2
                 path.reset(); path.moveTo(cx - w / 2, ends); path.lineTo(cx, tip); path.lineTo(cx + w / 2, ends)
                 canvas.drawPath(path, line)
