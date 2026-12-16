@@ -45,6 +45,9 @@ func (m *machineClient) currentClientView() api.ClientView {
 		}
 		sort.Strings(view.PaneIDs)
 		view.WorkspacePaneIDs = workspacePaneIDs(state, ws)
+		if focused := state.FocusedPane(); focused > 0 {
+			view.FocusedPaneID = fmt.Sprintf("p%d", focused)
+		}
 	}
 	return view
 }

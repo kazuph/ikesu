@@ -79,15 +79,45 @@ func (s *approvalState) update(p *endpoint.DecisionProjection, focused string, n
 	s.pane = focused
 }
 
+// dismiss closes the open view at the user's request (Esc, a key typed for the
+// pane): it stays closed until the user opens it again (Answer, the key).
 func (s *approvalState) dismiss() {
 	if s.open != "" {
 		s.dismissed[s.open] = true
 	}
+	s.hide()
+}
+
+// hide closes the open view without the user asking (the terminal lost focus,
+// a menu or dialog is up). autoOpen opens it again once that is over.
+func (s *approvalState) hide() {
 	s.follow = false
 	s.open, s.selected, s.reason, s.scroll, s.waiting = "", "", "", 0, false
 	s.checked, s.textMode = nil, false
 	s.painted = ""
 }
+
+// autoOpen opens the view of the focused pane's oldest command approval the
+// user has not dismissed, unless a view is already open or the user typed in
+// the last approvalTypingWindow (the keys would land in the view). It runs on
+// every paint, so an approval that arrived while the user was typing, away
+// from the terminal, or in a menu opens as soon as that is over (2026-12-16:
+// aws approvals stayed behind the Answer badge).
+func (s *approvalState) autoOpen(focused string, now, lastInput time.Time) {
+	if s.open != "" || focused == "" || !lastInput.IsZero() && now.Sub(lastInput) < approvalTypingWindow {
+		return
+	}
+	for _, d := range s.pending {
+		if d.Kind == "command_guard" && d.Origin.PaneID == focused && !s.dismissed[d.DecisionID] {
+			s.painted = ""
+			s.checked, s.textMode = nil, false
+			s.follow = false
+			s.open, s.selected, s.reason, s.scroll, s.waiting = d.DecisionID, "", "", 0, false
+			return
+		}
+	}
+}
+
 func (s *approvalState) openPane(pane string) {
 	for _, d := range s.pending {
 		if d.Origin.PaneID == pane {

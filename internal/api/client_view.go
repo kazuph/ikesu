@@ -17,6 +17,9 @@ type ClientView struct {
 	// WorkspacePaneIDs is nil from clients older than 0.4.147.
 	WorkspacePaneIDs []string `json:"workspace_pane_ids,omitempty"`
 	Focused          *bool    `json:"focused"`
+	// FocusedPaneID is the pane that takes the keys ("p3"), where a command
+	// approval opens its own view. Empty from clients older than 0.4.334.
+	FocusedPaneID string `json:"focused_pane_id,omitempty"`
 }
 type ClientViewListResult struct {
 	Type  string       `json:"type"`

@@ -233,3 +233,46 @@ func TestApprovalReasonWrapKeepsWideCharactersInElevenCellPane(t *testing.T) {
 		t.Errorf("reason content = %q, want %q", reason.String(), body)
 	}
 }
+
+// A command approval that arrives while the user is typing, while the terminal
+// is not focused, or while a menu covers it, opens in its focused pane once
+// that is over, instead of waiting behind the Answer badge (2026-12-16). Only
+// Esc (dismiss) keeps it closed.
+func TestGuardApprovalOpensAfterTypingBlurAndMenu(t *testing.T) {
+	d := api.Decision{DecisionID: "g1", Kind: "command_guard", Status: "pending", Origin: &api.DecisionOrigin{PaneID: "p1"}, Options: []api.DecisionOption{{ID: "approve", Label: "承認", Role: "approve"}, {ID: "reject", Label: "却下", Role: "reject"}}}
+	now := time.Now()
+	var state approvalState
+	// Typed 2 seconds ago: the view stays closed.
+	state.update(&endpoint.DecisionProjection{BootID: "b", Revision: 1, Pending: []api.Decision{d}}, "p1", now, now.Add(-2*time.Second))
+	state.autoOpen("p1", now, now.Add(-2*time.Second))
+	if state.open != "" {
+		t.Fatal("opened while the user was typing")
+	}
+	// The typing window passed: it opens on the next paint.
+	state.autoOpen("p1", now.Add(9*time.Second), now.Add(-2*time.Second))
+	if state.open != "g1" {
+		t.Fatalf("not opened after typing stopped: %q", state.open)
+	}
+	// The terminal lost focus (or a menu opened): hidden, then open again.
+	state.hide()
+	if state.open != "" || state.dismissed["g1"] {
+		t.Fatalf("hide: open=%q dismissed=%v", state.open, state.dismissed["g1"])
+	}
+	state.autoOpen("p1", now.Add(20*time.Second), time.Time{})
+	if state.open != "g1" {
+		t.Fatal("not opened again after the terminal came back")
+	}
+	// Another pane is focused: nothing opens there.
+	state.hide()
+	state.autoOpen("p2", now.Add(30*time.Second), time.Time{})
+	if state.open != "" {
+		t.Fatal("opened in a pane the approval does not belong to")
+	}
+	// Esc: stays closed.
+	state.autoOpen("p1", now.Add(40*time.Second), time.Time{})
+	state.dismiss()
+	state.autoOpen("p1", now.Add(50*time.Second), time.Time{})
+	if state.open != "" {
+		t.Fatal("reopened after the user dismissed it")
+	}
+}
