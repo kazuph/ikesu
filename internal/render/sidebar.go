@@ -345,6 +345,8 @@ func drawSidebar(f *Frame, s *model.AppState, in Input) {
 	if !in.ServerUI {
 		drawSidebarScrollbar(f, view.Workspace, (s.WorkspaceDensity == "slim" || s.WorkspaceDensity == "oneline") && in.SidebarConfig.UI.Sidebar.Spaces.Rows == nil)
 	}
+	drawSidebarCheck(f, view.CheckAbove, "↑", nil)
+	drawSidebarCheck(f, view.CheckBelow, "↓", nil)
 
 	drop := in.DropIndex
 	if drop == nil && in.Dragging {
