@@ -107,7 +107,8 @@ func MobileOffsetWithForeignOyagoi(s *model.AppState, menu []MenuItem, offset, o
 	return max(0, min(offset, max(0, len(MobileRowsWithForeignOyagoi(s, menu, oyagoi, foreign, generation...))-MobileViewport(s).H)))
 }
 
-// MobileSwitchWidth is the ≡ button at the header's left edge, its divider included.
+// MobileSwitchWidth is the ≡ button at the header's left edge, with the
+// blank cells around the icon (no divider line).
 const MobileSwitchWidth = 4
 
 func MobileSwitchRect(s *model.AppState) layout.Rect {
@@ -136,10 +137,9 @@ func drawMobile(f *Frame, in Input, out *Output) {
 		switchFill.Fg = f.Palette.Text
 	}
 	f.Fill(switcher.X, 0, switcher.W, min(2, s.Rows), " ", switchFill)
+	// The button's last column stays blank: it separates the icon from the
+	// header text without a vertical line.
 	divider := switcher.X + switcher.W - 1
-	for y := 0; y < min(2, s.Rows); y++ {
-		f.Set(divider, y, "│", uv.Style{Fg: f.Palette.PanelBG, Bg: f.Palette.Surface})
-	}
 	// The header text starts at ox, right after the button.
 	ox := switcher.X + switcher.W
 	name := "spaces"
