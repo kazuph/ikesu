@@ -672,9 +672,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 60 パッケージ（テスト構成を含む）、1882 ファイル。
+- linux/amd64 の解析対象は 60 パッケージ（テスト構成を含む）、1884 ファイル。
 
-- darwin/arm64 の解析対象は 60 パッケージ（テスト構成を含む）、1890 ファイル。
+- darwin/arm64 の解析対象は 60 パッケージ（テスト構成を含む）、1892 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -688,7 +688,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/bridge/android | 45 | 60 | 22 | 83 | 60 | 22 | 83 |
 | github.com/kazuph/ikesu/internal/bridge/core | 34 | 8 | 2 | 9 | 8 | 2 | 9 |
 | github.com/kazuph/ikesu/internal/bridge/macdialog | 11 | 3 | 16 | 27 | 3 | 16 | 27 |
-| github.com/kazuph/ikesu/internal/bridge/slack | 36 | 17 | 14 | 27 | 17 | 14 | 27 |
+| github.com/kazuph/ikesu/internal/bridge/slack | 36 | 16 | 14 | 26 | 16 | 14 | 26 |
 | github.com/kazuph/ikesu/internal/childenv | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/claudeteam | 0 | 2 | 1 | 3 | 2 | 1 | 3 |
 | github.com/kazuph/ikesu/internal/cli | 32 | 48 | 7 | 7 | 48 | 7 | 7 |
@@ -730,7 +730,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 806 | 956 | 790 | 1117 | 970 | 790 | 1119 |
+| 合計 | 806 | 955 | 790 | 1116 | 969 | 790 | 1118 |
 
 ## 有界全数検査 (1 件)
 
