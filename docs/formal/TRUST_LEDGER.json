@@ -23766,6 +23766,14 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.paint",
+        "fingerprint": "4e59b8b0eaf2b35d",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `approvalInput` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.paint",
         "fingerprint": "58cf69e436190ad7",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `epoch` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e",
         "count": 1
@@ -23790,8 +23798,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.paint",
-        "fingerprint": "d46c97b51918082b",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `guardApproval` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 8 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "d1818ad0cf6c6528",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `guardApproval` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 9 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -30096,6 +30104,14 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.paint",
+        "fingerprint": "4e59b8b0eaf2b35d",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `approvalInput` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.paint",
         "fingerprint": "58cf69e436190ad7",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `epoch` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e",
         "count": 1
@@ -30120,8 +30136,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.paint",
-        "fingerprint": "d46c97b51918082b",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `guardApproval` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 8 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "d1818ad0cf6c6528",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `guardApproval` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 9 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {

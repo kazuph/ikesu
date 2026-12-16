@@ -117,9 +117,13 @@ func (m *machineClient) paint() error {
 		in.Toast = m.machineToast
 	}
 	if m.approvalCanOpen(e) {
-		e.guardApproval.focus(fmt.Sprintf("p%d", e.snapshot.State.FocusedPane()))
+		focused := fmt.Sprintf("p%d", e.snapshot.State.FocusedPane())
+		e.guardApproval.focus(focused)
+		e.guardApproval.autoOpen(focused, time.Now(), e.approvalInput[focused])
 	} else {
-		e.guardApproval.dismiss()
+		// Not the user's choice: the view opens again when the terminal is
+		// focused and nothing covers it.
+		e.guardApproval.hide()
 		if e.snapshot.State != nil {
 			e.guardApproval.pane = fmt.Sprintf("p%d", e.snapshot.State.FocusedPane())
 		}
