@@ -269,6 +269,7 @@ func TestOutboxTrayReactionUploadsOnDemandAndCleansUp(t *testing.T) {
 	}
 	d.entries[e.Key] = e
 	d.postUnseenDecision(e)
+	d.wg.Wait()
 
 	// Initial post should carry :one: and :outbox_tray:, with zero uploads yet.
 	ms.mu.Lock()
