@@ -360,11 +360,14 @@ class ScreenActivity : Activity() {
     private fun markBell() {
         if (!::bell.isInitialized) return
         val waiting = DecisionState.decisions.length()
-        bell.text = if (waiting > 0) "🔔 $waiting" else "🔔"
-        bell.setTextColor(if (waiting > 0) Color.WHITE else GREEN)
+        // ベルは自前の線画（res/drawable/ic_bell.xml）。待ちがあれば数を横に出し、赤い下地で知らせる。枠は付けない。
+        val color = if (waiting > 0) Color.WHITE else GREEN
+        bell.text = if (waiting > 0) "$waiting" else ""
+        bell.setTextColor(color)
+        bell.compoundDrawableTintList = android.content.res.ColorStateList.valueOf(color)
         bell.background = if (waiting > 0) android.graphics.drawable.GradientDrawable().apply {
             setColor(RED); cornerRadius = 6 * resources.displayMetrics.density
-        } else keyBackground(false, resources.displayMetrics.density)
+        } else null
     }
     private var screenId = -1
     private var supportsScreenReply = false
@@ -420,13 +423,17 @@ class ScreenActivity : Activity() {
             onLongPress = { col, row -> longPressMenu(col, row) }, onWheel = { col, row, up, n -> send(ByteArray(0).let { var b = it; repeat(n) { b += KeyBytes.wheel(col, row, up) }; b }) },
             onTextSize = { sp -> getSharedPreferences("ui", MODE_PRIVATE).edit().putFloat("screenTextSp", sp).apply() })
         bell = TextView(this).apply {
-            textSize = 18f; gravity = Gravity.CENTER; setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), 0)
+            textSize = 18f; gravity = Gravity.CENTER; setPadding((10 * dp).toInt(), 0, (10 * dp).toInt(), 0)
+            setCompoundDrawablesRelativeWithIntrinsicBounds(kazuph.ikesu.R.drawable.ic_bell, 0, 0, 0); compoundDrawablePadding = (4 * dp).toInt()
             contentDescription = "判断待ち"
             setOnClickListener { openPanel("list") }
         }
         val gear = TextView(this).apply {
-            text = "⚙"; textSize = 20f; setTextColor(GREEN); gravity = Gravity.CENTER; setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), 0)
-            contentDescription = "設定"; background = keyBackground(false, dp)
+            // 歯車は自前の線画（res/drawable/ic_settings.xml）。文字・絵文字は使わず、枠も付けない。
+            gravity = Gravity.CENTER; setPadding((10 * dp).toInt(), 0, (10 * dp).toInt(), 0)
+            setCompoundDrawablesRelativeWithIntrinsicBounds(kazuph.ikesu.R.drawable.ic_settings, 0, 0, 0)
+            compoundDrawableTintList = android.content.res.ColorStateList.valueOf(GREEN)
+            contentDescription = "設定"
             setOnClickListener { openPanel("settings") }
         }
         markBell()
@@ -537,7 +544,7 @@ class ScreenActivity : Activity() {
                 // The PC's ikesu hides its spaces list on the phone (the PC side sets this up); ≡ shows and hides it (F12).
                 addView(TextView(this@ScreenActivity).apply {
                     text = "≡"; textSize = 22f; setTextColor(GREEN); gravity = Gravity.CENTER
-                    contentDescription = "スペース一覧"; background = keyBackground(false, dp)
+                    contentDescription = "スペース一覧"
                     setOnClickListener { send(SIDEBAR_KEY) }
                 }, LinearLayout.LayoutParams((48 * dp).toInt(), (40 * dp).toInt()).apply { setMargins((8 * dp).toInt(), (2 * dp).toInt(), 0, (2 * dp).toInt()) })
                 addView(status, LinearLayout.LayoutParams(0, -2, 1f))
