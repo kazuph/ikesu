@@ -100,5 +100,6 @@ type RichContent struct {
 	Links  []string `json:"links"`
 	Images []string `json:"images"`
 	Videos []string `json:"videos,omitempty"`
+	Audios []string `json:"audios,omitempty"`
 	Pages  []string `json:"pages,omitempty"`
 }
