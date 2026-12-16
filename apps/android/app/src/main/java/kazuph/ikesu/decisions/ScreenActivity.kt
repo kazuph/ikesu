@@ -461,21 +461,18 @@ class ScreenActivity : Activity() {
             for (key in row) line.addView(keyView(key, dp), LinearLayout.LayoutParams(0, (40 * dp).toInt(), 9f / row.size).apply { setMargins((1.5f * dp).toInt(), (1.5f * dp).toInt(), (1.5f * dp).toInt(), (1.5f * dp).toInt()) })
             keys.addView(line, LinearLayout.LayoutParams(-1, -2))
         }
-        // ふだんは1行（ESC・入力欄・📎・🎤）だけ。上の ^ を押すと、ほかのキー3行を入力欄の上に出す（もう一度押すと閉じる）。
+        // ふだんは1行（ESC・入力欄・📎・🎤）だけ。その上の行の真ん中の ^ で、ほかのキー3行を入力欄の上に出す
+        // （v でしまう）。押せるのは ^ の行の幅いっぱい。枠は付けない。
         keys.visibility = View.GONE
         keyHandle = TextView(this).apply {
-            textSize = 14f; setTextColor(GREEN); gravity = Gravity.CENTER; isSingleLine = true
-            background = keyBackground(false, dp); setPadding((10 * dp).toInt(), 0, (10 * dp).toInt(), 0)
+            textSize = 15f; setTextColor(GREEN); gravity = Gravity.CENTER; isSingleLine = true; setBackgroundColor(Color.BLACK)
             setOnClickListener {
                 keys.visibility = if (keys.visibility == View.VISIBLE) View.GONE else View.VISIBLE
                 markModifiers()
             }
         }
         keyRows = keys
-        val handleRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.BLACK)
-            addView(keyHandle, LinearLayout.LayoutParams(-2, (26 * dp).toInt()).apply { setMargins((4 * dp).toInt(), (2 * dp).toInt(), 0, 0) })
-        }
+        val handleRow = keyHandle!!
         val bottomRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(Color.BLACK)
             fun key(k: ExtraKey, w: Int) = addView(keyView(k, dp), LinearLayout.LayoutParams((w * dp).toInt(), (40 * dp).toInt()).apply { setMargins((1.5f * dp).toInt(), (1.5f * dp).toInt(), (1.5f * dp).toInt(), (1.5f * dp).toInt()) })
@@ -564,7 +561,7 @@ class ScreenActivity : Activity() {
                 addView(cover, FrameLayout.LayoutParams(-1, -1))
             }, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(keys, LinearLayout.LayoutParams(-1, -2))
-            addView(handleRow, LinearLayout.LayoutParams(-1, -2))
+            addView(handleRow, LinearLayout.LayoutParams(-1, (26 * dp).toInt()))
             addView(bottomRow, LinearLayout.LayoutParams(-1, -2).apply { setMargins((2 * dp).toInt(), 0, (2 * dp).toInt(), (2 * dp).toInt()) })
         }
         // targetSdk 35 draws under the status bar, navigation bar and keyboard: keep the screen inside them.
@@ -806,8 +803,7 @@ class ScreenActivity : Activity() {
             val open = keyRows?.visibility == View.VISIBLE
             text = KeyPanel.handleLabel(open, mods)
             contentDescription = if (open) "キーを閉じる" else "キーを開く"
-            val waiting = mods != 0 && !open
-            background = keyBackground(waiting, dp); setTextColor(if (waiting) Color.BLACK else GREEN)
+            setTypeface(null, if (mods != 0 && !open) Typeface.BOLD else Typeface.NORMAL)
         }
     }
 
