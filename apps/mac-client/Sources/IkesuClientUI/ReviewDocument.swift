@@ -26,6 +26,30 @@ struct ReviewImage {
         }
     }
 
+    /// Same private (0700) per-comment directory as attachments. Returns nil
+    /// instead of throwing: a screenshot is context and must not block sending.
+    static func saveScreenshot(_ png: Data?) -> URL? {
+        guard let png, !png.isEmpty else { return nil }
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ikesu-review-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+            let url = directory.appendingPathComponent("screenshot.png")
+            try png.write(to: url, options: .atomic)
+            return url
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            return nil
+        }
+    }
+
+    /// PNG bytes of an image the browser rendered (WKWebView snapshot or cached view).
+    static func pngData(_ image: NSImage) -> Data? {
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        return NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])
+    }
+
     static func orientedImage(_ data: Data) -> CGImage? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil),
               let info = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
