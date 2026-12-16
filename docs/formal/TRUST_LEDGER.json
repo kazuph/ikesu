@@ -21732,6 +21732,14 @@
       },
       {
         "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/api",
+        "function": "DecisionOptionSlots",
+        "fingerprint": "ad0c6b0666fa7fb3",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `slots` sliced into (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/bridge/android",
         "function": "TestNestedClientConfigAndHandAddAndRelay",
         "fingerprint": "d774ba1303681faa",
@@ -23280,6 +23288,14 @@
         "function": "Workspace.TabRef",
         "fingerprint": "7bf7df3449eadcde",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `ActiveWorkspace()` in position 0 - \u003c位置\u003e: result 0 of `ActiveWorkspace()` used as receiver to call `TabRef()` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `s.ActiveWorkspace()` to `ws` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `ws` accessed field `Tabs`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "approvalState.moveSelection",
+        "fingerprint": "2b1cef0c929e5e59",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `slots` returned from `DecisionOptionSlots()` in position 0 - \u003c位置\u003e: result 0 of `DecisionOptionSlots()` sliced into via the assignment(s): - `api.DecisionOptionSlots(...)` to `slots` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -28046,6 +28062,14 @@
       },
       {
         "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/api",
+        "function": "DecisionOptionSlots",
+        "fingerprint": "ad0c6b0666fa7fb3",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `slots` sliced into (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/bridge/android",
         "function": "TestNestedClientConfigAndHandAddAndRelay",
         "fingerprint": "d774ba1303681faa",
@@ -29594,6 +29618,14 @@
         "function": "Workspace.TabRef",
         "fingerprint": "7bf7df3449eadcde",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `ActiveWorkspace()` in position 0 - \u003c位置\u003e: result 0 of `ActiveWorkspace()` used as receiver to call `TabRef()` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `s.ActiveWorkspace()` to `ws` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `ws` accessed field `Tabs`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "approvalState.moveSelection",
+        "fingerprint": "2b1cef0c929e5e59",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `slots` returned from `DecisionOptionSlots()` in position 0 - \u003c位置\u003e: result 0 of `DecisionOptionSlots()` sliced into via the assignment(s): - `api.DecisionOptionSlots(...)` to `slots` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -33483,6 +33515,7 @@
         "internal/api/comms.go",
         "internal/api/decision.go",
         "internal/api/decision_delivery_test.go",
+        "internal/api/decision_option_group_test.go",
         "internal/api/decision_origin_test.go",
         "internal/api/graphics.go",
         "internal/api/graphics_frame_test.go",
@@ -33565,6 +33598,7 @@
         "internal/bridge/core/rich_image_tab_test.go",
         "internal/bridge/core/rich_page_test.go",
         "internal/bridge/core/spec.go",
+        "internal/bridge/core/spec_option_group_test.go",
         "internal/bridge/core/types.go",
         "internal/bridge/core/watch.go"
       ],
@@ -33698,6 +33732,7 @@
       "github.com/kazuph/ikesu/internal/client": [
         "internal/client/agent_attach.go",
         "internal/client/agent_attach_test.go",
+        "internal/client/approval_group_test.go",
         "internal/client/approval_input.go",
         "internal/client/approval_integration_test.go",
         "internal/client/approval_render.go",
@@ -35495,6 +35530,7 @@
         "internal/api/comms.go",
         "internal/api/decision.go",
         "internal/api/decision_delivery_test.go",
+        "internal/api/decision_option_group_test.go",
         "internal/api/decision_origin_test.go",
         "internal/api/graphics.go",
         "internal/api/graphics_frame_test.go",
@@ -35576,6 +35612,7 @@
         "internal/bridge/core/rich_image_tab_test.go",
         "internal/bridge/core/rich_page_test.go",
         "internal/bridge/core/spec.go",
+        "internal/bridge/core/spec_option_group_test.go",
         "internal/bridge/core/types.go",
         "internal/bridge/core/watch.go"
       ],
@@ -35709,6 +35746,7 @@
       "github.com/kazuph/ikesu/internal/client": [
         "internal/client/agent_attach.go",
         "internal/client/agent_attach_test.go",
+        "internal/client/approval_group_test.go",
         "internal/client/approval_input.go",
         "internal/client/approval_integration_test.go",
         "internal/client/approval_render.go",
