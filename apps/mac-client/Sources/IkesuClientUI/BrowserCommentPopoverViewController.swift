@@ -24,16 +24,58 @@ extension NSPopUpButton {
     }
 }
 
-private final class CommentInputTextView: NSTextView {
+final class CommentInputTextView: NSTextView {
     var onPasteImage: ((Data) -> Void)?
+    /// Injectable so tests never touch the user's clipboard.
+    var pasteboard: NSPasteboard = .general
+
+    var pasteAction: CommentPasteAction {
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        let text = pasteboard.string(forType: .string) ?? ""
+        return CommentPasteResolver.resolve(
+            fileURLs: urls,
+            hasPlainText: !text.isEmpty,
+            hasImageData: pasteboard.availableType(from: [.png, .tiff]) != nil
+        )
+    }
 
     override func paste(_ sender: Any?) {
-        let board = NSPasteboard.general
-        if let data = board.data(forType: .png) ?? board.data(forType: .tiff) {
-            onPasteImage?(data)
-        } else {
-            super.paste(sender)
+        switch pasteAction {
+        case .imageFiles(let urls):
+            for url in urls { onPasteImage?((try? Data(contentsOf: url)) ?? Data()) }
+        case .imageData:
+            onPasteImage?(pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff) ?? Data())
+        case .text:
+            if pasteboard == NSPasteboard.general {
+                super.paste(sender)
+            } else {
+                _ = readSelection(from: pasteboard)
+            }
         }
+    }
+
+    // A plain-text view disables Paste when the clipboard holds only an image,
+    // so ⌘V would never reach paste(_:) for a clipboard screenshot.
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)), pasteAction != .text {
+            return true
+        }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    /// ⌘P pastes like ⌘V, only while this input has focus (the app has no ⌘P menu item).
+    static func isPasteShortcut(_ event: NSEvent) -> Bool {
+        event.type == .keyDown
+            && event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
+            && event.charactersIgnoringModifiers?.lowercased() == "p"
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if Self.isPasteShortcut(event), window?.firstResponder === self {
+            paste(nil)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 
     var onSubmitAdd: (() -> Void)?
@@ -61,6 +103,10 @@ private final class CommentInputTextView: NSTextView {
 
     override func keyDown(with event: NSEvent) {
         if !hasMarkedText() {
+            if Self.isPasteShortcut(event) {
+                paste(nil)
+                return
+            }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             let isReturn = event.keyCode == 36 || event.keyCode == 76
             if isReturn && flags.contains(.command) {
@@ -105,6 +151,13 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
     var contextImages: [ReviewImage] = []
     private var references: [ReviewImage] = []
     private let includeImages = NSButton(checkboxWithTitle: "指摘画像も送る", target: nil, action: nil)
+    let includeScreenshot = NSButton(checkboxWithTitle: "スクショ", target: nil, action: nil)
+    let attachButton = NSButton()
+    private var capturedScreenshot: Data?
+    /// The browser capture taken when the popover opened, unless the user unchecked it.
+    var screenshotPNG: Data? {
+        includeScreenshot.state == .on ? capturedScreenshot : nil
+    }
     private let attachmentRow = NSStackView()
     private let referencesMenu = NSPopUpButton()
     private let removeButton = NSButton()
@@ -114,7 +167,7 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
         (includeImages.state == .on ? contextImages : []) + references
     }
 
-    private let commentTextView = CommentInputTextView()
+    let commentTextView = CommentInputTextView()
 
     var isTargetPickerVisible: Bool {
         !targetRow.isHidden
@@ -278,8 +331,16 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
         preview.widthAnchor.constraint(equalToConstant: 54).isActive = true
         preview.heightAnchor.constraint(equalToConstant: 38).isActive = true
         commentTextView.onPasteImage = { [weak self] data in self?.addReference(data) }
-        let attach = NSButton(title: "画像を追加", target: self, action: #selector(chooseImage))
-        attach.toolTip = "参考画像を添付（入力欄に ⌘V で貼り付けも可）"
+        attachButton.image = NSImage(systemSymbolName: "photo.badge.plus", accessibilityDescription: "画像を追加")
+        attachButton.imagePosition = .imageOnly
+        attachButton.bezelStyle = .rounded
+        attachButton.setAccessibilityLabel("画像を追加")
+        attachButton.toolTip = "画像を追加（入力欄に ⌘V か ⌘P でスクショを貼り付けも可）"
+        attachButton.target = self
+        attachButton.action = #selector(chooseImage)
+        includeScreenshot.state = .on
+        includeScreenshot.isHidden = capturedScreenshot == nil
+        includeScreenshot.toolTip = "コメントを始めた時のブラウザ表示を PNG で一緒に送ります"
         removeButton.image = NSImage(systemSymbolName: "xmark.circle", accessibilityDescription: "選択した画像を外す")
         removeButton.target = self
         removeButton.action = #selector(removeImage)
@@ -287,10 +348,13 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
         removeButton.isHidden = true
         attachmentError.isHidden = true
         attachmentError.textColor = .systemRed
-        for control in [preview, includeImages, attach, referencesMenu, removeButton] as [NSControl] {
+        for control in [preview, includeImages, includeScreenshot, attachButton, referencesMenu, removeButton] as [NSControl] {
             control.controlSize = .small
             attachmentRow.addArrangedSubview(control)
         }
+        // When the row is full, the thumbnail menu shrinks before the checkbox labels truncate.
+        for control in [includeImages, includeScreenshot] { control.setContentCompressionResistancePriority(.required, for: .horizontal) }
+        referencesMenu.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let stack = NSStackView(views: [headerStack, quoteContainer, textScroll, attachmentRow, attachmentError, targetRow, buttonRow])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -373,6 +437,12 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
         referencesMenu.isHidden = false
         removeButton.isHidden = false
         updateActionButtons()
+    }
+
+    /// Called once the browser capture finishes; nil means it failed and nothing is claimed.
+    func setScreenshot(_ png: Data?) {
+        capturedScreenshot = (png?.isEmpty ?? true) ? nil : png
+        if isViewLoaded { includeScreenshot.isHidden = capturedScreenshot == nil }
     }
 
     func showError(_ message: String) {

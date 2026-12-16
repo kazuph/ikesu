@@ -191,6 +191,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     let forwardButton = NSButton(title: "▶", target: nil, action: nil)
     let reloadButton = NSButton(title: "↻", target: nil, action: nil)
     let commentModeButton = NSButton()
+    /// Remaining comments on this page, overlaid on commentModeButton's top-right corner.
+    let commentCountBadge = CommentCountBadgeView()
     let pencilButton = NSButton()
     private let originalButton = NSButton()
     var markup: BrowserMarkupView? { activeTab()?.markup }
@@ -884,6 +886,13 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             item.translatesAutoresizingMaskIntoConstraints = false
             toolbar.addSubview(item)
         }
+        // A sibling above the button, pinned to its corner, so the button keeps its size.
+        commentCountBadge.translatesAutoresizingMaskIntoConstraints = false
+        toolbar.addSubview(commentCountBadge, positioned: .above, relativeTo: commentModeButton)
+        NSLayoutConstraint.activate([
+            commentCountBadge.centerXAnchor.constraint(equalTo: commentModeButton.trailingAnchor, constant: -2),
+            commentCountBadge.topAnchor.constraint(equalTo: commentModeButton.topAnchor, constant: -3)
+        ])
 
         for button in [backButton, forwardButton, reloadButton, commentModeButton, pencilButton, originalButton, zoomResetButton, openExternalButton] {
             button.contentTintColor = theme.text.nsColor
@@ -1496,6 +1505,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     private func syncPinnedCommentsToWebView(_ targetWebView: WKWebView) {
+        if targetWebView === webView { updateCommentBadge() }
         guard let currentURL = targetWebView.url?.absoluteString, !currentURL.isEmpty else { return }
         let matching = pinnedComments.filter { $0.comment.selection.location == nil && $0.comment.selection.pageURL == currentURL }
         for pin in matching {
@@ -1589,7 +1599,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             guard let popoverVC, self?.review === sourceReview else { return nil }
             do {
                 return BrowserReviewComment(selection: context, comment: text,
-                                            attachments: try ReviewImage.save(popoverVC.images))
+                                            attachments: try ReviewImage.save(popoverVC.images),
+                                            screenshot: ReviewImage.saveScreenshot(popoverVC.screenshotPNG))
             } catch {
                 popoverVC.showError("画像を保存できませんでした。もう一度お試しください")
                 return nil
@@ -1608,6 +1619,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
 
         popover.contentViewController = popoverVC
+        captureVisibleBrowser(into: popoverVC)
 
         self.commentPopover = popover
         self.activePopoverVC = popoverVC
@@ -1616,6 +1628,22 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         let anchor = rect ?? anchorRectInWebView()
         let preferredEdge: NSRectEdge = source.isFlipped ? .maxY : .minY
         popover.show(relativeTo: anchor, of: source, preferredEdge: preferredEdge)
+    }
+
+    /// Snapshot what the browser shows as the comment starts. The popover is its
+    /// own window, so it never appears in the capture. Failure leaves no screenshot.
+    func captureVisibleBrowser(into popoverVC: BrowserCommentPopoverViewController) {
+        if let viewer = visibleMarkup {
+            let rect = viewer.bounds
+            guard !rect.isEmpty, let rep = viewer.bitmapImageRepForCachingDisplay(in: rect) else { return }
+            viewer.cacheDisplay(in: rect, to: rep)
+            popoverVC.setScreenshot(rep.representation(using: .png, properties: [:]))
+            return
+        }
+        guard let webView, !webView.bounds.isEmpty else { return }
+        webView.takeSnapshot(with: nil) { [weak popoverVC] image, _ in
+            popoverVC?.setScreenshot(image.flatMap(ReviewImage.pngData))
+        }
     }
 
     func popoverDidClose(_ notification: Notification) {
@@ -1652,6 +1680,14 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     private func refreshDocumentPins(open: UUID? = nil) {
         for tab in currentContextTabs() { tab.markup?.canvas.setPins(pinnedComments, open: open) }
+        updateCommentBadge()
+    }
+
+    /// Counts pins of the page in view: web pins by page URL, document pins by file URL.
+    func updateCommentBadge() {
+        let pageURL = markup?.document.url.absoluteString ?? webView?.url?.absoluteString
+        let count = BrowserCommentBadge.remaining(pinnedComments.map(\.comment), onPage: pageURL)
+        commentCountBadge.setLabel(BrowserCommentBadge.label(for: count))
     }
 
     func addQueuedComment(_ item: BrowserReviewComment) {
@@ -1675,6 +1711,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
         upsertPinInWebView(pin, openBubble: true)
         hideSelectionButton()
+        updateCommentBadge()
     }
 
     private func removeQueuedComment(id: UUID) {
@@ -1745,6 +1782,11 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         guard items.flatMap(\.attachments).allSatisfy({ FileManager.default.isReadableFile(atPath: $0.file.path) }) else {
             commentTray.showStatus(success: false, message: "添付画像を読み込めないため送信を中止しました")
             return
+        }
+        // A screenshot is optional context: never name a file the pane cannot open.
+        let items = items.map { item in
+            guard let shot = item.screenshot, !FileManager.default.isReadableFile(atPath: shot.path) else { return item }
+            return item.droppingScreenshot()
         }
         let ids = Set(items.map(\.id))
         state.sending = true
@@ -2641,9 +2683,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
         const deleteBtn = document.createElement('button');
         deleteBtn.type = 'button';
-        deleteBtn.className = '__ikesu-bubble-icon-btn';
-        deleteBtn.textContent = '×';
-        deleteBtn.title = 'コメントを削除';
+        deleteBtn.className = '__ikesu-bubble-icon-btn __ikesu-bubble-done';
+        deleteBtn.textContent = '✔';
+        deleteBtn.title = '完了';
+        deleteBtn.setAttribute('aria-label', '完了');
         deleteBtn.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -2802,4 +2845,43 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
       };
     })();
     """#
+}
+
+/// Green count badge (same green as sent comment pins on the page). Never takes clicks.
+final class CommentCountBadgeView: NSView {
+    static let green = NSColor(srgbRed: 0x10 / 255.0, green: 0xb9 / 255.0, blue: 0x81 / 255.0, alpha: 1)
+    let label = NSTextField(labelWithString: "")
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.backgroundColor = Self.green.cgColor
+        layer?.cornerRadius = 7
+        label.font = .systemFont(ofSize: 9, weight: .bold)
+        label.textColor = .white
+        label.alignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 14),
+            widthAnchor.constraint(greaterThanOrEqualToConstant: 14),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 3),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -3)
+        ])
+        isHidden = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// nil hides the badge.
+    func setLabel(_ text: String?) {
+        label.stringValue = text ?? ""
+        isHidden = text == nil
+        setAccessibilityLabel(text.map { "このページに残っているコメント \($0)件" })
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
