@@ -1,5 +1,7 @@
 package api
 
+import "strings"
+
 const (
 	MethodDecisionCreate        = "decision.create"
 	MethodDecisionGuardApproved = "decision.guard-approved"
@@ -23,7 +25,29 @@ type DecisionOption struct {
 	Description        *string `json:"description,omitempty"`
 	Preview            *string `json:"preview,omitempty"`
 	PreviewUnavailable bool    `json:"preview_unavailable,omitempty"`
+	// Group marks alternatives of one choice: options that share a non-empty
+	// Group are shown as one control (a pulldown of their choices plus one
+	// button labeled GroupLabel), defaulting to the first of them. UIs that
+	// ignore Group show every option as before.
+	Group string `json:"group,omitempty"`
+	// GroupLabel is the button text of the group's control. Each member's
+	// Label ends with it, so the pulldown shows ChoiceLabel.
+	GroupLabel string `json:"group_label,omitempty"`
 }
+
+// ChoiceLabel is the text a grouped option shows in its group's pulldown:
+// Label without the trailing GroupLabel ("1時間任せる（…）" → "1時間"). It is
+// Label when the option has no group or the Label does not end with it.
+func (o DecisionOption) ChoiceLabel() string {
+	if o.Group == "" || o.GroupLabel == "" {
+		return o.Label
+	}
+	if choice, ok := strings.CutSuffix(o.Label, o.GroupLabel); ok && strings.TrimSpace(choice) != "" {
+		return strings.TrimSpace(choice)
+	}
+	return o.Label
+}
+
 type DecisionOrigin struct {
 	OutsidePane    bool   `json:"outside_pane,omitempty"`
 	WorkspaceLabel string `json:"workspace_label,omitempty"`
@@ -186,4 +210,24 @@ type DecisionResult struct {
 type DecisionListResult struct {
 	Type      string     `json:"type"`
 	Decisions []Decision `json:"decisions"`
+}
+
+// DecisionOptionSlots splits options into the controls an answering UI shows:
+// each slot lists option indices. An ungrouped option is a slot of its own; the
+// options sharing a Group form one slot at the place of the first of them, in
+// their order (the first is the default choice).
+func DecisionOptionSlots(options []DecisionOption) [][]int {
+	var slots [][]int
+	at := map[string]int{}
+	for i, o := range options {
+		if o.Group != "" {
+			if slot, ok := at[o.Group]; ok {
+				slots[slot] = append(slots[slot], i)
+				continue
+			}
+			at[o.Group] = len(slots)
+		}
+		slots = append(slots, []int{i})
+	}
+	return slots
 }

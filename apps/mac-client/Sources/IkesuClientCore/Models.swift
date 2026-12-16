@@ -92,13 +92,24 @@ public struct DecisionOption: Codable, Equatable {
     public let role: String
     public let description: String?
     public let preview: String?
+    /// Options sharing a non-empty group are alternatives of one choice (the
+    /// hours of a space grant), shown as one pulldown plus one button (groupLabel).
+    public let group: String?
+    public let groupLabel: String?
 
-    public init(id: String, label: String, role: String, description: String? = nil, preview: String? = nil) {
+    enum CodingKeys: String, CodingKey {
+        case id, label, role, description, preview, group
+        case groupLabel = "group_label"
+    }
+
+    public init(id: String, label: String, role: String, description: String? = nil, preview: String? = nil, group: String? = nil, groupLabel: String? = nil) {
         self.id = id
         self.label = label
         self.role = role
         self.description = description
         self.preview = preview
+        self.group = group
+        self.groupLabel = groupLabel
     }
 }
 

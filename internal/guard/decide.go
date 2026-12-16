@@ -209,7 +209,7 @@ func decideOptions(tier, classes int) []string {
 		// The space grants replace the day permit where they apply (they
 		// overlap and the day permit is broader); see decisionOptions.
 		if classes > 0 {
-			options = append(options, api.GuardSpace12h, api.GuardSpace24h)
+			options = append(options, api.GuardSpaceOptions...)
 		} else {
 			options = append(options, "day_allow")
 		}

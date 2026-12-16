@@ -69,6 +69,33 @@ fun unitAllowNote(verdict: String): String = if (verdict == "unjudged") "未判�
 fun optionHeading(index: Int, label: String, multiSelect: Boolean, checked: Boolean): String =
     if (multiSelect) "${if (checked) "☑" else "☐"} ${index + 1}. $label" else "${if (checked) "✓ " else ""}${index + 1}. $label"
 
+/**
+ * The rows a decision's options show, as option indices. Options sharing a non-empty group are
+ * alternatives of one choice (the hours of 任せる): one row at the place of the first of them, in
+ * their order (the first is the pulldown's default). Every other option is a row of its own.
+ */
+fun optionSlots(groups: List<String>): List<List<Int>> {
+    val slots = mutableListOf<MutableList<Int>>()
+    val at = mutableMapOf<String, Int>()
+    groups.forEachIndexed { i, group ->
+        val slot = if (group.isEmpty()) null else at[group]
+        if (slot != null) slots[slot].add(i)
+        else { if (group.isNotEmpty()) at[group] = slots.size; slots.add(mutableListOf(i)) }
+    }
+    return slots
+}
+
+fun optionSlots(item: org.json.JSONObject): List<List<Int>> {
+    val options = item.optJSONArray("options") ?: return emptyList()
+    return optionSlots((0 until options.length()).map { options.optJSONObject(it)?.optString("group").orEmpty() })
+}
+
+/** A grouped row's heading: the group's button text (任せる and its scope). */
+fun groupHeading(groupLabel: String): String = groupLabel.ifEmpty { "選ぶ" }
+
+/** What a choice shows in its row's pulldown: the hours alone, else the whole label. */
+fun choiceText(choiceLabel: String, label: String): String = choiceLabel.ifEmpty { label }
+
 /** Shown above the options of a multi-select decision, so it is not mistaken for a single choice. */
 fun multiSelectGuide(selected: Int): String =
     "複数選べます。選んだら「回答する」で送ります" + if (selected > 0) "（${selected}つ選択中）" else ""
@@ -117,6 +144,16 @@ fun notificationChoices(item: org.json.JSONObject, operable: Boolean): List<Pair
         .map { it.optString("id") to it.optString("label") }
         .filter { it.first.isNotEmpty() && it.second.isNotEmpty() }
     return choices.takeIf { it.isNotEmpty() }
+}
+
+/**
+ * The choices the phone's notification shows as its (at most three) buttons: a group keeps only its
+ * default (first) choice, so 承認・1時間任せる・却下 fit. The watch still lists every choice.
+ */
+fun phoneNotificationChoices(item: org.json.JSONObject, choices: List<Pair<String, String>>): List<Pair<String, String>> {
+    val options = item.optJSONArray("options") ?: return choices
+    val later = optionSlots(item).flatMap { it.drop(1) }.mapNotNull { options.optJSONObject(it)?.optString("id") }.toSet()
+    return choices.filter { it.first !in later }
 }
 
 /** What a decision's notification shows: heading, place and buttons. An update is due when it differs. */

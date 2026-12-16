@@ -516,8 +516,9 @@ class DecisionService : Service() {
                 Notification.Action.Builder(null, label, PendingIntent.getService(this, index, answer,
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build()
             }
-            // The phone shows up to three buttons; the watch lists every choice.
-            actions.take(3).forEach(builder::addAction)
+            // The phone shows up to three buttons (a group only its default choice); the watch lists every choice.
+            val phone = phoneNotificationChoices(item, choices).map { it.first }.toSet()
+            actions.filterIndexed { index, _ -> choices[index].first in phone }.take(3).forEach(builder::addAction)
             builder.extend(Notification.WearableExtender().addActions(actions))
         }
         manager.notify(number, builder.build())

@@ -103,4 +103,29 @@ class DecisionPresentationTest {
         assertEquals(false, sameForDisplay(listOf(item("a", true)), listOf(item("a", true), item("b", true))))
         assertEquals(false, sameForDisplay(listOf(item("a", true), item("b", true)), listOf(item("b", true), item("a", true))))
     }
+    @Test fun groupedOptionsAreOneRowDefaultingToTheFirst() {
+        assertEquals(emptyList<List<Int>>(), optionSlots(emptyList<String>()))
+        assertEquals(listOf(listOf(0), listOf(1)), optionSlots(listOf("", "")))
+        // The guard's space grants: 承認・任せる（1・3・6・12・24時間）・却下 are three rows.
+        assertEquals(listOf(listOf(0), listOf(1, 2, 3, 4, 5), listOf(6)), optionSlots(listOf("", "space", "space", "space", "space", "space", "")))
+        // Members apart still join the row of the first of them.
+        assertEquals(listOf(listOf(0, 3), listOf(1), listOf(2)), optionSlots(listOf("x", "", "y", "x")))
+        assertEquals("任せる（このスペースの rm）", groupHeading("任せる（このスペースの rm）"))
+        assertEquals("選ぶ", groupHeading(""))
+        assertEquals("1時間", choiceText("1時間", "1時間任せる（このスペースの rm）"))
+        assertEquals("1時間任せる", choiceText("", "1時間任せる"))
+    }
+    @Test fun phoneNotificationKeepsOnlyTheDefaultOfAGroup() {
+        val button = "任せる（このスペースの rm）"
+        val options = org.json.JSONArray().put(org.json.JSONObject().put("id", "approve").put("label", "承認"))
+        for (h in listOf(1, 3, 6, 12, 24)) options.put(org.json.JSONObject().put("id", "space_${h}h").put("label", "${h}時間$button").put("group", "space").put("group_label", button))
+        options.put(org.json.JSONObject().put("id", "reject").put("label", "却下"))
+        val item = org.json.JSONObject().put("options", options)
+        val all = notificationChoices(item, operable = true)!!
+        assertEquals(7, all.size)
+        assertEquals(listOf("approve" to "承認", "space_1h" to "1時間$button", "reject" to "却下"), phoneNotificationChoices(item, all))
+        assertEquals(3, optionSlots(item).size)
+        val plain = org.json.JSONObject().put("options", org.json.JSONArray().put(org.json.JSONObject().put("id", "1").put("label", "はい")))
+        assertEquals(listOf("1" to "はい"), phoneNotificationChoices(plain, notificationChoices(plain, operable = true)!!))
+    }
 }
