@@ -459,13 +459,19 @@ func BuildDialogSpec(decision api.Decision, machine Machine, queueRemaining int,
 		if o.Preview != nil {
 			prev = strings.TrimRightFunc(*o.Preview, unicode.IsSpace)
 		}
-		opts = append(opts, SpecOption{
+		opt := SpecOption{
 			ID:                 o.ID,
 			Label:              label,
 			Description:        desc,
 			Preview:            prev,
 			PreviewUnavailable: o.PreviewUnavailable,
-		})
+		}
+		if o.Group != "" {
+			opt.Group = o.Group
+			opt.GroupLabel = o.GroupLabel
+			opt.ChoiceLabel = o.ChoiceLabel()
+		}
+		opts = append(opts, opt)
 	}
 
 	var explanation, cmdNote, warning string

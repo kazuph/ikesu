@@ -171,7 +171,10 @@ func (s *approvalState) overlay(in *render.Input) {
 		}
 	}
 	blank()
-	for i, option := range d.Options {
+	slots := api.DecisionOptionSlots(d.Options)
+	grouped := false
+	for i, slot := range slots {
+		option := d.Options[slot[0]]
 		mark := ""
 		if d.LateAnswer && d.MultiSelect {
 			mark = "  "
@@ -180,6 +183,23 @@ func (s *approvalState) overlay(in *render.Input) {
 			}
 		}
 		prefix := fmt.Sprintf(" %s%d  ", mark, i+1)
+		if len(slot) > 1 {
+			// Options sharing a Group are one row: the group's button text and
+			// the chosen choice (the hours of 任せる), changed with ←→.
+			grouped = true
+			chosen, selected := option, false
+			for _, k := range slot {
+				if d.Options[k].ID == s.selected {
+					chosen, selected = d.Options[k], true
+				}
+			}
+			label := option.GroupLabel
+			if label == "" {
+				label = "選ぶ"
+			}
+			add(prefix+label+"  ◀ "+chosen.ChoiceLabel()+" ▶", "", ansi.StringWidth(prefix), selected)
+			continue
+		}
 		add(prefix+option.Label, "", ansi.StringWidth(prefix), s.selected == option.ID)
 		if d.LateAnswer || d.Kind == "tool_permission" {
 			if option.Description != nil && *option.Description != "" {
@@ -205,7 +225,10 @@ func (s *approvalState) overlay(in *render.Input) {
 	} else if d.AllowText && (d.LateAnswer && s.textMode || !d.LateAnswer && s.selectedReject()) {
 		footer("confirm ↵", "back ctrl+u", "close esc")
 	} else {
-		parts := []string{fmt.Sprintf("select ↑↓ 1-%d", len(d.Options))}
+		parts := []string{fmt.Sprintf("select ↑↓ 1-%d", len(slots))}
+		if grouped {
+			parts = append(parts, "hours ←→")
+		}
 		if d.LateAnswer && d.MultiSelect {
 			parts = append(parts, "check space")
 		}

@@ -20,7 +20,7 @@ import (
 
 // decideAnswerKinds は返事の種類。Approval は、選んだ id が出した選択肢の中の approve の役割の
 // ときだけ真（サーバーは選択肢に無い id を受け付けない）。
-var decideAnswerKinds = []string{"await-err", "await-err-created", "expired", "cancelled", "pending", "empty", "text", "approve", "day_allow", api.GuardSpace12h, api.GuardSpace24h, "reject"}
+var decideAnswerKinds = []string{"await-err", "await-err-created", "expired", "cancelled", "pending", "empty", "text", "approve", "day_allow", api.GuardSpace1h, api.GuardSpace3h, api.GuardSpace6h, api.GuardSpace12h, api.GuardSpace24h, "reject"}
 
 func decideAnswerOf(kind string, options []string) *decideAnswer {
 	switch kind {
@@ -226,7 +226,7 @@ func checkDecideLeaf(t *testing.T, l decideLeaf) {
 			fail("asked a human without a valid request reason, server or timeout")
 		}
 		// P-b: 返事が無い・空・却下・文だけ・期限切れ・キャンセル・通信失敗では通さない。
-		if !approval || !slices.Contains([]string{"approve", "day_allow", api.GuardSpace12h, api.GuardSpace24h}, l.answer) {
+		if !approval || !slices.Contains([]string{"approve", "day_allow", api.GuardSpace1h, api.GuardSpace3h, api.GuardSpace6h, api.GuardSpace12h, api.GuardSpace24h}, l.answer) {
 			fail("allowed without an approval answer")
 		}
 		// 承認の選択肢は、出した選択肢の中のものだけ。
@@ -380,6 +380,15 @@ func TestDecideOptionsNoGrantsAtL3(t *testing.T) {
 			if (tier == TierL1 || tier == TierL2) && slices.Contains(got, api.GuardSpace12h) != (classes > 0) {
 				t.Fatalf("L%d space grant options with %d classes: %v", tier, classes, got)
 			}
+			// Every space duration, or none of them: 1h・3h・6h・12h・24h in order after 承認.
+			if (tier == TierL1 || tier == TierL2) && classes > 0 && !slices.Equal(got[1:len(got)-1], api.GuardSpaceOptions) {
+				t.Fatalf("L%d space grant durations: %v", tier, got)
+			}
+			for _, id := range api.GuardSpaceOptions {
+				if (tier < TierL1 || tier > TierL2 || classes == 0) && slices.Contains(got, id) {
+					t.Fatalf("tier %d with %d classes offers %s: %v", tier, classes, id, got)
+				}
+			}
 			if got[0] != "approve" || got[len(got)-1] != "reject" {
 				t.Fatalf("options order: %v", got)
 			}
@@ -485,4 +494,40 @@ func TestMatchSpaceGrantsProduct(t *testing.T) {
 		}
 	}
 	t.Logf("matchSpaceGrants: %d combinations", checked)
+}
+
+// L1・L2 のスペース許可は 1・3・6・12・24時間の5つを1つの組（Group "space"）で出し、答える画面は
+// 「任せる」のボタン1つと時間のプルダウンにする（2026-12-16 店長の依頼）。先頭（1時間）が既定。
+// L3 には1つも出さない。
+func TestDecisionOptionsSpaceDurationGroup(t *testing.T) {
+	for _, tier := range []int{TierL1, TierL2} {
+		got := decisionOptions(Verdict{Tier: tier}, "http-write", "aws-profile.team-ro")
+		if len(got) != 2+len(api.GuardSpaceOptions) || got[0].ID != "approve" || got[len(got)-1].ID != "reject" {
+			t.Fatalf("L%d options: %+v", tier, got)
+		}
+		button := "任せる（このスペースの http-write・aws-profile.team-ro）"
+		for i, id := range api.GuardSpaceOptions {
+			o := got[1+i]
+			hours := []string{"1時間", "3時間", "6時間", "12時間", "24時間"}[i]
+			if o.ID != id || o.Role != "approve" || o.Group != api.GuardSpaceGroup || o.GroupLabel != button ||
+				o.Label != hours+button || o.ChoiceLabel() != hours {
+				t.Fatalf("L%d option %d: %+v", tier, i, o)
+			}
+		}
+		if slots := api.DecisionOptionSlots(got); len(slots) != 3 || got[slots[1][0]].ID != api.GuardSpace1h {
+			t.Fatalf("L%d slots %v: the grouped durations are not one control defaulting to 1h", tier, slots)
+		}
+		for _, o := range []api.DecisionOption{got[0], got[len(got)-1]} {
+			if o.Group != "" || o.GroupLabel != "" {
+				t.Fatalf("承認・却下 joined a group: %+v", o)
+			}
+		}
+	}
+	for _, tier := range []int{-1, 0, TierL3, 4} {
+		for _, o := range decisionOptions(Verdict{Tier: tier}, "http-write") {
+			if o.Group != "" || api.GuardSpaceDuration(o.ID) != 0 {
+				t.Fatalf("tier %d offers a space grant: %+v", tier, o)
+			}
+		}
+	}
 }

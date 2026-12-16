@@ -229,7 +229,7 @@ func loopbackURL(s string) bool {
 // 無いときだけ。環境変数 AWS_ENDPOINT_URL は見ない（サービス別の AWS_ENDPOINT_URL_<サービス> が
 // 優先され、AWS_IGNORE_CONFIGURED_ENDPOINT_URLS で無視もでき、行の中の unset・export も追えないため）。
 // エミュレーターでなく、使うプロファイルが1つに決まると確かめられたときは L2
-// （awsSpaceProfile）。12時間・24時間任せるは、そのプロファイルにだけ効く。それ以外は L3。
+// （awsSpaceProfile）。任せる（スペース許可。1・3・6・12・24時間）は、そのプロファイルにだけ効く。それ以外は L3。
 // どのプロファイルを任せるかは、確認のたびに人が選ぶ。設定ファイルには書かない（会社ごとの
 // プロファイル名が、公開した dotfiles などへ入ってしまうため。2026-12-16）。
 func awsAsk(i Input) Verdict {
@@ -238,7 +238,7 @@ func awsAsk(i Input) Verdict {
 		return v
 	}
 	if profile, ok := awsSpaceProfile(i); ok {
-		reason := "AWSコマンドには承認が必要です。プロファイル " + profile + " を指定しているため、このプロファイルに限って12時間・24時間任せるを選べます。"
+		reason := "AWSコマンドには承認が必要です。プロファイル " + profile + " を指定しているため、このプロファイルに限って任せる（1・3・6・12・24時間から選ぶ）を選べます。"
 		return askAt("aws", reason, TierL2, DestAWSProfile).withGrantClass(awsProfileClass(profile))
 	}
 	return v
