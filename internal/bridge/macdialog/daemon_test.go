@@ -402,7 +402,6 @@ func TestDaemonRetryOnUncertainCodexAnswerError(t *testing.T) {
 }
 
 func TestNativeDialogHostMultiplexing(t *testing.T) {
-	t.Parallel()
 	tmp := t.TempDir()
 	driver := filepath.Join(tmp, "fake-host.sh")
 	script := `#!/usr/bin/env python3
@@ -424,6 +423,7 @@ for raw in sys.stdin:
 	if err := os.WriteFile(driver, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
+	t.Parallel() // after the script is written; see TestNativeDialogHostRetiresIdleProcess
 
 	host := NewNativeDialogHost(driver, tmp, nil)
 	spec1 := filepath.Join(tmp, "w1.json")
@@ -456,7 +456,6 @@ for raw in sys.stdin:
 // An idle panel process quits, and the next decision opens in a new process
 // running the binary Resolve names then (a panel installed meanwhile).
 func TestNativeDialogHostRetiresIdleProcess(t *testing.T) {
-	t.Parallel()
 	tmp := t.TempDir()
 	starts := filepath.Join(tmp, "starts.log")
 	fake := func(name string) string {
@@ -483,7 +482,11 @@ for raw in sys.stdin:
 		}
 		return path
 	}
+	// The scripts are written before t.Parallel: a parallel test forking
+	// while a script is still open for writing makes exec fail with
+	// "text file busy" on Linux.
 	oldBin, newBin := fake("old"), fake("new")
+	t.Parallel()
 	host := NewNativeDialogHost(oldBin, tmp, nil)
 	host.IdleRetire = 20 * time.Millisecond
 	var mu sync.Mutex
@@ -540,7 +543,6 @@ for raw in sys.stdin:
 // A decision arriving while the idle panel is quitting waits for it and opens
 // in a new process instead of being lost.
 func TestNativeDialogHostOpenDuringRetire(t *testing.T) {
-	t.Parallel()
 	tmp := t.TempDir()
 	driver := filepath.Join(tmp, "slow-stop.sh")
 	script := `#!/usr/bin/env python3
@@ -562,6 +564,7 @@ for raw in sys.stdin:
 	if err := os.WriteFile(driver, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
+	t.Parallel() // after the script is written; see TestNativeDialogHostRetiresIdleProcess
 	host := NewNativeDialogHost(driver, tmp, nil)
 	host.IdleRetire = time.Millisecond
 	defer host.Stop()
