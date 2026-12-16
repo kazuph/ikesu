@@ -332,6 +332,13 @@ func DisplayedByFocusedClient(decision api.Decision, machineID string, cv *Clien
 		if guard || len(panes) == 0 {
 			panes = view.PaneIDs
 		}
+		// A command approval opens its view only in the focused pane. In a
+		// pane that is on screen but not focused it shows just the Answer
+		// badge, so the dialog still appears. Older clients do not report the
+		// focused pane: they keep the on-screen rule.
+		if guard && view.FocusedPaneID != "" && view.FocusedPaneID != pane {
+			continue
+		}
 		if slices.Contains(panes, pane) {
 			return true
 		}
