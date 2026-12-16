@@ -37,15 +37,16 @@ const (
 
 var (
 	videoExtRe = regexp.MustCompile(`(?i)\.(mp4|mov|m4v|webm|ogv|ogg)$`)
+	audioExtRe = regexp.MustCompile(`(?i)\.(mp3|m4a|aac|wav|aiff?|flac|caf)$`)
 	imageExtRe = regexp.MustCompile(`(?i)\.(png|jpe?g|gif|webp)$`)
 	pageExtRe  = regexp.MustCompile(`(?i)\.html?$`)
 
 	visibleURLRe   = regexp.MustCompile(`https?://[^\s<>"'` + "`" + `「」『』]+`)
 	backtickSpanRe = regexp.MustCompile("`([^`\n]+)`")
 	mdLinkRe       = regexp.MustCompile(`!?\[[^\]\n]*\]\(\s*(?:<([^>\n]+)>|([^\s)]+))(?:\s+["'][^"'\n]*["'])?\s*\)`)
-	wholeMediaRe   = regexp.MustCompile(`(?i)^(?:(?:画像|スクショ|添付画像|動画|HTML|ページ|資料)[:：]\s*)?(/.*\.(?:png|jpe?g|gif|webp|mp4|mov|m4v|webm|ogv|ogg|html?))\s*$`)
-	quotedMediaRe  = regexp.MustCompile(`(?i)["'「<](/[^"'」>\n]+\.(?:png|jpe?g|gif|webp|mp4|mov|m4v|webm|ogv|ogg|html?))["'」>]`)
-	bareMediaRe    = regexp.MustCompile(`(?i)(/[^\s<>"'` + "`" + `「」()\[\]（）【】、。，,]+\.(?:png|jpe?g|gif|webp|mp4|mov|m4v|webm|ogv|ogg|html?))`)
+	wholeMediaRe   = regexp.MustCompile(`(?i)^(?:(?:画像|スクショ|添付画像|動画|音声|音源|HTML|ページ|資料)[:：]\s*)?(/.*\.(?:png|jpe?g|gif|webp|mp4|mov|m4v|webm|ogv|ogg|mp3|m4a|aac|wav|aiff?|flac|caf|html?))\s*$`)
+	quotedMediaRe  = regexp.MustCompile(`(?i)["'「<](/[^"'」>\n]+\.(?:png|jpe?g|gif|webp|mp4|mov|m4v|webm|ogv|ogg|mp3|m4a|aac|wav|aiff?|flac|caf|html?))["'」>]`)
+	bareMediaRe    = regexp.MustCompile(`(?i)(/[^\s<>"'` + "`" + `「」()\[\]（）【】、。，,]+\.(?:png|jpe?g|gif|webp|mp4|mov|m4v|webm|ogv|ogg|mp3|m4a|aac|wav|aiff?|flac|caf|html?))`)
 )
 
 // IsVideoPath reports whether value has a supported video extension.
@@ -54,6 +55,14 @@ func IsVideoPath(value string) bool {
 		return videoExtRe.MatchString(u.Path)
 	}
 	return videoExtRe.MatchString(value)
+}
+
+// IsAudioPath reports whether value has a supported audio-only extension.
+func IsAudioPath(value string) bool {
+	if u, err := url.Parse(value); err == nil && u.Scheme != "" {
+		return audioExtRe.MatchString(u.Path)
+	}
+	return audioExtRe.MatchString(value)
 }
 
 // IsImagePath reports whether value has a supported image extension.
@@ -127,7 +136,7 @@ func DisplayBody(body string, sources []string) string {
 }
 
 func isMediaPath(value string) bool {
-	return IsImagePath(value) || IsVideoPath(value) || IsLocalPagePath(value)
+	return IsImagePath(value) || IsVideoPath(value) || IsAudioPath(value) || IsLocalPagePath(value)
 }
 
 func visibleURLs(text string) []string {
@@ -167,7 +176,7 @@ func isASCIIAlphaNum(r rune) bool {
 	return (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
 }
 
-// DiscoverRichContent extracts HTTP links and image/video/HTML paths/URLs from decision text.
+// DiscoverRichContent extracts HTTP links and image/video/audio/HTML paths/URLs from decision text.
 func DiscoverRichContent(title, body string, options []api.DecisionOption) RichContent {
 	var allText strings.Builder
 	allText.WriteString(title)
@@ -197,8 +206,8 @@ func DiscoverRichContent(title, body string, options []api.DecisionOption) RichC
 		encoded bool
 	}
 
-	var images, videos, pages []string
-	imgSeen, vidSeen, pageSeen := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	var images, videos, audios, pages []string
+	imgSeen, vidSeen, audSeen, pageSeen := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 
 	for _, line := range strings.Split(body, "\n") {
 		var candidates []mediaCandidate
@@ -295,6 +304,11 @@ func DiscoverRichContent(title, body string, options []api.DecisionOption) RichC
 					vidSeen[src] = true
 					videos = append(videos, src)
 				}
+			case IsAudioPath(src):
+				if !audSeen[src] {
+					audSeen[src] = true
+					audios = append(audios, src)
+				}
 			default:
 				if !imgSeen[src] {
 					imgSeen[src] = true
@@ -310,6 +324,9 @@ func DiscoverRichContent(title, body string, options []api.DecisionOption) RichC
 	if len(videos) > RichMaxImages {
 		videos = videos[:RichMaxImages]
 	}
+	if len(audios) > RichMaxImages {
+		audios = audios[:RichMaxImages]
+	}
 	if len(pages) > RichMaxCards {
 		pages = pages[:RichMaxCards]
 	}
@@ -320,6 +337,7 @@ func DiscoverRichContent(title, body string, options []api.DecisionOption) RichC
 		Links:  links,
 		Images: images,
 		Videos: videos,
+		Audios: audios,
 		Pages:  pages,
 	}
 }

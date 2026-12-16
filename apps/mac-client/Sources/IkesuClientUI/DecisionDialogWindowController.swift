@@ -299,7 +299,7 @@ final class DecisionDialogWindowController {
         return persisted
     }
 
-    /// Dispatches local video, HTML page, and image `rich_*` events into `DialogController`
+    /// Dispatches local video, audio, HTML page, and image `rich_*` events into `DialogController`
     /// so `Ikesu.app` renders the exact same rich media previews, scene timelines, and
     /// embedded HTML comment tools as the standalone `mac-dialog` bridge.
     static func hydrateLocalRichMedia(controller: DialogController, isLocalMachine: Bool) {
@@ -307,7 +307,7 @@ final class DecisionDialogWindowController {
         // An image gets a tab of its own, so one that cannot be shown here is
         // taken back out (a saved machine's file, or an image URL).
         guard isLocalMachine else {
-            for source in sources where (source.hasPrefix("/") && (isVideoSource(source) || isPageSource(source))) || isImageSource(source) {
+            for source in sources where (source.hasPrefix("/") && (isVideoSource(source) || isAudioSource(source) || isPageSource(source))) || isImageSource(source) {
                 controller.respond(["status": "rich_error", "source": source, "message": ""])
             }
             return
@@ -319,13 +319,15 @@ final class DecisionDialogWindowController {
         for source in sources where source.hasPrefix("/") {
             var st = stat()
             guard stat(source, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
-                if isVideoSource(source) || isPageSource(source) || isImageSource(source) {
+                if isVideoSource(source) || isAudioSource(source) || isPageSource(source) || isImageSource(source) {
                     controller.respond(["status": "rich_error", "source": source, "message": ""])
                 }
                 continue
             }
             if isVideoSource(source) {
                 controller.respond(["status": "rich_video", "source": source, "path": source])
+            } else if isAudioSource(source) {
+                controller.respond(["status": "rich_audio", "source": source, "path": source])
             } else if isPageSource(source) {
                 controller.respond(["status": "rich_page", "source": source, "path": source])
             } else if imageExts.contains((source as NSString).pathExtension.lowercased()) {
