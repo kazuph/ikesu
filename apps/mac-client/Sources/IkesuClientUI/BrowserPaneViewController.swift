@@ -261,6 +261,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     private var videoViewerTempFiles: [ObjectIdentifier: URL] = [:]
     private var renderedDocOriginalURLByWebView: [ObjectIdentifier: URL] = [:]
     private var renderedDocTempFiles: [ObjectIdentifier: URL] = [:]
+    // An audio file opens in the waveform editor shared with the decision panel.
+    private(set) var audioViewerOriginalURLByWebView: [ObjectIdentifier: URL] = [:]
+    private var audioViewerTempFiles: [ObjectIdentifier: URL] = [:]
+    private(set) var audioBridgesByWebView: [ObjectIdentifier: AudioEditorBridge] = [:]
     private weak var activePopoverVC: BrowserCommentPopoverViewController?
 
     var isCommentPopoverOpen: Bool {
@@ -289,6 +293,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         for tabs in tabsByContext.values {
             for tab in tabs {
                 tab.webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.selectionHandlerName)
+                tab.webView.configuration.userContentController.removeScriptMessageHandler(forName: AudioEditorBridge.handlerName)
             }
         }
     }
@@ -301,6 +306,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         config.preferences.isElementFullscreenEnabled = true
         let ucc = config.userContentController
         ucc.add(WeakScriptMessageHandler(self), name: Self.selectionHandlerName)
+        ucc.add(WeakScriptMessageHandler(self), name: AudioEditorBridge.handlerName)
         ucc.addUserScript(WKUserScript(
             source: Self.selectionBridgeScript,
             injectionTime: .atDocumentEnd,
@@ -699,7 +705,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         if let tmpDoc = renderedDocTempFiles.removeValue(forKey: removedID) {
             try? FileManager.default.removeItem(at: tmpDoc)
         }
+        clearAudioViewer(removedID)
         removed.webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.selectionHandlerName)
+        removed.webView.configuration.userContentController.removeScriptMessageHandler(forName: AudioEditorBridge.handlerName)
         removed.markup?.removeFromSuperview()
         removed.webView.removeFromSuperview()
         if tabs.isEmpty {
@@ -1158,8 +1166,48 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
+    private func clearAudioViewer(_ wvID: ObjectIdentifier) {
+        audioViewerOriginalURLByWebView.removeValue(forKey: wvID)
+        audioBridgesByWebView.removeValue(forKey: wvID)?.stop()
+        if let oldTmp = audioViewerTempFiles.removeValue(forKey: wvID) {
+            try? FileManager.default.removeItem(at: oldTmp)
+        }
+    }
+
     private func loadFileInWebView(_ url: URL, in tab: BrowserPageTab) {
         let wvID = ObjectIdentifier(tab.webView)
+        clearAudioViewer(wvID)
+        if url.isFileURL, isAudioSource(url.path) {
+            // The waveform editor page plays the file; the app gives it the
+            // waveform and saves its edits next to the file (or in Downloads).
+            let html = audioEditorDocument(audioURL: url, title: url.lastPathComponent)
+            let tmpURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ikesu-audio-viewer-\(tab.id.uuidString).html")
+            do {
+                try html.write(to: tmpURL, atomically: true, encoding: .utf8)
+                videoViewerOriginalURLByWebView.removeValue(forKey: wvID)
+                if let oldTmp = videoViewerTempFiles.removeValue(forKey: wvID) {
+                    try? FileManager.default.removeItem(at: oldTmp)
+                }
+                renderedDocOriginalURLByWebView.removeValue(forKey: wvID)
+                if let oldDocTmp = renderedDocTempFiles.removeValue(forKey: wvID) {
+                    try? FileManager.default.removeItem(at: oldDocTmp)
+                }
+                let bridge = AudioEditorBridge(playable: url, originalName: url.lastPathComponent,
+                                               originalFolder: url.deletingLastPathComponent())
+                bridge.webView = tab.webView
+                bridge.isCurrentPage = { [weak webView = tab.webView] in
+                    webView?.url?.standardizedFileURL == tmpURL.standardizedFileURL
+                }
+                audioViewerOriginalURLByWebView[wvID] = url
+                audioViewerTempFiles[wvID] = tmpURL
+                audioBridgesByWebView[wvID] = bridge
+                tab.webView.loadFileURL(tmpURL, allowingReadAccessTo: URL(fileURLWithPath: "/"))
+                return
+            } catch {
+                // Fall back to direct file load if the editor page cannot be written.
+            }
+        }
         if LocalDocumentRenderer.isVideoFile(url) {
             let html = LocalDocumentRenderer.renderVideoViewerHTML(videoURL: url, title: url.lastPathComponent)
             let tmpURL = FileManager.default.temporaryDirectory
@@ -1216,7 +1264,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         hideSelectionButton()
         if let tab = activeTab(),
            let url = URL(string: tab.urlString),
-           LocalDocumentRenderer.shouldRender(url) || LocalDocumentRenderer.isVideoFile(url) {
+           LocalDocumentRenderer.shouldRender(url) || LocalDocumentRenderer.isVideoFile(url) || (url.isFileURL && isAudioSource(url.path)) {
             loadFileInWebView(url, in: tab)
             return
         }
@@ -1245,7 +1293,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     @objc private func openInExternalBrowser() {
         let wvID = ObjectIdentifier(webView)
-        if let original = videoViewerOriginalURLByWebView[wvID] ?? renderedDocOriginalURLByWebView[wvID] {
+        if let original = videoViewerOriginalURLByWebView[wvID] ?? audioViewerOriginalURLByWebView[wvID] ?? renderedDocOriginalURLByWebView[wvID] {
             NSWorkspace.shared.open(original)
         } else if let current = webView.url {
             NSWorkspace.shared.open(current)
@@ -1830,6 +1878,13 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     // MARK: - WKScriptMessageHandler
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == AudioEditorBridge.handlerName {
+            // Only the audio editor this pane opened in that tab is answered.
+            if let sender = message.webView, let bridge = audioBridgesByWebView[ObjectIdentifier(sender)] {
+                bridge.userContentController(userContentController, didReceive: message)
+            }
+            return
+        }
         guard message.webView === webView, markup == nil, message.frameInfo.isMainFrame,
               message.name == Self.selectionHandlerName,
               let body = message.body as? [String: Any],
@@ -1939,6 +1994,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
            webView.url?.standardizedFileURL == tmpViewer.standardizedFileURL {
             effectiveURLString = originalVideo.absoluteString
             populateBrowserVideoScenes(videoURL: originalVideo, into: webView)
+        } else if let originalAudio = audioViewerOriginalURLByWebView[wvID],
+                  let tmpAudio = audioViewerTempFiles[wvID],
+                  webView.url?.standardizedFileURL == tmpAudio.standardizedFileURL {
+            effectiveURLString = originalAudio.absoluteString
         } else if let originalDoc = renderedDocOriginalURLByWebView[wvID],
                   let tmpDoc = renderedDocTempFiles[wvID],
                   webView.url?.standardizedFileURL == tmpDoc.standardizedFileURL {
