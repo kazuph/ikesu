@@ -7934,13 +7934,6 @@
       {
         "kind": "discarded-result",
         "path": "internal/bridge/slack/client.go",
-        "decl": "Client.AddReactions",
-        "ordinal": 2,
-        "text": "result 2 of c.API(ctx, \"reactions.add\", map[string]any{\"channel\": c.Channel, \"timestamp\": ts, \"name\": name}, false)"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/bridge/slack/client.go",
         "decl": "Client.Message",
         "ordinal": 1,
         "text": "result 2 of json.Marshal(res[\"messages\"])"
@@ -7963,7 +7956,7 @@
         "kind": "discarded-result",
         "path": "internal/bridge/slack/daemon.go",
         "decl": "Daemon.HandleSocketPayload",
-        "ordinal": 21,
+        "ordinal": 23,
         "text": "result 2 of strconv.ParseFloat(evTS, 64)"
       },
       {
@@ -14698,13 +14691,6 @@
       {
         "kind": "discarded-result",
         "path": "internal/bridge/slack/client.go",
-        "decl": "Client.AddReactions",
-        "ordinal": 2,
-        "text": "result 2 of c.API(ctx, \"reactions.add\", map[string]any{\"channel\": c.Channel, \"timestamp\": ts, \"name\": name}, false)"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/bridge/slack/client.go",
         "decl": "Client.Message",
         "ordinal": 1,
         "text": "result 2 of json.Marshal(res[\"messages\"])"
@@ -14727,7 +14713,7 @@
         "kind": "discarded-result",
         "path": "internal/bridge/slack/daemon.go",
         "decl": "Daemon.HandleSocketPayload",
-        "ordinal": 21,
+        "ordinal": 23,
         "text": "result 2 of strconv.ParseFloat(evTS, 64)"
       },
       {
@@ -21070,14 +21056,6 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/bridge/slack",
         "function": "Daemon",
-        "fingerprint": "43588734523660f9",
-        "message": "may require checklocks annotation for mu, used with lock held 91% of the time",
-        "count": 2
-      },
-      {
-        "analyzer": "checklocks",
-        "package": "github.com/kazuph/ikesu/internal/bridge/slack",
-        "function": "Daemon",
         "fingerprint": "5c9aef095a261dcf",
         "message": "may require checklocks annotation for mu, used with lock held 92% of the time",
         "count": 1
@@ -21088,7 +21066,7 @@
         "function": "Daemon",
         "fingerprint": "86375b3a6d62e567",
         "message": "may require checklocks annotation for mu, used with lock held 95% of the time",
-        "count": 1
+        "count": 2
       },
       {
         "analyzer": "checklocks",
@@ -21097,6 +21075,14 @@
         "fingerprint": "b88616d350b8460f",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
         "count": 9
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/bridge/slack",
+        "function": "Daemon",
+        "fingerprint": "ef273b7b4c5ebc18",
+        "message": "may require checklocks annotation for mu, used with lock held 90% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -21120,7 +21106,7 @@
         "function": "mockSlack",
         "fingerprint": "581ccf9a678fe07f",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 2
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -27384,14 +27370,6 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/bridge/slack",
         "function": "Daemon",
-        "fingerprint": "43588734523660f9",
-        "message": "may require checklocks annotation for mu, used with lock held 91% of the time",
-        "count": 2
-      },
-      {
-        "analyzer": "checklocks",
-        "package": "github.com/kazuph/ikesu/internal/bridge/slack",
-        "function": "Daemon",
         "fingerprint": "5c9aef095a261dcf",
         "message": "may require checklocks annotation for mu, used with lock held 92% of the time",
         "count": 1
@@ -27402,7 +27380,7 @@
         "function": "Daemon",
         "fingerprint": "86375b3a6d62e567",
         "message": "may require checklocks annotation for mu, used with lock held 95% of the time",
-        "count": 1
+        "count": 2
       },
       {
         "analyzer": "checklocks",
@@ -27411,6 +27389,14 @@
         "fingerprint": "b88616d350b8460f",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
         "count": 9
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/bridge/slack",
+        "function": "Daemon",
+        "fingerprint": "ef273b7b4c5ebc18",
+        "message": "may require checklocks annotation for mu, used with lock held 90% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -27434,7 +27420,7 @@
         "function": "mockSlack",
         "fingerprint": "581ccf9a678fe07f",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 2
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -33584,6 +33570,8 @@
         "internal/bridge/slack/ipc.go",
         "internal/bridge/slack/media_attach.go",
         "internal/bridge/slack/media_attach_test.go",
+        "internal/bridge/slack/reactions.go",
+        "internal/bridge/slack/reactions_test.go",
         "internal/bridge/slack/runtime.go",
         "internal/bridge/slack/sabera.go",
         "internal/bridge/slack/slack_test.go"
@@ -35595,6 +35583,8 @@
         "internal/bridge/slack/ipc.go",
         "internal/bridge/slack/media_attach.go",
         "internal/bridge/slack/media_attach_test.go",
+        "internal/bridge/slack/reactions.go",
+        "internal/bridge/slack/reactions_test.go",
         "internal/bridge/slack/runtime.go",
         "internal/bridge/slack/sabera.go",
         "internal/bridge/slack/slack_test.go"
