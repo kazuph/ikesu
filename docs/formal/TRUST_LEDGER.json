@@ -33807,6 +33807,7 @@
         "internal/client/machine_selection_copy_test.go",
         "internal/client/machine_selection_test.go",
         "internal/client/machine_sidebar_api.go",
+        "internal/client/machine_sidebar_check_test.go",
         "internal/client/machine_sidebar_scroll_section_test.go",
         "internal/client/machine_sidebar_style.go",
         "internal/client/machine_sidebar_style_test.go",
@@ -34556,6 +34557,8 @@
         "internal/render/sidebar_agent_rows_test.go",
         "internal/render/sidebar_boundary.go",
         "internal/render/sidebar_boundary_test.go",
+        "internal/render/sidebar_check.go",
+        "internal/render/sidebar_check_test.go",
         "internal/render/sidebar_collapsed.go",
         "internal/render/sidebar_collapsed_test.go",
         "internal/render/sidebar_content_test.go",
@@ -35285,6 +35288,7 @@
         "internal/tui/settings_palette_test.go",
         "internal/tui/settings_test.go",
         "internal/tui/sidebar.go",
+        "internal/tui/sidebar_check_test.go",
         "internal/tui/sidebar_click.go",
         "internal/tui/sidebar_continuous_pty_test.go",
         "internal/tui/sidebar_copy_runtime_test.go",
@@ -35821,6 +35825,7 @@
         "internal/client/machine_selection_copy_test.go",
         "internal/client/machine_selection_test.go",
         "internal/client/machine_sidebar_api.go",
+        "internal/client/machine_sidebar_check_test.go",
         "internal/client/machine_sidebar_scroll_section_test.go",
         "internal/client/machine_sidebar_style.go",
         "internal/client/machine_sidebar_style_test.go",
@@ -36563,6 +36568,8 @@
         "internal/render/sidebar_agent_rows_test.go",
         "internal/render/sidebar_boundary.go",
         "internal/render/sidebar_boundary_test.go",
+        "internal/render/sidebar_check.go",
+        "internal/render/sidebar_check_test.go",
         "internal/render/sidebar_collapsed.go",
         "internal/render/sidebar_collapsed_test.go",
         "internal/render/sidebar_content_test.go",
@@ -37292,6 +37299,7 @@
         "internal/tui/settings_palette_test.go",
         "internal/tui/settings_test.go",
         "internal/tui/sidebar.go",
+        "internal/tui/sidebar_check_test.go",
         "internal/tui/sidebar_click.go",
         "internal/tui/sidebar_continuous_pty_test.go",
         "internal/tui/sidebar_copy_runtime_test.go",
@@ -37767,7 +37775,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/render": {
-      "sha256": "8e40ef5e2664bfb623b05c130bee254d4e1810d9be5c54c2c8b16f093afb73a8",
+      "sha256": "cb4bd4388589c5ad47691200b79f2579f285f3208ee61b4d5bca775869aa707b",
       "files": [
         "internal/render/agent_priority_test.go",
         "internal/render/agent_ui_contract_test.go",
@@ -37871,6 +37879,7 @@
         "internal/render/settings_test.go",
         "internal/render/sidebar_agent_rows_test.go",
         "internal/render/sidebar_boundary_test.go",
+        "internal/render/sidebar_check_test.go",
         "internal/render/sidebar_collapsed_test.go",
         "internal/render/sidebar_content_test.go",
         "internal/render/sidebar_continuous_test.go",
@@ -37918,7 +37927,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/tui": {
-      "sha256": "7b734928c31bda307fc9784c8fab75b238354b13840d0963ac93d78e034e73aa",
+      "sha256": "ef8ea4825aa3e862890b9cd6bed64c98f5c9a556b44a0ea5829db73ba90c344e",
       "files": [
         "internal/tui/agent_ui_dialog_test.go",
         "internal/tui/agent_ui_load_test.go",
@@ -38024,6 +38033,7 @@
         "internal/tui/scrollbar_test.go",
         "internal/tui/settings_palette_test.go",
         "internal/tui/settings_test.go",
+        "internal/tui/sidebar_check_test.go",
         "internal/tui/sidebar_continuous_pty_test.go",
         "internal/tui/sidebar_copy_runtime_test.go",
         "internal/tui/sidebar_divider_test.go",
