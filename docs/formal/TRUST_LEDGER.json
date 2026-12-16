@@ -2338,6 +2338,20 @@
       },
       {
         "kind": "discarded-error",
+        "path": "internal/bridge/macdialog/reregister.go",
+        "decl": "bridgeRegistered",
+        "ordinal": 1,
+        "text": "conn.SetDeadline(time.Now().Add(10 * time.Second))"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/bridge/macdialog/reregister.go",
+        "decl": "requestReplacement",
+        "ordinal": 1,
+        "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
         "path": "internal/bridge/macdialog/runtime.go",
         "decl": "Run",
         "ordinal": 1,
@@ -7927,6 +7941,13 @@
       {
         "kind": "discarded-result",
         "path": "internal/bridge/macdialog/daemon_test.go",
+        "decl": "TestRequestReplacementOnceInQuietPeriod",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadFile(calls)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/bridge/macdialog/daemon_test.go",
         "decl": "fakeDialogHandle.emit",
         "ordinal": 1,
         "text": "result 2 of json.Marshal(v)"
@@ -8222,14 +8243,14 @@
         "kind": "discarded-result",
         "path": "internal/cli/distribution.go",
         "decl": "runner.distributionCLI",
-        "ordinal": 1,
+        "ordinal": 2,
         "text": "result 2 of json.Marshal(status)"
       },
       {
         "kind": "discarded-result",
         "path": "internal/cli/distribution.go",
         "decl": "runner.distributionCLI",
-        "ordinal": 2,
+        "ordinal": 3,
         "text": "result 2 of json.Marshal(map[string]string{\"installed\": destination, \"tag\": release.Tag})"
       },
       {
@@ -14698,6 +14719,13 @@
       {
         "kind": "discarded-result",
         "path": "internal/bridge/macdialog/daemon_test.go",
+        "decl": "TestRequestReplacementOnceInQuietPeriod",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadFile(calls)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/bridge/macdialog/daemon_test.go",
         "decl": "fakeDialogHandle.emit",
         "ordinal": 1,
         "text": "result 2 of json.Marshal(v)"
@@ -14993,14 +15021,14 @@
         "kind": "discarded-result",
         "path": "internal/cli/distribution.go",
         "decl": "runner.distributionCLI",
-        "ordinal": 1,
+        "ordinal": 2,
         "text": "result 2 of json.Marshal(status)"
       },
       {
         "kind": "discarded-result",
         "path": "internal/cli/distribution.go",
         "decl": "runner.distributionCLI",
-        "ordinal": 2,
+        "ordinal": 3,
         "text": "result 2 of json.Marshal(map[string]string{\"installed\": destination, \"tag\": release.Tag})"
       },
       {
@@ -21005,7 +21033,7 @@
         "function": "Daemon",
         "fingerprint": "2d76744d7ec95267",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 6
+        "count": 7
       },
       {
         "analyzer": "checklocks",
@@ -27367,7 +27395,7 @@
         "function": "Daemon",
         "fingerprint": "2d76744d7ec95267",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 6
+        "count": 7
       },
       {
         "analyzer": "checklocks",
@@ -33695,6 +33723,7 @@
         "internal/bridge/macdialog/daemon_test.go",
         "internal/bridge/macdialog/host.go",
         "internal/bridge/macdialog/native_app.go",
+        "internal/bridge/macdialog/reregister.go",
         "internal/bridge/macdialog/runtime.go"
       ],
       "github.com/kazuph/ikesu/internal/bridge/slack": [
@@ -35720,6 +35749,7 @@
         "internal/bridge/macdialog/daemon_test.go",
         "internal/bridge/macdialog/host.go",
         "internal/bridge/macdialog/native_app.go",
+        "internal/bridge/macdialog/reregister.go",
         "internal/bridge/macdialog/runtime.go"
       ],
       "github.com/kazuph/ikesu/internal/bridge/slack": [
