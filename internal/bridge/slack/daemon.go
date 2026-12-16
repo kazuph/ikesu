@@ -45,7 +45,9 @@ type SlackAPI interface {
 	DeleteMessage(ctx context.Context, ts string) error
 	PostThreadReply(ctx context.Context, threadTS, text string) (string, error)
 	PostThreadBlocks(ctx context.Context, threadTS, text string, blocks []map[string]any) (string, error)
-	AddReactions(ctx context.Context, ts string, names []string)
+	AddReaction(ctx context.Context, ts, name string) error
+	RemoveReaction(ctx context.Context, ts, name string) error
+	MessageReactions(ctx context.Context, ts string) ([]SlackReaction, error)
 	Message(ctx context.Context, ts string) (*SlackMessage, error)
 	Replies(ctx context.Context, threadTS string) ([]SlackMessage, error)
 	UploadFileToThread(ctx context.Context, filePath, title, comment, threadTS string) (UploadResult, error)
@@ -73,8 +75,14 @@ func (a clientAPIAdapter) PostThreadReply(ctx context.Context, threadTS, text st
 func (a clientAPIAdapter) PostThreadBlocks(ctx context.Context, threadTS, text string, blocks []map[string]any) (string, error) {
 	return a.c.PostThreadBlocks(ctx, threadTS, text, blocks)
 }
-func (a clientAPIAdapter) AddReactions(ctx context.Context, ts string, names []string) {
-	a.c.AddReactions(ctx, ts, names)
+func (a clientAPIAdapter) AddReaction(ctx context.Context, ts, name string) error {
+	return a.c.AddReaction(ctx, ts, name)
+}
+func (a clientAPIAdapter) RemoveReaction(ctx context.Context, ts, name string) error {
+	return a.c.RemoveReaction(ctx, ts, name)
+}
+func (a clientAPIAdapter) MessageReactions(ctx context.Context, ts string) ([]SlackReaction, error) {
+	return a.c.MessageReactions(ctx, ts)
 }
 func (a clientAPIAdapter) Message(ctx context.Context, ts string) (*SlackMessage, error) {
 	return a.c.Message(ctx, ts)
@@ -299,6 +307,7 @@ type Daemon struct {
 	lastGuardByPane    map[string]storedGuardLast
 	reusablePosts      map[string]*reusablePost
 	guardChains        map[string]chan struct{}
+	reactionJobs       map[postRef]*postReactionJob
 	stopped            bool
 	pollTimer          Timer
 	notifyTimer        Timer
@@ -381,6 +390,7 @@ func NewDaemon(opts DaemonOptions) *Daemon {
 		lastGuardByPane:    make(map[string]storedGuardLast),
 		reusablePosts:      make(map[string]*reusablePost),
 		guardChains:        make(map[string]chan struct{}),
+		reactionJobs:       make(map[postRef]*postReactionJob),
 	}
 }
 
@@ -500,6 +510,9 @@ func (d *Daemon) Stop() {
 		return
 	}
 	d.stopped = true
+	for _, job := range d.reactionJobs {
+		job.cancel()
+	}
 	if d.pollTimer != nil {
 		d.pollTimer.Stop()
 		d.pollTimer = nil
@@ -1048,6 +1061,7 @@ func (d *Daemon) postUnseenDecision(e *slackEntry) {
 		}
 		post := *prior.Post
 		prior.Superseded = true
+		d.cancelPostReactionsLocked(prior)
 		prior.Post = nil
 		d.clearReactionLocked(prior)
 
@@ -1085,6 +1099,8 @@ func (d *Daemon) postUnseenDecision(e *slackEntry) {
 		d.mu.Unlock()
 		if res {
 			d.finishResolvedPost(e)
+		} else {
+			d.schedulePostReactions(e)
 		}
 		return
 	}
@@ -1126,17 +1142,12 @@ func (d *Daemon) postUnseenDecision(e *slackEntry) {
 		d.renderPending(e)
 		d.mu.Lock()
 		resolved = e.Resolved
-		owns := d.ownsPostLocked(e.Key, e.Post)
 		d.mu.Unlock()
 		if resolved {
 			d.finishResolvedPost(e)
 			return
 		}
-		if owns {
-			if emojis := d.initialReactions(e, dec); len(emojis) > 0 {
-				d.slack.AddReactions(d.ctxOrBg(), reuse.TS, emojis)
-			}
-		}
+		d.schedulePostReactions(e)
 		d.log(fmt.Sprintf("Slack 投稿を使い回し: %s (%s)", dec.DecisionID, reuse.TS))
 		return
 	}
@@ -1201,27 +1212,13 @@ func (d *Daemon) postUnseenDecision(e *slackEntry) {
 	if decChanged || len(pages) > 1 {
 		d.renderPending(e)
 	}
-	if emojis := d.initialReactions(e, dec); len(emojis) > 0 {
-		d.slack.AddReactions(d.ctxOrBg(), ts, emojis)
-	}
+	d.schedulePostReactions(e)
 	d.log(fmt.Sprintf("Slack へ投稿: %s (%s)", dec.DecisionID, ts))
 	if e.MachineID == "local" && len(dec.Attachments) > 0 {
 		go d.attachExplicit(e)
 	} else if d.cfg.AttachLocalMedia {
 		go d.attachPages(e, false)
 	}
-}
-
-func (d *Daemon) initialReactions(e *slackEntry, dec api.Decision) []string {
-	limit := min(len(dec.Options), len(NumberEmojis))
-	emojis := make([]string, 0, limit+1)
-	if limit > 0 {
-		emojis = append(emojis, NumberEmojis[:limit]...)
-	}
-	if !d.cfg.AttachLocalMedia && len(dec.Attachments) == 0 && e.MachineID == "local" && dec.Body != nil && len(AttachableMedia(*dec.Body)) > 0 {
-		emojis = append(emojis, AttachLocalMediaEmoji)
-	}
-	return emojis
 }
 
 // attachExplicit uploads files explicitly whitelisted via `ikesu decision ask --attach`.
@@ -1580,6 +1577,7 @@ func (d *Daemon) onResolved(mid string, decision api.Decision) {
 		}
 	}
 	e.Resolved = true
+	d.cancelPostReactionsLocked(e)
 	d.clearReactionLocked(e)
 	e.Decision = decision
 	if e.AnswerRetryTimer != nil {
@@ -1749,6 +1747,7 @@ func (d *Daemon) deletePost(e *slackEntry) {
 		d.mu.Unlock()
 		return
 	}
+	d.cancelPostReactionsLocked(e)
 	d.mu.Unlock()
 
 	if d.deletePostByTS(post, stillOwned, nil) {
@@ -1907,6 +1906,7 @@ func (d *Daemon) onMachineDown(mid, reason string) {
 			continue
 		}
 		e.MachineDown = true
+		d.cancelPostReactionsLocked(e)
 		if e.ReactionTimer != nil {
 			e.ReactionTimer.Stop()
 		}
@@ -2623,6 +2623,16 @@ func (d *Daemon) HandleSocketPayload(payload map[string]any) {
 
 	case "message":
 		subtype, _ := ev["subtype"].(string)
+		if subtype == "message_deleted" {
+			channel, _ := ev["channel"].(string)
+			ts, _ := ev["deleted_ts"].(string)
+			d.mu.Lock()
+			if job := d.reactionJobs[postRef{Channel: channel, TS: ts}]; job != nil {
+				job.cancel()
+			}
+			d.mu.Unlock()
+			return
+		}
 		if subtype != "" && subtype != "file_share" {
 			return
 		}
