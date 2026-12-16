@@ -8,6 +8,7 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -508,14 +509,21 @@ func lineApprovalClaims(i Input) []api.GuardExecutionClaim {
 func decisionOptions(v Verdict, classes ...string) []api.DecisionOption {
 	options := []api.DecisionOption{{ID: "approve", Label: "承認", Role: "approve"}}
 	if offersGrants(v.Tier) {
-		// When the 12h/24h space grants are offered they replace the day
-		// permit: both let later commands through, and two overlapping
-		// "trust it for a while" choices were confusing (owner, 2026-12-14).
+		// When the space grants are offered they replace the day permit: both
+		// let later commands through, and two overlapping "trust it for a
+		// while" choices were confusing (owner, 2026-12-14). The durations
+		// share one Group so answering UIs show one 任せる button with an
+		// hours pulldown (1h first, the default) instead of a wrapping row of
+		// buttons (owner, 2026-12-16).
 		if len(classes) > 0 {
-			scope := "（このスペースの " + strings.Join(classes, "・") + "）"
-			options = append(options,
-				api.DecisionOption{ID: api.GuardSpace12h, Label: "12時間任せる" + scope, Role: "approve"},
-				api.DecisionOption{ID: api.GuardSpace24h, Label: "24時間任せる" + scope, Role: "approve"})
+			button := "任せる（このスペースの " + strings.Join(classes, "・") + "）"
+			for _, id := range api.GuardSpaceOptions {
+				hours := int(api.GuardSpaceDuration(id) / time.Hour)
+				options = append(options, api.DecisionOption{
+					ID: id, Label: strconv.Itoa(hours) + "時間" + button, Role: "approve",
+					Group: api.GuardSpaceGroup, GroupLabel: button,
+				})
+			}
 		} else {
 			options = append(options, api.DecisionOption{ID: "day_allow", Label: "1日許可", Role: "approve"})
 		}
