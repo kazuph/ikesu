@@ -138,6 +138,9 @@ type DaemonOptions struct {
 	OnFatal       func(error)
 	OnStateChange func(DaemonState)
 	Log           func(string)
+	// ReplaceUnregistered asks for a bridge the server starts in place of
+	// this one (see reregister.go); true when the request was made.
+	ReplaceUnregistered func(reason string) bool
 }
 
 // Daemon orchestrates macOS approval windows for local and remote ikesu decisions.
@@ -153,6 +156,8 @@ type Daemon struct {
 	onFatal       func(error)
 	onStateChange func(DaemonState)
 	log           func(string)
+
+	replaceUnregistered func(reason string) bool
 
 	mu                 sync.Mutex
 	entries            map[string]*dialogEntry
@@ -199,23 +204,25 @@ func NewDaemon(opts DaemonOptions) *Daemon {
 		}
 	}
 	return &Daemon{
-		cfg:                opts.Config,
-		clientViews:        opts.ClientViews,
-		rich:               opts.Rich,
-		watch:              opts.Watch,
-		runAnswer:          opts.RunAnswer,
-		getDecision:        opts.GetDecision,
-		spawnDialog:        opts.SpawnDialog,
-		specFilePath:       specFilePath,
-		onFatal:            opts.OnFatal,
-		onStateChange:      opts.OnStateChange,
-		log:                opts.Log,
-		entries:            make(map[string]*dialogEntry),
-		children:           make(map[string]*childWindow),
-		resolvedKeys:       make(map[string]bool),
-		machinesDown:       make(map[string]bool),
-		machineDownReasons: make(map[string]string),
-		machineEpochs:      make(map[string]int),
+		cfg:           opts.Config,
+		clientViews:   opts.ClientViews,
+		rich:          opts.Rich,
+		watch:         opts.Watch,
+		runAnswer:     opts.RunAnswer,
+		getDecision:   opts.GetDecision,
+		spawnDialog:   opts.SpawnDialog,
+		specFilePath:  specFilePath,
+		onFatal:       opts.OnFatal,
+		onStateChange: opts.OnStateChange,
+		log:           opts.Log,
+
+		replaceUnregistered: opts.ReplaceUnregistered,
+		entries:             make(map[string]*dialogEntry),
+		children:            make(map[string]*childWindow),
+		resolvedKeys:        make(map[string]bool),
+		machinesDown:        make(map[string]bool),
+		machineDownReasons:  make(map[string]string),
+		machineEpochs:       make(map[string]int),
 	}
 }
 
@@ -1183,6 +1190,15 @@ func (d *Daemon) submitAnswer(entry *dialogEntry, draft answerDraft) bool {
 
 	entry.Retry = nil
 	child := d.children[entry.Key]
+	if unregisteredAnswerError(detail) && d.replaceUnregistered != nil &&
+		d.replaceUnregistered("このブリッジはサーバーが起動したものでないため、承認を送れません") {
+		// The replacement stops this bridge and opens the decision again with
+		// the choice and text kept, so the panel stays as it is (sending)
+		// instead of showing an error.
+		d.mu.Unlock()
+		d.log(fmt.Sprintf("回答の送信に失敗 (%s): %s", did, detail))
+		return false
+	}
 	if child != nil && child.Entry == entry {
 		child.Handled = false
 		d.mu.Unlock()

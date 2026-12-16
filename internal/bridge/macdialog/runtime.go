@@ -135,6 +135,9 @@ func Run(ctx context.Context, cfg Config, logFn func(string)) error {
 			}
 			return SpawnHelperDialog(cfg.HelperCmd, specPath, logFn), nil
 		},
+		ReplaceUnregistered: func(reason string) bool {
+			return requestReplacement(cfg.IkesuBin, cfg.StateDir, reason, logFn)
+		},
 		OnFatal: func(err error) {
 			select {
 			case fatalCh <- err:
@@ -153,6 +156,18 @@ func Run(ctx context.Context, cfg Config, logFn func(string)) error {
 		return err
 	}
 	logFn("watch 開始 (ikesu decision watch --all-machines)")
+	// A bridge the server did not start cannot send approvals; have it
+	// replaced before the person answers anything.
+	go func() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
+		if registered, ok := bridgeRegistered(ctx, os.Getenv("IKESU_SOCKET_PATH"), os.Getpid()); ok && !registered {
+			requestReplacement(cfg.IkesuBin, cfg.StateDir, "このブリッジはサーバーが起動したものでないため、承認を送れません", logFn)
+		}
+	}()
 
 	var runErr error
 	select {
