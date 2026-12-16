@@ -101,3 +101,15 @@ func (a *App) focusJobCaller(index int) {
 		}
 	}
 }
+
+// SetBrowserOpen records the spaces whose desktop browser is open (from the
+// server's browser commands). Screens beside the browser give the right
+// sidebar's columns to the panes, so the terminals are resized at once.
+// Call on the app loop.
+func (a *App) SetBrowserOpen(open map[int]bool) {
+	if !a.st.SetBrowserOpen(open) {
+		return
+	}
+	a.syncLayout()
+	a.dirty = true
+}

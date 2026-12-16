@@ -338,6 +338,9 @@ func (m *machineClient) input(event input.Event) error {
 			}
 			if event.Kind == input.KindMouseWheel && (len(m.sidebar.Groups) > 1 || m.sidebar.Oyagoi != nil) {
 				left := active.snapshot.State.SidebarArea()
+				if switcherOpen(active.snapshot) {
+					left = render.MobileSwitcherRect(active.snapshot.State)
+				}
 				if left.W > 0 && contains(left.X, left.Y, left.W, left.H, event.Mouse.X, event.Mouse.Y) {
 					step := 3
 					if active.snapshot.SidebarConfig.UI.Sidebar.Spaces.Rows == nil {
@@ -542,6 +545,11 @@ func (m *machineClient) input(event input.Event) error {
 			// The composed list owns the gaps and guides as well as the cards.
 			if event.Kind == input.KindMouseClick && len(m.sidebar.Groups) > 1 {
 				spaces := render.SidebarWorkspaceRect(active.snapshot.State)
+				if switcherOpen(active.snapshot) {
+					sw := render.MobileSwitcherInput(*active.snapshot)
+					spaces = render.SidebarWorkspaceRect(sw.State)
+					spaces.Y += render.MobileSwitcherRect(active.snapshot.State).Y
+				}
 				if list.Contains(event.Mouse.X, event.Mouse.Y) || spaces.Contains(event.Mouse.X, event.Mouse.Y) {
 					m.suppressRelease = true
 					return nil
@@ -644,11 +652,17 @@ func (m *machineClient) sidebarBytes(hit render.MachineHit, event input.Event) (
 	if e.connection == nil || e.snapshot == nil {
 		return nil, nil
 	}
-	view := render.SidebarViewForInput(*e.snapshot)
+	in, top := *e.snapshot, 0
+	if in.State != nil && in.State.Mobile() && in.MobileSwitcher {
+		// The narrow switcher draws the endpoint's sidebar below its header.
+		in, top = render.MobileSwitcherInput(in), render.MobileSwitcherRect(in.State).Y
+	}
+	view := render.SidebarViewForInput(in)
 	for _, position := range view.Rows {
 		if position.Row != hit.Row {
 			continue
 		}
+		position.Y += top
 		var button, x, y int
 		var final byte
 		if _, err := fmt.Sscanf(string(event.Raw), "\x1b[<%d;%d;%d%c", &button, &x, &y, &final); err != nil {
@@ -671,4 +685,10 @@ func remoteImagePasteKey(c config.Config, key uv.Key, prefix bool) bool {
 		}
 	}
 	return false
+}
+
+// switcherOpen is the narrow layout with its space switcher open: the
+// composed sidebar is drawn there, below the header.
+func switcherOpen(in *render.Input) bool {
+	return in != nil && in.State != nil && in.State.Mobile() && in.MobileSwitcher
 }

@@ -58,36 +58,21 @@ func TestPhoneSwitcherTabRowsAndScroll(t *testing.T) {
 		s.PhoneTabRows = phone
 		s.Apply(model.CmdNewTab{Workspace: 0})
 		s.ActiveWorkspace().Tabs[0].Name = "firsttab"
-		rows := MobileRows(s, nil)
-		var index []int
-		for i, r := range rows {
-			if r.Kind == RowMobileTab && r.Line == 0 {
-				index = append(index, i)
-			}
+		// The switcher is the regular sidebar on phones too; the header keeps
+		// the tab position, where a tap moves to the next tab.
+		got, want := switcherLines(t, Input{State: s, SidebarScroll: 1}, nil)
+		sameLines(t, got, want)
+		closed := Compose(Input{State: s}).Frame
+		r := MobileTabLabelRect(s)
+		if r.W == 0 || r.Y != 0 {
+			t.Fatalf("phone=%v tab label rect %+v", phone, r)
 		}
-		expected := 1
-		if phone {
-			expected = 2
+		label := ""
+		for x := r.X; x < r.X+r.W; x++ {
+			label += closed.Cell(x, 0).Content
 		}
-		if len(index) != expected {
-			t.Fatal(phone, index)
-		}
-		if phone && (index[1] != index[0]+1 || !rows[index[1]].Continuation) {
-			t.Fatal(rows)
-		}
-		out := Compose(Input{State: s, MobileSwitcher: true, MobileScroll: index[0] - 1})
-		if got := strings.Count(screenText(t, out, s.Cols, s.Rows), "firsttab"); got != 1 {
-			t.Fatal("label count", got)
-		}
-		if phone {
-			off := max(0, min(index[0]-1, max(0, len(rows)-MobileViewport(s).H)))
-			y := MobileViewport(s).Y + index[0] - off
-			for x := 1; x < s.Cols; x++ {
-				a, b := out.Frame.Cell(x, y), out.Frame.Cell(x, y+1)
-				if a.Style.Bg != b.Style.Bg || b.Content != " " {
-					t.Fatalf("row backgrounds/text at %d %+v %+v", x, a, b)
-				}
-			}
+		if label != " tab 2 · 2/2" {
+			t.Fatalf("phone=%v tab label %q", phone, label)
 		}
 	}
 }

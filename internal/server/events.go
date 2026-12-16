@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"regexp"
 	"strings"
@@ -218,6 +219,12 @@ func (s *Server) afterExec(cmd model.Command, prev *model.StateSnap) {
 		closed = true
 		delete(s.workspaceMetadata, int(pw.ID))
 		s.browser.deleteWorkspaceURL(fmtWorkspaceID(int(pw.ID)))
+		if st := s.app.State(); st.BrowserOpen[int(pw.ID)] {
+			// The space is gone; no terminal needs a new size for it.
+			next := maps.Clone(st.BrowserOpen)
+			delete(next, int(pw.ID))
+			st.SetBrowserOpen(next)
+		}
 		for _, pt := range pw.Tabs {
 			s.emitEvent("tab_closed", ev("tab_closed",
 				"tab_id", fmtTabID(int(pw.ID), pt.ID),
