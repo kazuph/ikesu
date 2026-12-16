@@ -131,22 +131,29 @@ func TestMobileSwitchButtonIsLeftHamburger(t *testing.T) {
 		}
 		in := Input{State: s, ServerUI: server, WorkspaceNames: map[int]string{0: "parity"}}
 		f := Compose(in).Frame
-		if got := frameLine(f, 0); !strings.HasPrefix(got, " ≡ │ · parity") || !strings.HasSuffix(strings.TrimRight(got, " "), "tab 1") {
+		if got := frameLine(f, 0); !strings.HasPrefix(got, " ≡   · parity") || !strings.HasSuffix(strings.TrimRight(got, " "), "tab 1") {
 			t.Fatalf("closed header row 0 = %q", got)
 		}
-		if got := frameLine(f, 1); !strings.HasPrefix(got, "   │ no agents") {
+		if got := frameLine(f, 1); !strings.HasPrefix(got, "     no agents") {
 			t.Fatalf("closed header row 1 = %q", got)
 		}
 		if strings.Contains(frameLine(f, 0)+frameLine(f, 1), "switch") {
 			t.Fatal("the closed header must show the ≡ icon, not the word switch")
 		}
+		for y := 0; y < 2; y++ {
+			for x := sw.X; x < sw.X+sw.W; x++ {
+				if got := f.Cell(x, y).Content; got == "│" {
+					t.Fatalf("vertical line beside ≡ at %d,%d", x, y)
+				}
+			}
+		}
 		// The button's surface0 ground is covered by the custom theme test.
 		in.MobileSwitcher = true
 		f = Compose(in).Frame
-		if got := frameLine(f, 0); !strings.HasPrefix(got, " × │ switch") {
+		if got := frameLine(f, 0); !strings.HasPrefix(got, " ×   switch") {
 			t.Fatalf("open header row 0 = %q", got)
 		}
-		if got := frameLine(f, 1); !strings.HasPrefix(got, "   │ × close") {
+		if got := frameLine(f, 1); !strings.HasPrefix(got, "     × close") {
 			t.Fatalf("open header row 1 = %q", got)
 		}
 	}
