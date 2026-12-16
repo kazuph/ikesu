@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
-	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/distribution"
 	"github.com/kazuph/ikesu/internal/plugin"
 )
@@ -76,12 +75,6 @@ func (r *runner) distributionCLI(p distribution.Product, args []string) int {
 			return 1
 		}
 		store.ConfigRoot = filepath.Dir(configPath)
-	} else {
-		configPath, err = filepath.Abs(config.Path())
-		if err != nil {
-			fmt.Fprintln(r.errOut(), err)
-			return 1
-		}
 	}
 	installer := &distribution.Installer{Product: p, Home: home, Store: store, Fetch: distribution.Curl{}}
 	installer.Register = func(ctx context.Context, manifest string) (bool, error) {
