@@ -467,7 +467,8 @@ class ScreenActivity : Activity() {
         // 傘のようになだらかな山形を線で描く（閉じていると上向き、開いていると下向き）。待っている修飾キーは文字で右に出す。
         keyHandle = object : TextView(this) {
             private val line = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                color = GREEN; style = android.graphics.Paint.Style.STROKE; strokeWidth = 2.5f * dp
+                // キーの枠と同じ色・太さにして、ほかの線から浮かないようにする。
+                color = DARK_GREEN; style = android.graphics.Paint.Style.STROKE; strokeWidth = (1.2f * dp).toInt().toFloat()
                 strokeCap = android.graphics.Paint.Cap.ROUND; strokeJoin = android.graphics.Paint.Join.ROUND
             }
             private val path = android.graphics.Path()
