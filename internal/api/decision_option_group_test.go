@@ -14,12 +14,10 @@ func TestGuardSpaceDurationEveryOption(t *testing.T) {
 		"space_1h": time.Hour, "space_3h": 3 * time.Hour, "space_6h": 6 * time.Hour,
 		"space_12h": 12 * time.Hour, "space_24h": 24 * time.Hour,
 	}
-	var ids []string
 	for id, d := range want {
 		if got := GuardSpaceDuration(id); got != d {
 			t.Errorf("GuardSpaceDuration(%q)=%v want %v", id, got, d)
 		}
-		ids = append(ids, id)
 	}
 	if !slices.Equal(GuardSpaceOptions, []string{"space_1h", "space_3h", "space_6h", "space_12h", "space_24h"}) {
 		t.Fatalf("GuardSpaceOptions=%v", GuardSpaceOptions)

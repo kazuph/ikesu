@@ -160,7 +160,7 @@ func (s *approvalState) moveSelection(step int) {
 	}
 	slots := api.DecisionOptionSlots(d.Options)
 	at := optionSlot(slots, d.Options, s.selected)
-	next := at
+	var next int
 	switch {
 	case at < 0 && step > 0:
 		next = 0
