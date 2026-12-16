@@ -143,3 +143,74 @@ func TestMachineSwitchRetainsMouseUnitsUntilCardRelease(t *testing.T) {
 		t.Fatal("released viewer did not synchronize the selected endpoint's cell mode")
 	}
 }
+
+// In the narrow layout's open switcher the endpoint draws its sidebar below
+// the header, so a composed row maps to that row on the endpoint's screen.
+func TestSwitcherSidebarRowTranslationFollowsTheHeader(t *testing.T) {
+	state := model.New(t.TempDir(), 40, 30)
+	state.MobileWidthThreshold = 64
+	snapshot := &render.Input{State: state, MobileSwitcher: true}
+	target := &managedEndpoint{snapshot: snapshot, connection: &endpointConnection{}}
+	m := &machineClient{size: tui.Winsize{Cols: 40, Rows: 30}, endpoints: map[string]*managedEndpoint{"remote": target}}
+	var position render.SidebarPosition
+	for _, pos := range render.SidebarViewForInput(render.MobileSwitcherInput(*snapshot)).Rows {
+		if pos.Row.Kind == render.RowWorkspace {
+			position = pos
+			break
+		}
+	}
+	if position.Row.Kind != render.RowWorkspace {
+		t.Fatal("no space row in the switcher")
+	}
+	event, ok := m.mouse.CellEvent(mouseEvent(t, "\x1b[<0;10;20M"), m.size)
+	if !ok {
+		t.Fatal("CellEvent dropped the click")
+	}
+	got, err := m.sidebarBytes(render.MachineHit{Machine: "remote", Row: position.Row}, event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("\x1b[<0;10;%dM", position.Y+render.MobileHeaderRows+1); string(got) != want {
+		t.Fatalf("got=%q want=%q", got, want)
+	}
+}
+
+// The narrow layout's open switcher shows the composed machine list, and a
+// tap on another machine's space there selects it as in the wide sidebar.
+func TestSwitcherComposedMachineListSelectsRemoteSpace(t *testing.T) {
+	out, err := os.CreateTemp(t.TempDir(), "viewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	peer := endpoint.Current()
+	connection := &endpointConnection{writer: &writer{available: peer.Generation, methods: peer.Methods}, wake: make(chan struct{}, 1)}
+	local := model.New(t.TempDir(), 40, 30)
+	local.MobileWidthThreshold = 64
+	remote := model.New(t.TempDir(), 40, 30)
+	remote.Workspaces[0].Name, remote.Workspaces[0].CustomName = "far-space", true
+	m := &machineClient{active: "local", order: []string{"local", "remote"}, out: out, settings: &localSettings{}, size: tui.Winsize{Cols: 40, Rows: 30}, endpoints: map[string]*managedEndpoint{
+		"local":  {profile: machine.Profile{ID: "local", Enabled: true}, snapshot: &render.Input{State: local, ServerUI: true, MobileSwitcher: true, Panes: map[int]*render.PaneSnap{}}},
+		"remote": {profile: machine.Profile{ID: "remote", Enabled: true}, snapshot: &render.Input{State: remote, ServerUI: true, Panes: map[int]*render.PaneSnap{}}, connection: connection},
+	}}
+	if err := m.paint(); err != nil {
+		t.Fatal(err)
+	}
+	var hit *render.MachineHit
+	for index := range m.sidebar.Hits {
+		candidate := &m.sidebar.Hits[index]
+		if candidate.Machine == "remote" && candidate.Workspace != 0 && candidate.Row.Kind == render.RowWorkspace {
+			hit = candidate
+			break
+		}
+	}
+	if hit == nil || hit.Rect.Y < render.MobileHeaderRows {
+		t.Fatalf("remote space not drawn in the switcher: %+v", m.sidebar.Hits)
+	}
+	if err := m.input(mouseEvent(t, fmt.Sprintf("\x1b[<0;%d;%dM", hit.Rect.X+2, hit.Rect.Y+1))); err != nil {
+		t.Fatal(err)
+	}
+	if m.pending == nil || m.pending.id != "remote" || m.pending.workspace != hit.Workspace {
+		t.Fatalf("selected=%+v expected workspace=%d", m.pending, hit.Workspace)
+	}
+}

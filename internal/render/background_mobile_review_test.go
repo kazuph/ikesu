@@ -46,26 +46,29 @@ func TestMobileSwitcherUsesCommonBackgroundAndSelectionInk(t *testing.T) {
 						t.Fatalf("cell %d,%d bg=%v want=%v", i%f.W, i/f.W, cell.Style.Bg, want)
 					}
 				}
-				off := MobileOffset(s, nil, 0)
-				for i, row := range MobileRows(s, nil) {
-					if row.Kind != RowWorkspace && row.Kind != RowMobileTab {
+				// Selection ink and grounds are the regular sidebar's.
+				ref := Compose(switcherReference(in)).Frame
+				for y := MobileHeaderRows; y < s.Rows; y++ {
+					for x := 0; x < s.Cols; x++ {
+						a, b := f.Cell(x, y), ref.Cell(x, y-MobileHeaderRows)
+						if a.Content != b.Content || a.Style.Underline != b.Style.Underline {
+							t.Fatalf("cell %d,%d %q underline=%v, sidebar %q underline=%v", x, y, a.Content, a.Style.Underline, b.Content, b.Style.Underline)
+						}
+					}
+				}
+				underlined := false
+				for _, pos := range SidebarViewForInput(MobileSwitcherInput(in)).Rows {
+					if pos.Row.Kind != RowWorkspace || pos.Row.Ws != s.Active {
 						continue
 					}
-					y := MobileViewport(s).Y + i - off
-					if y >= s.Rows {
-						continue
-					}
-					selected := row.Kind == RowWorkspace && row.Ws == s.Active || row.Kind == RowMobileTab && row.Line == s.ActiveWorkspace().ActiveTab
-					underlined := false
-					for x := 3; x < f.W; x++ {
-						cell := f.Cell(x, y)
-						if cell.Content != " " && cell.Content != "" && cell.Style.Underline == uv.UnderlineSingle {
+					for x := 0; x < s.Cols; x++ {
+						if cell := f.Cell(x, pos.Y+MobileHeaderRows); cell.Content != " " && cell.Style.Underline == uv.UnderlineSingle {
 							underlined = true
 						}
 					}
-					if underlined != selected {
-						t.Fatalf("row %+v selected=%v underline=%v", row, selected, underlined)
-					}
+				}
+				if !underlined {
+					t.Fatal("the shown space is not underlined")
 				}
 			})
 		}

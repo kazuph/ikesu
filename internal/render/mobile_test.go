@@ -64,49 +64,33 @@ func TestG2MobileSectionRowsNumberNameGitPriorityAndStyles(t *testing.T) {
 	s.Apply(model.CmdNewWorkspace{Cwd: "/tmp/other", Section: model.SectionPersonal})
 	s.Apply(model.CmdSelectWorkspace{Index: 0})
 	in := Input{State: s, MobileSwitcher: true, WorkspaceNames: map[int]string{0: "a-very-long-workspace-name"}, Git: map[int]GitStatus{0: {Branch: "a-long-branch-name", Ahead: 2, Behind: 1, Added: 42, Deleted: 3}}}
-	rows := MobileRows(s, nil)
-	if len(rows) != 12 || rows[0].Kind != RowMobileSpaces || rows[1].Kind != RowMobileNewWorkspace || rows[2].Kind != RowSection || rows[3].Kind != RowWorkspace || rows[4].Kind != RowGit {
-		t.Fatal(rows)
+	// The switcher draws the regular sidebar's rows: section headings, the
+	// numbered space card with its name and git line, in the sidebar's styles.
+	got, want := switcherLines(t, in, nil)
+	sameLines(t, got, want)
+	text := joinLines(got)
+	for _, part := range []string{"work", "a-very-long", "↑2 ↓1 +42 -3"} {
+		if !contains(text, part) {
+			t.Fatalf("switcher lacks %q:\n%s", part, text)
+		}
 	}
 	out := Compose(in)
-	line := func(y int) string {
-		var b strings.Builder
+	ref := Compose(switcherReference(in))
+	for y := MobileHeaderRows; y < s.Rows; y++ {
 		for x := 0; x < s.Cols; x++ {
-			if c := out.Frame.Cell(x, y); c != nil {
-				b.WriteString(c.Content)
+			a, b := out.Frame.Cell(x, y), ref.Frame.Cell(x, y-MobileHeaderRows)
+			if !reflect.DeepEqual(a.Style.Fg, b.Style.Fg) || a.Style.Attrs != b.Style.Attrs || !reflect.DeepEqual(a.Style.Bg, b.Style.Bg) {
+				t.Fatalf("cell %d/%d style %+v, sidebar %+v", x, y, a.Style, b.Style)
 			}
 		}
-		return b.String()
-	}
-	if strings.TrimRight(line(3), " ") != "  spaces" || strings.TrimRight(line(5), " ") != "  ▾ 💼 work" {
-		t.Fatalf("header/blank: %q / %q", line(3), line(5))
-	}
-	if !strings.HasPrefix(line(6), "   · ") || !strings.HasSuffix(line(6), "…") {
-		t.Fatal(line(6))
-	}
-	for _, cell := range []struct {
-		x, y   int
-		fg, bg any
-		bold   bool
-	}{{3, 6, Dim, nil, false}, {5, 6, Text, nil, true}, {2, 5, out.Frame.Palette.Overlay1, nil, true}} {
-		c := out.Frame.Cell(cell.x, cell.y)
-		if !reflect.DeepEqual(c.Style.Fg, cell.fg) || (c.Style.Attrs&uv.AttrBold != 0) != cell.bold || !reflect.DeepEqual(c.Style.Bg, cell.bg) {
-			t.Fatalf("cell %d/%d %+v", cell.x, cell.y, c)
-		}
-	}
-	if !strings.HasPrefix(line(7), "   a-long-branch-name") || !strings.HasSuffix(line(7), "…") {
-		t.Fatal(line(7))
-	}
-	if !reflect.DeepEqual(out.Frame.Cell(3, 7).Style.Fg, Dim) || !strings.Contains(line(10), "shell · tab 1") || !reflect.DeepEqual(out.Frame.Cell(3, 10).Style.Fg, Dim) {
-		t.Fatal("branch and shell detail style")
 	}
 	s.Apply(model.CmdToggleSection{Section: model.SectionWork})
-	for _, r := range MobileRows(s, nil) {
-		if (r.Kind == RowWorkspace || r.Kind == RowGit) && r.Ws == 0 {
-			t.Fatal("collapsed workspace survived")
-		}
+	got, want = switcherLines(t, in, nil)
+	sameLines(t, got, want)
+	if contains(joinLines(got), "a-very-long") {
+		t.Fatal("collapsed workspace survived")
 	}
-	if !strings.HasPrefix(func() string { f := Compose(in).Frame; return f.Cell(2, 5).Content }(), "▸") {
+	if !contains(joinLines(got), "▸") {
 		t.Fatal("collapsed arrow")
 	}
 	s.Cols = 65

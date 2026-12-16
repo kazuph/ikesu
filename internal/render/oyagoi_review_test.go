@@ -10,21 +10,11 @@ func TestOyagoiMobileSectionOrderReview(t *testing.T) {
 	s.Apply(model.CmdNewWorkspace{Cwd: t.TempDir(), NoFocus: true})
 	s.Apply(model.CmdNewWorkspace{Cwd: t.TempDir(), NoFocus: true})
 	s.Workspaces[2].Section = model.SectionFavorite
-	rows := MobileRows(s, nil, s.Workspaces[1].ID)
-	hq, favorite, spaces := -1, -1, -1
-	for i, row := range rows {
-		if row.Kind == RowMobileOyagoi {
-			hq = i
-		}
-		if row.Kind == RowSection && row.Section == model.SectionFavorite {
-			favorite = i
-		}
-		if row.Kind == RowMobileSpaces {
-			spaces = i
-		}
-	}
-	if hq < 0 || favorite <= hq || spaces <= favorite {
-		t.Fatalf("incorrect order: %+v", rows)
+	got, want := oyagoiSwitcher(t, s, Oyagoi{Machine: "local", Workspace: s.Workspaces[1].ID})
+	sameLines(t, got, want)
+	hq, favorite := lineIndex(got, "🎏 HQ"), lineIndex(got, "favorite")
+	if hq < 0 || favorite <= hq {
+		t.Fatalf("incorrect order:\n%s", joinLines(got))
 	}
 }
 

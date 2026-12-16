@@ -38,8 +38,16 @@ func TestOyagoiReusedNumberIsNotProjectedInMobileOrNavigator(t *testing.T) {
 	ws := a.st.Workspaces[1]
 	a.oyagoiWorkspace, a.oyagoiGeneration = ws.ID, ws.Generation
 	ws.Generation = "different-generation"
-	for _, row := range render.MobileRowsWithForeignOyagoi(a.st, nil, a.oyagoiWorkspace, "", a.oyagoiGeneration) {
-		if row.Kind == render.RowMobileOyagoi {
+	// The narrow switcher is the regular sidebar: HQ comes only from the
+	// client's composed machine list, never from this number.
+	a.st.Cols, a.st.Rows, a.st.MobileWidthThreshold = 40, 30, 60
+	out := render.Compose(render.Input{State: a.st, ServerUI: true, MobileSwitcher: true, MobileOyagoi: a.oyagoiWorkspace, MobileOyagoiGeneration: a.oyagoiGeneration})
+	for y := 0; y < out.Frame.H; y++ {
+		line := ""
+		for x := 0; x < out.Frame.W; x++ {
+			line += out.Frame.Cell(x, y).Content
+		}
+		if strings.Contains(line, "HQ") {
 			t.Fatal("reused number displayed as HQ in mobile")
 		}
 	}
@@ -78,8 +86,12 @@ func TestOyagoiMobileTapSelectsOtherMachine(t *testing.T) {
 	a.oyagoiForeignName, a.oyagoiForeignOnline = "remote · mini", true
 	var action string
 	a.machineRequest = func(s string) error { action = s; return nil }
-	sidebarEvent(a, input.KindMouseClick, 4, render.MobileViewport(a.st).Y+1)
-	if action != "oyagoi:select" || a.mobileSwitcher {
+	// The switcher is the regular sidebar. The other machine's HQ is a row of
+	// the client's composed list, which selects it there; this endpoint's
+	// rows are its own sidebar's, and a tap on its title asks for nothing.
+	sidebarEvent(a, input.KindMouseClick, 4, render.MobileHeaderRows)
+	sidebarEvent(a, input.KindMouseRelease, 4, render.MobileHeaderRows)
+	if action != "" || !a.mobileSwitcher {
 		t.Fatalf("action=%q open=%v", action, a.mobileSwitcher)
 	}
 }

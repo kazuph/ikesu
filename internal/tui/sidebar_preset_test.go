@@ -117,20 +117,19 @@ func TestSidebarPresetMobileMenuTap(t *testing.T) {
 		if !a.mobileSwitcher {
 			t.Fatal("mobile switcher not opened")
 		}
-		index := menuIndexInItems(a.mainMenuItems(), "sidebar "+tc.preset)
-		rowIndex := -1
-		for i, row := range render.MobileRows(a.st, a.mainMenuItems()) {
-			if row.Kind == render.RowMobileMenuItem && row.Line == index {
-				rowIndex = i
-				break
-			}
+		// The switcher's [menu] is the regular sidebar's; its preset items
+		// work as from the wide layout.
+		restore := render.UseSwitcherSidebar(a.st, nil)
+		menu := render.SidebarMenuRect(a.st, a.serverUI)
+		restore()
+		if menu.W == 0 {
+			t.Fatal("switcher has no [menu]")
 		}
-		if rowIndex < 0 {
-			t.Fatal("mobile preset item missing")
+		sidebarEvent(a, input.KindMouseClick, menu.X+1, menu.Y+render.MobileHeaderRows)
+		if a.menu == nil || a.menu.kind != menuMain || a.mobileSwitcher {
+			t.Fatal("[menu] did not open the main menu")
 		}
-		viewport := render.MobileViewport(a.st)
-		a.mobileScroll = render.MobileOffset(a.st, a.mainMenuItems(), rowIndex)
-		sidebarEvent(a, input.KindMouseClick, 1, viewport.Y+rowIndex-a.mobileScroll)
+		a.activateMenu(menuIndexInItems(a.mainMenuItems(), "sidebar "+tc.preset))
 		if a.mobileSwitcher || a.st.RightSidebarSize != tc.width {
 			t.Fatalf("mobile tap %s: width=%d switcher=%v", tc.preset, a.st.RightSidebarSize, a.mobileSwitcher)
 		}
