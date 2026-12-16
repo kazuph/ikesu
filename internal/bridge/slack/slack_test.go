@@ -202,29 +202,74 @@ func (m *mockSlack) DeleteFile(_ context.Context, fileID string) error {
 	return nil
 }
 
-func (m *mockSlack) AddReactions(_ context.Context, ts string, names []string) {
+func (m *mockSlack) AddReaction(_ context.Context, ts, name string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p := m.posts[ts]
-	if p == nil {
-		return
+	if p == nil || p.Deleted {
+		return &APIError{Code: "message_not_found"}
 	}
-	for _, n := range names {
-		p.Reactions = append(p.Reactions, SlackReaction{Name: n, Users: []string{"U_BOT"}})
+	for i, r := range p.Reactions {
+		if r.Name != name {
+			continue
+		}
+		if slices.Contains(r.Users, "U_BOT") {
+			return &APIError{Code: "already_reacted"}
+		}
+		p.Reactions[i].Users = append(r.Users, "U_BOT")
+		p.Reactions[i].Count = max(r.Count, len(r.Users)) + 1
+		return nil
 	}
+	p.Reactions = append(p.Reactions, SlackReaction{Name: name, Users: []string{"U_BOT"}, Count: 1})
+	return nil
+}
+
+func (m *mockSlack) RemoveReaction(_ context.Context, ts, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p := m.posts[ts]
+	if p == nil || p.Deleted {
+		return &APIError{Code: "message_not_found"}
+	}
+	for i, r := range p.Reactions {
+		if r.Name != name {
+			continue
+		}
+		if bot := slices.Index(r.Users, "U_BOT"); bot >= 0 {
+			p.Reactions[i].Users = slices.Delete(r.Users, bot, bot+1)
+			p.Reactions[i].Count--
+			if p.Reactions[i].Count == 0 {
+				p.Reactions = slices.Delete(p.Reactions, i, i+1)
+			}
+			return nil
+		}
+	}
+	return &APIError{Code: "no_reaction"}
+}
+
+func (m *mockSlack) MessageReactions(ctx context.Context, ts string) ([]SlackReaction, error) {
+	msg, err := m.Message(ctx, ts)
+	if err != nil {
+		return nil, err
+	}
+	return msg.Reactions, nil
 }
 
 func (m *mockSlack) Message(_ context.Context, ts string) (*SlackMessage, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p := m.posts[ts]
-	if p == nil {
+	if p == nil || p.Deleted {
 		return nil, ErrMessageNotFound
+	}
+	reactions := slices.Clone(p.Reactions)
+	for i, r := range reactions {
+		reactions[i].Users = slices.Clone(r.Users)
 	}
 	return &SlackMessage{
 		TS:        p.TS,
 		Text:      p.Text,
-		Reactions: append([]SlackReaction(nil), p.Reactions...),
+		Reactions: reactions,
 	}, nil
 }
 

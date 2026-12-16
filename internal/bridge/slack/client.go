@@ -26,15 +26,20 @@ var slackGetMethods = map[string]bool{
 	"users.info":            true,
 }
 
-// APIError represents an unsuccessful Slack Web API JSON response.
+// APIError represents an unsuccessful Slack Web API response.
 type APIError struct {
-	Code    string
-	Payload map[string]any
+	Code       string
+	Payload    map[string]any
+	StatusCode int
+	RetryAfter time.Duration
 }
 
 func (e *APIError) Error() string {
 	if e.Code != "" {
 		return e.Code
+	}
+	if e.StatusCode >= 400 {
+		return fmt.Sprintf("HTTP %d", e.StatusCode)
 	}
 	return "unknown_slack_error"
 }
@@ -60,6 +65,7 @@ type SlackMessage struct {
 type SlackReaction struct {
 	Name  string   `json:"name"`
 	Users []string `json:"users"`
+	Count int      `json:"count"`
 }
 
 // UploadResult describes the output of UploadFile / DeliverFile.
@@ -156,20 +162,42 @@ func (c *Client) API(ctx context.Context, method string, params map[string]any, 
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return nil, &APIError{
+			Code:       "ratelimited",
+			StatusCode: resp.StatusCode,
+			RetryAfter: slackRetryAfter(resp.Header),
+		}
+	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 8*1024*1024))
 	if err != nil {
 		return nil, err
 	}
 	var payload map[string]any
 	if err := json.Unmarshal(data, &payload); err != nil {
+		if resp.StatusCode >= 400 {
+			return nil, &APIError{StatusCode: resp.StatusCode}
+		}
 		return nil, err
 	}
 	okVal, _ := payload["ok"].(bool)
-	if !okVal {
+	if !okVal || resp.StatusCode >= 400 {
 		code, _ := payload["error"].(string)
-		return nil, &APIError{Code: code, Payload: payload}
+		apiErr := &APIError{Code: code, Payload: payload, StatusCode: resp.StatusCode}
+		if code == "ratelimited" || code == "rate_limited" {
+			apiErr.RetryAfter = slackRetryAfter(resp.Header)
+		}
+		return nil, apiErr
 	}
 	return payload, nil
+}
+
+func slackRetryAfter(header http.Header) time.Duration {
+	seconds, err := strconv.ParseUint(header.Get("Retry-After"), 10, 64)
+	if err != nil {
+		return time.Second
+	}
+	return time.Duration(min(seconds, 30)) * time.Second
 }
 
 // AuthTest calls auth.test and returns the bot user ID.
@@ -245,15 +273,49 @@ func (c *Client) PostThreadBlocks(ctx context.Context, threadTS, text string, bl
 	return ts, nil
 }
 
-// AddReactions best-effort adds emoji reactions to ts.
-func (c *Client) AddReactions(ctx context.Context, ts string, names []string) {
-	for _, name := range names {
-		_, _ = c.API(ctx, "reactions.add", map[string]any{
-			"channel":   c.Channel,
-			"timestamp": ts,
-			"name":      name,
-		}, false)
+// AddReaction adds one emoji reaction to the message at ts.
+func (c *Client) AddReaction(ctx context.Context, ts, name string) error {
+	_, err := c.API(ctx, "reactions.add", map[string]any{
+		"channel":   c.Channel,
+		"timestamp": ts,
+		"name":      name,
+	}, false)
+	return err
+}
+
+// RemoveReaction removes the bot's own emoji reaction from the message at ts.
+func (c *Client) RemoveReaction(ctx context.Context, ts, name string) error {
+	_, err := c.API(ctx, "reactions.remove", map[string]any{
+		"channel":   c.Channel,
+		"timestamp": ts,
+		"name":      name,
+	}, false)
+	return err
+}
+
+// MessageReactions fetches one message's reactions in the order Slack returned them.
+func (c *Client) MessageReactions(ctx context.Context, ts string) ([]SlackReaction, error) {
+	res, err := c.API(ctx, "reactions.get", map[string]any{
+		"channel":   c.Channel,
+		"timestamp": ts,
+		"full":      true,
+	}, false)
+	if err != nil {
+		return nil, err
 	}
+	message, ok := res["message"].(map[string]any)
+	if !ok {
+		return nil, errors.New("Slack のリアクション一覧が不正です")
+	}
+	raw, err := json.Marshal(message["reactions"])
+	if err != nil {
+		return nil, err
+	}
+	var reactions []SlackReaction
+	if err := json.Unmarshal(raw, &reactions); err != nil {
+		return nil, err
+	}
+	return reactions, nil
 }
 
 // ErrMessageNotFound indicates that Slack returned no matching message.
@@ -516,5 +578,5 @@ func IsTransportError(err error) bool {
 		return false
 	}
 	var apiErr *APIError
-	return !errors.As(err, &apiErr)
+	return !errors.As(err, &apiErr) || apiErr.StatusCode >= 500
 }
