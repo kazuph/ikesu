@@ -343,11 +343,13 @@ class ScreenActivity : Activity() {
         screenId = -1; supportsScreenReply = false; opening = false; openingFrom = null; sizes.clear(); paneLayout = null
     }
 
+    /** The menu under the PC's name: the PCs to switch to, then 設定 at the bottom (the header has no gear). */
     private fun choosePc() {
         val all = DecisionState.sources.values.toList()
-        if (all.size < 2) return
-        AlertDialog.Builder(this).setTitle("どの PC の画面を出すか")
-            .setItems(all.map { "${it.name}${if (it.connected) "" else "（未接続）"}" }.toTypedArray()) { _, i ->
+        val items = all.map { "${it.name}${if (it.connected) "" else "（未接続）"}" } + "設定"
+        AlertDialog.Builder(this).setTitle(if (all.size < 2) null else "どの PC の画面を出すか")
+            .setItems(items.toTypedArray()) { _, i ->
+                if (i == all.size) { openPanel("settings"); return@setItems }
                 if (all[i].id == source) return@setItems
                 // Close the old PC's screen, then switch before clearing: clearing reports a new size, and that
                 // opens the screen on whichever PC is chosen at that moment.
@@ -428,14 +430,6 @@ class ScreenActivity : Activity() {
             contentDescription = "判断待ち"
             setOnClickListener { openPanel("list") }
         }
-        val gear = TextView(this).apply {
-            // 歯車は自前の線画（res/drawable/ic_settings.xml）。文字・絵文字は使わず、枠も付けない。
-            gravity = Gravity.CENTER; setPadding((10 * dp).toInt(), 0, (10 * dp).toInt(), 0)
-            setCompoundDrawablesRelativeWithIntrinsicBounds(kazuph.ikesu.R.drawable.ic_settings, 0, 0, 0)
-            compoundDrawableTintList = android.content.res.ColorStateList.valueOf(GREEN)
-            contentDescription = "設定"
-            setOnClickListener { openPanel("settings") }
-        }
         markBell()
         status = TextView(this).apply { text = formatScreenHeaderLabel(name, DecisionState.sources.size); setOnClickListener { choosePc() }; setTextColor(GREEN); textSize = 18f; setPadding((12 * dp).toInt(), (6 * dp).toInt(), (20 * dp).toInt(), (6 * dp).toInt()) }
         // As tall as the buttons beside it, so the header keeps its height: a long name gets smaller, then a second line.
@@ -511,7 +505,7 @@ class ScreenActivity : Activity() {
         markModifiers()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK)
-            // With a space name the PC's name takes its own width, but never the room ≡, 🔔 and ⚙ need: it may use
+            // With a space name the PC's name takes its own width, but never the room ≡ and the bell need: it may use
             // all the row they leave, as before, so a name that does not fit on one line wraps (and the header
             // grows) exactly as it did without a space name, and the space name then gets no room.
             addView(object : LinearLayout(this@ScreenActivity) {
@@ -549,8 +543,7 @@ class ScreenActivity : Activity() {
                 }, LinearLayout.LayoutParams((48 * dp).toInt(), (40 * dp).toInt()).apply { setMargins((8 * dp).toInt(), (2 * dp).toInt(), 0, (2 * dp).toInt()) })
                 addView(status, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(spaceLabel, LinearLayout.LayoutParams(0, (40 * dp).toInt(), 1f).apply { setMargins(0, (2 * dp).toInt(), 0, (2 * dp).toInt()) })
-                addView(bell, LinearLayout.LayoutParams(-2, (40 * dp).toInt()).apply { setMargins(0, (2 * dp).toInt(), (6 * dp).toInt(), (2 * dp).toInt()) })
-                addView(gear, LinearLayout.LayoutParams(-2, (40 * dp).toInt()).apply { setMargins(0, (2 * dp).toInt(), (8 * dp).toInt(), (2 * dp).toInt()) })
+                addView(bell, LinearLayout.LayoutParams(-2, (40 * dp).toInt()).apply { setMargins(0, (2 * dp).toInt(), (8 * dp).toInt(), (2 * dp).toInt()) })
             }, LinearLayout.LayoutParams(-1, -2))
             offlineBanner = LinearLayout(this@ScreenActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
