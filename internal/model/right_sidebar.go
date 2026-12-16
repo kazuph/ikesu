@@ -32,9 +32,55 @@ func PortraitScreen(cols, rows, xpixel, ypixel int) bool {
 	return rows*2 > cols
 }
 
+// SetBrowserOpen replaces the spaces whose desktop browser is open and
+// reports whether anything changed.
+func (s *AppState) SetBrowserOpen(open map[WorkspaceID]bool) bool {
+	if len(open) == 0 {
+		open = nil
+	}
+	if len(open) == len(s.BrowserOpen) {
+		same := true
+		for id, on := range open {
+			if s.BrowserOpen[id] != on {
+				same = false
+				break
+			}
+		}
+		if same {
+			return false
+		}
+	}
+	s.BrowserOpen = open
+	s.BrowserGeneration++
+	return true
+}
+
+// BrowserShown reports whether this screen has the desktop browser of the
+// displayed space beside it.
+func (s *AppState) BrowserShown() bool {
+	ws := s.ActiveWorkspace()
+	return s.BrowserBeside && ws != nil && s.BrowserOpen[ws.ID]
+}
+
+// BrowserHidesRightSidebar is the default while the browser is shown: the
+// right sidebar gives its columns to the panes. The toggle shows it again
+// until the browser opens or closes somewhere.
+func (s *AppState) BrowserHidesRightSidebar() bool {
+	return s.BrowserShown() && s.RightSidebarMode != "hidden" &&
+		(s.RightSidebarBrowserShown == 0 || s.RightSidebarBrowserShown != s.BrowserGeneration)
+}
+
 func (s *AppState) ToggleRightSidebar() {
 	if s.Portrait {
 		return
+	}
+	if s.BrowserHidesRightSidebar() {
+		// The first press brings back the mode the user chose.
+		s.RightSidebarBrowserShown = s.BrowserGeneration
+		return
+	}
+	if s.BrowserShown() {
+		s.RightSidebarBrowserShown = s.BrowserGeneration
 	}
 	switch s.RightSidebarMode {
 	case "":
@@ -83,7 +129,7 @@ func (s *AppState) LandscapeRightSidebarWidth() int {
 }
 
 func (s *AppState) rightSidebarWidth() int {
-	if s.Mobile() || s.Portrait || s.RightSidebarMode == "hidden" {
+	if s.Mobile() || s.Portrait || s.RightSidebarMode == "hidden" || s.BrowserHidesRightSidebar() {
 		return 0
 	}
 	w := s.ExpandedRightSidebarWidth()

@@ -1191,6 +1191,7 @@ func (s *Server) attach(conn net.Conn) {
 		if c.runawayCapable && len(s.runaway.alerts) > 0 {
 			c.post(clientMsg{Type: endpoint.RunawayAlerts, RunawayAlerts: s.runaway.list()})
 		}
+		c.viewer.SetBrowserBeside(hello.Terminal != nil && hello.Terminal.DesktopApp)
 		c.viewer.SetContinuousSidebarRows(endpoint.Allows(available, 1, hello.Methods, "sidebar_continuous"))
 		c.viewer.SetRightSidebarPlugins(endpoint.Allows(available, 1, hello.Methods, endpoint.RightSidebarPlugins) &&
 			endpoint.Allows(available, 1, s.endpointPeer.Methods, endpoint.RightSidebarPlugins))

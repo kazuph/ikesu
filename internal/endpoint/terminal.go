@@ -11,12 +11,14 @@ type Terminal struct {
 	Term    string `json:"term,omitempty"`
 	Kitty   bool   `json:"kitty,omitempty"`
 	Tmux    bool   `json:"tmux,omitempty"`
+	// DesktopApp is Ikesu.app's terminal, which shows the browser beside it.
+	DesktopApp bool `json:"desktop_app,omitempty"`
 }
 
 func LocalTerminal() *Terminal {
 	_, kitty := os.LookupEnv("KITTY_WINDOW_ID")
 	_, tmux := os.LookupEnv("TMUX")
-	return &Terminal{Program: os.Getenv("TERM_PROGRAM"), Term: os.Getenv("TERM"), Kitty: kitty, Tmux: tmux}
+	return &Terminal{Program: os.Getenv("TERM_PROGRAM"), Term: os.Getenv("TERM"), Kitty: kitty, Tmux: tmux, DesktopApp: os.Getenv("IKESU_DESKTOP_APP") == "1"}
 }
 
 // NotificationBytes follows the terminal protocols specified in FIX-1.
