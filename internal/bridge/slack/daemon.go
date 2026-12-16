@@ -2565,11 +2565,14 @@ func (d *Daemon) HandleSocketPayload(payload map[string]any) {
 	evType, _ := ev["type"].(string)
 	switch evType {
 	case "reaction_removed":
+		user, _ := ev["user"].(string)
+		if d.botUserID != "" && user == d.botUserID {
+			return
+		}
 		item, _ := ev["item"].(map[string]any)
 		itemTS, _ := item["ts"].(string)
 		evTS, _ := ev["event_ts"].(string)
 		reaction, _ := ev["reaction"].(string)
-		user, _ := ev["user"].(string)
 
 		d.mu.Lock()
 		e := d.pendingEntryByTSLocked(itemTS)
