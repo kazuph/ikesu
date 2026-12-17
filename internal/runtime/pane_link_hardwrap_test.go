@@ -106,6 +106,67 @@ func TestHardWrappedPathJoinsWhenTheWholePathExists(t *testing.T) {
 	}
 }
 
+// Codex and agy start the rest of a long path flush under a flush first line,
+// as agy did with a video path in a list of files.
+func TestHardWrappedPathJoinsAFlushContinuation(t *testing.T) {
+	t.Parallel()
+	full := filepath.Join(t.TempDir(), "long", "2026-12-16-sample-spinoff", "thumb", "thumb_A.png")
+	touch(t, full)
+	cut := strings.Index(full, "12-16-")
+	want := fileLink(full)
+	v := hardWrapSpans(t, full[:cut]+"\r\n"+full[cut:]+"\r\n/tmp", func(v hardWrapView) bool {
+		return len(linkRows(v.all, want)) == 2 && linkRows(v.perRow[1], want)[0]
+	})
+	if rows := linkRows(v.all, want); !rows[0] || !rows[1] || len(rows) != 2 {
+		t.Fatalf("joined link rows = %v, want rows 0 and 1; spans %+v", rows, v.all)
+	}
+	// The flush path on the next line keeps its own link.
+	if rows := linkRows(v.all, fileLink("/tmp")); !rows[2] || len(rows) != 1 {
+		t.Fatalf("/tmp link rows = %v, want row 2; spans %+v", rows, v.all)
+	}
+}
+
+// One paint asks for every path a join needs, so the first answers settle
+// the link in a single repaint instead of one repaint per line.
+func TestHardWrappedPathAsksEveryLookupInOnePaint(t *testing.T) {
+	t.Parallel()
+	head, mid, tail := "  /w/very/long/dir", "  ectory/of/the", "  /file.html"
+	full := "/w/very/long/directory/of/the/file.html"
+	build := func() []linkLine {
+		var lines []linkLine
+		for _, text := range []string{head, mid, tail} {
+			b := []byte(text)
+			lines = append(lines, linkLine{text: b, matches: appendFilePathLinks(nil, b)})
+		}
+		return lines
+	}
+	asked := map[string]bool{}
+	joinHardWrappedPaths(build(), func(path string) (bool, bool, bool) {
+		asked[path] = true
+		return false, false, false
+	})
+	for _, p := range []string{"/w/very/long/dir", "/w/very/long/directory/of/the", full} {
+		if !asked[p] {
+			t.Fatalf("first paint did not ask for %q; asked %v", p, asked)
+		}
+	}
+	lines := build()
+	joinHardWrappedPaths(lines, func(path string) (bool, bool, bool) {
+		switch path {
+		case full:
+			return true, true, false
+		case "/w/very/long/directory/of/the":
+			return true, true, true
+		}
+		return true, false, false
+	})
+	for i, line := range lines {
+		if len(line.matches) == 0 || line.matches[0].URL != fileLink(full) {
+			t.Fatalf("line %d matches %+v, want the whole path", i, line.matches)
+		}
+	}
+}
+
 // A directory part way through (/work/as + sets = /work/assets) keeps the
 // search going to the file on the next line.
 func TestHardWrappedPathGoesPastADirectoryToTheFile(t *testing.T) {
