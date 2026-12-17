@@ -444,7 +444,7 @@ class ScreenActivity : Activity() {
         val rows = listOf(
             listOf(ExtraKey("⇧", ScreenKey.Modifier(KeyBytes.SHIFT)), ExtraKey("⌘", ScreenKey.Modifier(KeyBytes.SUPER)),
                 ExtraKey("^T", ScreenKey.Bytes(byteArrayOf(20))),
-                ExtraKey("貼付", ScreenKey.Action { pasteClipboard() })),
+                ExtraKey("貼付", ScreenKey.Action { pasteClipboard() }), ExtraKey("📎", ScreenKey.Action { pickFile() })),
             listOf(ExtraKey("|", ScreenKey.Text("|"), "PGUP", ScreenKey.Code(KeyEvent.KEYCODE_PAGE_UP)),
                 ExtraKey("$", ScreenKey.Text("$"), "PGDN", ScreenKey.Code(KeyEvent.KEYCODE_PAGE_DOWN)), ExtraKey("/", ScreenKey.Text("/"), "clear", ScreenKey.Text("/clear")),
                 ExtraKey("#", ScreenKey.Text("#")), ExtraKey("↑", ScreenKey.Code(KeyEvent.KEYCODE_DPAD_UP), "new", ScreenKey.Bytes(byteArrayOf(20))),
@@ -462,7 +462,7 @@ class ScreenActivity : Activity() {
             for (key in row) line.addView(keyView(key, dp), LinearLayout.LayoutParams(0, (40 * dp).toInt(), 9f / row.size).apply { setMargins((1.5f * dp).toInt(), (1.5f * dp).toInt(), (1.5f * dp).toInt(), (1.5f * dp).toInt()) })
             keys.addView(line, LinearLayout.LayoutParams(-1, -2))
         }
-        // ふだんは1行（ESC・入力欄・📎・🎤）だけ。その上の行の真ん中のなだらかな山形で、ほかのキー3行を入力欄の上に出す
+        // ふだんは1行（ESC・入力欄・🎤・⏎）だけ。その上の行の真ん中のなだらかな山形で、ほかのキー3行を入力欄の上に出す
         // （下向きの山形でしまう）。押せるのは山形の行の幅いっぱい。枠は付けない。
         keys.visibility = View.GONE
         // 傘のようになだらかな山形を線で描く（閉じていると上向き、開いていると下向き）。待っている修飾キーは文字で右に出す。
@@ -499,8 +499,9 @@ class ScreenActivity : Activity() {
             fun key(k: ExtraKey, w: Int) = addView(keyView(k, dp), LinearLayout.LayoutParams((w * dp).toInt(), (40 * dp).toInt()).apply { setMargins((1.5f * dp).toInt(), (1.5f * dp).toInt(), (1.5f * dp).toInt(), (1.5f * dp).toInt()) })
             key(ExtraKey("ESC", ScreenKey.Code(KeyEvent.KEYCODE_ESCAPE), "exit", ScreenKey.Bytes("exit\r".toByteArray())), 56)
             addView(inputLine(dp), LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins((4 * dp).toInt(), 0, (4 * dp).toInt(), 0) })
-            key(ExtraKey("📎", ScreenKey.Action { pickFile() }), 46)
+            // 話した後にすぐ送れるよう、⏎ を右端に置き、🎤 はその左。📎 は山形で開く行にある。
             key(ExtraKey("🎤", ScreenKey.Action { toggleVoice() }), 46)
+            key(ExtraKey("⏎", ScreenKey.Action { submitInput() }), 46)
         }
         markModifiers()
         val root = LinearLayout(this).apply {
@@ -757,6 +758,19 @@ class ScreenActivity : Activity() {
         }
     }
 
+    /** Enter on the input line, from the keyboard or the ⏎ key beside 🎤: what was typed is sent (without Enter);
+     *  with nothing typed, Enter itself is sent (so after speaking, ⏎ presses Enter). */
+    private fun submitInput() {
+        val field = input
+        val typed = field?.text?.toString().orEmpty()
+        if (typed.isEmpty()) {
+            val enter = KeyBytes.code(KeyEvent.KEYCODE_ENTER, mods, false) ?: return
+            if (send(enter, userInitiated = true) && mods != 0) takeMods()
+        } else {
+            if (sendKeyBytes(typed.toByteArray(Charsets.UTF_8), userInitiated = true)) field?.setText("")
+        }
+    }
+
     /** One input line, as in Termux: Enter sends what was typed (without Enter); Enter on an empty line sends Enter.
      *  The phone's own keyboard works here, Japanese conversion included. */
     private fun inputLine(dp: Float): android.widget.EditText = android.widget.EditText(this).apply {
@@ -765,18 +779,9 @@ class ScreenActivity : Activity() {
         inputType = InputType.TYPE_CLASS_TEXT
         setPadding((10 * dp).toInt(), (8 * dp).toInt(), (10 * dp).toInt(), (8 * dp).toInt())
         background = android.graphics.drawable.GradientDrawable().apply { setColor(Color.BLACK); setStroke((1.5f * dp).toInt(), DARK_GREEN); cornerRadius = 6 * dp }
-        fun submit() {
-            val typed = text.toString()
-            if (typed.isEmpty()) {
-                val enter = KeyBytes.code(KeyEvent.KEYCODE_ENTER, mods, false) ?: return
-                if (send(enter, userInitiated = true) && mods != 0) takeMods()
-            } else {
-                if (sendKeyBytes(typed.toByteArray(Charsets.UTF_8), userInitiated = true)) setText("")
-            }
-        }
         setOnEditorActionListener { _, action, event ->
             if (action == EditorInfo.IME_ACTION_SEND || action == EditorInfo.IME_ACTION_DONE || event?.keyCode == KeyEvent.KEYCODE_ENTER) {
-                if (event == null || event.action == KeyEvent.ACTION_DOWN) submit()
+                if (event == null || event.action == KeyEvent.ACTION_DOWN) submitInput()
                 true
             } else false
         }
