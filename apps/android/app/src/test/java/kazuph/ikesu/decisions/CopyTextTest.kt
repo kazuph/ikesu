@@ -63,4 +63,30 @@ class CopyTextTest {
         val rows = listOf("  あいうえおかきくけこさしすせそ", "      コードの行")
         assertEquals("あいうえおかきくけこさしすせそ\n    コードの行", CopyText.unwrap(rows, 32))
     }
+
+    @Test fun aFilePathWrappedAtItsSlashesJoinsWithoutSpaces() {
+        // Codex breaks a long path after a '/' and indents every row.
+        val rows = listOf(
+            "  試聴ページ",
+            "",
+            "  /Users/me/src/poster/",
+            "  face/どこちゃんAssets/voice/doko18-acting/",
+            "  Doko18-Acting.html",
+        )
+        val text = CopyText.unwrap(rows, 46)
+        assertEquals("試聴ページ\n\n/Users/me/src/poster/face/どこちゃんAssets/voice/doko18-acting/Doko18-Acting.html", text)
+        assertEquals(listOf("/Users/me/src/poster/face/どこちゃんAssets/voice/doko18-acting/Doko18-Acting.html"),
+            MediaLinkFinder.findAll(text).map { it.normalizedPath })
+    }
+
+    @Test fun aFilePathCutAtTheLastColumnJoinsWithoutASpace() {
+        assertEquals("/Users/me/out/long-name.html", CopyText.unwrap(listOf("/Users/me/out/long-na", "me.html"), 21))
+    }
+
+    @Test fun wordsAfterAFinishedPathStillGetTheirSpace() {
+        // The row reached the last column, but the path already ended with its extension.
+        assertEquals("see /tmp/a.png and more", CopyText.unwrap(listOf("see /tmp/a.png", "and more"), 14))
+        // A path that ended early, not at a '/' and not at the last column, is followed by a word.
+        assertEquals("open /tmp/dir then run it now", CopyText.unwrap(listOf("open /tmp/dir then", "run it now"), 20))
+    }
 }
