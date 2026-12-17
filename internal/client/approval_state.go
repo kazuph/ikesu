@@ -118,6 +118,29 @@ func (s *approvalState) autoOpen(focused string, now, lastInput time.Time) {
 	}
 }
 
+// takesKeys reports whether the open view is on screen and keys go to it,
+// not to the pane. Keys that answer an approval are not typing in the pane,
+// so they must not hold back the next approval (2026-12-17: the approval right
+// after an answered one stayed behind the Answer badge).
+func (s *approvalState) takesKeys() bool {
+	return s.open != "" && s.painted == s.open && s.current() != nil
+}
+
+// openDeadline is when autoOpen may open the focused pane's approval that the
+// typing window holds back now, or zero when nothing waits for it. The client
+// paints at that time so the view opens even if nothing else redraws.
+func (s *approvalState) openDeadline(focused string, lastInput time.Time) time.Time {
+	if s.open != "" || focused == "" || lastInput.IsZero() {
+		return time.Time{}
+	}
+	for _, d := range s.pending {
+		if d.Kind == "command_guard" && d.Origin.PaneID == focused && !s.dismissed[d.DecisionID] {
+			return lastInput.Add(approvalTypingWindow)
+		}
+	}
+	return time.Time{}
+}
+
 func (s *approvalState) openPane(pane string) {
 	for _, d := range s.pending {
 		if d.Origin.PaneID == pane {

@@ -298,6 +298,8 @@ public struct ClientViewItem: Codable, Equatable {
     public let paneIDs: [String]
     public let workspacePaneIDs: [String]?
     public let focused: Bool?
+    /// IKESU_DESKTOP_APP_INSTANCE of the Ikesu.app window that runs this terminal; nil for other terminals.
+    public let desktopApp: String?
 
     enum CodingKeys: String, CodingKey {
         case clientID = "client_id"
@@ -307,6 +309,7 @@ public struct ClientViewItem: Codable, Equatable {
         case paneIDs = "pane_ids"
         case workspacePaneIDs = "workspace_pane_ids"
         case focused
+        case desktopApp = "desktop_app"
     }
 
     public init(
@@ -316,7 +319,8 @@ public struct ClientViewItem: Codable, Equatable {
         workspaceID: String,
         paneIDs: [String] = [],
         workspacePaneIDs: [String]? = nil,
-        focused: Bool? = nil
+        focused: Bool? = nil,
+        desktopApp: String? = nil
     ) {
         self.clientID = clientID
         self.machineID = machineID
@@ -325,20 +329,48 @@ public struct ClientViewItem: Codable, Equatable {
         self.paneIDs = paneIDs
         self.workspacePaneIDs = workspacePaneIDs
         self.focused = focused
+        self.desktopApp = desktopApp
     }
 }
 
 public struct ActiveClientViewResolver {
     public private(set) var preLaunchClientIDs: Set<Int> = []
     public private(set) var ownClientID: Int?
+    /// The IKESU_DESKTOP_APP_INSTANCE this app gave its terminal. A view that carries it is this app's terminal,
+    /// whatever its client_id: the id changes whenever the terminal reconnects (a client upgrade, a server handoff),
+    /// and after a handoff the new server numbers clients from 1 again. Guessing by client_id then could pick
+    /// another terminal and keep the browser on that terminal's space (2026-12-17).
+    public let ownInstance: String?
 
-    public init() {}
+    public init(ownInstance: String? = nil) {
+        self.ownInstance = ownInstance
+    }
 
     public mutating func recordPreLaunchClientIDs(_ ids: [Int]) {
         preLaunchClientIDs.formUnion(ids)
     }
 
     public mutating func resolve(views: [ClientViewItem]) -> ClientViewItem? {
+        guard !views.isEmpty else {
+            ownClientID = nil
+            return nil
+        }
+        if let instance = ownInstance, !instance.isEmpty {
+            if let own = views.first(where: { $0.desktopApp == instance }) {
+                ownClientID = own.clientID
+                return own
+            }
+            // Another app's terminal is never ours. Until our terminal reports (an older ikesu does not), fall back
+            // to the guess among the rest.
+            let others = views.filter { ($0.desktopApp ?? "").isEmpty }
+            if others.count != views.count {
+                return resolveByClientID(views: others)
+            }
+        }
+        return resolveByClientID(views: views)
+    }
+
+    private mutating func resolveByClientID(views: [ClientViewItem]) -> ClientViewItem? {
         guard !views.isEmpty else {
             ownClientID = nil
             return nil

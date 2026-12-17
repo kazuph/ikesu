@@ -20,6 +20,11 @@ type ClientView struct {
 	// FocusedPaneID is the pane that takes the keys ("p3"), where a command
 	// approval opens its own view. Empty from clients older than 0.4.334.
 	FocusedPaneID string `json:"focused_pane_id,omitempty"`
+	// DesktopApp is the IKESU_DESKTOP_APP_INSTANCE that Ikesu.app gave the
+	// terminal it runs: the app finds its own terminal by it even after the
+	// terminal reconnects with another client_id (an upgrade, a handoff).
+	// Empty for other terminals and clients older than 0.4.343.
+	DesktopApp string `json:"desktop_app,omitempty"`
 }
 type ClientViewListResult struct {
 	Type  string       `json:"type"`
