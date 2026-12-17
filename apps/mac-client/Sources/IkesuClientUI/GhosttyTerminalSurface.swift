@@ -558,8 +558,15 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
         let result = super.resignFirstResponder()
         if result {
             focusState = false
-            if let surface {
-                ghostty_surface_set_focus(surface, false)
+            // The new first responder is set only after this returns: decide on the next turn of the run loop.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let surface = self.surface else { return }
+                let responder = self.window?.firstResponder
+                let blur = TerminalFocusPolicy.reportsBlur(
+                    stillFirstResponder: responder === self,
+                    anotherTerminalTookKeys: responder is GhosttyTerminalView && responder !== self
+                )
+                if blur { ghostty_surface_set_focus(surface, false) }
             }
         }
         return result

@@ -1,6 +1,17 @@
 import Foundation
 
 /// Clamps and maps terminal font zoom step adjustments to Ghostty binding actions.
+/// Whether the terminal tells ikesu that it lost focus when the keyboard leaves it inside the same window.
+/// Ikesu.app's own browser, comment box or search field taking the keys is not leaving: the user is still in front
+/// of this window and the space it shows. A blur there made ikesu think the user had gone, so a pending question's
+/// dialog opened over the video they had just started in the browser. Only another terminal taking the keys is a
+/// blur; leaving the app does not change the terminal's focus (as before).
+public enum TerminalFocusPolicy {
+    public static func reportsBlur(stillFirstResponder: Bool, anotherTerminalTookKeys: Bool) -> Bool {
+        !stillFirstResponder && anotherTerminalTookKeys
+    }
+}
+
 public enum TerminalFontZoomPolicy {
     public static let minSteps = -12
     public static let maxSteps = 24
