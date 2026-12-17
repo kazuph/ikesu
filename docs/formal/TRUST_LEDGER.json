@@ -21481,7 +21481,7 @@
         "function": "pathStat,pathKindMu,pathKindCache,pathKindPending,pathKindQueue,pathKindActive",
         "fingerprint": "dcd5e05b3e709c11",
         "message": "may require checklocks annotation for pathKindMu, used with lock held 100% of the time",
-        "count": 4
+        "count": 5
       },
       {
         "analyzer": "checklocks",
@@ -27843,7 +27843,7 @@
         "function": "pathStat,pathKindMu,pathKindCache,pathKindPending,pathKindQueue,pathKindActive",
         "fingerprint": "dcd5e05b3e709c11",
         "message": "may require checklocks annotation for pathKindMu, used with lock held 100% of the time",
-        "count": 4
+        "count": 5
       },
       {
         "analyzer": "checklocks",
