@@ -260,14 +260,24 @@ func TestReplaceSpansKeepsOrder(t *testing.T) {
 
 // A paint never waits on the file system: a hung lookup leaves the answer
 // unknown, and the pane is told to repaint once it arrives.
+// swapPathStat sets the stat the lookups use and returns the one it replaced.
+// Lookups started by earlier tests may still be running, so it takes the lock.
+func swapPathStat(stat func(string) (fs.FileInfo, error)) func(string) (fs.FileInfo, error) {
+	pathKindMu.Lock()
+	defer pathKindMu.Unlock()
+	old := pathStat
+	pathStat = stat
+	return old
+}
+
 func TestPathKindAsyncDoesNotWaitForAHungLookup(t *testing.T) {
 	release := make(chan struct{})
-	old := pathStat
-	pathStat = func(name string) (fs.FileInfo, error) {
+	var old func(string) (fs.FileInfo, error)
+	old = swapPathStat(func(name string) (fs.FileInfo, error) {
 		<-release
 		return old(name)
-	}
-	defer func() { pathStat = old }()
+	})
+	defer func() { swapPathStat(old) }()
 	path := filepath.Join(t.TempDir(), "slow")
 	changed := make(chan struct{}, 1)
 	begin := time.Now()
@@ -290,12 +300,12 @@ func TestPathKindAsyncDoesNotWaitForAHungLookup(t *testing.T) {
 // pane that asked is told when its answer arrives.
 func TestPathKindAsyncQueuesAndTellsEveryPane(t *testing.T) {
 	release := make(chan struct{})
-	old := pathStat
-	pathStat = func(name string) (fs.FileInfo, error) {
+	var old func(string) (fs.FileInfo, error)
+	old = swapPathStat(func(name string) (fs.FileInfo, error) {
 		<-release
 		return old(name)
-	}
-	defer func() { pathStat = old }()
+	})
+	defer func() { swapPathStat(old) }()
 	dir := t.TempDir()
 	const n = pathKindWorkers + 3
 	told := make(chan string, 2*n)

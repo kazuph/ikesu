@@ -205,7 +205,10 @@ type pathKindQuery struct {
 // lookUpPathKind answers q, then keeps its worker going through the queue.
 func lookUpPathKind(q *pathKindQuery) {
 	for q != nil {
-		info, err := pathStat(q.path)
+		pathKindMu.Lock()
+		stat := pathStat // a test swaps it while earlier lookups still run
+		pathKindMu.Unlock()
+		info, err := stat(q.path)
 		r := pathKindResult{exists: err == nil, dir: err == nil && info.IsDir(), at: time.Now()}
 		pathKindMu.Lock()
 		if len(pathKindCache) >= pathKindCacheSize {
@@ -253,7 +256,7 @@ type pathKindResult struct {
 }
 
 var (
-	pathStat        = os.Stat
+	pathStat        = os.Stat // guarded by pathKindMu
 	pathKindMu      sync.Mutex
 	pathKindCache   = map[string]pathKindResult{}
 	pathKindPending = map[string]*pathKindQuery{}
