@@ -276,3 +276,27 @@ func TestGuardApprovalOpensAfterTypingBlurAndMenu(t *testing.T) {
 		t.Fatal("reopened after the user dismissed it")
 	}
 }
+
+// An approval held back by typing in the pane must open when the typing window
+// ends even if nothing else redraws: the client wakes at openDeadline.
+func TestGuardApprovalOpenDeadline(t *testing.T) {
+	d := api.Decision{DecisionID: "g1", Kind: "command_guard", Status: "pending", Origin: &api.DecisionOrigin{PaneID: "p1"}, Options: []api.DecisionOption{{ID: "approve", Label: "承認", Role: "approve"}}}
+	now := time.Now()
+	typed := now.Add(-2 * time.Second)
+	var state approvalState
+	state.update(&endpoint.DecisionProjection{BootID: "b", Revision: 1, Pending: []api.Decision{d}}, "p1", now, typed)
+	if got := state.openDeadline("p1", typed); !got.Equal(typed.Add(approvalTypingWindow)) {
+		t.Fatalf("deadline %v", got)
+	}
+	if !state.openDeadline("p2", typed).IsZero() || !state.openDeadline("p1", time.Time{}).IsZero() {
+		t.Fatal("woke for another pane or without typing")
+	}
+	state.autoOpen("p1", typed.Add(approvalTypingWindow), typed)
+	if state.open != "g1" || !state.openDeadline("p1", typed).IsZero() {
+		t.Fatalf("open=%q after the deadline", state.open)
+	}
+	state.dismiss()
+	if !state.openDeadline("p1", typed).IsZero() {
+		t.Fatal("woke for a dismissed approval")
+	}
+}

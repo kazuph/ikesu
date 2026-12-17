@@ -474,6 +474,12 @@ func (m *machineClient) nextDeadline() time.Time {
 			include(m.pending.inputDeadline())
 		}
 	}
+	if e := m.endpoints[m.active]; e != nil && e.snapshot != nil && e.snapshot.State != nil {
+		focused := fmt.Sprintf("p%d", e.snapshot.State.FocusedPane())
+		if at := e.guardApproval.openDeadline(focused, e.approvalInput[focused]); at.After(time.Now()) && m.approvalCanOpen(e) {
+			include(at)
+		}
+	}
 	autoDisconnectAfter := m.autoDisconnectAfter()
 	for id, e := range m.endpoints {
 		if e.connection != nil {
