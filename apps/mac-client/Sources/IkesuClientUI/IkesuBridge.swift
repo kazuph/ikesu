@@ -18,7 +18,9 @@ final class IkesuBridge {
     private let browserWatchQueue = DispatchQueue(label: "com.kazuph.ikesu.client.browserwatch", qos: .utility)
     private var isPollingInFlight = false
 
-    private var viewResolver = ActiveClientViewResolver()
+    /// Given to the terminal this app runs (IKESU_DESKTOP_APP_INSTANCE), which reports it back in its client view.
+    let desktopAppInstance: String
+    private var viewResolver: ActiveClientViewResolver
     private var lastViewSignature: String?
     private var lastFullPollAt: Date = .distantPast
     private var lastFocusedKey: String?
@@ -33,6 +35,9 @@ final class IkesuBridge {
     init(explicitBin: String?, sessionName: String) {
         self.ikesuBin = Self.resolveIkesuBin(explicit: explicitBin)
         self.sessionName = sessionName
+        let instance = UUID().uuidString
+        self.desktopAppInstance = instance
+        self.viewResolver = ActiveClientViewResolver(ownInstance: instance)
     }
 
     static func resolveIkesuBin(
