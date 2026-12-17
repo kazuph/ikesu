@@ -351,7 +351,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             }
         }
 
-        let childEnv = IkesuBridge.sanitizedChildEnvironmentArray() + ["IKESU_DESKTOP_APP=1"]
+        let childEnv = IkesuBridge.sanitizedChildEnvironmentArray() + ["IKESU_DESKTOP_APP=1", "IKESU_DESKTOP_APP_INSTANCE=\(bridge.desktopAppInstance)"]
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.window.layoutIfNeeded()

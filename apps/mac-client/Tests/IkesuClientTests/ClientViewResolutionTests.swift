@@ -102,4 +102,48 @@ final class ClientViewResolutionTests: XCTestCase {
         let filtered = ActiveClientViewResolver.filterVisiblePanes(panes: panes, focusedWorkspace: ws, activeView: view)
         XCTAssertEqual(filtered.map(\.paneID), ["p16", "p8"])
     }
+
+    /// 2026-12-17: after a server handoff the new server numbers clients from 1 again. The app's terminal came back
+    /// with an id that was in the pre-launch set, so the old guess locked onto another terminal and the browser stayed
+    /// on that terminal's space. The instance the app gave its terminal finds it whatever its id.
+    func testResolverFollowsOwnInstanceAcrossReconnect() {
+        var guess = ActiveClientViewResolver()
+        var tagged = ActiveClientViewResolver(ownInstance: "app-1")
+        for r in [0, 1] {
+            var resolver = r == 0 ? guess : tagged
+            resolver.recordPreLaunchClientIDs([1, 2, 3])
+            _ = resolver.resolve(views: [
+                ClientViewItem(clientID: 3, workspaceID: "s197"),
+                ClientViewItem(clientID: 5, workspaceID: "s199", focused: true, desktopApp: "app-1")
+            ])
+            XCTAssertEqual(resolver.ownClientID, 5)
+            // Handoff: the app's terminal is now client 2 (pre-launch id); another terminal reconnected as 7.
+            let after = resolver.resolve(views: [
+                ClientViewItem(clientID: 2, workspaceID: "s200", focused: true, desktopApp: "app-1"),
+                ClientViewItem(clientID: 7, workspaceID: "s197")
+            ])
+            if r == 0 {
+                guess = resolver
+                XCTAssertEqual(after?.clientID, 7, "the id guess is what went wrong")
+            } else {
+                tagged = resolver
+                XCTAssertEqual(after?.clientID, 2)
+                XCTAssertEqual(after?.workspaceID, "s200")
+            }
+        }
+    }
+
+    func testResolverNeverTakesAnotherAppsTerminal() {
+        var resolver = ActiveClientViewResolver(ownInstance: "app-1")
+        let chosen = resolver.resolve(views: [
+            ClientViewItem(clientID: 4, workspaceID: "s1", focused: true, desktopApp: "app-2"),
+            ClientViewItem(clientID: 3, workspaceID: "s2")
+        ])
+        XCTAssertEqual(chosen?.clientID, 3)
+    }
+
+    func testDecodeDesktopApp() throws {
+        let json = #"{"client_id":9,"workspace_id":"s1","pane_ids":[],"focused":true,"desktop_app":"app-1"}"#.data(using: .utf8)!
+        XCTAssertEqual(try JSONDecoder().decode(ClientViewItem.self, from: json).desktopApp, "app-1")
+    }
 }
