@@ -106,6 +106,67 @@ func TestHardWrappedPathJoinsWhenTheWholePathExists(t *testing.T) {
 	}
 }
 
+// Codex and agy start the rest of a long path flush under a flush first line,
+// as agy did with a video path in a list of files.
+func TestHardWrappedPathJoinsAFlushContinuation(t *testing.T) {
+	t.Parallel()
+	full := filepath.Join(t.TempDir(), "long", "2026-12-16-isucon-spinoff", "thumb", "thumb_A.png")
+	touch(t, full)
+	cut := strings.Index(full, "12-16-")
+	want := fileLink(full)
+	v := hardWrapSpans(t, full[:cut]+"\r\n"+full[cut:]+"\r\n/tmp", func(v hardWrapView) bool {
+		return len(linkRows(v.all, want)) == 2 && linkRows(v.perRow[1], want)[0]
+	})
+	if rows := linkRows(v.all, want); !rows[0] || !rows[1] || len(rows) != 2 {
+		t.Fatalf("joined link rows = %v, want rows 0 and 1; spans %+v", rows, v.all)
+	}
+	// The flush path on the next line keeps its own link.
+	if rows := linkRows(v.all, fileLink("/tmp")); !rows[2] || len(rows) != 1 {
+		t.Fatalf("/tmp link rows = %v, want row 2; spans %+v", rows, v.all)
+	}
+}
+
+// One paint asks for every path a join needs, so the first answers settle
+// the link in a single repaint instead of one repaint per line.
+func TestHardWrappedPathAsksEveryLookupInOnePaint(t *testing.T) {
+	t.Parallel()
+	head, mid, tail := "  /w/very/long/dir", "  ectory/of/the", "  /file.html"
+	full := "/w/very/long/directory/of/the/file.html"
+	build := func() []linkLine {
+		var lines []linkLine
+		for _, text := range []string{head, mid, tail} {
+			b := []byte(text)
+			lines = append(lines, linkLine{text: b, matches: appendFilePathLinks(nil, b)})
+		}
+		return lines
+	}
+	asked := map[string]bool{}
+	joinHardWrappedPaths(build(), func(path string) (bool, bool, bool) {
+		asked[path] = true
+		return false, false, false
+	})
+	for _, p := range []string{"/w/very/long/dir", "/w/very/long/directory/of/the", full} {
+		if !asked[p] {
+			t.Fatalf("first paint did not ask for %q; asked %v", p, asked)
+		}
+	}
+	lines := build()
+	joinHardWrappedPaths(lines, func(path string) (bool, bool, bool) {
+		switch path {
+		case full:
+			return true, true, false
+		case "/w/very/long/directory/of/the":
+			return true, true, true
+		}
+		return true, false, false
+	})
+	for i, line := range lines {
+		if len(line.matches) == 0 || line.matches[0].URL != fileLink(full) {
+			t.Fatalf("line %d matches %+v, want the whole path", i, line.matches)
+		}
+	}
+}
+
 // A directory part way through (/work/as + sets = /work/assets) keeps the
 // search going to the file on the next line.
 func TestHardWrappedPathGoesPastADirectoryToTheFile(t *testing.T) {
@@ -199,14 +260,24 @@ func TestReplaceSpansKeepsOrder(t *testing.T) {
 
 // A paint never waits on the file system: a hung lookup leaves the answer
 // unknown, and the pane is told to repaint once it arrives.
+// swapPathStat sets the stat the lookups use and returns the one it replaced.
+// Lookups started by earlier tests may still be running, so it takes the lock.
+func swapPathStat(stat func(string) (fs.FileInfo, error)) func(string) (fs.FileInfo, error) {
+	pathKindMu.Lock()
+	defer pathKindMu.Unlock()
+	old := pathStat
+	pathStat = stat
+	return old
+}
+
 func TestPathKindAsyncDoesNotWaitForAHungLookup(t *testing.T) {
 	release := make(chan struct{})
-	old := pathStat
-	pathStat = func(name string) (fs.FileInfo, error) {
+	var old func(string) (fs.FileInfo, error)
+	old = swapPathStat(func(name string) (fs.FileInfo, error) {
 		<-release
 		return old(name)
-	}
-	defer func() { pathStat = old }()
+	})
+	defer func() { swapPathStat(old) }()
 	path := filepath.Join(t.TempDir(), "slow")
 	changed := make(chan struct{}, 1)
 	begin := time.Now()
@@ -229,12 +300,12 @@ func TestPathKindAsyncDoesNotWaitForAHungLookup(t *testing.T) {
 // pane that asked is told when its answer arrives.
 func TestPathKindAsyncQueuesAndTellsEveryPane(t *testing.T) {
 	release := make(chan struct{})
-	old := pathStat
-	pathStat = func(name string) (fs.FileInfo, error) {
+	var old func(string) (fs.FileInfo, error)
+	old = swapPathStat(func(name string) (fs.FileInfo, error) {
 		<-release
 		return old(name)
-	}
-	defer func() { pathStat = old }()
+	})
+	defer func() { swapPathStat(old) }()
 	dir := t.TempDir()
 	const n = pathKindWorkers + 3
 	told := make(chan string, 2*n)

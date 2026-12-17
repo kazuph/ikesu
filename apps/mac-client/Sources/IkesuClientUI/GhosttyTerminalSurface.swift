@@ -635,9 +635,12 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
         var lines: [String] = []
         lines.reserveCapacity(endRow + 1)
         for r in 0...endRow {
+            // COORD_EXACT: TOP_LEFT/BOTTOM_RIGHT name the corners of the whole
+            // viewport and ignore x and y, which read the full screen for
+            // every row and left the wrapped-link resolver nothing to stitch.
             let sel = ghostty_selection_s(
-                top_left: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: UInt32(r)),
-                bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: lastCol, y: UInt32(r)),
+                top_left: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_EXACT, x: 0, y: UInt32(r)),
+                bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_EXACT, x: lastCol, y: UInt32(r)),
                 rectangle: false
             )
             var text = ghostty_text_s()
@@ -674,9 +677,12 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
         var lines: [String] = []
         lines.reserveCapacity(endRow - startRow + 1)
         for r in startRow...endRow {
+            // COORD_EXACT: TOP_LEFT/BOTTOM_RIGHT name the corners of the whole
+            // viewport and ignore x and y, which read the full screen for
+            // every row and left the wrapped-link resolver nothing to stitch.
             let sel = ghostty_selection_s(
-                top_left: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: UInt32(r)),
-                bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: lastCol, y: UInt32(r)),
+                top_left: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_EXACT, x: 0, y: UInt32(r)),
+                bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_EXACT, x: lastCol, y: UInt32(r)),
                 rectangle: false
             )
             var text = ghostty_text_s()
