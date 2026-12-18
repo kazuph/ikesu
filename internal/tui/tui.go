@@ -225,6 +225,12 @@ type App struct {
 	navigator         *navigatorView
 	resizeMode        bool
 	workspaceNavigate bool
+	// sidebarHeadingFocus is the section heading ⌘J/⌘K rests on.
+	sidebarHeadingFocus model.Section
+	// headingNavSeq counts moves and folds on the sidebar headings.
+	headingNavSeq uint64
+	// headingReleases are key releases whose press a heading took.
+	headingReleases   map[rune]bool
 	navigateHint      bool
 	navigateSelected  int
 	inputEOF          bool // input close means quit (local mode)

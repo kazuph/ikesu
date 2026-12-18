@@ -17,6 +17,10 @@ import (
 
 // onMouse is the mouse entry point; overlays grab events before panes.
 func (a *App) onMouse(ev input.Event) {
+	if ev.Kind == input.KindMouseClick && a.sidebarHeadingFocus != "" {
+		a.sidebarHeadingFocus = ""
+		a.dirty = true
+	}
 	if a.prune != nil {
 		a.localPruneInput(ev)
 		return

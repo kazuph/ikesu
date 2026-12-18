@@ -86,6 +86,9 @@ func (a *App) handleKey(k uv.Key, raw []byte) {
 		}
 		return
 	}
+	if a.sidebarHeadingFocus != "" && a.headingFocusKey(k) {
+		return
+	}
 	if a.prefixMatches(k) {
 		if a.workspaceNavigate {
 			a.workspaceNavigate = false

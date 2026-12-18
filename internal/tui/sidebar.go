@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/model"
@@ -284,4 +285,112 @@ func (a *App) CloseWorkspace(index int) error {
 	a.lastSpawnError = nil
 	_ = a.exec(model.CmdCloseWorkspace{Index: index})
 	return a.lastSpawnError
+}
+
+// sidebarStop is one place ⌘J/⌘K stops at in the left sidebar: a section
+// heading (section set) or a space (workspace index).
+type sidebarStop struct {
+	section   model.Section
+	workspace int
+}
+
+// sidebarStops lists the section headings and the spaces they show, in
+// the order the sidebar draws them. A folded heading stays so Enter can
+// open it again.
+func (a *App) sidebarStops() []sidebarStop {
+	var stops []sidebarStop
+	for i, ws := range a.st.Workspaces {
+		if a.isOyagoiWorkspace(ws) {
+			if !a.oyagoiCollapsed {
+				stops = append(stops, sidebarStop{workspace: i})
+			}
+			break
+		}
+	}
+	for _, sec := range model.SectionOrder {
+		var spaces []sidebarStop
+		for i, ws := range a.st.Workspaces {
+			if ws.SidebarSection() != sec || a.st.WorktreeHidden(i) || a.isOyagoiWorkspace(ws) {
+				continue
+			}
+			spaces = append(spaces, sidebarStop{workspace: i})
+		}
+		if len(spaces) == 0 {
+			continue
+		}
+		stops = append(stops, sidebarStop{section: sec, workspace: -1})
+		if !a.st.CollapsedSections[sec] {
+			stops = append(stops, spaces...)
+		}
+	}
+	return stops
+}
+
+// cycleSidebarStop moves to the next or previous stop. A space is selected
+// at once; on a heading the current space stays and Enter folds it.
+func (a *App) cycleSidebarStop(dir int) {
+	stops := a.sidebarStops()
+	if len(stops) == 0 {
+		return
+	}
+	at := -1
+	for i, stop := range stops {
+		if a.sidebarHeadingFocus != "" && stop.section == a.sidebarHeadingFocus || a.sidebarHeadingFocus == "" && stop.section == "" && stop.workspace == a.st.Active {
+			at = i
+			break
+		}
+	}
+	if at < 0 && dir < 0 {
+		at = 0
+	}
+	stop := stops[(at+dir+len(stops))%len(stops)]
+	a.dirty = true
+	a.headingNavSeq++
+	if stop.section != "" {
+		a.sidebarHeadingFocus = stop.section
+		return
+	}
+	a.sidebarHeadingFocus = ""
+	_ = a.exec(model.CmdSelectWorkspace{Index: stop.workspace})
+}
+
+// headingFocusKey handles a key while ⌘J/⌘K rests on a section heading:
+// Enter folds or opens it and Esc leaves it. Any other key leaves it and is
+// handled as usual.
+func (a *App) headingFocusKey(k uv.Key) bool {
+	for _, name := range []string{"next_workspace", "previous_workspace"} {
+		for _, spec := range a.sidebarConfig.ActionBindings(name) {
+			if chord, err := config.ParseChord(spec); err == nil && chord.Match(k, false) {
+				return false
+			}
+		}
+	}
+	if a.prefixMatches(k) {
+		// next_workspace may be a prefix binding; keep the heading for it.
+		return false
+	}
+	section := a.sidebarHeadingFocus
+	a.dirty = true
+	if k.Mod&^uv.ModShift == 0 {
+		switch k.Code {
+		case uv.KeyEnter:
+			a.toggleSection(section)
+			a.takeHeadingKey(k.Code)
+			return true
+		case uv.KeyEscape:
+			a.sidebarHeadingFocus = ""
+			a.takeHeadingKey(k.Code)
+			return true
+		}
+	}
+	a.sidebarHeadingFocus = ""
+	return false
+}
+
+func (a *App) takeHeadingKey(code rune) {
+	a.headingNavSeq++
+	if a.headingReleases == nil {
+		a.headingReleases = map[rune]bool{}
+	}
+	a.headingReleases[code] = true
 }

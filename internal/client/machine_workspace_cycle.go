@@ -7,6 +7,9 @@ import (
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/input"
+	"github.com/kazuph/ikesu/internal/machine"
+	"github.com/kazuph/ikesu/internal/model"
+	"github.com/kazuph/ikesu/internal/render"
 )
 
 type workspaceCycleTarget struct {
@@ -43,26 +46,168 @@ func workspaceCycleDirection(c config.Config, key uv.Key) int {
 	return 0
 }
 
-func (m *machineClient) workspaceCycleTargets() []workspaceCycleTarget {
-	var targets []workspaceCycleTarget
-	hq := m.oyagoiForSidebar()
-	if hq.Machine != "" && !hq.Offline && hq.HideOriginal && !hq.Collapsed {
-		targets = append(targets, workspaceCycleTarget{machine: hq.Machine, workspace: hq.Workspace, generation: m.oyagoi.Generation})
+// sidebarStops lists where ⌘J/⌘K stop in the left sidebar, in the order
+// it is drawn: headings (🎏 HQ, machines, sections) and the space cards
+// they show. It needs no painted frame.
+func (m *machineClient) sidebarStops() []render.SidebarStop {
+	sidebar := render.MachineSidebar{Active: m.active, Collapsed: m.sidebar.Collapsed}
+	if m.oyagoi != nil {
+		sidebar.Oyagoi = m.oyagoiForSidebar()
 	}
 	for _, id := range m.displayMachineOrder() {
-		e := m.endpoints[id]
-		if e == nil || !e.profile.Enabled || e.connection == nil || e.snapshot == nil || e.snapshot.State == nil {
-			continue
+		if e := m.endpoints[id]; e != nil {
+			sidebar.Groups = append(sidebar.Groups, e.machineGroup(id))
 		}
-		for _, index := range e.snapshot.State.VisibleWorkspaceOrder() {
-			target := workspaceCycleTarget{machine: id, workspace: e.snapshot.State.Workspaces[index].ID}
-			if hq.Machine == target.machine && hq.Workspace == target.workspace && hq.HideOriginal {
+	}
+	var active render.Input
+	if e := m.endpoints[m.active]; e != nil && e.snapshot != nil {
+		active = *e.snapshot
+	}
+	var stops []render.SidebarStop
+	for _, stop := range sidebar.KeyboardStops(active) {
+		if !stop.IsHeading() {
+			// A space is a stop only while its machine can switch to it.
+			e := m.endpoints[stop.Machine]
+			if e == nil || !e.profile.Enabled || e.connection == nil || e.snapshot == nil || e.snapshot.State == nil {
 				continue
 			}
-			targets = append(targets, target)
+		}
+		stops = append(stops, stop)
+	}
+	return stops
+}
+
+func (m *machineClient) workspaceCycleTargets() []workspaceCycleTarget {
+	var targets []workspaceCycleTarget
+	for _, stop := range m.sidebarStops() {
+		if !stop.IsHeading() {
+			targets = append(targets, m.stopTarget(stop))
 		}
 	}
 	return targets
+}
+
+func (m *machineClient) stopTarget(stop render.SidebarStop) workspaceCycleTarget {
+	target := workspaceCycleTarget{machine: stop.Machine, workspace: stop.Workspace}
+	if stop.Oyagoi && m.oyagoi != nil {
+		target.generation = m.oyagoi.Generation
+	}
+	return target
+}
+
+// headingFocusInput handles keys while ⌘J/⌘K rests on a heading: Enter
+// folds it, Esc leaves it, and any other key leaves it and goes on.
+func (m *machineClient) headingFocusInput(event input.Event) (bool, error) {
+	if m.headingFocus == nil {
+		return false, nil
+	}
+	if event.Kind == input.KindMouseClick || event.Kind == input.KindPaste || event.Kind == input.KindBlur || m.headingFocusCovered() {
+		m.headingFocus = nil
+		return false, m.paint()
+	}
+	if event.Kind != input.KindKey {
+		return false, nil
+	}
+	if local := m.endpoints["local"]; local != nil && local.snapshot != nil && workspaceCycleDirection(local.snapshot.SidebarConfig, event.Key) != 0 {
+		return false, nil
+	}
+	focus := *m.headingFocus
+	if event.Key.Mod&^uv.ModShift == 0 {
+		switch event.Key.Code {
+		case uv.KeyEnter:
+			m.consumeWorkspaceKey(event.Key.Code)
+			return true, m.toggleHeading(focus)
+		case uv.KeyEscape:
+			m.consumeWorkspaceKey(event.Key.Code)
+			m.headingFocus = nil
+			return true, m.paint()
+		}
+	}
+	m.headingFocus = nil
+	return false, m.paint()
+}
+
+// headingFocusCovered reports whether something on top of the panes takes
+// the keys, so Enter must reach it rather than fold a heading.
+func (m *machineClient) headingFocusCovered() bool {
+	e := m.endpoints[m.active]
+	if e == nil || e.snapshot == nil || e.snapshot.State == nil || e.guardApproval.takesKeys() || m.prune != nil || m.idle != nil {
+		return true
+	}
+	view := *e.snapshot
+	if m.forms != nil {
+		m.forms.Overlay(&view)
+	}
+	return view.Dialog != nil || view.Menu != nil || view.Help != nil || view.Navigator != nil || view.Settings != nil || view.Prefix || view.Copy != nil || view.ModeHint != ""
+}
+
+func (m *machineClient) toggleHeading(stop render.SidebarStop) error {
+	switch stop.Kind {
+	case render.StopOyagoi:
+		return m.toggleOyagoiHeading()
+	case render.StopMachine:
+		return m.toggleMachineHeading(stop.Machine, false, true)
+	case render.StopSection:
+		return m.toggleSectionHeading(stop.Machine, stop.Section)
+	case render.StopWorkspace:
+	}
+	return nil
+}
+
+func (m *machineClient) toggleOyagoiHeading() error {
+	if err := m.oyagoiStore.toggleCollapsed(); err != nil {
+		return err
+	}
+	if err := m.refreshOyagoi(); err != nil {
+		return err
+	}
+	return m.paint()
+}
+
+// toggleMachineHeading folds a machine's rows, and asks a machine that is
+// not connected to connect now, as clicking its heading does.
+func (m *machineClient) toggleMachineHeading(id string, right, toggle bool) error {
+	e := m.endpoints[id]
+	if e == nil {
+		return nil
+	}
+	if toggle {
+		folded := &m.sidebar.Collapsed
+		if right {
+			folded = &m.sidebar.RightCollapsed
+		}
+		if *folded == nil {
+			*folded = map[string]bool{}
+		}
+		(*folded)[id] = !(*folded)[id]
+	}
+	if !e.profile.Enabled || e.autoDisconnected {
+		if toggle {
+			return m.paint()
+		}
+		return nil
+	}
+	if e.connection == nil {
+		if e.approval != "" || e.status == "awaiting approval" || e.status == machine.ApprovalStopped {
+			if err := machine.ClearApproval(e.profile.ID); err != nil {
+				return err
+			}
+			e.approval = ""
+		}
+		e.retry.retryNow(time.Now())
+		m.advance(time.Now())
+	}
+	return m.paint()
+}
+
+func (m *machineClient) toggleSectionHeading(id string, section model.Section) error {
+	e := m.endpoints[id]
+	if e == nil || e.connection == nil || !endpoint.Allows(e.connection.writer.available, endpoint.MachineGeneration, e.connection.writer.methods, "section_toggle") {
+		m.notify("endpoint_action_unsupported: section_toggle")
+		return m.paint()
+	}
+	sec := string(section)
+	return e.connection.enqueue(msg{Type: "section_toggle", Section: &sec})
 }
 
 func (m *machineClient) workspaceCycleInput(event input.Event) bool {
@@ -82,7 +227,8 @@ func (m *machineClient) workspaceCycleInput(event input.Event) bool {
 		return false
 	}
 	local, active := m.endpoints["local"], m.endpoints[m.active]
-	if len(m.order) < 2 || local == nil || local.snapshot == nil || active == nil || active.connection == nil || active.snapshot == nil || (m.regions == nil && m.pending == nil) {
+	// One machine without HQ is drawn by the server, which moves on its own.
+	if len(m.order) < 2 && m.oyagoi == nil || local == nil || local.snapshot == nil || active == nil || active.connection == nil || active.snapshot == nil || (m.regions == nil && m.pending == nil) {
 		return false
 	}
 	if active.snapshotAttempt != active.attempt || local.snapshotAttempt != local.attempt {
@@ -116,30 +262,47 @@ func (m *machineClient) workspaceCycleInput(event input.Event) bool {
 	if chord, err := config.ParseChord(prefix); err == nil && chord.Match(event.Key, false) {
 		return false
 	}
-	targets := m.workspaceCycleTargets()
-	if len(targets) == 0 {
+	stops := m.sidebarStops()
+	if len(stops) == 0 {
 		return false
 	}
 	at := -1
-	ws := view.State.ActiveWorkspace()
-	current := workspaceCycleTarget{machine: m.active}
-	if ws != nil {
-		current.workspace = ws.ID
+	if m.headingFocus != nil {
+		for i, stop := range stops {
+			if stop == *m.headingFocus {
+				at = i
+				break
+			}
+		}
 	}
-	if m.pending != nil {
-		current = workspaceCycleTarget{machine: m.pending.id, workspace: m.pending.workspace}
-	}
-	for i, target := range targets {
-		if target.machine == current.machine && target.workspace == current.workspace {
-			at = i
-			break
+	if at < 0 {
+		current := workspaceCycleTarget{machine: m.active}
+		if ws := view.State.ActiveWorkspace(); ws != nil {
+			current.workspace = ws.ID
+		}
+		if m.pending != nil {
+			current = workspaceCycleTarget{machine: m.pending.id, workspace: m.pending.workspace}
+		}
+		for i, stop := range stops {
+			if !stop.IsHeading() && stop.Machine == current.machine && stop.Workspace == current.workspace {
+				at = i
+				break
+			}
 		}
 	}
 	if at < 0 && dir < 0 {
 		at = 0
 	}
-	target := targets[(at+dir+len(targets))%len(targets)]
+	stop := stops[(at+dir+len(stops))%len(stops)]
 	m.consumeWorkspaceKey(key)
+	if stop.IsHeading() {
+		// Stay on the current space; Enter folds the heading.
+		m.headingFocus = &stop
+		_ = m.paint()
+		return true
+	}
+	m.headingFocus = nil
+	target := m.stopTarget(stop)
 	pending := &pendingMachine{id: target.machine, workspace: target.workspace, generation: target.generation, deadline: time.Now().Add(machineSwitchWait)}
 	if m.pending != nil {
 		pending.deadline = m.pending.deadline
