@@ -4,6 +4,24 @@ import XCTest
 @testable import IkesuClientCore
 @testable import IkesuClientUI
 
+/// A test process is never the active app, so its windows never become key.
+/// This window reports the key state the test sets and gets the same
+/// becomeKey/resignKey calls AppKit makes on a real key change.
+private final class KeyStateWindow: IkesuWindow {
+    var keyState = false
+    override var isKeyWindow: Bool { keyState }
+
+    func simulateBecomeKey() {
+        keyState = true
+        becomeKey()
+    }
+
+    func simulateResignKey() {
+        keyState = false
+        resignKey()
+    }
+}
+
 final class BrowserFocusTests: XCTestCase {
     @MainActor
     private final class Harness {
@@ -12,9 +30,10 @@ final class BrowserFocusTests: XCTestCase {
         let terminal: GhosttyTerminalSurface
         let terminalView: GhosttyTerminalView
         let split: MainSplitViewController
-        let window: IkesuWindow
+        let window: KeyStateWindow
         var terminalActions = [GhosttyControlTabAction]()
         let context = BrowserTabContext(workspaceID: "w1", workspaceLabel: "one", tabID: "t1")
+        let otherContext = BrowserTabContext(workspaceID: "w2", workspaceLabel: "two", tabID: "t2")
 
         init() throws {
             folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -24,7 +43,7 @@ final class BrowserFocusTests: XCTestCase {
             terminal = GhosttyTerminalSurface()
             terminalView = try XCTUnwrap(terminal.view as? GhosttyTerminalView)
             split = MainSplitViewController(terminalSurface: terminal, browserPane: browser)
-            window = IkesuWindow(contentRect: .zero, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+            window = KeyStateWindow(contentRect: .zero, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
             window.contentViewController = split
             window.setContentSize(NSSize(width: 1400, height: 600))
             window.layoutIfNeeded()
@@ -46,12 +65,27 @@ final class BrowserFocusTests: XCTestCase {
             return file.absoluteString
         }
 
-        func settle() async throws {
-            for _ in 0..<200 {
-                let tab: WKWebView = browser.webView
-                if !tab.isLoading, (tab.url?.pathExtension != "png" || browser.markup != nil) { break }
+        /// Waits for `condition`, failing the test if it never holds.
+        func wait(_ what: String, file: StaticString = #filePath, line: UInt = #line,
+                  until condition: () -> Bool) async throws {
+            for _ in 0..<300 {
+                if condition() { return }
                 try await Task.sleep(nanoseconds: 10_000_000)
             }
+            XCTFail("timed out waiting for \(what)", file: file, line: line)
+        }
+
+        /// Waits until the shown page has loaded (and an image has its viewer).
+        func settle(file: StaticString = #filePath, line: UInt = #line) async throws {
+            try await wait("the shown page to load", file: file, line: line) {
+                let shown: WKWebView = browser.webView
+                return !shown.isLoading && (shown.url?.pathExtension != "png" || browser.markup != nil)
+            }
+        }
+
+        /// One more turn of the main loop, for work AppKit or the app defers.
+        func turn() async throws {
+            try await Task.sleep(nanoseconds: 20_000_000)
         }
 
         /// What a click on the page does: the page (or image viewer) takes the keys.
@@ -83,6 +117,23 @@ final class BrowserFocusTests: XCTestCase {
             XCTAssertTrue(browser.webView === start, "\(label): Ctrl+Shift+Tab did not come back", file: file, line: line)
             XCTAssertEqual(terminalActions.count, sent, "\(label): the terminal received Ctrl+Tab", file: file, line: line)
             XCTAssertTrue(focusIsInBrowser, "\(label): keys left the browser after Ctrl+Tab", file: file, line: line)
+        }
+
+        private func border(in pane: NSView) -> PaneFocusBorderView? {
+            pane.subviews.compactMap { $0 as? PaneFocusBorderView }.first { !$0.isHidden }
+        }
+
+        /// Checks the border as the window left it: nothing here refreshes it.
+        func assertBorder(_ side: PaneFocusSide, _ label: String, file: StaticString = #filePath, line: UInt = #line) {
+            let browserBorder = border(in: browser.view)
+            let terminalBorder = border(in: split.terminalContainerVC.view)
+            XCTAssertEqual(browserBorder != nil, side == .browser, "\(label): browser border", file: file, line: line)
+            XCTAssertEqual(terminalBorder != nil, side == .terminal, "\(label): terminal border", file: file, line: line)
+            for shown in [browserBorder, terminalBorder].compactMap({ $0 }) {
+                XCTAssertTrue(shown.superview?.subviews.last === shown, "\(label): border is under the pane content", file: file, line: line)
+                XCTAssertEqual(shown.frame, shown.superview?.bounds, "\(label): border does not cover the pane", file: file, line: line)
+                XCTAssertNil(shown.hitTest(NSPoint(x: 1, y: 1)), "\(label): border takes clicks", file: file, line: line)
+            }
         }
     }
 
@@ -119,6 +170,64 @@ final class BrowserFocusTests: XCTestCase {
     }
 
     @MainActor
+    func testReloadingAnImageKeepsTheKeysInItsViewer() async throws {
+        let h = try Harness()
+        h.split.openURLInBrowser(try h.page("A"), inNewTab: false)
+        h.split.openURLInBrowser(try h.image("I"), inNewTab: true)
+        try await h.settle()
+        let first = try XCTUnwrap(h.browser.markup)
+        h.focusPage()
+        XCTAssertTrue(h.window.firstResponder === first.canvas)
+
+        // ⌘R on the image: its viewer is dropped and built again.
+        h.browser.reloadPage()
+        try await h.wait("a new image viewer") { h.browser.markup != nil && h.browser.markup !== first }
+        let second = try XCTUnwrap(h.browser.markup)
+        try await h.wait("the keys to reach the new viewer") { h.window.firstResponder === second.canvas }
+        try h.assertControlTabCyclesBrowser("after reloading the image")
+        XCTAssertTrue(h.window.firstResponder === second.canvas)
+
+        // Moving to the terminal while the image reloads keeps the keys there.
+        h.focusPage()
+        h.browser.reloadPage()
+        h.terminal.focus()
+        try await h.wait("another new image viewer") { h.browser.markup != nil && h.browser.markup !== second }
+        try await h.turn()
+        XCTAssertTrue(h.window.firstResponder === h.terminalView)
+    }
+
+    @MainActor
+    func testKeysDroppedByTheBrowserComeBackToIt() async throws {
+        let h = try Harness()
+        h.split.openURLInBrowser(try h.page("A"), inNewTab: false)
+        h.split.openURLInBrowser(try h.page("B"), inNewTab: true)
+        try await h.settle()
+        // Any view of the browser that holds the keys and goes away (a rebuilt
+        // tab button, a comment row) leaves them on the window.
+        let spare = NSButton(title: "x", target: nil, action: nil)
+        h.browser.view.addSubview(spare)
+        spare.refusesFirstResponder = false
+        if h.window.makeFirstResponder(spare) {
+            spare.removeFromSuperview()
+            XCTAssertTrue(h.window.firstResponder === h.window, "the keys did not fall to the window")
+            try await h.wait("the browser to take its keys back") { h.focusIsInBrowser }
+            try h.assertControlTabCyclesBrowser("after a focused browser control went away")
+        } else {
+            // Buttons cannot take the keys here; drop the page itself instead.
+            h.focusPage()
+            let shown: WKWebView = h.browser.webView
+            shown.removeFromSuperview()
+            XCTAssertTrue(h.window.firstResponder === h.window, "the keys did not fall to the window")
+            try await h.wait("the browser to take its keys back") { h.focusIsInBrowser }
+        }
+
+        // Keys the terminal holds are never taken back.
+        h.terminal.focus()
+        try await h.turn()
+        XCTAssertTrue(h.window.firstResponder === h.terminalView)
+    }
+
+    @MainActor
     func testTerminalKeepsTheKeysWhenTheBrowserPageChanges() async throws {
         let h = try Harness()
         h.split.openURLInBrowser(try h.page("A"), inNewTab: false)
@@ -129,6 +238,7 @@ final class BrowserFocusTests: XCTestCase {
         try await h.settle()
         h.browser.closeBrowserTab(at: 2)
         h.split.switchBrowserContext(h.context)
+        try await h.turn()
         XCTAssertTrue(h.window.firstResponder === h.terminalView)
         try h.controlTab()
         XCTAssertEqual(h.terminalActions, [.nextTab])
@@ -143,31 +253,18 @@ final class BrowserFocusTests: XCTestCase {
     }
 
     @MainActor
-    func testFocusBorderMarksTheSideThatTakesTheKeys() async throws {
+    func testFocusBorderFollowsTheKeysOnItsOwn() async throws {
         let h = try Harness()
         h.split.openURLInBrowser(try h.page("A"), inNewTab: false)
         h.split.openURLInBrowser(try h.page("B"), inNewTab: true)
         try await h.settle()
-        func border(in pane: NSView) -> PaneFocusBorderView? {
-            pane.subviews.compactMap { $0 as? PaneFocusBorderView }.first { !$0.isHidden }
-        }
-        func assertShown(_ side: PaneFocusSide, _ label: String, line: UInt = #line) {
-            h.split.refreshFocusHighlight(windowIsKey: true)
-            XCTAssertEqual(h.split.highlightedSide, side, label, line: line)
-            let browserBorder = border(in: h.browser.view)
-            let terminalBorder = border(in: h.split.terminalContainerVC.view)
-            XCTAssertEqual(browserBorder != nil, side == .browser, "\(label): browser border", line: line)
-            XCTAssertEqual(terminalBorder != nil, side == .terminal, "\(label): terminal border", line: line)
-            for shown in [browserBorder, terminalBorder].compactMap({ $0 }) {
-                XCTAssertTrue(shown.superview?.subviews.last === shown, "\(label): border is under the pane content", line: line)
-                XCTAssertEqual(shown.frame, shown.superview?.bounds, "\(label): border does not cover the pane", line: line)
-                XCTAssertNil(shown.hitTest(NSPoint(x: 1, y: 1)), "\(label): border takes clicks", line: line)
-            }
-        }
         h.terminal.focus()
-        assertShown(.terminal, "terminal focused")
+        h.assertBorder(.none, "window not key yet")
+        h.window.simulateBecomeKey()
+        h.assertBorder(.terminal, "window became key with the terminal focused")
+
         h.focusPage()
-        assertShown(.browser, "page focused")
+        h.assertBorder(.browser, "page clicked")
         if let path = ProcessInfo.processInfo.environment["IKESU_FOCUS_SCREENSHOT"] {
             h.window.displayIfNeeded()
             let root = h.split.view
@@ -175,16 +272,56 @@ final class BrowserFocusTests: XCTestCase {
             root.cacheDisplay(in: root.bounds, to: rep)
             try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
         }
+        try h.controlTab()
+        h.assertBorder(.browser, "after Ctrl+Tab")
         h.browser.focusURLBar()
-        assertShown(.browser, "URL bar focused")
+        h.assertBorder(.browser, "URL bar focused")
+        h.terminal.focus()
+        h.assertBorder(.terminal, "terminal clicked")
+
+        // Another window (a decision panel, a comment popover) takes the keys and gives them back.
         h.focusPage()
-        h.browser.closeBrowserTab(at: 1)
-        assertShown(.browser, "after closing the shown tab")
-        h.split.refreshFocusHighlight(windowIsKey: false)
-        XCTAssertEqual(h.split.highlightedSide, .none)
-        XCTAssertNil(border(in: h.browser.view))
-        h.split.collapseBrowserPane()
-        assertShown(.none, "browser closed")
+        h.window.simulateResignKey()
+        h.assertBorder(.none, "another window took the keys")
+        h.window.simulateBecomeKey()
+        h.assertBorder(.browser, "keys came back")
+
+        // The shown tab closes while the page holds the keys.
+        h.browser.closeBrowserTab(at: h.browser.browserTabCount - 1)
+        h.assertBorder(.browser, "after closing the shown tab")
+
+        // Move to a space whose browser is closed, then open one there.
+        h.split.switchBrowserContext(h.otherContext)
+        try await h.turn()
+        XCTAssertTrue(h.split.isBrowserCollapsed)
         XCTAssertTrue(h.window.firstResponder === h.terminalView)
+        h.assertBorder(.none, "space without a browser")
+        h.split.openURLInBrowser(try h.page("C"), inNewTab: false)
+        h.split.openURLInBrowser(try h.page("D"), inNewTab: true)
+        try await h.settle()
+        h.assertBorder(.terminal, "browser opened while the terminal has the keys")
+
+        // Back to the first space: the terminal keeps the keys.
+        h.split.switchBrowserContext(h.context)
+        try await h.settle()
+        h.assertBorder(.terminal, "back in the first space")
+
+        // Reading the browser, switch to the other space with its browser open.
+        h.focusPage()
+        h.split.switchBrowserContext(h.otherContext)
+        try await h.settle()
+        h.assertBorder(.browser, "moved to a space with its browser open")
+        try h.assertControlTabCyclesBrowser("in the other space")
+
+        // Closing the last tab closes the browser and gives the terminal the keys.
+        h.browser.closeBrowserTab(at: 1)
+        h.browser.closeBrowserTab(at: 0)
+        try await h.turn()
+        XCTAssertTrue(h.split.isBrowserCollapsed)
+        XCTAssertTrue(h.window.firstResponder === h.terminalView)
+        h.assertBorder(.none, "browser closed with its last tab")
+        h.split.toggleBrowserPane()
+        try await h.settle()
+        h.assertBorder(.terminal, "browser opened again")
     }
 }
