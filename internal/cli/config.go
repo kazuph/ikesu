@@ -120,7 +120,10 @@ type configKeysOutput struct {
 	Prefix   string              `json:"prefix"`
 	Actions  []configKeysAction  `json:"actions"`
 	Commands []configKeysCommand `json:"commands"`
-	Error    string              `json:"error,omitempty"`
+	// InlineHints are the actions this ikesu draws in place while ⌘ is
+	// held (Ikesu.app tells it ⌘ is held only when this is present).
+	InlineHints []string `json:"inline_hints"`
+	Error       string   `json:"error,omitempty"`
 }
 
 // configKeys は、ふだん（モードの外で）実際に効くキーの割り当てを JSON で出す（Ikesu.app が
@@ -129,7 +132,7 @@ type configKeysOutput struct {
 // 出し、error に理由を書く。
 func (r *runner) configKeys() int {
 	c, err := config.Load()
-	out := configKeysOutput{Prefix: c.Keys.Prefix, Actions: []configKeysAction{}, Commands: []configKeysCommand{}}
+	out := configKeysOutput{Prefix: c.Keys.Prefix, Actions: []configKeysAction{}, Commands: []configKeysCommand{}, InlineHints: config.InlineHintActions}
 	if out.Prefix == "" {
 		out.Prefix = "ctrl+b"
 	}

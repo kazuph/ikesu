@@ -5,6 +5,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/config"
+	"github.com/kazuph/ikesu/internal/input"
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/render"
 	"github.com/kazuph/ikesu/internal/sidebarplugin"
@@ -408,17 +409,7 @@ func (a *App) cycleSidebarStop(dir int) {
 	if len(stops) == 0 {
 		return
 	}
-	at := -1
-	for i, stop := range stops {
-		if a.sidebarHeadingFocus != "" && stop.section == a.sidebarHeadingFocus || a.sidebarHeadingFocus == "" && stop.section == "" && stop.workspace == a.st.Active {
-			at = i
-			break
-		}
-	}
-	if at < 0 && dir < 0 {
-		at = 0
-	}
-	stop := stops[(at+dir+len(stops))%len(stops)]
+	stop := a.nextSidebarStop(stops, dir)
 	a.dirty = true
 	a.headingNavSeq++
 	if stop.section != "" {
@@ -430,6 +421,85 @@ func (a *App) cycleSidebarStop(dir int) {
 	}
 	a.sidebarHeadingFocus = ""
 	_ = a.exec(model.CmdSelectWorkspace{Index: stop.workspace})
+}
+
+// nextSidebarStop is the stop one press of next_workspace (dir 1) or
+// previous_workspace (dir -1) moves to from the current one.
+func (a *App) nextSidebarStop(stops []sidebarStop, dir int) sidebarStop {
+	at := -1
+	for i, stop := range stops {
+		if a.sidebarHeadingFocus != "" && stop.section == a.sidebarHeadingFocus || a.sidebarHeadingFocus == "" && stop.section == "" && stop.workspace == a.st.Active {
+			at = i
+			break
+		}
+	}
+	if at < 0 && dir < 0 {
+		at = 0
+	}
+	return stops[(at+dir+len(stops))%len(stops)]
+}
+
+// commandHints are the ⌘ keys to draw in place while ⌘ is held: ⌘1…⌘9 on
+// the spaces those keys jump to, and the next / previous keys on the stop
+// they move to. Nothing when no such key is a ⌘ key, or the sidebar is not
+// shown wide enough to hold them.
+func (a *App) commandHints() *render.CommandHints {
+	if !a.commandHeld || a.st.Mobile() || !a.st.SidebarVisible || a.st.SidebarArea().W < model.SidebarMinDefault {
+		return nil
+	}
+	keys := a.sidebarConfig.CommandHintKeys()
+	if !keys.Any() {
+		return nil
+	}
+	hints := &render.CommandHints{Workspaces: map[int]string{}, Sections: map[model.Section]string{}, Panels: map[string]string{}}
+	for i, ws := range a.visibleWorkspaceOrder() {
+		if i >= len(keys.Digits) {
+			break
+		}
+		render.AddCommandHint(hints.Workspaces, ws, keys.Digits[i])
+	}
+	if stops := a.sidebarStops(); len(stops) > 0 {
+		for _, move := range []struct {
+			dir   int
+			label string
+		}{{1, keys.Next}, {-1, keys.Previous}} {
+			if move.label == "" {
+				continue
+			}
+			stop := a.nextSidebarStop(stops, move.dir)
+			if key, panel := panelFocusKey(stop.section); panel {
+				render.AddCommandHint(hints.Panels, key, move.label)
+			} else if stop.section != "" {
+				render.AddCommandHint(hints.Sections, stop.section, move.label)
+			} else {
+				render.AddCommandHint(hints.Workspaces, stop.workspace, move.label)
+			}
+		}
+	}
+	return hints
+}
+
+// commandKeyEvent takes the ⌘ key alone pressed or released (Ikesu.app sends
+// it after ⌘ is held a moment, as kitty's LeftSuper): while it is down the
+// sidebar shows the ⌘ keys in place. Any other key, a mouse event, paste or
+// the window losing focus ends that.
+func (a *App) commandKeyEvent(ev input.Event) bool {
+	super := ev.Key.Code == uv.KeyLeftSuper || ev.Key.Code == uv.KeyRightSuper
+	if super && (ev.Kind == input.KindKey || ev.Kind == input.KindKeyRelease) {
+		if held := ev.Kind == input.KindKey; a.commandHeld != held {
+			a.commandHeld = held
+			a.dirty = true
+		}
+		return true
+	}
+	switch ev.Kind {
+	case input.KindKey, input.KindPaste, input.KindBlur, input.KindMouseClick, input.KindMouseRelease, input.KindMouseWheel, input.KindMouseMotion:
+		if a.commandHeld {
+			a.commandHeld = false
+			a.dirty = true
+		}
+	}
+	return false
 }
 
 // sidebarCycleKey reports whether k is bound to next_workspace or

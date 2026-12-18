@@ -458,33 +458,7 @@ func (m *machineClient) workspaceCycleInput(event input.Event) bool {
 	if len(stops) == 0 {
 		return false
 	}
-	at := -1
-	if m.headingFocus != nil {
-		for i, stop := range stops {
-			if stop == *m.headingFocus {
-				at = i
-				break
-			}
-		}
-	}
-	if at < 0 {
-		current := workspaceCycleTarget{machine: m.active}
-		if ws := view.State.ActiveWorkspace(); ws != nil {
-			current.workspace = ws.ID
-		}
-		if m.pending != nil {
-			current = workspaceCycleTarget{machine: m.pending.id, workspace: m.pending.workspace}
-		}
-		for i, stop := range stops {
-			if !stop.IsHeading() && stop.Machine == current.machine && stop.Workspace == current.workspace {
-				at = i
-				break
-			}
-		}
-	}
-	if at < 0 && dir < 0 {
-		at = 0
-	}
+	at := m.cycleStart(stops, view.State, dir)
 	m.consumeWorkspaceKey(key)
 	var stop render.SidebarStop
 	for step := 1; step <= len(stops); step++ {
@@ -518,6 +492,39 @@ func (m *machineClient) workspaceCycleInput(event input.Event) bool {
 	m.pending = pending
 	m.requestPending()
 	return true
+}
+
+// cycleStart is where next_workspace / previous_workspace (dir) count from
+// in stops: the heading held, else the space selected or being switched to.
+func (m *machineClient) cycleStart(stops []render.SidebarStop, state *model.AppState, dir int) int {
+	at := -1
+	if m.headingFocus != nil {
+		for i, stop := range stops {
+			if stop == *m.headingFocus {
+				at = i
+				break
+			}
+		}
+	}
+	if at < 0 {
+		current := workspaceCycleTarget{machine: m.active}
+		if ws := state.ActiveWorkspace(); ws != nil {
+			current.workspace = ws.ID
+		}
+		if m.pending != nil {
+			current = workspaceCycleTarget{machine: m.pending.id, workspace: m.pending.workspace}
+		}
+		for i, stop := range stops {
+			if !stop.IsHeading() && stop.Machine == current.machine && stop.Workspace == current.workspace {
+				at = i
+				break
+			}
+		}
+	}
+	if at < 0 && dir < 0 {
+		at = 0
+	}
+	return at
 }
 
 func (m *machineClient) consumeWorkspaceKey(key rune) {

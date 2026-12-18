@@ -36,6 +36,9 @@ func (a *App) onInput(ev input.Event) (selected bool) {
 		}
 	}()
 	defer benchstage.Span("ui.input")()
+	if a.commandKeyEvent(ev) {
+		return
+	}
 	switch ev.Kind {
 	case input.KindTerminalReport:
 		a.hostMouseReport(ev.Report)

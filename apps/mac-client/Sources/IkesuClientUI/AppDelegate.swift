@@ -369,6 +369,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             let environment = IkesuBridge.sanitizedChildEnvironmentDict()
             self.commandKeyOverlay = CommandKeyOverlayController(window: self.window, loader: IkesuKeysLoader {
                 IkesuKeysLoader.runIkesu(ikesuBin: ikesuBin, environment: environment)
+            }, sendToTerminal: { [weak self] text in
+                (self?.terminalSurface as? GhosttyTerminalSurface)?.sendText(text)
             })
             self.appUpdater.onUpdateAvailable = { [weak self] release in
                 self?.checkUpdatesMenuItem?.title = "v\(release.version) にアップデート…"
