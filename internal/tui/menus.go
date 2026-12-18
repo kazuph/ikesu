@@ -526,8 +526,9 @@ func (a *App) activateMenu(i int) {
 			})
 		}
 	case menuWorkspace:
-		switch m.m.Items[i].Label {
-		case "🎏 HQ", "⭐ favorite", "💼 work", "🏠 personal", "No section", "New worktree", "Open worktree...", "Delete worktree checkout...", "Move to worktree group", "Collapse", "Expand":
+		// Every item finds the space by id: another viewer may have moved or
+		// closed spaces since the menu opened.
+		if m.m.Items[i].Label != "New workspace" {
 			index := -1
 			for j, ws := range a.st.Workspaces {
 				if ws.ID == m.wsID && ws.Generation == m.wsGeneration {
@@ -598,10 +599,21 @@ func (a *App) activateMenu(i int) {
 	case menuTab:
 		switch m.m.Items[i].Label {
 		case "Rename":
-			_ = a.exec(model.CmdSelectTab{Workspace: m.ws, Tab: m.tab})
-			a.openRenameTabDialog(m.ws, m.tab)
+			// Resolve the tab by id: another client may have reordered tabs.
+			wi, ti := a.tabIndexByID(m.tabID)
+			if wi < 0 {
+				a.ShowToast("rename failed", "the tab no longer exists", "error", a.focusedPane())
+				break
+			}
+			_ = a.exec(model.CmdSelectTab{Workspace: wi, Tab: ti})
+			a.openRenameTabDialog(wi, ti)
 		case "New tab":
-			_ = a.exec(model.CmdNewTab{Workspace: m.ws})
+			wi, _ := a.tabIndexByID(m.tabID)
+			if wi < 0 {
+				a.ShowToast("new tab failed", "the tab's space no longer exists", "error", a.focusedPane())
+				break
+			}
+			_ = a.exec(model.CmdNewTab{Workspace: wi})
 		case menuMoveTabLeft, menuMoveTabRight, menuMoveTabToSpace:
 			// Resolve the tab by id: another client may have reordered tabs.
 			wi, ti := a.tabIndexByID(m.tabID)
@@ -622,7 +634,13 @@ func (a *App) activateMenu(i int) {
 				a.openTabSpaceMenu(m.m.X, m.m.Y, wi, ti)
 			}
 		case "Close tab":
-			a.closeTabAt(m.ws, m.tab)
+			// Resolve the tab by id: closing the wrong tab ends its panes.
+			wi, ti := a.tabIndexByID(m.tabID)
+			if wi < 0 {
+				a.ShowToast("close failed", "the tab no longer exists", "error", a.focusedPane())
+				break
+			}
+			a.closeTabAt(wi, ti)
 		}
 	case menuMove:
 		if i < len(m.actions) && m.actions[i] != nil {

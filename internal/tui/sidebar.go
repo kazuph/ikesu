@@ -381,7 +381,7 @@ func (a *App) leaveSidebarHeading() {
 }
 
 // headingFocusKey handles a key while ⌘J/⌘K rests on a section heading:
-// Enter folds or opens it and Esc leaves it. Any other key leaves it and is
+// Enter folds or opens it, + makes a space in it and Esc leaves it. Any other key leaves it and is
 // handled as usual. COPY, RESIZE and NAVIGATE keep their own Enter and Esc.
 func (a *App) headingFocusKey(k uv.Key) bool {
 	if a.sidebarCycleKey(k, false) {
@@ -394,8 +394,22 @@ func (a *App) headingFocusKey(k uv.Key) bool {
 	}
 	section := a.sidebarHeadingFocus
 	a.dirty = true
+	code := typedRune(k)
+	if code == '+' && a.explicitlyBound(k) {
+		// The user's own binding on + keeps it.
+		a.sidebarHeadingFocus = ""
+		return false
+	}
 	if k.Mod&^uv.ModShift == 0 && !modal {
-		switch k.Code {
+		switch code {
+		case '+':
+			// The heading's [new]: a space in this section, while it is there.
+			a.sidebarHeadingFocus = ""
+			a.takeHeadingKey(k.Code)
+			if slices.Contains(a.sidebarStops(), sidebarStop{section: section, workspace: -1}) {
+				a.newWorkspaceInSection(section)
+			}
+			return true
 		case uv.KeyEnter:
 			a.takeHeadingKey(k.Code)
 			if !slices.Contains(a.sidebarStops(), sidebarStop{section: section, workspace: -1}) {

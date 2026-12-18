@@ -236,6 +236,10 @@ func (m *machineClient) input(event input.Event) error {
 		if m.workspaceSearchInput(event) {
 			return m.paint()
 		}
+		if m.runawayToastKey(event) {
+			undoTyping()
+			return m.paint()
+		}
 		if m.workspaceCycleInput(event) {
 			// The client moved along the sidebar; the pane saw nothing.
 			undoTyping()
@@ -554,6 +558,9 @@ func (m *machineClient) createSectionWorkspace(id string, section model.Section)
 }
 
 func (m *machineClient) createWorkspaceInSection(id string, section *string) error {
+	if e := m.endpoints[id]; e == nil {
+		return fmt.Errorf("machine %s is not in the list", id)
+	}
 	e := m.endpoints[id]
 	if e.connection == nil || e.snapshot == nil {
 		return fmt.Errorf("machine %s is not connected", e.profile.Label)
