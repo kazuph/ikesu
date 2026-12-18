@@ -700,7 +700,7 @@ func maskEmulatorCalls(line string, commands []Input) (string, map[int]bool) {
 		if _, denied := targetRequired(command); denied {
 			continue
 		}
-		if masked == nil {
+		if local == nil {
 			masked = []byte(line)
 			local = map[int]bool{}
 		}
