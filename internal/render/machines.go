@@ -678,6 +678,9 @@ const (
 	StopMachine
 	// StopSection is a section heading (⭐ favorites, 💼 work, ...).
 	StopSection
+	// StopPanel is a plugin heading at the bottom of a sidebar (マシン,
+	// usage, ...). Panel is its Key.
+	StopPanel
 )
 
 // SidebarStop is one place ⌘J/⌘K (next_workspace / previous_workspace)
@@ -690,6 +693,8 @@ type SidebarStop struct {
 	Workspace int
 	// Oyagoi marks the HQ card of a StopWorkspace.
 	Oyagoi bool
+	// Panel is the plugin Key of a StopPanel.
+	Panel string
 }
 
 // IsHeading reports whether the stop is a heading rather than a space.
