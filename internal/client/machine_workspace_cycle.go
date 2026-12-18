@@ -170,7 +170,7 @@ func (m *machineClient) headingFocusInput(event input.Event) (bool, error) {
 		// key that leaves the heading: ⌘ of the next ⌘J comes first.
 		return false, nil
 	}
-	if local := m.endpoints["local"]; local != nil && local.snapshot != nil && workspaceCycleDirection(local.snapshot.SidebarConfig, event.Key) != 0 {
+	if keys, ok := m.localKeys(); ok && workspaceCycleDirection(keys, event.Key) != 0 {
 		return false, nil
 	}
 	focus := *m.headingFocus
@@ -419,8 +419,9 @@ func (m *machineClient) workspaceCycleInput(event input.Event) bool {
 	if !ready {
 		return false
 	}
-	local, active := m.endpoints["local"], m.endpoints[m.active]
-	dir := workspaceCycleDirection(local.snapshot.SidebarConfig, event.Key)
+	active := m.endpoints[m.active]
+	keys, _ := m.localKeys()
+	dir := workspaceCycleDirection(keys, event.Key)
 	if dir == 0 || workspaceCycleCommand(active.snapshot.SidebarConfig, event.Key) {
 		return false
 	}

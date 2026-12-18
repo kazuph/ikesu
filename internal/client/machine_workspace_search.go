@@ -157,13 +157,13 @@ func (m *machineClient) workspaceSearchKey(event input.Event) (open, prefixed bo
 	if event.Kind != input.KindKey {
 		return false, false
 	}
-	local, active := m.endpoints["local"], m.endpoints[m.active]
+	active := m.endpoints[m.active]
 	if active == nil || active.snapshot == nil || active.snapshot.State == nil || active.connection == nil {
 		return false, false
 	}
 	cfg := active.snapshot.SidebarConfig
-	if local != nil && local.snapshot != nil {
-		cfg = local.snapshot.SidebarConfig
+	if keys, ok := m.localKeys(); ok {
+		cfg = keys
 	}
 	view := m.workspaceSearchView(active.snapshot)
 	if workspaceSearchCovered(view) {

@@ -559,6 +559,9 @@ func (a *App) leaveSidebarHeading() {
 // Enter folds or opens it, + makes a space in it and Esc leaves it. Any other key leaves it and is
 // handled as usual. COPY, RESIZE and NAVIGATE keep their own Enter and Esc.
 func (a *App) headingFocusKey(k uv.Key) bool {
+	if a.viewKeyAction != nil && (a.viewKeyAction.name == "next_workspace" || a.viewKeyAction.name == "previous_workspace") {
+		return false
+	}
 	if a.sidebarCycleKey(k, false) || k.Code >= uv.KeyLeftShift && k.Code <= uv.KeyIsoLevel5Shift {
 		// A modifier alone (a pane asking for every key) does not leave the
 		// heading: ⌘ of the next ⌘J comes first.

@@ -232,6 +232,17 @@ type App struct {
 	commandHeldAt time.Time
 	// sidebarHeadingFocus is the section heading ⌘J/⌘K rests on.
 	sidebarHeadingFocus model.Section
+	// focusMode holds the sidebars as they were before zoom_focus_cycle hid
+	// them, while that focus mode lasts.
+	focusMode *focusModeSaved
+	// rightOpenMode is the right sidebar's mode before
+	// toggle_right_sidebar_visible closed it ("" or "compact").
+	rightOpenMode string
+	// leftOpenCollapsed: toggle_sidebar_visible closed a collapsed sidebar.
+	leftOpenCollapsed bool
+	// viewKeyAction is the action a display client named for the key being
+	// handled (Viewer.InputAction).
+	viewKeyAction *viewKeyAction
 	// headingNavSeq counts moves and folds on the sidebar headings.
 	headingNavSeq uint64
 	// headingReleases are key releases whose press a heading took.
