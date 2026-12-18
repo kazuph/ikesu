@@ -1,0 +1,166 @@
+package client
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/kazuph/ikesu/internal/input"
+	"github.com/kazuph/ikesu/internal/model"
+	"github.com/kazuph/ikesu/internal/render"
+	"github.com/kazuph/ikesu/internal/tui"
+)
+
+// headingFixture is cycleFixture with a terminal to paint into.
+func headingFixture(t *testing.T) *machineClient {
+	t.Helper()
+	m := cycleFixture(t)
+	out, err := os.Create(filepath.Join(t.TempDir(), "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = out.Close() })
+	m.out, m.size = out, tui.Winsize{Cols: 120, Rows: 40}
+	return m
+}
+
+func headingKey(code rune) input.Event {
+	return input.Event{Kind: input.KindKey, Key: uv.Key{Code: code}, Raw: []byte{byte(code)}}
+}
+
+func queued(e *managedEndpoint, kind string) []msg {
+	var out []msg
+	for _, item := range e.connection.queue {
+		if item.Type == kind {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// ⌘J/⌘K stop at the machine and section headings in the order they are
+// drawn, and Enter folds the heading without typing into the pane.
+func TestWorkspaceCycleStopsAtHeadingsAndEnterFolds(t *testing.T) {
+	t.Parallel()
+	m := headingFixture(t)
+	local, mini := m.endpoints["local"], m.endpoints["mini"]
+	local.snapshot.State.Active = 1
+	want := []render.SidebarStop{
+		{Kind: render.StopSection, Machine: "local", Section: model.SectionNone},
+		{Kind: render.StopWorkspace, Machine: "local", Workspace: local.snapshot.State.Workspaces[0].ID},
+		{Kind: render.StopWorkspace, Machine: "local", Workspace: local.snapshot.State.Workspaces[1].ID},
+		{Kind: render.StopMachine, Machine: "mini"},
+		{Kind: render.StopWorkspace, Machine: "mini", Workspace: mini.snapshot.State.Workspaces[0].ID},
+		{Kind: render.StopWorkspace, Machine: "mini", Workspace: mini.snapshot.State.Workspaces[1].ID},
+	}
+	if got := m.sidebarStops(); len(got) != len(want) {
+		t.Fatalf("stops %+v want %+v", got, want)
+	} else {
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("stop %d = %+v want %+v", i, got[i], want[i])
+			}
+		}
+	}
+	if !m.workspaceCycleInput(cycleKey('j')) {
+		t.Fatal("cycle key not handled")
+	}
+	if m.pending != nil || m.headingFocus == nil || *m.headingFocus != want[3] {
+		t.Fatalf("did not stop at the mini heading: pending %+v focus %+v", m.pending, m.headingFocus)
+	}
+	if err := m.input(headingKey(uv.KeyEnter)); err != nil {
+		t.Fatal(err)
+	}
+	if !m.sidebar.Collapsed["mini"] || m.headingFocus == nil {
+		t.Fatalf("Enter did not fold mini: %+v focus %+v", m.sidebar.Collapsed, m.headingFocus)
+	}
+	for _, e := range m.endpoints {
+		if len(queued(e, "input")) != 0 {
+			t.Fatal("Enter on a heading reached a pane")
+		}
+	}
+	if local.approvalInput != nil {
+		t.Fatal("Enter on a heading counted as typing")
+	}
+	// mini's spaces are folded away, so the next stop wraps to local's heading.
+	if !m.workspaceCycleInput(cycleKey('j')) || m.headingFocus == nil || *m.headingFocus != want[0] {
+		t.Fatalf("folded spaces were not skipped: %+v", m.headingFocus)
+	}
+	if err := m.input(headingKey(uv.KeyEnter)); err != nil {
+		t.Fatal(err)
+	}
+	toggles := queued(local, "section_toggle")
+	if len(toggles) != 1 || toggles[0].Section == nil || *toggles[0].Section != string(model.SectionNone) {
+		t.Fatalf("section toggle not sent: %+v", toggles)
+	}
+	if err := m.input(headingKey(uv.KeyEscape)); err != nil {
+		t.Fatal(err)
+	}
+	if m.headingFocus != nil || len(queued(local, "input")) != 0 {
+		t.Fatal("Esc did not just leave the heading")
+	}
+	// From a heading, the next stop is the space below it.
+	m.sidebar.Collapsed["mini"] = false
+	if !m.workspaceCycleInput(cycleKey('j')) || m.headingFocus == nil || *m.headingFocus != want[3] {
+		t.Fatalf("did not return to the mini heading: %+v", m.headingFocus)
+	}
+	if !m.workspaceCycleInput(cycleKey('j')) || m.headingFocus != nil || m.pending == nil || m.pending.id != "mini" || m.pending.workspace != want[4].Workspace {
+		t.Fatalf("did not move to mini's first space: %+v", m.pending)
+	}
+}
+
+func TestHeadingFocusLetsOtherKeysAndOverlaysThrough(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"letter", "dialog", "click"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := headingFixture(t)
+			local := m.endpoints["local"]
+			m.headingFocus = &render.SidebarStop{Kind: render.StopMachine, Machine: "mini"}
+			event := headingKey('a')
+			switch name {
+			case "dialog":
+				local.snapshot.Dialog = &render.Dialog{}
+				event = headingKey(uv.KeyEnter)
+			case "click":
+				event = input.Event{Kind: input.KindMouseClick}
+			}
+			handled, err := m.headingFocusInput(event)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if handled || m.headingFocus != nil || m.sidebar.Collapsed["mini"] {
+				t.Fatalf("heading kept the key: handled %v focus %+v folded %+v", handled, m.headingFocus, m.sidebar.Collapsed)
+			}
+		})
+	}
+}
+
+func TestHeadingFocusEnterFoldsHQ(t *testing.T) {
+	t.Parallel()
+	m := headingFixture(t)
+	m.oyagoiStore.path = filepath.Join(t.TempDir(), "oyagoi.json")
+	ws := m.endpoints["mini"].snapshot.State.Workspaces[0]
+	ws.Generation = "g1"
+	m.session = "local"
+	m.endpoints["mini"].profile.Session = "session-A"
+	selection := oyagoiSelection{Machine: "mini", Session: "session-A", Workspace: ws.ID, Generation: ws.Generation}
+	if err := m.oyagoiStore.set(&selection); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.refreshOyagoi(); err != nil {
+		t.Fatal(err)
+	}
+	if stops := m.sidebarStops(); len(stops) == 0 || stops[0].Kind != render.StopOyagoi {
+		t.Fatalf("HQ heading is not the first stop: %+v", stops)
+	}
+	m.headingFocus = &render.SidebarStop{Kind: render.StopOyagoi}
+	if err := m.input(headingKey(uv.KeyEnter)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.oyagoiStore.load()
+	if err != nil || got == nil || !got.Collapsed {
+		t.Fatalf("Enter did not fold HQ: %+v %v", got, err)
+	}
+}

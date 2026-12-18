@@ -49,6 +49,16 @@ func TestOyagoiSingleMachineCycleCollapsedActualPTY(t *testing.T) {
 			t.Fatal(err)
 		}
 		h.until("navigation receipt", func() bool { return e.processedInput == e.connection.lastSentInput() })
+		// ⌘J/⌘K also stop at section headings; pass them like a person would.
+		for range 4 {
+			if e.snapshot.SectionKeyFocus == "" {
+				break
+			}
+			if err := m.sendInput("local", []byte(raw)); err != nil {
+				t.Fatal(err)
+			}
+			h.until("navigation receipt", func() bool { return e.processedInput == e.connection.lastSentInput() })
+		}
 		if got := e.snapshot.State.ActiveWorkspace().ID; got != want {
 			t.Fatalf("key %q selected %d, want %d", raw, got, want)
 		}

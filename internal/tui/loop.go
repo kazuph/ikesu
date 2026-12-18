@@ -23,12 +23,13 @@ import (
 
 // onInput reports whether this event selected a tab or workspace, including a reselect.
 func (a *App) onInput(ev input.Event) (selected bool) {
-	selectionSeq := a.tabSelectionSeq
+	selectionSeq, headingSeq := a.tabSelectionSeq, a.headingNavSeq
 	request := a.worktreeScreenRequest
 	dialog, menu, settings, help := a.dialog, a.menu, a.settings, a.help
 	navigator, copyMode, selection := a.navigator, a.cm, a.sel
 	defer func() {
-		selected = a.tabSelectionSeq != selectionSeq
+		// Moving along the sidebar headings is navigation too, not pane input.
+		selected = a.tabSelectionSeq != selectionSeq || a.headingNavSeq != headingSeq
 		if a.worktreeScreenRequest == request && (a.dialog != dialog || a.menu != menu || a.settings != settings || a.help != help || a.navigator != navigator || a.cm != copyMode || a.sel != selection) {
 			a.worktreeScreenRequest++
 		}
@@ -40,6 +41,11 @@ func (a *App) onInput(ev input.Event) (selected bool) {
 		a.hostThemeReport(ev.Report)
 	case input.KindKeyRelease:
 		if a.prune != nil {
+			return
+		}
+		if a.headingReleases[ev.Key.Code] {
+			// The press folded a sidebar heading; the pane never saw it.
+			delete(a.headingReleases, ev.Key.Code)
 			return
 		}
 		if a.modalTextInput() && ev.Key.Code == 'v' && (ev.Key.Mod == uv.ModCtrl || ev.Key.Mod == uv.ModSuper) {
