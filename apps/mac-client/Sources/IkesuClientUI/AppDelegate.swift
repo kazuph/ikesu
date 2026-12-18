@@ -151,6 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     private var yunomiMarkdownMenuItem: NSMenuItem?
     private let yunomiManager = YunomiSessionManager()
     private var commandKeyOverlay: CommandKeyOverlayController?
+    private var keyListMenuItem: NSMenuItem?
 
     init(options: LaunchOptions) {
         self.options = options
@@ -403,7 +404,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             environment["IKESU_DESKTOP_APP"] = "1"
             self.commandKeyOverlay = CommandKeyOverlayController(window: self.window, loader: IkesuKeysLoader {
                 IkesuKeysLoader.runIkesu(ikesuBin: ikesuBin, environment: environment)
-            })
+            }, sendToTerminal: (self.terminalSurface as? GhosttyTerminalSurface).map { ghostty in
+                // Only Ghostty can pass the request on; with SwiftTerm the
+                // sheet keeps every ⌘ key.
+                { [weak ghostty] text in ghostty?.sendText(text) }
+            }, keyListItem: self.keyListMenuItem)
             self.appUpdater.onUpdateAvailable = { [weak self] release in
                 self?.checkUpdatesMenuItem?.title = "v\(release.version) にアップデート…"
             }
@@ -483,6 +488,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         let decisionsItem = NSMenuItem(title: "判断待ちの一覧を開く", action: #selector(openDecisionList(_:)), keyEquivalent: "a")
         decisionsItem.keyEquivalentModifierMask = [.command, .shift]
         viewMenu.addItem(decisionsItem)
+        let keyListItem = NSMenuItem(title: "キーの一覧", action: #selector(toggleKeyList(_:)), keyEquivalent: "/")
+        viewMenu.addItem(keyListItem)
+        self.keyListMenuItem = keyListItem
         let yunomiItem = NSMenuItem(
             title: "Markdown を yunomi で開く",
             action: #selector(toggleOpenMarkdownWithYunomi(_:)),
@@ -560,6 +568,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
 
     @objc private func reloadBrowser(_ sender: Any?) {
         splitVC.browserPane.reloadPage()
+    }
+
+    /// ⌘/: the list of every ⌘ key of ikesu and of the app, over the window.
+    @objc private func toggleKeyList(_ sender: Any?) {
+        commandKeyOverlay?.toggleSheet()
     }
 
     @objc private func openDecisionList(_ sender: Any?) {

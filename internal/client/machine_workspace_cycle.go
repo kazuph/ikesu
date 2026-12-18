@@ -165,7 +165,9 @@ func (m *machineClient) headingFocusInput(event input.Event) (bool, error) {
 		m.headingFocus = nil
 		return false, m.paint()
 	}
-	if event.Kind != input.KindKey {
+	if event.Kind != input.KindKey || modifierKey(event.Key) {
+		// A modifier alone (sent when a pane asks for every key) is not a
+		// key that leaves the heading: ⌘ of the next ⌘J comes first.
 		return false, nil
 	}
 	if keys, ok := m.localKeys(); ok && workspaceCycleDirection(keys, event.Key) != 0 {
@@ -413,39 +415,14 @@ func (m *machineClient) workspaceCycleInput(event input.Event) bool {
 		}
 		return false
 	}
+	view, ready := m.clientCycles()
+	if !ready {
+		return false
+	}
 	local, active := m.endpoints["local"], m.endpoints[m.active]
-	// One machine without HQ is drawn by the server, which moves on its own.
-	if len(m.order) < 2 && m.oyagoi == nil || local == nil || local.snapshot == nil || active == nil || active.connection == nil || active.snapshot == nil || (m.regions == nil && m.pending == nil) {
-		return false
-	}
-	if active.snapshotAttempt != active.attempt || local.snapshotAttempt != local.attempt {
-		return false
-	}
-	view := *active.snapshot
-	if m.forms != nil {
-		m.forms.Overlay(&view)
-	}
-	if view.State == nil || view.Dialog != nil || view.Menu != nil || view.Help != nil || view.Navigator != nil || view.Settings != nil || view.Prefix || view.Copy != nil || view.ModeHint != "" {
-		return false
-	}
-	if m.pending != nil && len(m.pending.keys) > 0 {
-		return false
-	}
-	if m.headingFocus == nil && view.PanelKeyFocus != "" {
-		// The server holds a plugin heading (it moved there itself); it
-		// moves on from it, so the sidebar never shows two selections.
-		return false
-	}
 	keys, _ := m.localKeys()
 	dir := workspaceCycleDirection(keys, event.Key)
 	if dir == 0 || workspaceCycleCommand(active.snapshot.SidebarConfig, event.Key) {
-		return false
-	}
-	if !endpoint.Allows(active.connection.writer.available, endpoint.InputReceiptGeneration, active.connection.writer.methods, "input_receipt") {
-		return false
-	}
-	sent := active.connection.lastSentInput()
-	if sent > active.processedInput && !(m.pending != nil && m.pending.id == m.active && sent == m.pending.inputSequence) {
 		return false
 	}
 	prefix := active.snapshot.SidebarConfig.Keys.Prefix
@@ -459,33 +436,7 @@ func (m *machineClient) workspaceCycleInput(event input.Event) bool {
 	if len(stops) == 0 {
 		return false
 	}
-	at := -1
-	if m.headingFocus != nil {
-		for i, stop := range stops {
-			if stop == *m.headingFocus {
-				at = i
-				break
-			}
-		}
-	}
-	if at < 0 {
-		current := workspaceCycleTarget{machine: m.active}
-		if ws := view.State.ActiveWorkspace(); ws != nil {
-			current.workspace = ws.ID
-		}
-		if m.pending != nil {
-			current = workspaceCycleTarget{machine: m.pending.id, workspace: m.pending.workspace}
-		}
-		for i, stop := range stops {
-			if !stop.IsHeading() && stop.Machine == current.machine && stop.Workspace == current.workspace {
-				at = i
-				break
-			}
-		}
-	}
-	if at < 0 && dir < 0 {
-		at = 0
-	}
+	at := m.cycleStart(stops, view.State, dir)
 	m.consumeWorkspaceKey(key)
 	var stop render.SidebarStop
 	for step := 1; step <= len(stops); step++ {
@@ -519,6 +470,82 @@ func (m *machineClient) workspaceCycleInput(event input.Event) bool {
 	m.pending = pending
 	m.requestPending()
 	return true
+}
+
+// clientCycles reports whether the client moves along the sidebar itself
+// now (a next/previous key then goes no further), with the active view it
+// moves from. Otherwise the key goes to the active machine.
+func (m *machineClient) clientCycles() (render.Input, bool) {
+	local, active := m.endpoints["local"], m.endpoints[m.active]
+	// One machine without HQ is drawn by the server, which moves on its own.
+	if len(m.order) < 2 && m.oyagoi == nil || local == nil || local.snapshot == nil || active == nil || active.connection == nil || active.snapshot == nil || (m.regions == nil && m.pending == nil) {
+		return render.Input{}, false
+	}
+	if active.snapshotAttempt != active.attempt || local.snapshotAttempt != local.attempt {
+		return render.Input{}, false
+	}
+	view := *active.snapshot
+	if m.forms != nil {
+		m.forms.Overlay(&view)
+	}
+	if keysTaken(view) {
+		return view, false
+	}
+	if m.pending != nil && len(m.pending.keys) > 0 {
+		return view, false
+	}
+	if m.headingFocus == nil && view.PanelKeyFocus != "" {
+		// The server holds a plugin heading (it moved there itself); it
+		// moves on from it, so the sidebar never shows two selections.
+		return view, false
+	}
+	if !endpoint.Allows(active.connection.writer.available, endpoint.InputReceiptGeneration, active.connection.writer.methods, "input_receipt") {
+		return view, false
+	}
+	sent := active.connection.lastSentInput()
+	if sent > active.processedInput && !(m.pending != nil && m.pending.id == m.active && sent == m.pending.inputSequence) {
+		return view, false
+	}
+	return view, true
+}
+
+// keysTaken reports something on top of the panes that takes the keys (a
+// dialog, a menu, a waiting prefix, COPY, a mode).
+func keysTaken(view render.Input) bool {
+	return view.State == nil || view.Dialog != nil || view.Menu != nil || view.Help != nil || view.Navigator != nil || view.Settings != nil || view.Prefix || view.Copy != nil || view.ModeHint != ""
+}
+
+// cycleStart is where next_workspace / previous_workspace (dir) count from
+// in stops: the heading held, else the space selected or being switched to.
+func (m *machineClient) cycleStart(stops []render.SidebarStop, state *model.AppState, dir int) int {
+	at := -1
+	if m.headingFocus != nil {
+		for i, stop := range stops {
+			if stop == *m.headingFocus {
+				at = i
+				break
+			}
+		}
+	}
+	if at < 0 {
+		current := workspaceCycleTarget{machine: m.active}
+		if ws := state.ActiveWorkspace(); ws != nil {
+			current.workspace = ws.ID
+		}
+		if m.pending != nil {
+			current = workspaceCycleTarget{machine: m.pending.id, workspace: m.pending.workspace}
+		}
+		for i, stop := range stops {
+			if !stop.IsHeading() && stop.Machine == current.machine && stop.Workspace == current.workspace {
+				at = i
+				break
+			}
+		}
+	}
+	if at < 0 && dir < 0 {
+		at = 0
+	}
+	return at
 }
 
 func (m *machineClient) consumeWorkspaceKey(key rune) {

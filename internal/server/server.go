@@ -104,6 +104,7 @@ type clientMsg struct {
 	PanelKey            *string                      `json:"panel_key,omitempty"`
 	ViewAction          string                       `json:"view_action,omitempty"`
 	ActionIndex         int                          `json:"action_index,omitempty"`
+	CommandHeld         *bool                        `json:"command_held,omitempty"`
 }
 
 // Server is one running session.
@@ -1361,6 +1362,12 @@ func (s *Server) attach(conn net.Conn) {
 				continue
 			}
 			s.app.Do(func() { c.viewer.NewWorkspace(s.app) })
+		case endpoint.CommandHints:
+			if m.CommandHeld == nil {
+				continue
+			}
+			held := *m.CommandHeld
+			s.app.Do(func() { c.viewer.SetCommandHeld(s.app, held) })
 		case endpoint.SidebarPanelToggle:
 			if m.PanelKey == nil || *m.PanelKey == "" {
 				_ = c.send(clientMsg{Type: "error", Reason: "endpoint_panel_invalid"})

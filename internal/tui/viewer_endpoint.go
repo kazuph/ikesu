@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"time"
 
 	"github.com/kazuph/ikesu/internal/input"
 	"github.com/kazuph/ikesu/internal/model"
@@ -72,6 +73,12 @@ func (v *Viewer) NewSectionWorkspace(a *App, section model.Section) {
 // ToggleSection folds or unfolds a sidebar section regardless of scroll offset.
 func (v *Viewer) ToggleSection(a *App, section model.Section) {
 	v.with(a, func(ui *App) { ui.toggleSection(section) })
+}
+
+// SetCommandHeld starts or ends the ⌘ hints of this display (its client
+// was told ⌘ alone is held, and draws no sidebar of its own).
+func (v *Viewer) SetCommandHeld(a *App, held bool) {
+	v.with(a, func(ui *App) { ui.setCommandHeld(held, time.Now()) })
 }
 
 // TogglePanelSection folds or opens a plugin's section by its Key, as
