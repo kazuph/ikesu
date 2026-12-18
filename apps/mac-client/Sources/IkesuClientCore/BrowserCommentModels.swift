@@ -231,8 +231,18 @@ public struct BrowserSelectionContext: Codable, Equatable {
     public let quote: String
     public let pageURL: String
     public let pageTitle: String
+    public let sourceFilePath: String?
     public let heading: String?
     public let selector: String?
+    public let xpath: String?
+    public let elementTag: String?
+    public let elementText: String?
+    public let elementAttributes: String?
+    public let elementHTML: String?
+    public let elementRect: CGRect?
+    public let viewportPoint: CGPoint?
+    public let viewportSize: CGSize?
+    public let scrollOffset: CGPoint?
     public let contextBefore: String?
     public let contextAfter: String?
     public let pageX: Double?
@@ -243,8 +253,18 @@ public struct BrowserSelectionContext: Codable, Equatable {
         quote: String,
         pageURL: String,
         pageTitle: String,
+        sourceFilePath: String? = nil,
         heading: String? = nil,
         selector: String? = nil,
+        xpath: String? = nil,
+        elementTag: String? = nil,
+        elementText: String? = nil,
+        elementAttributes: String? = nil,
+        elementHTML: String? = nil,
+        elementRect: CGRect? = nil,
+        viewportPoint: CGPoint? = nil,
+        viewportSize: CGSize? = nil,
+        scrollOffset: CGPoint? = nil,
         contextBefore: String? = nil,
         contextAfter: String? = nil,
         pageX: Double? = nil,
@@ -254,13 +274,35 @@ public struct BrowserSelectionContext: Codable, Equatable {
         self.quote = quote
         self.pageURL = pageURL
         self.pageTitle = pageTitle
+        self.sourceFilePath = sourceFilePath
         self.heading = heading
         self.selector = selector
+        self.xpath = xpath
+        self.elementTag = elementTag
+        self.elementText = elementText
+        self.elementAttributes = elementAttributes
+        self.elementHTML = elementHTML
+        self.elementRect = elementRect
+        self.viewportPoint = viewportPoint
+        self.viewportSize = viewportSize
+        self.scrollOffset = scrollOffset
         self.contextBefore = contextBefore
         self.contextAfter = contextAfter
         self.pageX = pageX
         self.pageY = pageY
         self.location = location
+    }
+
+    /// Best local file path for this comment, whether captured explicitly from
+    /// a rendered local document or decoded from a `file://` URL.
+    public var resolvedFilePath: String? {
+        if let explicit = sourceFilePath?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+            return explicit
+        }
+        if let url = URL(string: pageURL), url.isFileURL, !url.path.isEmpty {
+            return url.path
+        }
+        return nil
     }
 }
 
@@ -309,6 +351,9 @@ public enum BrowserCommentPromptFormatter {
     private static func formatSingle(_ item: BrowserReviewComment) -> String {
         var lines: [String] = []
         lines.append("[ブラウザレビューコメント]")
+        if let filePath = item.selection.resolvedFilePath {
+            lines.append("対象ファイル: \(filePath)")
+        }
         let pageHeader = formattedPageHeader(title: item.selection.pageTitle, url: item.selection.pageURL)
         if !pageHeader.isEmpty {
             lines.append("対象ページ: \(pageHeader)")
@@ -328,6 +373,9 @@ public enum BrowserCommentPromptFormatter {
         let shareSinglePage = (uniqueURLs.count == 1)
         if shareSinglePage {
             let first = items[0].selection
+            if let filePath = first.resolvedFilePath {
+                lines.append("対象ファイル: \(filePath)")
+            }
             let pageHeader = formattedPageHeader(title: first.pageTitle, url: first.pageURL)
             if !pageHeader.isEmpty {
                 lines.append("対象ページ: \(pageHeader)")
@@ -340,6 +388,9 @@ public enum BrowserCommentPromptFormatter {
                 ?? "コメント \(index + 1)"
             lines.append("### \(index + 1). \(sectionLabel)")
             if !shareSinglePage {
+                if let filePath = item.selection.resolvedFilePath {
+                    lines.append("対象ファイル: \(filePath)")
+                }
                 let pageHeader = formattedPageHeader(title: item.selection.pageTitle, url: item.selection.pageURL)
                 if !pageHeader.isEmpty {
                     lines.append("対象ページ: \(pageHeader)")
@@ -353,23 +404,71 @@ public enum BrowserCommentPromptFormatter {
 
     private static func commentBody(_ item: BrowserReviewComment) -> [String] {
         var lines: [String] = []
-        let trimmedQuote = item.selection.quote.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sel = item.selection
+        if let xpath = sel.xpath?.trimmingCharacters(in: .whitespacesAndNewlines), !xpath.isEmpty {
+            lines.append("XPath: \(xpath)")
+        }
+        if let elemLine = formattedElement(sel) {
+            lines.append("要素: \(elemLine)")
+        }
+        if let html = sel.elementHTML?.trimmingCharacters(in: .whitespacesAndNewlines), !html.isEmpty {
+            lines.append("HTML抜粋: \(html)")
+        }
+        let trimmedQuote = sel.quote.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedQuote.isEmpty {
             lines.append("選択箇所:")
             lines.append(contentsOf: quotedLines(trimmedQuote))
-        } else if let px = item.selection.pageX, let py = item.selection.pageY {
-            lines.append("座標: (\(Int(px.rounded())), \(Int(py.rounded())))")
-        } else if item.selection.location == nil {
+        } else if let posLine = formattedPosition(sel) {
+            lines.append(posLine)
+        } else if sel.location == nil {
             lines.append("選択箇所:")
-            lines.append(contentsOf: quotedLines(item.selection.quote))
+            lines.append(contentsOf: quotedLines(sel.quote))
         }
-        if let surrounding = formattedSurrounding(selection: item.selection) {
+        if !trimmedQuote.isEmpty, let posLine = formattedPosition(sel), sel.viewportPoint != nil {
+            lines.append(posLine)
+        }
+        if let surrounding = formattedSurrounding(selection: sel) {
             lines.append("前後文脈: \(surrounding)")
         }
         lines.append(contentsOf: visualContext(item))
         lines.append("コメント:")
         lines.append(item.comment.trimmingCharacters(in: .whitespacesAndNewlines))
         return lines
+    }
+
+    private static func formattedElement(_ sel: BrowserSelectionContext) -> String? {
+        let tag = sel.elementTag?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let attrs = sel.elementAttributes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let text = sel.elementText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var parts: [String] = []
+        if !tag.isEmpty { parts.append("<\(tag)>") }
+        if !attrs.isEmpty { parts.append("[\(attrs)]") }
+        if !text.isEmpty { parts.append("テキスト: \"\(text)\"") }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    private static func formattedPosition(_ sel: BrowserSelectionContext) -> String? {
+        if let vp = sel.viewportPoint, let vs = sel.viewportSize, vs.width > 0, vs.height > 0 {
+            let rx = max(0, min(1, vp.x / vs.width))
+            let ry = max(0, min(1, vp.y / vs.height))
+            let horiz = rx < 0.33 ? "左" : (rx > 0.67 ? "右" : "中央")
+            let vert = ry < 0.33 ? "上" : (ry > 0.67 ? "下" : "中段")
+            let region = (horiz == "中央" && vert == "中段") ? "中央付近" : "\(horiz)\(vert)付近"
+            let pctX = Int((rx * 100).rounded())
+            let pctY = Int((ry * 100).rounded())
+            var details = ["ビューポート \(pctX)%, \(pctY)% (\(Int(vp.x.rounded())), \(Int(vp.y.rounded()))) / \(Int(vs.width.rounded()))×\(Int(vs.height.rounded()))"]
+            if let px = sel.pageX, let py = sel.pageY {
+                details.append("ページ座標 (\(Int(px.rounded())), \(Int(py.rounded())))")
+            }
+            if let rect = sel.elementRect, rect.width > 0, rect.height > 0 {
+                details.append("要素範囲 x=\(Int(rect.minX.rounded())), y=\(Int(rect.minY.rounded())), w=\(Int(rect.width.rounded())), h=\(Int(rect.height.rounded()))")
+            }
+            return "位置: 画面の\(region) (\(details.joined(separator: " / ")))"
+        }
+        if let px = sel.pageX, let py = sel.pageY {
+            return "座標: (\(Int(px.rounded())), \(Int(py.rounded())))"
+        }
+        return nil
     }
 
     private static func visualContext(_ item: BrowserReviewComment) -> [String] {
