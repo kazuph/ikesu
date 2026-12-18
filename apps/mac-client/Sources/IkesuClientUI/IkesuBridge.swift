@@ -474,6 +474,7 @@ final class IkesuBridge {
             let bufferLock = NSLock()
             let decoder = JSONDecoder()
 
+            var decodeErrorCount = 0
             outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
                 let chunk = handle.availableData
                 if chunk.isEmpty {
@@ -485,9 +486,16 @@ final class IkesuBridge {
                 while let nlIndex = buffer.firstIndex(of: 0x0A) {
                     let lineData = buffer.subdata(in: buffer.startIndex..<nlIndex)
                     buffer.removeSubrange(buffer.startIndex...nlIndex)
-                    if !lineData.isEmpty, let event = try? decoder.decode(BrowserWatchEvent.self, from: lineData) {
-                        DispatchQueue.main.async {
-                            self?.onBrowserEvent?(event)
+                    if !lineData.isEmpty {
+                        if let event = try? decoder.decode(BrowserWatchEvent.self, from: lineData) {
+                            DispatchQueue.main.async {
+                                self?.onBrowserEvent?(event)
+                            }
+                        } else {
+                            decodeErrorCount += 1
+                            if decodeErrorCount == 1 || decodeErrorCount % 50 == 0 {
+                                LinkOpenLog.log("bridge.watch", ["event": .id("decode_error"), "count": .int(decodeErrorCount)])
+                            }
                         }
                     }
                 }
@@ -500,28 +508,93 @@ final class IkesuBridge {
                 proc.waitUntilExit()
                 terminationStatus = proc.terminationStatus
             } catch {
-                // Retry after short pause.
+                let nsError = error as NSError
+                LinkOpenLog.log("bridge.watch", [
+                    "event": .id("launch_failed"), "error_domain": .id(nsError.domain), "error_code": .int(nsError.code),
+                ])
             }
 
             outPipe.fileHandleForReading.readabilityHandler = nil
             browserWatchProcess = nil
 
             // Older ikesu binaries without the `browser` subcommand exit with status 2; stop retrying quietly.
-            if stopped || terminationStatus == 2 { break }
+            if stopped || terminationStatus == 2 {
+                if !stopped && terminationStatus == 2 {
+                    LinkOpenLog.log("bridge.watch", ["event": .id("stopped"), "exit_code": .int(terminationStatus)])
+                }
+                break
+            }
+            if terminationStatus != -1 {
+                LinkOpenLog.log("bridge.watch", ["event": .id("exited"), "exit_code": .int(terminationStatus)])
+            }
             Thread.sleep(forTimeInterval: 2.0)
         }
     }
 
     func sendBrowserCommand(subcommand: String, args: [String] = []) {
+        let parsed = LinkOpenLog.parseBrowserCommandArgs(args)
         DispatchQueue.global(qos: .utility).async { [ikesuBin, sessionName] in
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: ikesuBin)
             proc.arguments = ["--session", sessionName, "browser", subcommand] + args
             proc.environment = Self.sanitizedChildEnvironmentDict()
-            proc.standardOutput = Pipe()
-            proc.standardError = Pipe()
-            try? proc.run()
+            proc.standardOutput = FileHandle.nullDevice
+            let errPipe = Pipe()
+            proc.standardError = errPipe
+
+            let maxCapture = 4096
+            let errLock = NSLock()
+            var errSample = Data()
+            var totalErrBytes = 0
+            var eofSignaled = false
+            let errEOF = DispatchSemaphore(value: 0)
+            errPipe.fileHandleForReading.readabilityHandler = { handle in
+                let chunk = handle.availableData
+                if chunk.isEmpty {
+                    handle.readabilityHandler = nil
+                    errLock.lock()
+                    let shouldSignal = !eofSignaled
+                    eofSignaled = true
+                    errLock.unlock()
+                    if shouldSignal { errEOF.signal() }
+                    return
+                }
+                errLock.lock()
+                totalErrBytes += chunk.count
+                if errSample.count < maxCapture {
+                    errSample.append(chunk.prefix(maxCapture - errSample.count))
+                }
+                errLock.unlock()
+            }
+
+            LinkOpenLog.log("bridge.browser_command.start", [
+                "sub": .id(subcommand), "side": .id(parsed.side), "ws": .id(parsed.workspace), "url": .link(parsed.url),
+            ])
+            do {
+                try proc.run()
+            } catch {
+                errPipe.fileHandleForReading.readabilityHandler = nil
+                let nsError = error as NSError
+                LinkOpenLog.log("bridge.browser_command", [
+                    "sub": .id(subcommand), "side": .id(parsed.side), "ws": .id(parsed.workspace),
+                    "status": .id("launch_failed"), "error_domain": .id(nsError.domain), "error_code": .int(nsError.code),
+                ])
+                return
+            }
             proc.waitUntilExit()
+            let eofReached = errEOF.wait(timeout: .now() + .milliseconds(200)) == .success
+            errPipe.fileHandleForReading.readabilityHandler = nil
+            errLock.lock()
+            let sample = errSample
+            let byteCount = totalErrBytes
+            errLock.unlock()
+            LinkOpenLog.log("bridge.browser_command", [
+                "sub": .id(subcommand), "side": .id(parsed.side), "ws": .id(parsed.workspace), "url": .link(parsed.url),
+                "exit_code": .int(proc.terminationStatus),
+                "stderr_class": .id(LinkOpenLog.stderrClass(sample)),
+                "stderr_bytes": .int(byteCount),
+                "stderr_eof": .bool(eofReached),
+            ])
         }
     }
 
