@@ -9407,7 +9407,7 @@
         "path": "internal/guard/line_claim_test.go",
         "decl": "TestLineApprovalClaimsOnlyFromFirstStages",
         "ordinal": 4,
-        "text": "result 3 of lineVerdict(Config{}, i, \"aws dynamodb delete-table --table-name t\")"
+        "text": "result 3 of lineVerdict(Config{}, i, \"aws --profile p --endpoint-url https://example.com dynamodb delete-table --table-name t\")"
       },
       {
         "kind": "discarded-result",
@@ -9933,6 +9933,13 @@
         "decl": "TestRuntimeDynamicNamesAndArrays",
         "ordinal": 1,
         "text": "result 3 of lineVerdict(Config{}, i, tc.line)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/shell_boundary.go",
+        "decl": "appendLiteralCloudDenials",
+        "ordinal": 1,
+        "text": "result 2 of lineCommands(child, body)"
       },
       {
         "kind": "discarded-result",
@@ -16178,7 +16185,7 @@
         "path": "internal/guard/line_claim_test.go",
         "decl": "TestLineApprovalClaimsOnlyFromFirstStages",
         "ordinal": 4,
-        "text": "result 3 of lineVerdict(Config{}, i, \"aws dynamodb delete-table --table-name t\")"
+        "text": "result 3 of lineVerdict(Config{}, i, \"aws --profile p --endpoint-url https://example.com dynamodb delete-table --table-name t\")"
       },
       {
         "kind": "discarded-result",
@@ -16704,6 +16711,13 @@
         "decl": "TestRuntimeDynamicNamesAndArrays",
         "ordinal": 1,
         "text": "result 3 of lineVerdict(Config{}, i, tc.line)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/shell_boundary.go",
+        "decl": "appendLiteralCloudDenials",
+        "ordinal": 1,
+        "text": "result 2 of lineCommands(child, body)"
       },
       {
         "kind": "discarded-result",
@@ -25194,6 +25208,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/guard",
+        "function": "cloudCommand",
+        "fingerprint": "e1389edf5e3b24cf",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `skipPackageRunnerOptions()` in position 0 - \u003c位置\u003e: result 0 of `skipPackageRunnerOptions()` sliced into via the assignment(s): - `skipPackageRunnerOptions(...)` to `args` at \u003c位置\u003e",
+        "count": 2
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/guard",
         "function": "executable",
         "fingerprint": "720e73e1f3a880cb",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `IsDir()` via the assignment(s): - `os.Stat(p)` to `st` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
@@ -25213,6 +25235,14 @@
         "function": "guardPhysical",
         "fingerprint": "4595d549cabc883e",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `suffix` sliced into",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/guard",
+        "function": "maskEmulatorCalls",
+        "fingerprint": "89eda556dd3ebccb",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `masked` sliced into",
         "count": 1
       },
       {
@@ -31700,6 +31730,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/guard",
+        "function": "cloudCommand",
+        "fingerprint": "e1389edf5e3b24cf",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `skipPackageRunnerOptions()` in position 0 - \u003c位置\u003e: result 0 of `skipPackageRunnerOptions()` sliced into via the assignment(s): - `skipPackageRunnerOptions(...)` to `args` at \u003c位置\u003e",
+        "count": 2
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/guard",
         "function": "executable",
         "fingerprint": "720e73e1f3a880cb",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `IsDir()` via the assignment(s): - `os.Stat(p)` to `st` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
@@ -31719,6 +31757,14 @@
         "function": "guardPhysical",
         "fingerprint": "4595d549cabc883e",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `suffix` sliced into",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/guard",
+        "function": "maskEmulatorCalls",
+        "fingerprint": "89eda556dd3ebccb",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `masked` sliced into",
         "count": 1
       },
       {
@@ -34635,6 +34681,9 @@
         "internal/guard/sync_quiet_darwin_test.go",
         "internal/guard/sync_symlink_darwin_test.go",
         "internal/guard/target_command_presentation_test.go",
+        "internal/guard/target_required.go",
+        "internal/guard/target_required_test.go",
+        "internal/guard/target_review_test.go",
         "internal/guard/tier.go",
         "internal/guard/tier_authorize_test.go",
         "internal/guard/tier_table_test.go",
@@ -36663,6 +36712,9 @@
         "internal/guard/stop_output.go",
         "internal/guard/stop_output_test.go",
         "internal/guard/target_command_presentation_test.go",
+        "internal/guard/target_required.go",
+        "internal/guard/target_required_test.go",
+        "internal/guard/target_review_test.go",
         "internal/guard/tier.go",
         "internal/guard/tier_authorize_test.go",
         "internal/guard/tier_table_test.go",
