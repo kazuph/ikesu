@@ -298,9 +298,16 @@ func (m *machineClient) runawayToastKey(event input.Event) bool {
 	if active == nil || active.connection == nil || active.snapshot == nil || !active.snapshot.Prefix {
 		return false
 	}
-	if active.connection.lastSentInput() > active.processedInput {
-		// The prefix the snapshot shows may already be used by sent keys.
+	// Without input receipts the client cannot tell whether a key it sent
+	// already used the prefix the snapshot shows; leave the key alone.
+	if !endpoint.Allows(active.connection.writer.available, endpoint.InputReceiptGeneration, active.connection.writer.methods, "input_receipt") ||
+		active.connection.lastSentInput() > active.processedInput {
 		return false
+	}
+	for _, binding := range active.snapshot.SidebarConfig.Keys.Command {
+		if chord, err := config.ParseChord(binding.Key); err == nil && chord.Match(event.Key, true) {
+			return false
+		}
 	}
 	matched := false
 	for _, spec := range active.snapshot.SidebarConfig.ActionBindings("open_notification_target") {

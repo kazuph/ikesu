@@ -558,6 +558,9 @@ func (m *machineClient) createSectionWorkspace(id string, section model.Section)
 }
 
 func (m *machineClient) createWorkspaceInSection(id string, section *string) error {
+	if e := m.endpoints[id]; e == nil {
+		return fmt.Errorf("machine %s is not in the list", id)
+	}
 	e := m.endpoints[id]
 	if e.connection == nil || e.snapshot == nil {
 		return fmt.Errorf("machine %s is not connected", e.profile.Label)

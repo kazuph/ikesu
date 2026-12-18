@@ -394,18 +394,16 @@ func (a *App) headingFocusKey(k uv.Key) bool {
 	}
 	section := a.sidebarHeadingFocus
 	a.dirty = true
-	code := k.Code
-	if k.Text == "+" {
-		// + is a shifted key on most layouts.
-		code = '+'
-	}
+	code := typedRune(k)
 	if k.Mod&^uv.ModShift == 0 && !modal {
 		switch code {
 		case '+':
-			// The heading's [new]: a space in this section.
+			// The heading's [new]: a space in this section, while it is there.
 			a.sidebarHeadingFocus = ""
 			a.takeHeadingKey(k.Code)
-			a.newWorkspaceInSection(section)
+			if slices.Contains(a.sidebarStops(), sidebarStop{section: section, workspace: -1}) {
+				a.newWorkspaceInSection(section)
+			}
 			return true
 		case uv.KeyEnter:
 			a.takeHeadingKey(k.Code)

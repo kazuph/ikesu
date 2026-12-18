@@ -7,6 +7,7 @@ import (
 	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/input"
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/render"
@@ -256,7 +257,11 @@ func TestServerHeadingEnterStillCountsAsTyping(t *testing.T) {
 func TestPlusOnSectionHeadingMakesASpace(t *testing.T) {
 	t.Parallel()
 	m := headingFixture(t)
+	m.endpoints["mini"].snapshot.State.Workspaces[1].Section = model.SectionWork
 	m.headingFocus = &render.SidebarStop{Kind: render.StopSection, Machine: "mini", Section: model.SectionWork}
+	if err := m.paint(); err != nil {
+		t.Fatal(err)
+	}
 	if err := m.input(input.Event{Kind: input.KindKey, Key: uv.Key{Code: '=', Mod: uv.ModShift, Text: "+"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -294,5 +299,35 @@ func TestRunawayToastKeyLeavesPrefix(t *testing.T) {
 	local.snapshot.Prefix = false
 	if m.runawayToastKey(input.Event{Kind: input.KindKey, Key: uv.Key{Code: 'o'}}) {
 		t.Fatal("o without prefix was taken")
+	}
+}
+
+// A machine removed while its heading is focused: + does nothing (no panic).
+func TestPlusOnRemovedMachineHeadingIsIgnored(t *testing.T) {
+	t.Parallel()
+	m := headingFixture(t)
+	m.headingFocus = &render.SidebarStop{Kind: render.StopMachine, Machine: "gone"}
+	if err := m.input(input.Event{Kind: input.KindKey, Key: uv.Key{Code: '+', Text: "+"}}); err != nil {
+		t.Fatal(err)
+	}
+	if m.headingFocus != nil {
+		t.Fatal("stale heading kept")
+	}
+	if err := m.createWorkspaceInSection("gone", nil); err == nil {
+		t.Fatal("a missing machine was not refused")
+	}
+}
+
+// Without input receipts the client cannot know whether the prefix is still
+// unused, so prefix+o goes to the server as before.
+func TestRunawayToastKeyNeedsReceipts(t *testing.T) {
+	t.Parallel()
+	m := headingFixture(t)
+	local := m.endpoints["local"]
+	local.snapshot.Prefix = true
+	local.connection.writer.available = endpoint.InputReceiptGeneration - 1
+	m.runawayToast = runawaySelection{machine: "local", id: "r1"}
+	if m.runawayToastKey(input.Event{Kind: input.KindKey, Key: uv.Key{Code: 'o'}}) {
+		t.Fatal("took prefix+o without receipts")
 	}
 }
