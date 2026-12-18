@@ -109,8 +109,14 @@ func (e *Emulator) repeatPreviousCharacter(n int) {
 	// characters. Keeping the count's remainder modulo the width preserves
 	// where the cursor ends while one pane-supplied count (up to 2^31) can
 	// no longer hold the pane for minutes.
-	if cells := e.Width() * e.Height(); n > cells {
-		n = cells + (n-cells)%e.Width()
+	// A wide character puts width/2 of itself on each line before wrapping, so
+	// its cycle is that many characters, not the width in cells.
+	perLine := e.Width()
+	if ansi.StringWidth(string(e.lastChar)) == 2 {
+		perLine = max(1, e.Width()/2)
+	}
+	if limit := perLine * e.Height(); n > limit {
+		n = limit + (n-limit)%perLine
 	}
 	for range n {
 		e.handlePrint(e.lastChar)
