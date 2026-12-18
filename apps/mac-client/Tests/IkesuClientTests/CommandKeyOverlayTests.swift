@@ -39,6 +39,78 @@ final class CommandKeyOverlayTests: XCTestCase {
 
     func testUnreadableKeysJSONGivesNoRows() {
         XCTAssertEqual(CommandShortcutCatalog.ikesuShortcuts(json: Data("usage: ikesu config".utf8)), [])
+        XCTAssertNil(CommandShortcutCatalog.ikesuKeys(json: Data("usage: ikesu config".utf8)))
+    }
+
+    func testModifiersAreKeptAsTheScreenReadsThem() {
+        XCTAssertEqual(CommandShortcutCatalog.commandKeys("shift+cmd+j"), "⇧⌘J")
+        XCTAssertEqual(CommandShortcutCatalog.commandKeys("cmd+J"), "⇧⌘J")
+        XCTAssertEqual(CommandShortcutCatalog.commandKeys("cmd+j"), "⌘J")
+        XCTAssertEqual(CommandShortcutCatalog.commandKeys("cmd+meta+["), "⌥⌘[")
+        XCTAssertEqual(CommandShortcutCatalog.commandKeys("cmd+hyper+k"), "Hyper+⌘K")
+        XCTAssertEqual(CommandShortcutCatalog.commandKeys(" cmd + f "), "⌘F")
+    }
+
+    func testStatesAreTold() {
+        XCTAssertEqual(CommandKeyOverlayController.ikesuRows(.loading).map(\.label), ["読み込み中…"])
+        XCTAssertEqual(CommandKeyOverlayController.ikesuRows(.failed).map(\.label), ["ikesu から割り当てを読めませんでした"])
+        XCTAssertEqual(CommandKeyOverlayController.ikesuRows(.loaded(IkesuKeys(rows: [], configError: nil))).map(\.label), ["⌘ を使う割り当てはありません"])
+        let broken = CommandShortcutCatalog.ikesuKeys(json: Data(#"{"actions":[{"action":"next_tab","keys":["prefix+n"]}],"commands":[],"error":"bad toml"}"#.utf8))
+        XCTAssertEqual(broken?.configError, "bad toml")
+        XCTAssertEqual(CommandKeyOverlayController.ikesuRows(.loaded(broken!)).map(\.label), ["設定を読めないため、既定の割り当て", "⌘ を使う割り当てはありません"])
+    }
+
+    func testLongListsAndLabelsFit() {
+        let rows = (0..<30).map { CommandShortcut(keys: "⌘\($0)", label: String(repeating: "あ", count: 60)) }
+        let fitted = CommandKeyOverlayController.fitted(rows)
+        XCTAssertEqual(fitted.count, CommandKeyOverlayController.maxRows + 1)
+        XCTAssertEqual(fitted.last?.label, "ほか 8 件")
+        XCTAssertEqual(fitted[0].label.count, CommandKeyOverlayController.maxLabel)
+        XCTAssertEqual(CommandShortcutCatalog.commandName("/usr/local/bin/deploy --token=SECRET prod"), "deploy")
+        let json = #"{"actions":[],"commands":[{"key":"cmd+g","description":"","command":"lazygit -p ~/x"}]}"#
+        XCTAssertEqual(CommandShortcutCatalog.ikesuShortcuts(json: Data(json.utf8)), [CommandShortcut(keys: "⌘G", label: "lazygit")])
+    }
+
+    /// Calls while a run is going share one more run, and only the newest
+    /// result is handed out.
+    func testLoaderRunsOneAtATimeAndKeepsTheNewest() {
+        let gate = DispatchSemaphore(value: 0)
+        var runs = 0
+        let lock = NSLock()
+        let loader = IkesuKeysLoader {
+            lock.lock(); runs += 1; let n = runs; lock.unlock()
+            if n == 1 { gate.wait() }
+            return IkesuKeys(rows: [CommandShortcut(keys: "⌘\(n)", label: "run \(n)")], configError: nil)
+        }
+        var got: [String] = []
+        let all = expectation(description: "all callbacks")
+        all.expectedFulfillmentCount = 3
+        for _ in 0..<3 {
+            loader.load { keys in
+                got.append(keys?.rows.first?.label ?? "nil")
+                all.fulfill()
+            }
+        }
+        gate.signal()
+        wait(for: [all], timeout: 5)
+        XCTAssertEqual(runs, 2)
+        XCTAssertEqual(got, ["run 2", "run 2", "run 2"])
+    }
+
+    func testRunIkesuStopsAHungChildAndReadsAGoodOne() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let hung = dir.appendingPathComponent("hung")
+        try "#!/bin/sh\nexec sleep 30\n".write(to: hung, atomically: true, encoding: .utf8)
+        let good = dir.appendingPathComponent("good")
+        try "#!/bin/sh\necho '{\"actions\":[{\"action\":\"next_workspace\",\"keys\":[\"cmd+j\"]}],\"commands\":[]}'\n".write(to: good, atomically: true, encoding: .utf8)
+        for f in [hung, good] { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: f.path) }
+        let start = Date()
+        XCTAssertNil(IkesuKeysLoader.runIkesu(ikesuBin: hung.path, environment: [:], deadline: 0.5))
+        XCTAssertLessThan(Date().timeIntervalSince(start), 3)
+        XCTAssertEqual(IkesuKeysLoader.runIkesu(ikesuBin: good.path, environment: [:])?.rows, [CommandShortcut(keys: "⌘J", label: "次のスペース・見出し")])
+        XCTAssertNil(IkesuKeysLoader.runIkesu(ikesuBin: dir.appendingPathComponent("missing").path, environment: [:]))
     }
 
     func testMenuShortcutsListCommandItemsAndSkipUniversalEditing() {
@@ -65,24 +137,26 @@ final class CommandKeyOverlayTests: XCTestCase {
     }
 }
 
+
+/// Writes the sheet as a PNG for a look, only when IKESU_OVERLAY_SNAPSHOT names the file.
 final class CommandKeyOverlaySnapshot: XCTestCase {
     func testWriteSnapshot() throws {
         guard let out = ProcessInfo.processInfo.environment["IKESU_OVERLAY_SNAPSHOT"] else { throw XCTSkip("snapshot only on request") }
-        let json = try Data(contentsOf: URL(fileURLWithPath: "/private/tmp/claude-501/-Users-kazuph-src-github-com-kazuph-ikesu/87e0736b-1f99-46d5-9d57-aef78b38322c/scratchpad/keys.json"))
+        let json = #"{"actions":[{"action":"switch_workspace","keys":["cmd+1..9"]},{"action":"next_workspace","keys":["cmd+j"]},{"action":"previous_workspace","keys":["cmd+k"]},{"action":"focus_history_back","keys":["cmd+["]},{"action":"focus_history_forward","keys":["cmd+]"]},{"action":"workspace_search","keys":["cmd+f","prefix+/"]}],"commands":[]}"#
+        let keys = try XCTUnwrap(CommandShortcutCatalog.ikesuKeys(json: Data(json.utf8)))
         let menu = NSMenu()
         let view = NSMenuItem(title: "View", action: nil, keyEquivalent: "")
         let sub = NSMenu()
-        for (t, k, m) in [("新しいブラウザタブ", "t", NSEvent.ModifierFlags.command), ("ブラウザのタブを閉じる", "w", .command), ("ブラウザペインの開閉", "\\", .command), ("URL バーへ移動", "l", .command), ("判断待ちの一覧を開く", "a", [.command, .shift]), ("ページを再読み込み", "r", .command)] {
+        for (t, k, m) in [("新しいブラウザタブ", "t", NSEvent.ModifierFlags.command), ("ブラウザのタブを閉じる", "w", .command), ("判断待ちの一覧を開く", "a", [.command, .shift])] {
             let item = NSMenuItem(title: t, action: #selector(NSApplication.terminate(_:)), keyEquivalent: k)
             item.keyEquivalentModifierMask = m
             sub.addItem(item)
         }
         view.submenu = sub
         menu.addItem(view)
-        let content = CommandKeyOverlayController.makeContent(ikesu: CommandShortcutCatalog.ikesuShortcuts(json: json), app: CommandShortcutCatalog.menuShortcuts(menu))
+        let content = CommandKeyOverlayController.makeContent(state: .loaded(keys), app: CommandShortcutCatalog.menuShortcuts(menu))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: content.fittingSize), styleMask: [.borderless], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .darkAqua)
-        window.backgroundColor = NSColor(calibratedRed: 0.1, green: 0.11, blue: 0.16, alpha: 1)
         window.contentView = content
         content.layoutSubtreeIfNeeded()
         let rep = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))

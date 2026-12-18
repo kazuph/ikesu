@@ -366,36 +366,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             self.terminalSurface.focus()
             self.bridge.start()
             let ikesuBin = self.bridge.ikesuBin
-            self.commandKeyOverlay = CommandKeyOverlayController(window: self.window) {
-                Self.loadIkesuCommandShortcuts(ikesuBin: ikesuBin)
-            }
+            let environment = IkesuBridge.sanitizedChildEnvironmentDict()
+            self.commandKeyOverlay = CommandKeyOverlayController(window: self.window, loader: IkesuKeysLoader {
+                IkesuKeysLoader.runIkesu(ikesuBin: ikesuBin, environment: environment)
+            })
             self.appUpdater.onUpdateAvailable = { [weak self] release in
                 self?.checkUpdatesMenuItem?.title = "v\(release.version) にアップデート…"
             }
             self.appUpdater.startBackgroundChecks()
             NSApp.activate(ignoringOtherApps: true)
         }
-    }
-
-    /// The ⌘ keys of the user's ikesu config, or nil when this ikesu cannot
-    /// report them (an older version, or it failed to run).
-    static func loadIkesuCommandShortcuts(ikesuBin: String) -> [CommandShortcut]? {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: ikesuBin)
-        proc.arguments = ["config", "keys", "--json"]
-        proc.environment = IkesuBridge.sanitizedChildEnvironmentDict()
-        let out = Pipe()
-        proc.standardOutput = out
-        proc.standardError = FileHandle.nullDevice
-        do {
-            try proc.run()
-        } catch {
-            return nil
-        }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        proc.waitUntilExit()
-        guard proc.terminationStatus == 0 else { return nil }
-        return CommandShortcutCatalog.ikesuShortcuts(json: data)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
