@@ -7,7 +7,7 @@ import (
 	"github.com/kazuph/ikesu/internal/config"
 )
 
-const configUsage = "usage: ikesu config check | ikesu config notify --json | ikesu config migrate [--write] [--preserve-v1]"
+const configUsage = "usage: ikesu config check | ikesu config notify --json | ikesu config keys --json | ikesu config migrate [--write] [--preserve-v1]"
 
 func (r *runner) configCLI(args []string) int {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
@@ -19,6 +19,9 @@ func (r *runner) configCLI(args []string) int {
 	}
 	if len(args) == 2 && args[0] == "notify" && args[1] == "--json" {
 		return r.configNotify()
+	}
+	if len(args) == 2 && args[0] == "keys" && args[1] == "--json" {
+		return r.configKeys()
 	}
 	if len(args) != 1 || args[0] != "check" {
 		return usageErr(r, configUsage)
@@ -93,6 +96,54 @@ func (r *runner) configNotify() int {
 		return 1
 	}
 	raw, err := json.Marshal(c.NotifyJSON())
+	if err != nil {
+		fmt.Fprintln(r.errOut(), err)
+		return 1
+	}
+	fmt.Fprintln(r.out(), string(raw))
+	return 0
+}
+
+type configKeysAction struct {
+	Action string   `json:"action"`
+	Keys   []string `json:"keys"`
+}
+
+type configKeysCommand struct {
+	Key         string `json:"key"`
+	Type        string `json:"type"`
+	Description string `json:"description"`
+	Command     string `json:"command"`
+}
+
+type configKeysOutput struct {
+	Prefix   string              `json:"prefix"`
+	Actions  []configKeysAction  `json:"actions"`
+	Commands []configKeysCommand `json:"commands"`
+	Error    string              `json:"error,omitempty"`
+}
+
+// configKeys は、ふだん（モードの外で）実際に効くキーの割り当てを JSON で出す（Ikesu.app が
+// ⌘ を長押ししたときの早見表に使う）。画面と同じ順で同じキーの持ち主を決め、キーは
+// config.CanonicalChord の形で書く。設定が読めないときは、画面と同じく既定の割り当てを
+// 出し、error に理由を書く。
+func (r *runner) configKeys() int {
+	c, err := config.Load()
+	out := configKeysOutput{Prefix: c.Keys.Prefix, Actions: []configKeysAction{}, Commands: []configKeysCommand{}}
+	if out.Prefix == "" {
+		out.Prefix = "ctrl+b"
+	}
+	if err != nil {
+		out.Error = err.Error()
+	}
+	actions, commands := c.EffectiveKeys()
+	for _, a := range actions {
+		out.Actions = append(out.Actions, configKeysAction{Action: a.Action, Keys: a.Keys})
+	}
+	for _, cmd := range commands {
+		out.Commands = append(out.Commands, configKeysCommand{Key: cmd.Key, Type: cmd.Type, Description: cmd.Description, Command: cmd.Command})
+	}
+	raw, err := json.Marshal(out)
 	if err != nil {
 		fmt.Fprintln(r.errOut(), err)
 		return 1

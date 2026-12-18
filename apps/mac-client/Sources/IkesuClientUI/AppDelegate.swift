@@ -119,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     private var checkUpdatesMenuItem: NSMenuItem?
     private var yunomiMarkdownMenuItem: NSMenuItem?
     private let yunomiManager = YunomiSessionManager()
+    private var commandKeyOverlay: CommandKeyOverlayController?
 
     init(options: LaunchOptions) {
         self.options = options
@@ -364,6 +365,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             )
             self.terminalSurface.focus()
             self.bridge.start()
+            let ikesuBin = self.bridge.ikesuBin
+            let environment = IkesuBridge.sanitizedChildEnvironmentDict()
+            self.commandKeyOverlay = CommandKeyOverlayController(window: self.window, loader: IkesuKeysLoader {
+                IkesuKeysLoader.runIkesu(ikesuBin: ikesuBin, environment: environment)
+            })
             self.appUpdater.onUpdateAvailable = { [weak self] release in
                 self?.checkUpdatesMenuItem?.title = "v\(release.version) にアップデート…"
             }
