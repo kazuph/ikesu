@@ -85,7 +85,7 @@ func (m *machineClient) sidebarStops() []render.SidebarStop {
 // is not one either.
 func (m *machineClient) panelHeadingKeys() []string {
 	e := m.endpoints[m.active]
-	if m.pending != nil || e == nil || e.connection == nil || e.snapshot == nil || e.snapshot.State == nil || e.snapshot.State.Mobile() ||
+	if m.pending != nil && m.pending.id != m.active || e == nil || e.connection == nil || e.snapshot == nil || e.snapshot.State == nil || e.snapshot.State.Mobile() ||
 		!endpoint.Allows(e.connection.writer.available, 1, e.connection.writer.methods, endpoint.SidebarPanelToggle) {
 		return nil
 	}
@@ -172,7 +172,7 @@ func (m *machineClient) headingFocusInput(event input.Event) (bool, error) {
 		return false, nil
 	}
 	focus := *m.headingFocus
-	if focus.Kind == render.StopPanel && (focus.Machine != m.active || m.pending != nil) {
+	if focus.Kind == render.StopPanel && (focus.Machine != m.active || m.pending != nil && m.pending.id != m.active) {
 		// The plugin belongs to a machine no longer shown; the key goes on.
 		m.headingFocus = nil
 		return false, m.paint()
@@ -310,7 +310,7 @@ func (m *machineClient) headingDrawn(stop render.SidebarStop) bool {
 	}
 	if stop.Kind == render.StopPanel {
 		// The panel is drawn from the active machine's own view.
-		return stop.Machine == m.active && m.pending == nil && slices.Contains(m.panelHeadingKeys(), stop.Panel)
+		return stop.Machine == m.active && (m.pending == nil || m.pending.id == m.active) && slices.Contains(m.panelHeadingKeys(), stop.Panel)
 	}
 	return false
 }
@@ -429,6 +429,11 @@ func (m *machineClient) workspaceCycleInput(event input.Event) bool {
 		return false
 	}
 	if m.pending != nil && len(m.pending.keys) > 0 {
+		return false
+	}
+	if m.headingFocus == nil && view.PanelKeyFocus != "" {
+		// The server holds a plugin heading (it moved there itself); it
+		// moves on from it, so the sidebar never shows two selections.
 		return false
 	}
 	dir := workspaceCycleDirection(local.snapshot.SidebarConfig, event.Key)

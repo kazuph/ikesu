@@ -163,9 +163,13 @@ func (m *machineClient) paint() error {
 		composed = m.composer.ComposeClient(in, nil, m.clientVersion, m.notice != "")
 		m.sidebar.Hits = m.sidebar.Hits[:0]
 	} else {
-		// The client draws the sidebars and moves ⌘J/⌘K; one machine without
-		// HQ keeps the plugin focus its server set.
-		in.PanelKeyFocus = m.panelKeyFocus()
+		// The client draws the sidebars. A heading the client holds is the
+		// one shown; with none, a plugin focus the server set (prefix+j, or
+		// ⌘J passed on while receipts are pending) stays, as the server
+		// takes the next Enter. One machine without HQ keeps it too.
+		if m.headingFocus != nil {
+			in.PanelKeyFocus = m.panelKeyFocus()
+		}
 		composed = m.composer.ComposeClient(in, &m.sidebar, m.clientVersion, m.notice != "")
 	}
 	m.koiInput, m.koiScene = in, composed.Frame.KoiScene
