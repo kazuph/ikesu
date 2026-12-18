@@ -32,28 +32,69 @@ final class BrowserFileActionsTests: XCTestCase {
         XCTAssertTrue(menu.items[2].isSeparatorItem)
     }
 
+    private func png(_ url: URL) throws {
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
+    }
+
     // Pasted into Finder or Slack as the file itself; an image also pastes
     // as a picture in apps that only take images.
     func testPasteboardCarriesFileAndImage() throws {
         let dir = try tempDir()
         let image = dir.appendingPathComponent("shot.png")
-        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: image)
+        try png(image)
         let video = dir.appendingPathComponent("clip.mp4")
         try Data("not really a video".utf8).write(to: video)
 
         let board = NSPasteboard(name: NSPasteboard.Name("ikesu-test-\(UUID().uuidString)"))
         defer { board.releaseGlobally() }
-        XCTAssertTrue(BrowserFileActions.writeToPasteboard(image, pasteboard: board))
+        let picture = try BrowserFileActions.prepareCopy(of: image, isImage: true)
+        XCTAssertFalse(picture.pictureMissing)
+        XCTAssertTrue(BrowserFileActions.write(picture, to: board))
         let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
         XCTAssertEqual(urls?.map(\.standardizedFileURL), [image.standardizedFileURL])
         XCTAssertNotNil(board.data(forType: .png))
+        XCTAssertNotNil(board.data(forType: .tiff))
         XCTAssertEqual(board.pasteboardItems?.count, 1)
 
-        XCTAssertTrue(BrowserFileActions.writeToPasteboard(video, pasteboard: board))
+        XCTAssertTrue(BrowserFileActions.write(try BrowserFileActions.prepareCopy(of: video, isImage: false), to: board))
         let videoURLs = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
         XCTAssertEqual(videoURLs?.map(\.standardizedFileURL), [video.standardizedFileURL])
         XCTAssertNil(board.data(forType: .png))
+    }
+
+    // The page said image/*, so a name without an image extension still gets
+    // the picture; bytes that are no picture say so instead of passing.
+    func testPictureFollowsTheShownTypeNotTheName() throws {
+        let dir = try tempDir()
+        let noExtension = dir.appendingPathComponent("download")
+        try png(noExtension)
+        XCTAssertNotNil(try BrowserFileActions.prepareCopy(of: noExtension, isImage: true).png)
+        let broken = dir.appendingPathComponent("broken.png")
+        try Data("<html>login</html>".utf8).write(to: broken)
+        let copy = try BrowserFileActions.prepareCopy(of: broken, isImage: true)
+        XCTAssertTrue(copy.pictureMissing)
+        XCTAssertNil(copy.png)
+    }
+
+    // A file that is gone is not copied, and the pasteboard is left alone.
+    func testMissingFileIsRefused() throws {
+        let dir = try tempDir()
+        XCTAssertThrowsError(try BrowserFileActions.prepareCopy(of: dir.appendingPathComponent("gone.mp4"), isImage: false))
+        XCTAssertThrowsError(try BrowserFileActions.prepareCopy(of: dir, isImage: false))
+    }
+
+    // A refetch must match what the page showed: no error status, no login page.
+    func testRefetchRefusesErrorsAndOtherKinds() {
+        let url = URL(string: "https://example.com/a.mp4")!
+        func response(_ status: Int, _ type: String) -> URLResponse {
+            HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": type])!
+        }
+        XCTAssertNil(BrowserFileActions.refusal(for: response(200, "video/mp4"), expectedMIMEType: "video/quicktime"))
+        XCTAssertNil(BrowserFileActions.refusal(for: response(200, "application/pdf"), expectedMIMEType: "application/pdf"))
+        XCTAssertNotNil(BrowserFileActions.refusal(for: response(403, "video/mp4"), expectedMIMEType: "video/mp4"))
+        XCTAssertNotNil(BrowserFileActions.refusal(for: response(200, "text/html"), expectedMIMEType: "video/mp4"))
+        XCTAssertNotNil(BrowserFileActions.refusal(for: response(200, "image/png"), expectedMIMEType: "video/mp4"))
     }
 
     func testSaveCopyKeepsTheOriginalAndAvoidsNames() throws {
@@ -111,5 +152,48 @@ final class BrowserFileMenuTests: XCTestCase {
         BrowserFileActions.insertItems(into: menu, target: NSObject(), copy: #selector(NSObject.copy), download: #selector(NSObject.copy))
         viewer.fileMenu = { menu }
         XCTAssertTrue(viewer.menu(for: event) === menu)
+    }
+}
+
+final class BrowserShownFileTests: XCTestCase {
+    private func load(_ browser: BrowserPaneViewController, _ url: URL, until done: () -> Bool) async throws {
+        browser.loadURLString(url.absoluteString)
+        for _ in 0..<250 where !done() { try await Task.sleep(nanoseconds: 20_000_000) }
+    }
+
+    // After the video viewer, a normal page in the same tab shows no file,
+    // and an image shows itself, not the earlier video; going back to the
+    // page still shows no file.
+    @MainActor
+    func testShownFileFollowsTheCurrentPage() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ikesu-shown-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let video = dir.appendingPathComponent("clip.mp4")
+        try Data(repeating: 0, count: 64).write(to: video)
+        let page = dir.appendingPathComponent("page.html")
+        try Data("<html><body>hello</body></html>".utf8).write(to: page)
+        let image = dir.appendingPathComponent("shot.png")
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: image)
+
+        let browser = BrowserPaneViewController(urlStore: WorkspaceURLStore(), initialURLString: nil)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentViewController = browser
+        let webView = { browser.webView! }
+
+        try await load(browser, video) { browser.shownFileURL(in: webView()) != nil }
+        XCTAssertEqual(browser.shownFileURL(in: webView())?.standardizedFileURL, video.standardizedFileURL)
+
+        try await load(browser, page) { webView().url?.lastPathComponent == "page.html" && !webView().isLoading }
+        XCTAssertNil(browser.shownFileURL(in: webView()), "a normal page must not offer the earlier video")
+
+        try await load(browser, image) { browser.shownFileURL(in: webView()) != nil }
+        XCTAssertEqual(browser.shownFileURL(in: webView())?.standardizedFileURL, image.standardizedFileURL)
+
+        webView().goBack()
+        for _ in 0..<250 where webView().url?.lastPathComponent != "page.html" || webView().isLoading { try await Task.sleep(nanoseconds: 20_000_000) }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertNil(browser.shownFileURL(in: webView()))
     }
 }
