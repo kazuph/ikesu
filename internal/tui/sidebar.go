@@ -513,7 +513,7 @@ func (a *App) commandKeyEvent(ev input.Event) bool {
 			return false
 		}
 		a.setCommandHeld(false, time.Now())
-	default:
+	case input.KindFocus, input.KindUnknown, input.KindTerminalReport, input.KindKeyRelease:
 	}
 	return false
 }
