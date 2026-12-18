@@ -673,9 +673,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 60 パッケージ（テスト構成を含む）、1902 ファイル。
+- linux/amd64 の解析対象は 60 パッケージ（テスト構成を含む）、1904 ファイル。
 
-- darwin/arm64 の解析対象は 60 パッケージ（テスト構成を含む）、1910 ファイル。
+- darwin/arm64 の解析対象は 60 パッケージ（テスト構成を含む）、1912 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -737,7 +737,7 @@ Go 1.27.5、スキーマ 2
 
 - lean-layout-operations (internal/layout/lean_diff_spec_test.go) Go and Lean agree after each reachable bounded transition。深さ 4、遷移 2846、除外 0、定義域 map[initial:New(1) operations:one concrete input per admissible operation per state]、有効遷移 map[0:178 1:178 10:178 11:178 12:176 13:178 14:178 15:178 2:178 3:178 4:178 5:178 6:178 7:178 8:178 9:178]。
 
-- github.com/kazuph/ikesu/internal/cli（テスト 40 ファイル） `7d5b7abe19fac485e495df4c609b95581174e2c71f4035767953cd13d7ec8db7`
+- github.com/kazuph/ikesu/internal/cli（テスト 40 ファイル） `44c41317c4061dc82c54075bd9207da5c49abb81d986979476bfabcea281c694`
 
 - github.com/kazuph/ikesu/internal/layout（テスト 11 ファイル） `89c57e143b30aa24b24aa5a2bb9e9b7c870030c8a2fb521d8ff6e9cde83bd69b`
 
