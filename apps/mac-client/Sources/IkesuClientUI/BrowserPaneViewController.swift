@@ -19,9 +19,16 @@ final class IkesuBrowserWebView: WKWebView {
 
     var hasSelectionProvider: (() -> Bool)?
     var onCommentSelection: (() -> Void)?
+    /// The file this page shows (image, video, audio or PDF), if any.
+    var shownFileProvider: (() -> URL?)?
+    var onCopyShownFile: (() -> Void)?
+    var onDownloadShownFile: (() -> Void)?
 
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
+        if shownFileProvider?() != nil {
+            BrowserFileActions.insertItems(into: menu, target: self, copy: #selector(handleCopyShownFile(_:)), download: #selector(handleDownloadShownFile(_:)))
+        }
         let menuHasCopy = menu.items.contains {
             $0.identifier?.rawValue == "WKMenuItemIdentifierCopy"
         }
@@ -39,6 +46,14 @@ final class IkesuBrowserWebView: WKWebView {
 
     @objc private func handleCommentSelectionMenuItem(_ sender: Any?) {
         onCommentSelection?()
+    }
+
+    @objc private func handleCopyShownFile(_ sender: Any?) {
+        onCopyShownFile?()
+    }
+
+    @objc private func handleDownloadShownFile(_ sender: Any?) {
+        onDownloadShownFile?()
     }
 }
 
@@ -319,6 +334,18 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
         wv.onCommentSelection = { [weak self] in
             self?.openCommentDialogForSelectedTextFromContextMenu()
+        }
+        wv.shownFileProvider = { [weak self, weak wv] in
+            guard let self, let wv else { return nil }
+            return self.shownFileURL(in: wv)
+        }
+        wv.onCopyShownFile = { [weak self, weak wv] in
+            guard let self, let wv else { return }
+            self.copyShownFile(in: wv)
+        }
+        wv.onDownloadShownFile = { [weak self, weak wv] in
+            guard let self, let wv else { return }
+            self.downloadShownFile(in: wv)
         }
         wv.navigationDelegate = self
         wv.uiDelegate = self
@@ -1291,6 +1318,53 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
+    /// The file a tab shows: the original behind the video, audio or document
+    /// viewer, or the page itself when it is an image, video, audio file or PDF.
+    func shownFileURL(in webView: WKWebView) -> URL? {
+        let wvID = ObjectIdentifier(webView)
+        if let original = videoViewerOriginalURLByWebView[wvID] ?? audioViewerOriginalURLByWebView[wvID] ?? renderedDocOriginalURLByWebView[wvID] {
+            return original
+        }
+        guard let url = webView.url, url.isFileURL || url.scheme == "http" || url.scheme == "https",
+              let tab = tab(for: webView), BrowserFileActions.isFileMIMEType(tab.mimeType) else { return nil }
+        return url
+    }
+
+    @objc func copyActiveShownFile(_ sender: Any?) {
+        if let webView = activeTab()?.webView { copyShownFile(in: webView) }
+    }
+
+    @objc func downloadActiveShownFile(_ sender: Any?) {
+        if let webView = activeTab()?.webView { downloadShownFile(in: webView) }
+    }
+
+    func copyShownFile(in webView: WKWebView) {
+        guard let url = shownFileURL(in: webView) else { return }
+        BrowserFileActions.localFile(for: url) { [weak self] result in
+            switch result {
+            case .success(let file):
+                let ok = BrowserFileActions.writeToPasteboard(file)
+                self?.commentTray.showStatus(success: ok, message: ok ? "コピーしました: \(file.lastPathComponent)" : "コピーできませんでした")
+            case .failure(let error):
+                self?.commentTray.showStatus(success: false, message: "コピーできませんでした: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func downloadShownFile(in webView: WKWebView) {
+        guard let url = shownFileURL(in: webView) else { return }
+        let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        BrowserFileActions.localFile(for: url) { [weak self] result in
+            do {
+                let saved = try BrowserFileActions.saveCopy(of: result.get(), into: downloads)
+                self?.commentTray.showStatus(success: true, message: "ダウンロードしました: ~/Downloads/\(saved.lastPathComponent)")
+            } catch {
+                self?.commentTray.showStatus(success: false, message: "ダウンロードできませんでした: \(error.localizedDescription)")
+            }
+        }
+    }
+
     @objc private func openInExternalBrowser() {
         let wvID = ObjectIdentifier(webView)
         if let original = videoViewerOriginalURLByWebView[wvID] ?? audioViewerOriginalURLByWebView[wvID] ?? renderedDocOriginalURLByWebView[wvID] {
@@ -1409,6 +1483,13 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             viewer.trailingAnchor.constraint(equalTo: webViewContainer.trailingAnchor)
         ])
         viewer.onZoom = { [weak self] in self?.updateZoomBadge() }
+        viewer.fileMenu = { [weak self, weak tab] in
+            guard let self, let tab, self.shownFileURL(in: tab.webView) != nil else { return nil }
+            let menu = NSMenu()
+            BrowserFileActions.insertItems(into: menu, target: self, copy: #selector(self.copyActiveShownFile(_:)), download: #selector(self.downloadActiveShownFile(_:)))
+            menu.removeItem(at: menu.numberOfItems - 1)
+            return menu
+        }
         syncCommentModeToWebView(tab.webView)
         if currentContextTabs().contains(where: { $0 === tab }) { viewer.canvas.setPins(pinnedComments) }
         viewer.canvas.onComment = { [weak self, weak viewer] page, location, rect in
