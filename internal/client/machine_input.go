@@ -236,6 +236,10 @@ func (m *machineClient) input(event input.Event) error {
 		if m.workspaceSearchInput(event) {
 			return m.paint()
 		}
+		if m.runawayToastKey(event) {
+			undoTyping()
+			return m.paint()
+		}
 		if m.workspaceCycleInput(event) {
 			// The client moved along the sidebar; the pane saw nothing.
 			undoTyping()

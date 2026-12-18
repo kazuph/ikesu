@@ -203,6 +203,10 @@ func (a *App) prefixKey(k uv.Key) {
 		_ = a.exec(model.CmdSplitFocused{Dir: layout.Horizontal})
 	case code == 'g':
 		a.openNavigator()
+	case code == 'm' && k.Mod == 0:
+		// The ≡ menu, from the keyboard.
+		a.openMainMenu(0, 0)
+		a.positionMainMenu(a.serverUI)
 	case code == 'r':
 		a.resizeMode = true
 	case code == 'w':

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/input"
 	"github.com/kazuph/ikesu/internal/render"
@@ -283,4 +284,38 @@ func (m *machineClient) finishRunawayFocus(machine string, response msg) {
 			deadline: time.Now().Add(machineSwitchWait), requested: true, inputSequence: e.connection.lastSentInput()}
 		m.finishSwitch()
 	}
+}
+
+// runawayToastKey opens the runaway warning's details from the keyboard:
+// prefix then open_notification_target (prefix+o by default), as clicking
+// the warning does. The server is in prefix mode for that key; Esc leaves
+// it, so the next key types as usual.
+func (m *machineClient) runawayToastKey(event input.Event) bool {
+	if event.Kind != input.KindKey || m.runawayToast.id == "" {
+		return false
+	}
+	active := m.endpoints[m.active]
+	if active == nil || active.connection == nil || active.snapshot == nil || !active.snapshot.Prefix {
+		return false
+	}
+	if active.connection.lastSentInput() > active.processedInput {
+		// The prefix the snapshot shows may already be used by sent keys.
+		return false
+	}
+	matched := false
+	for _, spec := range active.snapshot.SidebarConfig.ActionBindings("open_notification_target") {
+		if chord, err := config.ParseChord(spec); err == nil && chord.Prefix && chord.Match(event.Key, true) {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return false
+	}
+	m.consumeWorkspaceKey(event.Key.Code)
+	m.inspectRunaway(m.runawayToast)
+	if err := m.sendInput(m.active, []byte("\x1b")); err != nil {
+		m.notify(err.Error())
+	}
+	return true
 }
