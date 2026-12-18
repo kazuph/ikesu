@@ -65,6 +65,7 @@ func drawCommandHints(f *Frame, s *model.AppState, in Input, view SidebarView, i
 		case RowSection:
 			// Left of the heading's [new], which stays readable.
 			drawCommandHint(f, ix, pos.Y, beforeButton(SectionNewRect(ix, pos.Y, iw), ix, iw), hints.Sections[pos.Row.Section])
+		default:
 		}
 	}
 }

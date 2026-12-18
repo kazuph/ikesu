@@ -40,6 +40,7 @@ func (m *machineClient) commandKeyInput(event input.Event) (bool, error) {
 					return true, err
 				}
 			}
+		default:
 		}
 		return false, nil
 	}
