@@ -90,10 +90,13 @@ func cloudCommand(cmd string, args []string) (string, []string) {
 			}
 			args = skipPackageRunnerOptions(args[1:])
 		}
-		if arg(args, 0) == "--" {
+		if len(args) > 0 && args[0] == "--" {
 			args = args[1:]
 		}
-		name, _, _ := strings.Cut(filepath.Base(arg(args, 0)), "@")
+		if len(args) == 0 {
+			return cmd, nil
+		}
+		name, _, _ := strings.Cut(filepath.Base(args[0]), "@")
 		switch name {
 		case "wrangler", "firebase":
 			return name, args[1:]
