@@ -18,7 +18,7 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `b252bef4a9e3ac8d6c14be6fc34b8a3b7ee2ed1e283a6ccbcf0061151f4249c9`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
+基盤全体の SHA-256 は `5983f1a06d4f2fa052b6b8ced1a69c32a67557042cb84bee23f4281648e55fbf`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
 
 - .github/workflows/ci.yml `03735dc9553e44955fb44d30ac9ac0587d34efeafd15b702d7d01d7fd279eb97`
 - .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
@@ -400,6 +400,7 @@ Go 1.27.5、スキーマ 2
 - third_party/vt/reflow_stream_reference_test.go
 - third_party/vt/reflow_stream_test.go
 - third_party/vt/repeat_bound_test.go
+- third_party/vt/repeat_multibyte_test.go
 - third_party/vt/runtime_ascii.go
 - third_party/vt/runtime_ascii_alias_legacy_test.go
 - third_party/vt/runtime_ascii_flat.go
@@ -672,9 +673,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 60 パッケージ（テスト構成を含む）、1902 ファイル。
+- linux/amd64 の解析対象は 60 パッケージ（テスト構成を含む）、1904 ファイル。
 
-- darwin/arm64 の解析対象は 60 パッケージ（テスト構成を含む）、1910 ファイル。
+- darwin/arm64 の解析対象は 60 パッケージ（テスト構成を含む）、1912 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -736,7 +737,7 @@ Go 1.27.5、スキーマ 2
 
 - lean-layout-operations (internal/layout/lean_diff_spec_test.go) Go and Lean agree after each reachable bounded transition。深さ 4、遷移 2846、除外 0、定義域 map[initial:New(1) operations:one concrete input per admissible operation per state]、有効遷移 map[0:178 1:178 10:178 11:178 12:176 13:178 14:178 15:178 2:178 3:178 4:178 5:178 6:178 7:178 8:178 9:178]。
 
-- github.com/kazuph/ikesu/internal/cli（テスト 40 ファイル） `7d5b7abe19fac485e495df4c609b95581174e2c71f4035767953cd13d7ec8db7`
+- github.com/kazuph/ikesu/internal/cli（テスト 40 ファイル） `44c41317c4061dc82c54075bd9207da5c49abb81d986979476bfabcea281c694`
 
 - github.com/kazuph/ikesu/internal/layout（テスト 11 ファイル） `89c57e143b30aa24b24aa5a2bb9e9b7c870030c8a2fb521d8ff6e9cde83bd69b`
 
