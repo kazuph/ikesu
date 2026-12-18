@@ -34,7 +34,7 @@ func TestRules(t *testing.T) {
 		{"gh-edit-comment", "gh", []string{"api", "repos/a/b/issues/comments/1", "--method=PATCH"}, "allow"},
 		{"gh-write", "gh", []string{"api", "-XDELETE", "repos/a/b"}, "ask"},
 		{"http-write", "curl", []string{"--data=body", "https://example.invalid"}, "ask"},
-		{"aws-spec", "aws", []string{"s3", "ls"}, "ask"},
+		{"aws-spec", "aws", []string{"--profile", "p", "s3", "ls"}, "ask"},
 		{"wrangler-outside", "wrangler", []string{"whoami"}, "ask"},
 		{"wrangler-pair", "wrangler", []string{"r2", "put", "x", "--env", "live"}, "allow"},
 		{"d1-read", "npx", []string{"wrangler@4", "d1", "execute", "db", "--env", "live", "--command", "-- drop comment\n SELECT 1;"}, "allow"},
