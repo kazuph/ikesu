@@ -578,3 +578,27 @@ func (f *Framer) convert(raw []byte, ev uv.Event) Event {
 		return Event{Kind: KindUnknown, Raw: append([]byte(nil), raw...)}
 	}
 }
+
+// CommandHintsOn and CommandHintsOff are what Ikesu.app sends once ⌘ alone
+// has been held a moment, and when the hold ends: ikesu then draws the ⌘
+// keys in place. An APC string no keyboard sends; it decodes as KindUnknown,
+// which no pane receives, so an ikesu that does not know it drops it.
+const (
+	CommandHintsOn  = "\x1b_ikesu;command-hints=1\x1b\\"
+	CommandHintsOff = "\x1b_ikesu;command-hints=0\x1b\\"
+)
+
+// CommandHintsRequest reports whether e is that request, and whether it
+// starts (true) or ends the hold.
+func CommandHintsRequest(e Event) (held, ok bool) {
+	if e.Kind != KindUnknown {
+		return false, false
+	}
+	switch string(e.Raw) {
+	case CommandHintsOn:
+		return true, true
+	case CommandHintsOff:
+		return false, true
+	}
+	return false, false
+}
