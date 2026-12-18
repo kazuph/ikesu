@@ -34321,6 +34321,8 @@
         "internal/config/default.go",
         "internal/config/default_transparent_test.go",
         "internal/config/edit.go",
+        "internal/config/effective_keys.go",
+        "internal/config/effective_keys_test.go",
         "internal/config/key_conflicts.go",
         "internal/config/koi_menu_test.go",
         "internal/config/main_test.go",
@@ -36351,6 +36353,8 @@
         "internal/config/default.go",
         "internal/config/default_transparent_test.go",
         "internal/config/edit.go",
+        "internal/config/effective_keys.go",
+        "internal/config/effective_keys_test.go",
         "internal/config/key_conflicts.go",
         "internal/config/koi_menu_test.go",
         "internal/config/main_test.go",
@@ -38161,7 +38165,7 @@
   ],
   "specs": {
     "github.com/kazuph/ikesu/internal/cli": {
-      "sha256": "7d5b7abe19fac485e495df4c609b95581174e2c71f4035767953cd13d7ec8db7",
+      "sha256": "44c41317c4061dc82c54075bd9207da5c49abb81d986979476bfabcea281c694",
       "files": [
         "internal/cli/agent_explain_test.go",
         "internal/cli/agent_prompt_test.go",
