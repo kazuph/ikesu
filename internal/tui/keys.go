@@ -203,6 +203,10 @@ func (a *App) prefixKey(k uv.Key) {
 		_ = a.exec(model.CmdSplitFocused{Dir: layout.Horizontal})
 	case code == 'g':
 		a.openNavigator()
+	case code == 'm' && k.Mod == 0:
+		// The ≡ menu, from the keyboard.
+		a.openMainMenu(0, 0)
+		a.positionMainMenu(a.serverUI)
 	case code == 'r':
 		a.resizeMode = true
 	case code == 'w':
@@ -533,6 +537,7 @@ func (a *App) openRenameTabDialog(ws, ti int) {
 	if name == "" {
 		name = defaultName
 	}
+	tabID := w.Tabs[ti].ID
 	a.dialog = &uiDialog{
 		input: &name,
 		d: render.Dialog{
@@ -541,8 +546,15 @@ func (a *App) openRenameTabDialog(ws, ti int) {
 			Input: name, InputCursor: len([]rune(name)), InputEdit: true,
 		},
 		run: func(a *App) {
-			if name != "" && name != w.Tabs[ti].Name && !(w.Tabs[ti].Name == "" && name == defaultName) {
-				_ = a.exec(model.CmdRenameTab{Workspace: ws, Tab: ti, Label: name})
+			// Find the tab again: another viewer may have moved or closed it.
+			wi, tj := a.tabIndexByID(tabID)
+			if wi < 0 {
+				a.ShowToast("rename failed", "the tab no longer exists", "error", a.focusedPane())
+				return
+			}
+			current := a.st.Workspaces[wi].Tabs[tj].Name
+			if name != "" && name != current && !(current == "" && name == defaultName) {
+				_ = a.exec(model.CmdRenameTab{Workspace: wi, Tab: tj, Label: name})
 			}
 		},
 	}

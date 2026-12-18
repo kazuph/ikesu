@@ -152,6 +152,8 @@ func prepareRemapAction(t *testing.T, a *App, name string) func() bool {
 		return func() bool { return a.workspaceNavigate }
 	case "goto":
 		return func() bool { return a.navigator != nil }
+	case "main_menu":
+		return func() bool { return a.menu != nil && len(a.menu.m.Items) > 0 }
 	case "new_workspace":
 		return func() bool { return len(a.st.Workspaces) == 2 }
 	case "new_worktree":

@@ -109,7 +109,9 @@ func (m *machineClient) stopTarget(stop render.SidebarStop) workspaceCycleTarget
 }
 
 // headingFocusInput handles keys while ⌘J/⌘K rests on a heading: Enter
-// folds it, Esc leaves it, and any other key leaves it and goes on.
+// folds it, + makes a space under it (its [new]), m opens a machine
+// heading's menu (its right click), Esc leaves it, and any other key leaves
+// it and goes on.
 func (m *machineClient) headingFocusInput(event input.Event) (bool, error) {
 	if m.headingFocus == nil {
 		return false, nil
@@ -125,8 +127,26 @@ func (m *machineClient) headingFocusInput(event input.Event) (bool, error) {
 		return false, nil
 	}
 	focus := *m.headingFocus
+	code := event.Key.Code
+	if event.Key.Mod.Contains(uv.ModShift) && event.Key.ShiftedCode != 0 {
+		code = event.Key.ShiftedCode
+	} else if r := []rune(event.Key.Text); len(r) == 1 {
+		// + is a shifted key on most layouts.
+		code = r[0]
+	}
+	if (code == '+' || code == 'm') && m.activeCommandBound(event.Key) {
+		// The user's own command on this key keeps it.
+		m.headingFocus = nil
+		return false, m.paint()
+	}
+	if (code == '+' || code == 'm') && (!slices.Contains(m.sidebarStops(), focus) || !m.headingDrawn(focus)) {
+		// The heading went away (a machine removed, a section emptied).
+		m.consumeWorkspaceKey(event.Key.Code)
+		m.headingFocus = nil
+		return true, m.paint()
+	}
 	if event.Key.Mod&^uv.ModShift == 0 {
-		switch event.Key.Code {
+		switch code {
 		case uv.KeyEnter:
 			m.consumeWorkspaceKey(event.Key.Code)
 			if !slices.Contains(m.sidebarStops(), focus) || !m.headingDrawn(focus) {
@@ -139,10 +159,66 @@ func (m *machineClient) headingFocusInput(event input.Event) (bool, error) {
 			m.consumeWorkspaceKey(event.Key.Code)
 			m.headingFocus = nil
 			return true, m.paint()
+		case '+':
+			if focus.Kind == render.StopSection || focus.Kind == render.StopMachine {
+				m.consumeWorkspaceKey(event.Key.Code)
+				m.headingFocus = nil
+				if focus.Kind == render.StopSection {
+					return true, m.createSectionWorkspace(focus.Machine, focus.Section)
+				}
+				return true, m.createWorkspace(focus.Machine)
+			}
+		case 'm':
+			if focus.Kind == render.StopMachine && focus.Machine != "local" {
+				m.consumeWorkspaceKey(event.Key.Code)
+				return true, m.openMachineHeadingMenu(focus.Machine)
+			}
 		}
 	}
 	m.headingFocus = nil
 	return false, m.paint()
+}
+
+// activeCommandBound reports a keys.command of the active machine on this
+// key, typed without the prefix.
+func (m *machineClient) activeCommandBound(key uv.Key) bool {
+	active := m.endpoints[m.active]
+	if active == nil || active.snapshot == nil {
+		return false
+	}
+	cfg := active.snapshot.SidebarConfig
+	prefix := cfg.Keys.Prefix
+	if prefix == "" {
+		prefix = "ctrl+b"
+	}
+	if chord, err := config.ParseChord(prefix); err == nil && chord.Match(key, false) {
+		// The user's prefix starts a command, not a heading action.
+		return true
+	}
+	return workspaceCycleCommand(cfg, key)
+}
+
+// openMachineHeadingMenu opens what right-clicking the machine's heading
+// opens, beside the heading.
+func (m *machineClient) openMachineHeadingMenu(id string) error {
+	e, active := m.endpoints[id], m.endpoints[m.active]
+	if e == nil || active == nil || active.snapshot == nil || m.forms == nil {
+		return nil
+	}
+	x, y := 0, 0
+	for _, hit := range m.sidebar.Hits {
+		if hit.Header && !hit.Right && hit.Machine == id {
+			x, y = hit.Rect.X+1, hit.Rect.Y
+			break
+		}
+	}
+	m.headingFocus = nil
+	open := m.forms.OpenMachine
+	if e.connection == nil {
+		open = m.forms.OpenOfflineMachine
+	}
+	open(e.profile, active.snapshot.State, x, y)
+	return m.paint()
 }
 
 // headingFocusCovered reports whether something on top of the panes takes
