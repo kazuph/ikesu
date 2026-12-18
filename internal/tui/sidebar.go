@@ -329,9 +329,10 @@ func (a *App) sidebarStops() []sidebarStop {
 			stops = append(stops, spaces...)
 		}
 	}
-	if headings {
-		// The plugin headings at the bottom (マシン, usage, ...) come last.
-		for _, key := range a.panelHeadingKeys() {
+	// The plugin headings at the bottom (マシン, usage, ...) come last, on a
+	// display that can show which one is chosen.
+	if a.viewerContext == nil || a.viewerContext.panelKeys {
+		for _, key := range a.panelHeadingKeys(headings) {
 			stops = append(stops, sidebarStop{section: panelFocus(key), workspace: -1})
 		}
 	}
@@ -350,13 +351,17 @@ func panelFocusKey(focus model.Section) (string, bool) {
 	return strings.CutPrefix(string(focus), panelFocusPrefix)
 }
 
-// panelHeadingKeys lists the plugin headings on screen, left panel first,
-// in drawing order.
-func (a *App) panelHeadingKeys() []string {
-	if a.panel == nil {
+// panelHeadingKeys lists the plugin headings on screen, left panel first
+// (when left, the left sidebar's headings are shown), in drawing order. The
+// right panel stands on its own: it is drawn whenever the right sidebar is.
+func (a *App) panelHeadingKeys(left bool) []string {
+	if a.panel == nil || a.st.Mobile() {
 		return nil
 	}
-	headings := render.SidebarPanelLayout(a.st, a.sidebarPanel(sidebarplugin.Left))
+	var headings []render.SidebarPanelHeading
+	if left {
+		headings = render.SidebarPanelLayout(a.st, a.sidebarPanel(sidebarplugin.Left))
+	}
 	if right := a.sidebarPanel(sidebarplugin.Right); right != nil {
 		headings = append(headings, render.SidebarPanelHeadings(right, render.RightSidebarPanelRect(a.st, right))...)
 	}

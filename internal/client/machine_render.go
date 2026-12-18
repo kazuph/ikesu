@@ -138,7 +138,6 @@ func (m *machineClient) paint() error {
 		m.sidebar.PaneStatus = []string{machineDisplayReason(e)}
 	}
 	m.sidebar.KeyFocus = m.headingFocus
-	in.PanelKeyFocus = m.panelKeyFocus()
 	m.sidebar.Groups = m.sidebar.Groups[:0]
 	m.sidebar.Active = m.active
 	m.sidebar.Oyagoi = nil
@@ -164,6 +163,9 @@ func (m *machineClient) paint() error {
 		composed = m.composer.ComposeClient(in, nil, m.clientVersion, m.notice != "")
 		m.sidebar.Hits = m.sidebar.Hits[:0]
 	} else {
+		// The client draws the sidebars and moves ⌘J/⌘K; one machine without
+		// HQ keeps the plugin focus its server set.
+		in.PanelKeyFocus = m.panelKeyFocus()
 		composed = m.composer.ComposeClient(in, &m.sidebar, m.clientVersion, m.notice != "")
 	}
 	m.koiInput, m.koiScene = in, composed.Frame.KoiScene
