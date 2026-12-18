@@ -15,7 +15,7 @@ func TestUnresolvedKeepsOutwardRules(t *testing.T) {
 		t.Fatal(e)
 	}
 	os.WriteFile(filepath.Join(guard, "agent-panes", "p_1.json"), []byte("{}"), 0600)
-	for name, body := range map[string]string{"dep.sh": "wrangler deploy\n", "pub.sh": "npm publish $1\n"} {
+	for name, body := range map[string]string{"dep.sh": "wrangler deploy --env live\n", "pub.sh": "npm publish $1\n"} {
 		os.WriteFile(filepath.Join(root, name), []byte(body), 0600)
 	}
 	i := Input{Cwd: root, LaunchCwd: root, Env: map[string]string{"HOME": root, "PATH": "/usr/bin:/bin", "IKESU_GUARD_MARKER": guard + "/agent-panes/p_1.json"}}
@@ -23,7 +23,7 @@ func TestUnresolvedKeepsOutwardRules(t *testing.T) {
 		{`bash dep.sh $X`, "ask"}, {`bash ./dep.sh "$X"`, "ask"}, {`bash dep.sh "$@"`, "ask"}, {`bash dep.sh $(date)`, "ask"},
 		{`sh dep.sh $X`, "ask"}, {`bash -x dep.sh $X`, "ask"}, {`for f in a; do bash ./dep.sh $f; done`, "ask"},
 		{`bash pub.sh $X`, "ask"}, {`for f in a; do bash ./pub.sh $f; done`, "ask"},
-		{`$X curl -X POST https://a`, "ask"}, {`$X psql -c "DELETE FROM t"`, "ask"}, {`$X aws s3 rm s3://b`, "ask"},
+		{`$X curl -X POST https://a`, "ask"}, {`$X psql -c "DELETE FROM t"`, "ask"}, {`$X aws --profile p s3 rm s3://b`, "ask"}, {`$X aws s3 rm s3://b`, "deny"},
 		{`$X git push origin main`, "block"}, {`git -C $D push origin main`, "block"},
 		{`git -C $D push --force origin x`, "block"}, {`git -C $D reset --hard`, "block"},
 		{`cd $X; echo 1 > agent-panes/p_1.json`, "ask"}, {`echo 1 > $X/agent-panes/p_1.json`, "ask"},

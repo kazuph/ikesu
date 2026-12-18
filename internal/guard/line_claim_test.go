@@ -35,10 +35,10 @@ func claimOf(t *testing.T, cwd, command string, args ...string) string {
 // SPEC-line-approval.md 6章 (a): claim の単体
 func TestLineClaimTable(t *testing.T) {
 	i, r, _ := tierPane(t, true)
-	if err := os.WriteFile(filepath.Join(r, "x.sh"), []byte("aws s3 rb s3://b\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(r, "x.sh"), []byte("aws --profile p s3 rb s3://b\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	aws := claimOf(t, r, "aws", "dynamodb", "delete-table", "--table-name", "t")
+	aws := claimOf(t, r, "aws", "--profile", "p", "--endpoint-url", "https://example.com", "dynamodb", "delete-table", "--table-name", "t")
 
 	single := func(line string, want string) {
 		t.Helper()
@@ -47,15 +47,15 @@ func TestLineClaimTable(t *testing.T) {
 			t.Errorf("%q: entries=%d claims=%v want %s", line, len(es), claimsOf(es), want)
 		}
 	}
-	single(`aws dynamodb delete-table --table-name t`, aws)
-	single(`command aws dynamodb delete-table --table-name t`, aws)
-	single(`nohup nice -n 5 aws dynamodb delete-table --table-name t`, aws)
-	single(`cd /tmp && aws s3 rb s3://b`, claimOf(t, physical("/tmp"), "aws", "s3", "rb", "s3://b"))
-	single(`/opt/homebrew/bin/aws s3 rb s3://b`, claimOf(t, r, "/opt/homebrew/bin/aws", "s3", "rb", "s3://b"))
+	single(`aws --profile p --endpoint-url https://example.com dynamodb delete-table --table-name t`, aws)
+	single(`command aws --profile p --endpoint-url https://example.com dynamodb delete-table --table-name t`, aws)
+	single(`nohup nice -n 5 aws --profile p --endpoint-url https://example.com dynamodb delete-table --table-name t`, aws)
+	single(`cd /tmp && aws --profile p s3 rb s3://b`, claimOf(t, physical("/tmp"), "aws", "--profile", "p", "s3", "rb", "s3://b"))
+	single(`/opt/homebrew/bin/aws --profile p s3 rb s3://b`, claimOf(t, r, "/opt/homebrew/bin/aws", "--profile", "p", "s3", "rb", "s3://b"))
 	single(`sudo diskutil eraseDisk JHFS+ x disk9`, claimOf(t, r, "sudo", "diskutil", "eraseDisk", "JHFS+", "x", "disk9"))
 
 	// 同じ claim が2つ（送るのは1件）
-	es := lineClaimsOf(t, i, `aws s3 rb s3://b & aws s3 rb s3://b; wait`)
+	es := lineClaimsOf(t, i, `aws --profile p s3 rb s3://b & aws --profile p s3 rb s3://b; wait`)
 	if len(es) != 2 || es[0].claim == "" || es[0].claim != es[1].claim {
 		t.Errorf("duplicate claims: %v", claimsOf(es))
 	}
@@ -71,11 +71,11 @@ func TestLineClaimTable(t *testing.T) {
 
 	// スクリプトを走らせる: [bash, x.sh]＋ファイルの身元の claim と、中の aws の claim
 	es = lineClaimsOf(t, i, `bash x.sh`)
-	if len(es) != 1 || es[0].claim == "" || len(es[0].scriptClaims) != 1 || es[0].scriptClaims[0] != claimOf(t, r, "aws", "s3", "rb", "s3://b") {
+	if len(es) != 1 || es[0].claim == "" || len(es[0].scriptClaims) != 1 || es[0].scriptClaims[0] != claimOf(t, r, "aws", "--profile", "p", "s3", "rb", "s3://b") {
 		t.Fatalf("script claims: %+v", es)
 	}
 	before := es[0].claim
-	if err := os.WriteFile(filepath.Join(r, "x.sh"), []byte("aws s3 rb s3://other\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(r, "x.sh"), []byte("aws --profile p s3 rb s3://other\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if again := lineClaimsOf(t, i, `bash x.sh`); len(again) != 1 || again[0].claim == before {
@@ -84,9 +84,9 @@ func TestLineClaimTable(t *testing.T) {
 
 	// 作らない: 未確定の語・ループ・サブシェルの cd
 	for _, line := range []string{
-		`aws s3 rb "s3://$B"`,
-		`for t in a b; do aws dynamodb delete-table --table-name $t; done`,
-		`(cd /tmp && aws s3 rb s3://b)`,
+		`aws --profile p s3 rb "s3://$B"`,
+		`for t in a b; do aws --profile p --endpoint-url https://example.com dynamodb delete-table --table-name $t; done`,
+		`(cd /tmp && aws --profile p s3 rb s3://b)`,
 	} {
 		for _, e := range lineClaimsOf(t, i, line) {
 			if e.claim != "" {
@@ -127,8 +127,8 @@ func TestLineApprovedOnLaterStages(t *testing.T) {
 	reason := "対象のテーブルを確認するため"
 	approved := map[string]bool{}
 	fake := func(hash, rule string) bool { return rule == "line-approved" && approved[hash] }
-	create := claimOf(t, root, "aws", "dynamodb", "create-table", "--table-name", "t")
-	del := claimOf(t, root, "aws", "dynamodb", "delete-table", "--table-name", "t")
+	create := claimOf(t, root, "aws", "--profile", "p", "--endpoint-url", "https://example.com", "dynamodb", "create-table", "--table-name", "t")
+	del := claimOf(t, root, "aws", "--profile", "p", "--endpoint-url", "https://example.com", "dynamodb", "delete-table", "--table-name", "t")
 	approved[create] = true
 
 	asked := func(run func(Await) bool) (allowed, wasAsked bool) {
@@ -138,7 +138,7 @@ func TestLineApprovedOnLaterStages(t *testing.T) {
 	}
 	shim := func(sub string) func(Await) bool {
 		return func(a Await) bool {
-			i := Input{Command: "aws", Args: []string{"dynamodb", sub, "--table-name", "t"}, Cwd: root, Env: env, ApprovedInvocation: fake}
+			i := Input{Command: "aws", Args: []string{"--profile", "p", "--endpoint-url", "https://example.com", "dynamodb", sub, "--table-name", "t"}, Cwd: root, Env: env, ApprovedInvocation: fake}
 			i.Env["AI_GUARD_REQUEST_REASON"] = reason
 			return Authorize(Config{}, root, i, "shim", &bytes.Buffer{}, a)
 		}
@@ -161,22 +161,22 @@ func TestLineApprovedOnLaterStages(t *testing.T) {
 		t.Fatalf("create-table's approval covered delete-table: allowed=%v asked=%v", ok, was)
 	}
 	// 行: ask の命令の全部が承認済みのときだけ通す。
-	if ok, was := asked(line("aws dynamodb create-table --table-name t")); !ok || was {
+	if ok, was := asked(line("aws --profile p --endpoint-url https://example.com dynamodb create-table --table-name t")); !ok || was {
 		t.Fatalf("approved line was asked: %v %v", ok, was)
 	}
-	if ok, was := asked(line("aws dynamodb create-table --table-name t; aws dynamodb delete-table --table-name t")); ok || !was {
+	if ok, was := asked(line("aws --profile p --endpoint-url https://example.com dynamodb create-table --table-name t; aws --profile p --endpoint-url https://example.com dynamodb delete-table --table-name t")); ok || !was {
 		t.Fatalf("line with an unapproved ask passed: %v %v", ok, was)
 	}
 	approved[del] = true
-	if ok, was := asked(line("aws dynamodb create-table --table-name t; aws dynamodb delete-table --table-name t")); !ok || was {
+	if ok, was := asked(line("aws --profile p --endpoint-url https://example.com dynamodb create-table --table-name t; aws --profile p --endpoint-url https://example.com dynamodb delete-table --table-name t")); !ok || was {
 		t.Fatalf("line whose asks are all approved was asked: %v %v", ok, was)
 	}
 	// claim の作れない命令（未確定の語）は通さない。
-	if ok, was := asked(line(`aws dynamodb create-table --table-name "$T"`)); ok || !was {
+	if ok, was := asked(line(`aws --profile p --endpoint-url https://example.com dynamodb create-table --table-name "$T"`)); ok || !was {
 		t.Fatalf("unresolved command passed: %v %v", ok, was)
 	}
 	// 行全体のエラー（shell-line）は通さない。
-	if ok, was := asked(line("aws dynamodb create-table --table-name t; export BASH_ENV=/tmp/x")); ok || !was {
+	if ok, was := asked(line("aws --profile p --endpoint-url https://example.com dynamodb create-table --table-name t; export BASH_ENV=/tmp/x")); ok || !was {
 		t.Fatalf("shell-line passed: %v %v", ok, was)
 	}
 }
@@ -184,7 +184,7 @@ func TestLineApprovedOnLaterStages(t *testing.T) {
 // 1段目の確認に付ける claim は、claude-prefix と guard line の1段目の --via のときだけ。guard exec は付けない。
 func TestLineApprovalClaimsOnlyFromFirstStages(t *testing.T) {
 	i, _, _ := tierPane(t, true)
-	out, _, _ := lineVerdict(Config{}, i, "aws dynamodb delete-table --table-name t")
+	out, _, _ := lineVerdict(Config{}, i, "aws --profile p --endpoint-url https://example.com dynamodb delete-table --table-name t")
 	for via, want := range map[string]int{"claude-prefix": 1, "accept-line": 1, "exec-string": 1, "zsh-debug": 1, "bash-debug": 1, "": 0, "shim": 0, "shell-func": 0} {
 		out.LineVia = via
 		if got := len(lineApprovalClaims(out)); got != want {
