@@ -481,40 +481,65 @@ func scriptInputTier(i Input, shell bool) int {
 // in a literal -c body win over that approval. Other findings from this
 // partial scan do not stand in for the usual child-shell check.
 func appendLiteralCloudDenials(i Input, commands *[]Input) {
-	if !shellRuntimeArguments(i.Args) {
+	body, ok := literalCloudShellBody(i.Args)
+	if !ok || i.unknownValue(body) {
 		return
 	}
-	for n := 0; n < len(i.Args); n++ {
-		option := i.Args[n]
-		if option == "-o" || option == "+o" {
+	child := i
+	child.ShellEnvChanged, child.ClaudePrefixChanged = false, false
+	child.shellVariables, child.shellArrays = nil, nil
+	child.runtimeLine = false
+	nested, _ := lineCommands(child, body)
+	for _, command := range nested {
+		if _, denied := targetRequired(command); denied {
+			*commands = append(*commands, command)
+		}
+	}
+}
+
+// Login, interactive and noglob options do not consume an operand. Ignore
+// them only while locating a literal -c body for the denial scan.
+func literalCloudShellBody(args []string) (string, bool) {
+	var prefix []string
+	for n := 0; n < len(args); n++ {
+		option := args[n]
+		switch {
+		case option == "-o" || option == "+o":
+			if n+1 >= len(args) {
+				return "", false
+			}
+			prefix = append(prefix, args[n], args[n+1])
 			n++
 			continue
-		}
-		if !strings.HasPrefix(option, "-") || option == "--" {
-			return
-		}
-		if strings.HasPrefix(option, "--") || !strings.Contains(option, "c") {
+		case option == "--login":
+			continue
+		case !strings.HasPrefix(option, "-") || option == "--" || option == "-":
+			return "", false
+		case strings.HasPrefix(option, "--"):
+			prefix = append(prefix, option)
 			continue
 		}
-		_, _, prefixOK, noexec := shellFileArgument(i.Args[:n])
-		if !prefixOK || noexec {
-			return
-		}
-		if strings.Contains(option, "n") || n+1 >= len(i.Args) || i.unknownValue(i.Args[n+1]) {
-			return
-		}
-		child := i
-		child.ShellEnvChanged, child.ClaudePrefixChanged = false, false
-		child.shellVariables, child.shellArrays = nil, nil
-		child.runtimeLine = false
-		nested, _ := lineCommands(child, i.Args[n+1])
-		for _, command := range nested {
-			if _, denied := targetRequired(command); denied {
-				*commands = append(*commands, command)
+		option = strings.Map(func(flag rune) rune {
+			if strings.ContainsRune("lif", flag) {
+				return -1
 			}
+			return flag
+		}, option)
+		if strings.ContainsRune(option, 'c') {
+			_, _, prefixOK, noexec := shellFileArgument(prefix)
+			if !prefixOK || noexec || strings.ContainsRune(option, 'n') || n+1 >= len(args) {
+				return "", false
+			}
+			if shellRuntimeArguments(append(prefix, option, args[n+1])) {
+				return args[n+1], true
+			}
+			return "", false
 		}
-		return
+		if option != "-" {
+			prefix = append(prefix, option)
+		}
 	}
+	return "", false
 }
 
 func commandScript(i Input, redirs []*syntax.Redirect, commands *[]Input) error {
