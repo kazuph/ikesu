@@ -419,7 +419,7 @@ func (m *machineClient) workspaceCycleInput(event input.Event) bool {
 	if !ready {
 		return false
 	}
-	local, active := m.endpoints["local"], m.endpoints[m.active]
+	active := m.endpoints[m.active]
 	keys, _ := m.localKeys()
 	dir := workspaceCycleDirection(keys, event.Key)
 	if dir == 0 || workspaceCycleCommand(active.snapshot.SidebarConfig, event.Key) {
