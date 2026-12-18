@@ -447,8 +447,8 @@ func callMayChangeEnv(i Input, call *syntax.CallExpr) bool {
 			return true
 		}
 		if name == "printf" && len(words) > 1 {
-			// A literal format as the first operand rules out printf -v.
-			if format, ok := claudeLiteral(words[1]); ok && !strings.HasPrefix(format, "-") {
+			// A plain format rules out both printf -v and a %n assignment.
+			if format, ok := claudeLiteral(words[1]); ok && !strings.HasPrefix(format, "-") && !strings.ContainsAny(format, "%\\") {
 				return false
 			}
 		}
