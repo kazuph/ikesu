@@ -3,11 +3,12 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 
 	"github.com/kazuph/ikesu/internal/config"
 )
 
-const configUsage = "usage: ikesu config check | ikesu config notify --json | ikesu config migrate [--write] [--preserve-v1]"
+const configUsage = "usage: ikesu config check | ikesu config notify --json | ikesu config keys --json | ikesu config migrate [--write] [--preserve-v1]"
 
 func (r *runner) configCLI(args []string) int {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
@@ -19,6 +20,9 @@ func (r *runner) configCLI(args []string) int {
 	}
 	if len(args) == 2 && args[0] == "notify" && args[1] == "--json" {
 		return r.configNotify()
+	}
+	if len(args) == 2 && args[0] == "keys" && args[1] == "--json" {
+		return r.configKeys()
 	}
 	if len(args) != 1 || args[0] != "check" {
 		return usageErr(r, configUsage)
@@ -93,6 +97,72 @@ func (r *runner) configNotify() int {
 		return 1
 	}
 	raw, err := json.Marshal(c.NotifyJSON())
+	if err != nil {
+		fmt.Fprintln(r.errOut(), err)
+		return 1
+	}
+	fmt.Fprintln(r.out(), string(raw))
+	return 0
+}
+
+type configKeysAction struct {
+	Action string   `json:"action"`
+	Keys   []string `json:"keys"`
+}
+
+type configKeysCommand struct {
+	Key         string `json:"key"`
+	Type        string `json:"type"`
+	Description string `json:"description"`
+	Command     string `json:"command"`
+}
+
+type configKeysOutput struct {
+	Prefix   string              `json:"prefix"`
+	Actions  []configKeysAction  `json:"actions"`
+	Commands []configKeysCommand `json:"commands"`
+	Error    string              `json:"error,omitempty"`
+}
+
+// configKeys は、実際に効いているキーの割り当てを JSON で出す（Ikesu.app が
+// ⌘ を長押ししたときの早見表に使う）。設定が読めないときは、画面と同じく
+// 既定の割り当てを出し、error に理由を書く。
+func (r *runner) configKeys() int {
+	c, err := config.Load()
+	out := configKeysOutput{Prefix: c.Keys.Prefix, Actions: []configKeysAction{}, Commands: []configKeysCommand{}}
+	if out.Prefix == "" {
+		out.Prefix = "ctrl+b"
+	}
+	if err != nil {
+		out.Error = err.Error()
+	}
+	names := make([]string, 0, len(config.ActionDefaults))
+	for name := range config.ActionDefaults {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		bindings := c.ActionBindings(name)
+		if name == "workspace_search" {
+			bindings = c.WorkspaceSearchBindings()
+		}
+		keys := []string{}
+		for _, spec := range bindings {
+			if spec != "" {
+				keys = append(keys, spec)
+			}
+		}
+		if len(keys) > 0 {
+			out.Actions = append(out.Actions, configKeysAction{Action: name, Keys: keys})
+		}
+	}
+	for _, binding := range c.Keys.Command {
+		if binding.Key == "" {
+			continue
+		}
+		out.Commands = append(out.Commands, configKeysCommand{Key: binding.Key, Type: binding.Type, Description: binding.Description, Command: binding.Command})
+	}
+	raw, err := json.Marshal(out)
 	if err != nil {
 		fmt.Fprintln(r.errOut(), err)
 		return 1
