@@ -693,7 +693,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/childenv | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/claudeteam | 0 | 2 | 1 | 3 | 2 | 1 | 3 |
 | github.com/kazuph/ikesu/internal/cli | 32 | 48 | 7 | 7 | 48 | 7 | 7 |
-| github.com/kazuph/ikesu/internal/client | 64 | 43 | 348 | 368 | 44 | 348 | 368 |
+| github.com/kazuph/ikesu/internal/client | 64 | 43 | 358 | 379 | 44 | 358 | 379 |
 | github.com/kazuph/ikesu/internal/config | 0 | 5 | 4 | 5 | 5 | 4 | 5 |
 | github.com/kazuph/ikesu/internal/copybuf | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/detect | 1 | 3 | 3 | 3 | 3 | 3 | 3 |
@@ -716,7 +716,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/runtime | 38 | 41 | 43 | 75 | 42 | 43 | 75 |
 | github.com/kazuph/ikesu/internal/sandbox | 3 | 6 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 13 | 25 | 3 | 13 | 25 |
-| github.com/kazuph/ikesu/internal/server | 208 | 253 | 80 | 145 | 254 | 80 | 145 |
+| github.com/kazuph/ikesu/internal/server | 209 | 253 | 80 | 145 | 254 | 80 | 145 |
 | github.com/kazuph/ikesu/internal/session | 1 | 15 | 5 | 5 | 15 | 5 | 5 |
 | github.com/kazuph/ikesu/internal/sidebarplugin | 1 | 2 | 4 | 8 | 2 | 4 | 8 |
 | github.com/kazuph/ikesu/internal/snapshot | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
@@ -731,7 +731,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 814 | 959 | 815 | 1147 | 973 | 815 | 1149 |
+| 合計 | 815 | 959 | 825 | 1158 | 973 | 825 | 1160 |
 
 ## 有界全数検査 (1 件)
 
@@ -741,9 +741,9 @@ Go 1.27.5、スキーマ 2
 
 - github.com/kazuph/ikesu/internal/layout（テスト 11 ファイル） `89c57e143b30aa24b24aa5a2bb9e9b7c870030c8a2fb521d8ff6e9cde83bd69b`
 
-- github.com/kazuph/ikesu/internal/render（テスト 149 ファイル） `de0c38622ba1925ffc8375a6207f5ed48b9ff5d030b1b78e92c975d111adfa57`
+- github.com/kazuph/ikesu/internal/render（テスト 149 ファイル） `af6375f9a5f6cbceae8a7282fba80cabf32b90fa703ffc8caa3209c2f37042c9`
 
-- github.com/kazuph/ikesu/internal/tui（テスト 194 ファイル） `52db2b0a48fc66bea93e8fbcce0d9a76e57d76a8a1b634d9a9550b3f22e18f46`
+- github.com/kazuph/ikesu/internal/tui（テスト 194 ファイル） `e6214a5d114e1cdfefa32f57055a253e3a4d5a3f7a49de04e211baa2a2605f7f`
 
 ## Lean 4 の定理 (15 件)
 

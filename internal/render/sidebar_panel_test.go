@@ -80,7 +80,7 @@ func TestSidebarPanelKeepsHeadingInTinyHeights(t *testing.T) {
 	for _, h := range []int{1, 2, 3} {
 		f := NewFrame(40, 10)
 		r := layout.Rect{X: 0, Y: 2, W: 30, H: h}
-		drawSidebarPanelAt(f, panel, r, false)
+		drawSidebarPanelAt(f, panel, r, false, "")
 		heads := SidebarPanelHeadings(panel, r)
 		if len(heads) != 1 {
 			t.Fatalf("height %d: headings = %+v", h, heads)
@@ -129,7 +129,7 @@ func TestSidebarPanelHeadingShowsIntervalBadgeRightAligned(t *testing.T) {
 	for _, hideRules := range []bool{false, true} {
 		f := NewFrame(40, 10)
 		r := layout.Rect{X: 0, Y: 1, W: 26, H: 4}
-		drawSidebarPanelAt(f, panel, r, hideRules)
+		drawSidebarPanelAt(f, panel, r, hideRules, "")
 		heads := SidebarPanelHeadings(panel, r)
 		if len(heads) != 1 {
 			t.Fatalf("hideRules=%v headings=%+v", hideRules, heads)
@@ -152,7 +152,7 @@ func TestSidebarPanelHeadingShowsIntervalBadgeRightAligned(t *testing.T) {
 	// Narrow width 16: title truncates cleanly without colliding with flush-right badge.
 	fNarrow := NewFrame(40, 10)
 	rNarrow := layout.Rect{X: 0, Y: 1, W: 16, H: 4}
-	drawSidebarPanelAt(fNarrow, panel, rNarrow, false)
+	drawSidebarPanelAt(fNarrow, panel, rNarrow, false, "")
 	yNarrow := SidebarPanelHeadings(panel, rNarrow)[0].Rect.Y
 	lineNarrow := strings.TrimRight(frameLine(fNarrow, yNarrow), " ")
 	if !strings.Contains(lineNarrow, "…") || !strings.HasSuffix(lineNarrow, " ↻10m") || ansi.StringWidth(lineNarrow) != 16 {
@@ -162,10 +162,38 @@ func TestSidebarPanelHeadingShowsIntervalBadgeRightAligned(t *testing.T) {
 	// Ultra-narrow width 10 (< 2+4+1+4=11): omits badge to preserve title space.
 	fTiny := NewFrame(40, 10)
 	rTiny := layout.Rect{X: 0, Y: 1, W: 10, H: 4}
-	drawSidebarPanelAt(fTiny, panel, rTiny, false)
+	drawSidebarPanelAt(fTiny, panel, rTiny, false, "")
 	yTiny := SidebarPanelHeadings(panel, rTiny)[0].Rect.Y
 	lineTiny := frameLine(fTiny, yTiny)
 	if strings.Contains(lineTiny, "↻") {
 		t.Fatalf("ultra-narrow width should hide badge, got %q", lineTiny)
+	}
+}
+
+// The plugin heading ⌘J/⌘K rests on is highlighted like the other headings;
+// the others and the lines under it are not.
+func TestSidebarPanelHighlightsKeyFocusHeading(t *testing.T) {
+	panel := &SidebarPanel{Rules: true, Sections: []SidebarPanelSection{
+		{Key: "resources.1m.sh", Title: "マシン", Lines: []SidebarPanelLine{{Text: "CPU"}}},
+		{Key: "usage.5m.sh", Title: "usage", Lines: []SidebarPanelLine{{Text: "Claude"}}},
+	}}
+	r := layout.Rect{X: 0, Y: 0, W: 30, H: 8}
+	plain, focused := NewFrame(40, 10), NewFrame(40, 10)
+	drawSidebarPanelAt(plain, panel, r, false, "")
+	drawSidebarPanelAt(focused, panel, r, false, "usage.5m.sh")
+	heads := SidebarPanelHeadings(panel, r)
+	if len(heads) != 2 {
+		t.Fatalf("headings = %+v", heads)
+	}
+	for y := 0; y < r.H; y++ {
+		changed := false
+		for x := 0; x < r.W; x++ {
+			if plain.Cell(x, y).Style.Bg != focused.Cell(x, y).Style.Bg {
+				changed = true
+			}
+		}
+		if want := y == heads[1].Rect.Y; changed != want {
+			t.Fatalf("row %d highlighted=%v, want %v (focused heading at %d)", y, changed, want, heads[1].Rect.Y)
+		}
 	}
 }

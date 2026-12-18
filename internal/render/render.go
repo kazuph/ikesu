@@ -181,7 +181,9 @@ type Input struct {
 	WorkspacePreviews map[int]string
 	SelectedWorkspace *int
 	// SectionKeyFocus is the section heading ⌘J/⌘K rests on.
-	SectionKeyFocus  model.Section
+	SectionKeyFocus model.Section
+	// PanelKeyFocus is the plugin heading (its Key) ⌘J/⌘K rests on.
+	PanelKeyFocus    string
 	DropIndex        *int
 	DragSection      model.Section
 	DraggedWorkspace int
@@ -358,7 +360,7 @@ func composeInto(in Input, machines *MachineSidebar, version string, notice bool
 	if machines != nil {
 		machines.draw(f, in)
 	}
-	drawSidebarPanelAt(f, in.RightSidebarPanel, RightSidebarPanelRect(s, in.RightSidebarPanel), in.bandedSidebars)
+	drawSidebarPanelAt(f, in.RightSidebarPanel, RightSidebarPanelRect(s, in.RightSidebarPanel), in.bandedSidebars, in.PanelKeyFocus)
 	drawKoiDecoration(f, in, machines)
 	drawTabBar(f, s, in, out)
 	previewPalette := f.Palette
