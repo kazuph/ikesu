@@ -443,7 +443,16 @@ func callMayChangeEnv(i Input, call *syntax.CallExpr) bool {
 			words = words[1:]
 			continue
 		}
-		return awsEnvChangingCommands[name] || i.shellFunctions[name]
+		if i.shellFunctions[name] {
+			return true
+		}
+		if name == "printf" && len(words) > 1 {
+			// A literal format as the first operand rules out printf -v.
+			if format, ok := claudeLiteral(words[1]); ok && !strings.HasPrefix(format, "-") {
+				return false
+			}
+		}
+		return awsEnvChangingCommands[name]
 	}
 	return false
 }

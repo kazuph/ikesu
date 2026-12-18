@@ -217,6 +217,9 @@ func cloudTarget(i Input) targetInvocation {
 	var client, help bool
 	var projectNames []string
 	pos, ambiguous := targetArgs(cmd, rule, args, func(name, value string, joined bool) {
+		if joined && (i.unknownValue(name+"="+value) || i.unknownValue(name+value)) {
+			value = unresolvedPlaceholder
+		}
 		switch name {
 		case "--client":
 			client = !joined || value == "true"

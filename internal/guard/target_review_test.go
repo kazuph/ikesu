@@ -90,6 +90,7 @@ func TestReviewedAWSProfileAbbreviation(t *testing.T) {
 		{line: "aws --prof team-ro s3 ls", decision: "deny", rule: "target-required"},
 		askCase("aws --profile team-ro --prof team-ro s3 ls", "aws", TierL3, DestUnknown),
 		askCase("aws --profile team-ro --prof \"$PROFILE\" s3 ls", "aws", TierL3, ""),
+		askCase("aws --profile team-ro --prof=\"$PROFILE\" s3 ls", "aws", TierL3, ""),
 	})
 }
 
