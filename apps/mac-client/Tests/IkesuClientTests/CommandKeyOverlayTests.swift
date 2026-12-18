@@ -230,26 +230,70 @@ final class CommandPressRelayTests: XCTestCase {
     ],"commands":[],"inline_hints":["switch_workspace","next_workspace","previous_workspace"]}
     """
 
-    /// The actions ikesu draws in place leave the sheet only when the request
-    /// can reach it (Ghostty); with SwiftTerm they stay. A note says where
-    /// they went.
-    func testInlineRowsLeaveTheSheetOnlyWhenShownInPlace() throws {
+    /// The key list shows every ⌘ key, the in-place ones too (first).
+    func testKeyListShowsEveryCommandKey() throws {
         let keys = try XCTUnwrap(CommandShortcutCatalog.ikesuKeys(json: Data(json.utf8)))
         XCTAssertEqual(keys.inlineHints, ["switch_workspace", "next_workspace", "previous_workspace"])
-        let inPlace = CommandKeyOverlayController.ikesuRows(.loaded(keys), inlineShown: true)
-        XCTAssertEqual(inPlace.first?.label, CommandKeyOverlayController.inlineNote)
-        XCTAssertEqual(inPlace.dropFirst().map(\.keys), ["⌘[", "⌘F"])
-        XCTAssertEqual(CommandKeyOverlayController.ikesuRows(.loaded(keys), inlineShown: false).map(\.keys), ["⌘1…9", "⌘J", "⌘[", "⌘F"])
-        // Without inline_hints (an older ikesu) every ⌘ key stays.
+        XCTAssertEqual(CommandKeyOverlayController.ikesuRows(.loaded(keys)).map(\.keys), ["⌘1…9", "⌘J", "⌘[", "⌘F"])
         let old = try XCTUnwrap(CommandShortcutCatalog.ikesuKeys(json: Data(json.replacingOccurrences(of: #","inline_hints":["switch_workspace","next_workspace","previous_workspace"]"#, with: "").utf8)))
-        XCTAssertEqual(CommandKeyOverlayController.ikesuRows(.loaded(old), inlineShown: true).map(\.keys), ["⌘1…9", "⌘J", "⌘[", "⌘F"])
+        XCTAssertEqual(CommandKeyOverlayController.ikesuRows(.loaded(old)).map(\.keys), ["⌘1…9", "⌘J", "⌘[", "⌘F"])
+    }
+}
+
+final class KeyListSheetTests: XCTestCase {
+    private func controller(sent: @escaping (String) -> Void) -> (CommandKeyOverlayController, NSWindow) {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let loader = IkesuKeysLoader { IkesuKeys(rows: [CommandShortcut(keys: "⌘[", label: "back")], configError: nil, inlineHints: ["switch_workspace"]) }
+        let c = CommandKeyOverlayController(window: window, loader: loader, sendToTerminal: sent, monitorEvents: false)
+        c.requiresKeyWindow = false
+        return (c, window)
     }
 
-    /// When the in-place keys are the only ⌘ keys, the sheet says where they
-    /// are rather than that there are none.
-    func testOnlyInlineKeysSayWhereTheyAre() throws {
-        let only = #"{"prefix":"ctrl+t","actions":[{"action":"next_workspace","keys":["cmd+j"]}],"commands":[],"inline_hints":["switch_workspace","next_workspace","previous_workspace"]}"#
-        let keys = try XCTUnwrap(CommandShortcutCatalog.ikesuKeys(json: Data(only.utf8)))
-        XCTAssertEqual(CommandKeyOverlayController.ikesuRows(.loaded(keys), inlineShown: true).map(\.label), [CommandKeyOverlayController.inlineNote])
+    private func key(_ chars: String, code: UInt16, mods: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: 0, windowNumber: 0, context: nil,
+                         characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
+    }
+
+    /// ⌘/ opens the list and ⌘/ again closes it.
+    func testCommandSlashTogglesTheList() {
+        let (c, window) = controller { _ in }
+        defer { window.close() }
+        XCTAssertFalse(c.isSheetShown)
+        c.toggleSheet()
+        XCTAssertTrue(c.isSheetShown)
+        c.toggleSheet()
+        XCTAssertFalse(c.isSheetShown)
+    }
+
+    /// Esc closes the list and does not reach the terminal; other keys and
+    /// Esc with no list open go on as usual and leave the list as it is.
+    func testEscClosesWithoutReachingTheTerminal() {
+        let (c, window) = controller { _ in }
+        defer { window.close() }
+        c.toggleSheet()
+        let letter = key("j", code: 38, mods: .command)
+        XCTAssertTrue(c.filter(letter) === letter, "another key was held back")
+        XCTAssertTrue(c.isSheetShown, "another key closed the list")
+        XCTAssertNil(c.filter(key("\u{1b}", code: 53)), "Esc reached the terminal")
+        XCTAssertFalse(c.isSheetShown)
+        let esc = key("\u{1b}", code: 53)
+        XCTAssertTrue(c.filter(esc) === esc, "Esc with no list open was taken")
+    }
+
+    /// Holding ⌘ alone no longer opens the list; it only asks ikesu for the
+    /// in-place keys, and ends that when another key comes.
+    func testHoldSendsTheRequestAndOpensNothing() {
+        var sent: [String] = []
+        let (c, window) = controller { sent.append($0) }
+        defer { window.close() }
+        let loaded = expectation(description: "keys read")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { loaded.fulfill() }
+        wait(for: [loaded], timeout: 2)
+        c.beginHold()
+        XCTAssertFalse(c.isSheetShown)
+        XCTAssertEqual(sent, [CommandPressRelay.press])
+        _ = c.filter(key("j", code: 38, mods: .command))
+        XCTAssertEqual(sent, [CommandPressRelay.press, CommandPressRelay.release])
     }
 }

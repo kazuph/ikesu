@@ -240,8 +240,8 @@ struct CommandPressRelay {
         return Self.press
     }
 
-    /// The request to send when the keys arrive while the sheet is up: only
-    /// if ⌘ alone is still held, and once.
+    /// The request to send when the keys arrive during a hold (sheetShown:
+    /// the hold has begun): only if ⌘ alone is still held, and once.
     mutating func loaded(_ state: CommandKeyOverlayController.State, sheetShown: Bool, commandAlone: Bool) -> String? {
         guard sheetShown, commandAlone else { return nil }
         return held(state)
@@ -255,6 +255,15 @@ struct CommandPressRelay {
     }
 }
 
+/// Two things around ⌘:
+/// - ⌘ held alone for `holdDelay` tells ikesu (CommandPressRelay), which
+///   draws ⌘1…⌘9 and ⌘J/⌘K in place in its sidebar. Another key or
+///   modifier, a click, releasing ⌘, the app going to the background or a
+///   window change ends it. Nothing is drawn here for it.
+/// - The key list (⌘/, from the menu) is a sheet over the window with every
+///   ⌘ key of ikesu and of the app. ⌘/ again, Esc (which then does not reach
+///   the terminal) or a window change closes it. It takes no focus and no
+///   mouse events: other keys and clicks go where they always do.
 final class CommandKeyOverlayController {
     static let holdDelay: TimeInterval = 0.7
     /// Rows per column; the rest is summed up in one line.
@@ -271,26 +280,37 @@ final class CommandKeyOverlayController {
     private let loader: IkesuKeysLoader
     private(set) var state: State = .loading
     private var timer: Timer?
+    private var holding = false
     private var panel: NSPanel?
     private var monitor: Any?
     private var observers: [NSObjectProtocol] = []
     private var relay = CommandPressRelay()
     private let sendToTerminal: ((String) -> Void)?
+    /// Tests drive it with a window that is neither key nor on screen (and
+    /// so put nothing on the screen).
+    var requiresKeyWindow = true
 
-    init(window: NSWindow, loader: IkesuKeysLoader, sendToTerminal: ((String) -> Void)? = nil) {
+    private func usable(_ window: NSWindow) -> Bool {
+        !requiresKeyWindow || window.isKeyWindow && window.isVisible && !window.isMiniaturized
+    }
+
+    var isSheetShown: Bool { panel != nil }
+
+    init(window: NSWindow, loader: IkesuKeysLoader, sendToTerminal: ((String) -> Void)? = nil, monitorEvents: Bool = true) {
         self.window = window
         self.loader = loader
         self.sendToTerminal = sendToTerminal
         refresh()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel]) { [weak self] event in
-            self?.observe(event)
-            return event
+        if monitorEvents {
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel]) { [weak self] event in
+                self?.filter(event)
+            }
         }
         let center = NotificationCenter.default
-        observers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.cancel() })
+        observers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.endAll() })
         for name in [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification, NSWindow.willMiniaturizeNotification,
                      NSWindow.willEnterFullScreenNotification, NSWindow.willExitFullScreenNotification] {
-            observers.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in self?.cancel() })
+            observers.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in self?.endAll() })
         }
     }
 
@@ -303,48 +323,86 @@ final class CommandKeyOverlayController {
         flags.intersection([.command, .shift, .control, .option, .function, .capsLock]) == [.command]
     }
 
-    private func observe(_ event: NSEvent) {
-        guard event.type == .flagsChanged, Self.commandAlone(event.modifierFlags) else {
-            cancel()
-            return
+    /// Sees every key, modifier change and click before the app does. It
+    /// returns nil only for the Esc that closes the sheet.
+    func filter(_ event: NSEvent) -> NSEvent? {
+        if event.type == .keyDown, panel != nil, event.keyCode == 53,
+           event.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty {
+            endHold()
+            closeSheet()
+            return nil
         }
-        guard timer == nil, panel == nil else { return }
+        guard event.type == .flagsChanged, Self.commandAlone(event.modifierFlags) else {
+            endHold()
+            return event
+        }
+        guard timer == nil, !holding else { return event }
         timer = Timer.scheduledTimer(withTimeInterval: Self.holdDelay, repeats: false) { [weak self] _ in
             self?.timer = nil
             // ⌘ may have been released while no event reached the monitor.
             guard Self.commandAlone(NSEvent.modifierFlags) else { return }
-            self?.show()
+            self?.beginHold()
         }
+        return event
     }
 
-    private func cancel() {
+    /// ⌘ has been held alone long enough: ask ikesu for the in-place keys.
+    func beginHold() {
+        guard let window, usable(window) else { return }
+        holding = true
+        if let send = sendToTerminal, let press = relay.held(state) {
+            send(press)
+        }
+        // Pick up config edits and an ikesu updated meanwhile.
+        refresh()
+    }
+
+    private func endHold() {
         timer?.invalidate()
         timer = nil
+        holding = false
         if let release = relay.ended() {
             sendToTerminal?(release)
         }
-        if let panel {
-            panel.parent?.removeChildWindow(panel)
-            panel.orderOut(nil)
-            self.panel = nil
+    }
+
+    private func endAll() {
+        endHold()
+        closeSheet()
+    }
+
+    /// ⌘/ (the menu's キーの一覧): opens the key list, or closes it.
+    func toggleSheet() {
+        if panel != nil {
+            closeSheet()
+        } else {
+            openSheet()
         }
     }
 
-    /// Reads the keys again; a result arriving while the sheet is up redraws it.
+    private func closeSheet() {
+        guard let panel else { return }
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+        self.panel = nil
+    }
+
+    /// Reads the keys again; a result arriving while the sheet is up redraws
+    /// it, and one arriving during a hold sends the request then.
     private func refresh() {
         loader.load { [weak self] result in
             guard let self else { return }
             self.state = result.map { .loaded($0) } ?? .failed
             if self.panel != nil { self.layOut() }
             if let send = self.sendToTerminal,
-               let press = self.relay.loaded(self.state, sheetShown: self.panel != nil, commandAlone: Self.commandAlone(NSEvent.modifierFlags)) {
+               let press = self.relay.loaded(self.state, sheetShown: self.holding, commandAlone: Self.commandAlone(NSEvent.modifierFlags)) {
                 send(press)
             }
         }
     }
 
-    private func show() {
-        guard let window, window.isKeyWindow, window.isVisible, !window.isMiniaturized else { return }
+    private func openSheet() {
+        guard let window, usable(window) else { return }
         let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -352,10 +410,9 @@ final class CommandKeyOverlayController {
         panel.ignoresMouseEvents = true
         self.panel = panel
         layOut()
-        window.addChildWindow(panel, ordered: .above)
-        panel.orderFront(nil)
-        if let send = sendToTerminal, let press = relay.held(state) {
-            send(press)
+        if window.isVisible {
+            window.addChildWindow(panel, ordered: .above)
+            panel.orderFront(nil)
         }
         // Pick up config edits; the sheet redraws if they change it.
         refresh()
@@ -363,7 +420,7 @@ final class CommandKeyOverlayController {
 
     private func layOut() {
         guard let panel, let window else { return }
-        let content = Self.makeContent(state: state, app: CommandShortcutCatalog.menuShortcuts(NSApp.mainMenu), inlineShown: sendToTerminal != nil)
+        let content = Self.makeContent(state: state, app: CommandShortcutCatalog.menuShortcuts(NSApp.mainMenu))
         panel.contentView = content
         let visible = window.screen?.visibleFrame ?? window.frame
         var size = content.fittingSize
@@ -376,20 +433,9 @@ final class CommandKeyOverlayController {
         panel.setFrame(NSRect(origin: origin, size: size), display: true)
     }
 
-    /// Said in the sheet where the in-place keys went.
-    static let inlineNote = "⌘1〜9・⌘J/⌘K はサイドバーに表示中"
-
-    /// The ikesu rows; the in-place actions' rows only when inlineShown is
-    /// false (the request cannot reach ikesu, as with SwiftTerm).
-    static func ikesuRows(_ state: State, inlineShown: Bool = false) -> [CommandShortcut] {
+    /// The ikesu rows: every ⌘ key, the in-place ones (⌘1…⌘9, ⌘J/⌘K) first.
+    static func ikesuRows(_ state: State) -> [CommandShortcut] {
         if case let .loaded(keys) = state, !keys.inlineRows.isEmpty {
-            if inlineShown && !keys.inlineHints.isEmpty {
-                var rows = [CommandShortcut(keys: "", label: inlineNote)] + keys.rows
-                if keys.configError != nil {
-                    rows.insert(CommandShortcut(keys: "⚠︎", label: "設定を読めないため、既定の割り当て"), at: 0)
-                }
-                return rows
-            }
             return ikesuRows(.loaded(IkesuKeys(rows: keys.inlineRows + keys.rows, configError: keys.configError)))
         }
         switch state {
@@ -417,7 +463,7 @@ final class CommandKeyOverlayController {
         return out
     }
 
-    static func makeContent(state: State, app: [CommandShortcut], inlineShown: Bool = false) -> NSView {
+    static func makeContent(state: State, app: [CommandShortcut]) -> NSView {
         let effect = NSVisualEffectView()
         effect.material = .hudWindow
         effect.blendingMode = .behindWindow
@@ -427,7 +473,7 @@ final class CommandKeyOverlayController {
         effect.layer?.masksToBounds = true
 
         let columns = NSStackView(views: [
-            column(title: "ikesu", rows: fitted(ikesuRows(state, inlineShown: inlineShown))),
+            column(title: "ikesu", rows: fitted(ikesuRows(state))),
             column(title: "Ikesu.app", rows: fitted(app)),
         ])
         columns.orientation = .horizontal
