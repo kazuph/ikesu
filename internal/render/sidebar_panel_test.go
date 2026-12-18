@@ -80,7 +80,7 @@ func TestSidebarPanelKeepsHeadingInTinyHeights(t *testing.T) {
 	for _, h := range []int{1, 2, 3} {
 		f := NewFrame(40, 10)
 		r := layout.Rect{X: 0, Y: 2, W: 30, H: h}
-		drawSidebarPanelAt(f, panel, r, false, "")
+		drawSidebarPanelAt(f, panel, r, false, "", nil)
 		heads := SidebarPanelHeadings(panel, r)
 		if len(heads) != 1 {
 			t.Fatalf("height %d: headings = %+v", h, heads)
@@ -129,7 +129,7 @@ func TestSidebarPanelHeadingShowsIntervalBadgeRightAligned(t *testing.T) {
 	for _, hideRules := range []bool{false, true} {
 		f := NewFrame(40, 10)
 		r := layout.Rect{X: 0, Y: 1, W: 26, H: 4}
-		drawSidebarPanelAt(f, panel, r, hideRules, "")
+		drawSidebarPanelAt(f, panel, r, hideRules, "", nil)
 		heads := SidebarPanelHeadings(panel, r)
 		if len(heads) != 1 {
 			t.Fatalf("hideRules=%v headings=%+v", hideRules, heads)
@@ -152,7 +152,7 @@ func TestSidebarPanelHeadingShowsIntervalBadgeRightAligned(t *testing.T) {
 	// Narrow width 16: title truncates cleanly without colliding with flush-right badge.
 	fNarrow := NewFrame(40, 10)
 	rNarrow := layout.Rect{X: 0, Y: 1, W: 16, H: 4}
-	drawSidebarPanelAt(fNarrow, panel, rNarrow, false, "")
+	drawSidebarPanelAt(fNarrow, panel, rNarrow, false, "", nil)
 	yNarrow := SidebarPanelHeadings(panel, rNarrow)[0].Rect.Y
 	lineNarrow := strings.TrimRight(frameLine(fNarrow, yNarrow), " ")
 	if !strings.Contains(lineNarrow, "…") || !strings.HasSuffix(lineNarrow, " ↻10m") || ansi.StringWidth(lineNarrow) != 16 {
@@ -162,7 +162,7 @@ func TestSidebarPanelHeadingShowsIntervalBadgeRightAligned(t *testing.T) {
 	// Ultra-narrow width 10 (< 2+4+1+4=11): omits badge to preserve title space.
 	fTiny := NewFrame(40, 10)
 	rTiny := layout.Rect{X: 0, Y: 1, W: 10, H: 4}
-	drawSidebarPanelAt(fTiny, panel, rTiny, false, "")
+	drawSidebarPanelAt(fTiny, panel, rTiny, false, "", nil)
 	yTiny := SidebarPanelHeadings(panel, rTiny)[0].Rect.Y
 	lineTiny := frameLine(fTiny, yTiny)
 	if strings.Contains(lineTiny, "↻") {
@@ -179,8 +179,8 @@ func TestSidebarPanelHighlightsKeyFocusHeading(t *testing.T) {
 	}}
 	r := layout.Rect{X: 0, Y: 0, W: 30, H: 8}
 	plain, focused := NewFrame(40, 10), NewFrame(40, 10)
-	drawSidebarPanelAt(plain, panel, r, false, "")
-	drawSidebarPanelAt(focused, panel, r, false, "usage.5m.sh")
+	drawSidebarPanelAt(plain, panel, r, false, "", nil)
+	drawSidebarPanelAt(focused, panel, r, false, "usage.5m.sh", nil)
 	heads := SidebarPanelHeadings(panel, r)
 	if len(heads) != 2 {
 		t.Fatalf("headings = %+v", heads)

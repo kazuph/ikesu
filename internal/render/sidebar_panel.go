@@ -135,12 +135,19 @@ func SidebarPanelHeadings(p *SidebarPanel, r layout.Rect) []SidebarPanelHeading 
 }
 
 func drawSidebarPanel(f *Frame, s *model.AppState, in Input) {
-	drawSidebarPanelAt(f, in.SidebarPanel, leftSidebarPanelRect(s), in.bandedSidebars, in.PanelKeyFocus)
+	drawSidebarPanelAt(f, in.SidebarPanel, leftSidebarPanelRect(s), in.bandedSidebars, in.PanelKeyFocus, in.panelHints())
+}
+
+func (in Input) panelHints() map[string]string {
+	if in.CommandHints == nil {
+		return nil
+	}
+	return in.CommandHints.Panels
 }
 
 // drawSidebarPanelAt draws the panel in r; the heading whose Key is focus
 // (⌘J/⌘K rests on it) is highlighted like the other headings.
-func drawSidebarPanelAt(f *Frame, p *SidebarPanel, r layout.Rect, hideRules bool, focus string) {
+func drawSidebarPanelAt(f *Frame, p *SidebarPanel, r layout.Rect, hideRules bool, focus string, hints map[string]string) {
 	if p == nil || r.H <= 0 {
 		return
 	}
@@ -159,6 +166,7 @@ func drawSidebarPanelAt(f *Frame, p *SidebarPanel, r layout.Rect, hideRules bool
 			if focus != "" && sec.Key == focus {
 				drawMachineSelection(f, x, y, w)
 			}
+			drawCommandHint(f, x, y, w, hints[sec.Key])
 		default:
 			line := sec.Lines[row.line]
 			base := uv.Style{Fg: f.Palette.Text}

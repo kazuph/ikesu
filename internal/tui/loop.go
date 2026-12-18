@@ -36,6 +36,9 @@ func (a *App) onInput(ev input.Event) (selected bool) {
 		}
 	}()
 	defer benchstage.Span("ui.input")()
+	if a.commandKeyEvent(ev) {
+		return
+	}
 	switch ev.Kind {
 	case input.KindTerminalReport:
 		a.hostMouseReport(ev.Report)
@@ -486,6 +489,7 @@ func (a *App) onTick() {
 	a.refreshPaneMetadata()
 	a.refreshWorkspaceGit(now)
 	a.expireToast()
+	a.expireCommandHints(time.Now())
 	a.expireCopied(now)
 	select {
 	case a.processPollRequests <- a.sidebarConfig.ClaudeTeamsEnabled():
