@@ -6,74 +6,187 @@ import os
 ///
 ///     log show --last 10m --predicate 'subsystem == "dev.ikesu.client" AND category == "link"'
 ///
-/// Only URLs, paths, space and pane ids and command results are logged, never
-/// file contents. The volume is a few lines per click or browser event.
+/// The lines are public, so they never hold a URL, a path, command output or an
+/// error text. A link appears only as its shape — scheme, host for web links,
+/// extension and length — and a short hash that is the same at every step for
+/// the same link, so one click can be followed through the log. Credentials,
+/// queries and fragments never reach the line; the hash is salted per process.
 public enum LinkOpenLog {
     public static let subsystem = "dev.ikesu.client"
     public static let category = "link"
 
     private static let logger = Logger(subsystem: subsystem, category: category)
+    private static let processSalt = UInt64.random(in: 1...UInt64.max)
 
-    /// `step key=value key=value`; a missing value is `-`, and a value with
-    /// spaces, quotes or line breaks is quoted so each field stays one token.
-    public static func format(_ step: String, _ fields: KeyValuePairs<String, Any?> = [:]) -> String {
-        var line = step
+    /// A field value. Only fixed identifiers, numbers and link shapes exist;
+    /// there is no way to put free text into a line.
+    public enum Value {
+        case id(String?)
+        case bool(Bool?)
+        case number(Int?)
+        case link(String?)
+
+        public static func int<T: BinaryInteger>(_ value: T?) -> Value { .number(value.map { Int(clamping: $0) }) }
+    }
+
+    public static func format(_ step: String, _ fields: KeyValuePairs<String, Value> = [:], salt: UInt64 = 0) -> String {
+        var line = identifier(step)
         for (key, value) in fields {
-            line += " " + key + "=" + render(value)
+            line += " " + identifier(key) + "=" + render(value, salt: salt)
         }
         return line
     }
 
-    public static func log(_ step: String, _ fields: KeyValuePairs<String, Any?> = [:]) {
-        let line = format(step, fields)
+    public static func log(_ step: String, _ fields: KeyValuePairs<String, Value> = [:]) {
+        let line = format(step, fields, salt: processSalt)
         logger.log("\(line, privacy: .public)")
     }
 
-    static let maxValueLength = 600
+    static let maxIdentifierLength = 64
 
-    private static func render(_ value: Any?) -> String {
-        guard let value else { return "-" }
-        var text: String
+    /// Ids are step names, branch names and the ids ikesu hands out (s169,
+    /// p7, s169::t838, client ids). Anything else becomes `?`.
+    static func identifier(_ raw: String) -> String {
+        guard !raw.isEmpty, raw.count <= maxIdentifierLength,
+              raw.unicodeScalars.allSatisfy({ allowedIDScalars.contains($0) }) else { return "?" }
+        return raw
+    }
+
+    private static let allowedIDScalars = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.:-|")
+
+    private static func render(_ value: Value, salt: UInt64) -> String {
         switch value {
-        case let optional as OptionalProtocol:
-            guard let wrapped = optional.wrappedValue else { return "-" }
-            return render(wrapped)
-        case let bool as Bool:
-            text = bool ? "true" : "false"
-        case let strings as [String]:
-            text = "[" + strings.map { render($0) }.joined(separator: ",") + "]"
-            return text
-        default:
-            text = String(describing: value)
+        case let .id(raw):
+            return raw.map(identifier) ?? "-"
+        case let .bool(raw):
+            return raw.map { $0 ? "true" : "false" } ?? "-"
+        case let .number(raw):
+            return raw.map(String.init) ?? "-"
+        case let .link(raw):
+            return raw.map { linkShape($0, salt: salt) } ?? "-"
         }
-        if text.count > maxValueLength {
-            text = String(text.prefix(maxValueLength)) + "…"
+    }
+
+    /// `kind/ext/len#hash`, e.g. `file/html/71#3fa2c81d` or `https:example.com/-/9#…`.
+    static func linkShape(_ raw: String, salt: UInt64) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "empty" }
+        let parts = linkParts(trimmed)
+        let ext = parts.path.split(separator: "/").last.map { name -> String in
+            guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return "-" }
+            let ext = String(name[name.index(after: dot)...]).lowercased()
+            return ext.count <= 8 && ext.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) && $0.isASCII }) ? ext : "?"
+        } ?? "-"
+        var kind = parts.scheme
+        if let host = parts.host {
+            kind += ":" + identifier(host.lowercased())
         }
-        if text.isEmpty {
-            return "\"\""
+        let hash = String(fnv1a(parts.identity, salt: salt) & 0xffff_ffff, radix: 16)
+        return "\(kind)/\(ext)/\(parts.path.count)#\(hash)"
+    }
+
+    /// The scheme, host and decoded path of a link, without user info, query
+    /// or fragment. A bare path counts as a file link, so the same file has
+    /// the same identity whether a step saw `/a/b.html` or `file:///a/b.html`.
+    private static func linkParts(_ raw: String) -> (scheme: String, host: String?, path: String, identity: String) {
+        if raw.hasPrefix("/") || raw.hasPrefix("~/") {
+            let path = stripQueryAndFragment(raw)
+            return ("file", nil, path, "file:" + path)
         }
-        if text.contains(where: { $0 == " " || $0 == "\"" || $0 == "\n" || $0 == "\r" || $0 == "\t" || $0 == "=" }) {
-            let escaped = text
-                .replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "\"", with: "\\\"")
-                .replacingOccurrences(of: "\n", with: "\\n")
-                .replacingOccurrences(of: "\r", with: "\\r")
-                .replacingOccurrences(of: "\t", with: "\\t")
-            return "\"" + escaped + "\""
+        if let components = URLComponents(string: raw), let scheme = components.scheme?.lowercased(), !scheme.isEmpty {
+            let path = components.path.removingPercentEncoding ?? components.path
+            if scheme == "file" {
+                return ("file", nil, path, "file:" + path)
+            }
+            let host = components.host?.isEmpty == false ? components.host : nil
+            let safeScheme = identifier(scheme)
+            return (safeScheme, host, path, safeScheme + "://" + (host ?? "") + path)
+        }
+        // Not a URL Foundation can parse (unencoded characters): fall back to
+        // the text before any query or fragment.
+        if let range = raw.range(of: "://") {
+            let scheme = identifier(String(raw[..<range.lowerBound]).lowercased())
+            var rest = stripQueryAndFragment(String(raw[range.upperBound...]))
+            if scheme == "file" {
+                return ("file", nil, rest, "file:" + rest)
+            }
+            var host: String?
+            if let slash = rest.firstIndex(of: "/") {
+                host = String(rest[..<slash])
+                rest = String(rest[slash...])
+            } else {
+                host = rest
+                rest = ""
+            }
+            if let at = host?.lastIndex(of: "@") {
+                host = String(host![host!.index(after: at)...])
+            }
+            return (scheme, host, rest, scheme + "://" + (host ?? "") + rest)
+        }
+        let path = stripQueryAndFragment(raw)
+        return ("other", nil, path, "other:" + path)
+    }
+
+    private static func stripQueryAndFragment(_ text: String) -> String {
+        if let cut = text.firstIndex(where: { $0 == "?" || $0 == "#" }) {
+            return String(text[..<cut])
         }
         return text
     }
-}
 
-private protocol OptionalProtocol {
-    var wrappedValue: Any? { get }
-}
-
-extension Optional: OptionalProtocol {
-    fileprivate var wrappedValue: Any? {
-        switch self {
-        case let .some(value): return value
-        case .none: return nil
+    private static func fnv1a(_ text: String, salt: UInt64) -> UInt64 {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325 ^ salt
+        for byte in text.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x0000_0100_0000_01b3
         }
+        return hash
     }
+
+    /// A fixed class for an ikesu CLI's stderr, from the error codes ikesu
+    /// prints; the text itself is never logged.
+    public static func stderrClass(_ data: Data) -> String {
+        if data.isEmpty { return "none" }
+        let text = String(decoding: data.prefix(4096), as: UTF8.self)
+        for entry in knownErrorCodes where text.contains(entry.needle) {
+            return entry.label
+        }
+        return "other"
+    }
+
+    /// Extracts only safe structured fields from `ikesu browser <subcommand>` args.
+    /// Raw arguments are never logged.
+    public static func parseBrowserCommandArgs(_ args: [String]) -> (url: String?, side: String?, workspace: String?) {
+        var url: String?
+        var side: String?
+        var workspace: String?
+        var idx = 0
+        while idx < args.count {
+            let arg = args[idx]
+            if arg == "--side", idx + 1 < args.count {
+                side = args[idx + 1]
+                idx += 2
+            } else if arg == "--workspace", idx + 1 < args.count {
+                workspace = args[idx + 1]
+                idx += 2
+            } else if arg.hasPrefix("--") {
+                idx += 1
+            } else {
+                if url == nil { url = arg }
+                idx += 1
+            }
+        }
+        return (url, side, workspace)
+    }
+
+    static let knownErrorCodes: [(needle: String, label: String)] = [
+        ("target_required", "target_required"),
+        ("invalid_request", "invalid_request"),
+        ("not_found", "not_found"),
+        ("unknown_method", "unknown_method"),
+        ("unavailable", "unavailable"),
+        ("permission_denied", "permission_denied"),
+        ("connection refused", "connection_refused"),
+        ("no such file", "no_such_file"),
+    ]
 }

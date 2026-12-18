@@ -249,6 +249,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     private var closedTabsByContext: [String: [ClosedBrowserTab]] = [:]
     private var faviconCache: [String: NSImage] = [:]
     private var activeDownloads: [ObjectIdentifier: URL] = [:]
+    private var trackedLinkWebViews: Set<ObjectIdentifier> = []
     /// Remote files being fetched for copy or download, by their folder.
     private var shownFileFetches: [(folder: URL, fetch: BrowserShownFileFetch)] = []
     private var copySequence = 0
@@ -1146,17 +1147,20 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     func openURL(_ raw: String, inNewTab: Bool = true, persistToWorkspace: Bool = true) {
         guard let normalized = URLNormalizer.normalize(raw), URL(string: normalized) != nil else {
-            LinkOpenLog.log("browser.open_url", ["result": "invalid_url", "raw": raw])
+            LinkOpenLog.log("browser.open_url", ["result": .id("invalid_url"), "raw": .link(raw)])
             return
         }
         let key = contextBucketKey()
         var tabs = tabsByContext[key] ?? []
+        let loadedView = viewIfLoaded
 
         // Reuse an already-open tab with the exact same URL.
         if let existingIdx = tabs.firstIndex(where: { $0.urlString == normalized }) {
             LinkOpenLog.log("browser.open_url", [
-                "result": "reuse_tab", "url": normalized, "bucket": key, "index": existingIdx, "tabs": tabs.count,
-                "context": currentContextKey, "hidden": view.isHidden, "in_window": view.window != nil,
+                "result": .id("reuse_tab"), "url": .link(normalized), "bucket": .id(key),
+                "index": .int(existingIdx), "tabs": .int(tabs.count),
+                "context": .id(currentContextKey), "hidden": .bool(loadedView?.isHidden),
+                "in_window": .bool(loadedView.map { $0.window != nil }),
             ])
             activeTabIndexByContext[key] = existingIdx
             loadedContextKey = currentContextKey
@@ -1171,20 +1175,25 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             return
         }
 
+        let currentTab = activeTab()
+        let openInNew = inNewTab && !(currentTab?.urlString.isEmpty ?? true)
         LinkOpenLog.log("browser.open_url", [
-            "result": inNewTab && !(activeTab()?.urlString.isEmpty ?? true) ? "new_tab" : "current_tab",
-            "url": normalized, "bucket": key, "tabs": tabs.count, "context": currentContextKey,
-            "hidden": view.isHidden, "in_window": view.window != nil,
+            "result": .id(openInNew ? "new_tab" : "current_tab"),
+            "url": .link(normalized), "bucket": .id(key), "tabs": .int(tabs.count),
+            "context": .id(currentContextKey), "hidden": .bool(loadedView?.isHidden),
+            "in_window": .bool(loadedView.map { $0.window != nil }),
         ])
-        if inNewTab, let current = activeTab(), !current.urlString.isEmpty {
+        if openInNew {
             let newTab = BrowserPageTab(urlString: normalized, title: "", webView: makeWebView())
             tabs.append(newTab)
             tabsByContext[key] = tabs
             activeTabIndexByContext[key] = tabs.count - 1
             attachWebView(newTab.webView)
             showActiveTab()
+            trackedLinkWebViews.insert(ObjectIdentifier(newTab.webView))
         } else {
-            _ = ensureContextHasTab()
+            let tab = ensureContextHasTab()
+            trackedLinkWebViews.insert(ObjectIdentifier(tab.webView))
         }
 
         loadURLString(normalized, persistToWorkspace: persistToWorkspace)
@@ -2226,6 +2235,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         let wvID = ObjectIdentifier(webView)
+        if trackedLinkWebViews.remove(wvID) != nil {
+            LinkOpenLog.log("browser.navigation", ["result": .id("finish"), "context": .id(currentContextKey)])
+        }
         let effectiveURLString: String?
         if let originalVideo = videoViewerOriginalURLByWebView[wvID],
            let tmpViewer = videoViewerTempFiles[wvID],
@@ -2412,10 +2424,24 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if trackedLinkWebViews.remove(ObjectIdentifier(webView)) != nil {
+            let nsError = error as NSError
+            LinkOpenLog.log("browser.navigation", [
+                "result": .id("provisional_fail"), "error_domain": .id(nsError.domain),
+                "error_code": .int(nsError.code), "context": .id(currentContextKey),
+            ])
+        }
         handleNavigationError(error)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if trackedLinkWebViews.remove(ObjectIdentifier(webView)) != nil {
+            let nsError = error as NSError
+            LinkOpenLog.log("browser.navigation", [
+                "result": .id("fail"), "error_domain": .id(nsError.domain),
+                "error_code": .int(nsError.code), "context": .id(currentContextKey),
+            ])
+        }
         handleNavigationError(error)
     }
 

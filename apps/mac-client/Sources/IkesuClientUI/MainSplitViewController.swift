@@ -169,7 +169,7 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
             }
         }
         browserPane.onAllTabsClosed = { [weak self] in
-            LinkOpenLog.log("browser.all_tabs_closed", ["ws": self?.currentBrowserContext?.workspaceID])
+            LinkOpenLog.log("browser.all_tabs_closed", ["ws": .id(self?.currentBrowserContext?.workspaceID)])
             self?.collapseBrowserPane()
         }
     }
@@ -330,14 +330,10 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
 
     func switchBrowserContext(_ context: BrowserTabContext) {
         let previousWorkspace = currentBrowserContext?.workspaceID
+        let previousKey = currentBrowserContext?.key
+        let wasCollapsed = isBrowserCollapsed
         currentBrowserContext = context
         let pending = pendingWorkspaceBrowserUpdates.removeValue(forKey: context.workspaceID)
-        if previousWorkspace != context.workspaceID || pending != nil {
-            LinkOpenLog.log("split.switch_context", [
-                "from": previousWorkspace, "to": context.workspaceID, "key": context.key,
-                "pending_open": pending.map { $0.open }, "pending_action": pending?.action, "pending_url": pending?.url,
-            ])
-        }
         if let pending {
             mutateTabState(for: context.key) { tab in
                 tab.open = pending.open
@@ -358,6 +354,18 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         let targetCollapsed = !state.open
         let targetLeft = state.browserOnLeft
         let layoutChanged = (isBrowserCollapsed != targetCollapsed) || (isBrowserOnLeft != targetLeft)
+
+        if previousWorkspace != context.workspaceID || pending != nil || wasCollapsed != targetCollapsed {
+            LinkOpenLog.log("split.switch_context", [
+                "from_ws": .id(previousWorkspace), "to_ws": .id(context.workspaceID),
+                "from_key": .id(previousKey), "to_key": .id(context.key),
+                "was_collapsed": .bool(wasCollapsed), "collapsed": .bool(targetCollapsed),
+                "restored_open": .bool(state.open),
+                "reason": .id(pending != nil ? "pending" : (wasCollapsed != targetCollapsed ? "tab_state" : "workspace_change")),
+                "pending_open": .bool(pending?.open), "pending_action": .id(pending?.action),
+                "pending_url": .link(pending?.url),
+            ])
+        }
 
         isBrowserCollapsed = targetCollapsed
         isBrowserOnLeft = targetLeft
@@ -449,20 +457,29 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
 
     func applyBrowserEvent(_ event: BrowserWatchEvent) {
         let state = event.browser
-        LinkOpenLog.log("server.browser_event", [
-            "event": event.event, "action": event.action, "ws": state.workspaceID, "open": state.open,
-            "rev": state.revision, "applied_rev": lastAppliedBrowserRevision, "url": state.url,
-            "current_ws": currentBrowserContext?.workspaceID,
-        ])
         if event.event == "snapshot" {
+            LinkOpenLog.log("server.browser_event", [
+                "event": .id("snapshot"), "ws": .id(state.workspaceID), "open": .bool(state.open),
+                "rev": .int(state.revision), "applied_rev": .int(lastAppliedBrowserRevision),
+                "current_ws": .id(currentBrowserContext?.workspaceID),
+            ])
             lastAppliedBrowserRevision = max(lastAppliedBrowserRevision, state.revision)
             lastAppliedReloadSeq = max(lastAppliedReloadSeq, state.reloadSeq)
             return
         }
         if state.revision > 0 && state.revision < lastAppliedBrowserRevision {
-            LinkOpenLog.log("server.browser_event.skip", ["reason": "stale_revision", "rev": state.revision])
+            LinkOpenLog.log("server.browser_event.skip", [
+                "reason": .id("stale_revision"), "rev": .int(state.revision),
+                "applied_rev": .int(lastAppliedBrowserRevision), "ws": .id(state.workspaceID),
+            ])
             return
         }
+        LinkOpenLog.log("server.browser_event", [
+            "event": .id(event.event), "action": .id(event.action), "ws": .id(state.workspaceID),
+            "open": .bool(state.open), "rev": .int(state.revision),
+            "applied_rev": .int(lastAppliedBrowserRevision), "url": .link(state.url),
+            "current_ws": .id(currentBrowserContext?.workspaceID),
+        ])
         if state.revision > 0 {
             lastAppliedBrowserRevision = state.revision
         }
@@ -500,7 +517,7 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
                 merged.revision = max(merged.revision, state.revision)
                 pendingWorkspaceBrowserUpdates[targetWS] = merged
                 if !currentWS.isEmpty {
-                    LinkOpenLog.log("server.browser_event.pending", ["ws": targetWS, "current_ws": currentWS, "open": merged.open, "url": merged.url])
+                    LinkOpenLog.log("server.browser_event.pending", ["ws": .id(targetWS), "current_ws": .id(currentWS), "open": .bool(merged.open), "url": .link(merged.url)])
                     return
                 }
             }
@@ -508,8 +525,9 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
 
         let wasCollapsed = isBrowserCollapsed
         LinkOpenLog.log("server.browser_event.apply", [
-            "ws": currentBrowserContext?.workspaceID, "open": state.open, "was_collapsed": wasCollapsed,
-            "action": action, "url": effectiveURL,
+            "ws": .id(currentBrowserContext?.workspaceID), "open": .bool(state.open),
+            "was_collapsed": .bool(wasCollapsed), "collapsed": .bool(!state.open),
+            "action": .id(action), "url": .link(effectiveURL),
         ])
         setBrowserLayout(open: state.open, browserOnLeft: targetLeft)
 
@@ -555,7 +573,7 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
     }
 
     func toggleBrowserPane() {
-        LinkOpenLog.log("split.toggle", ["ws": currentBrowserContext?.workspaceID, "collapse": !isBrowserCollapsed])
+        LinkOpenLog.log("split.toggle", ["ws": .id(currentBrowserContext?.workspaceID), "collapse": .bool(!isBrowserCollapsed)])
         isBrowserCollapsed.toggle()
         mutateCurrentTabState { tab in
             tab.open = !isBrowserCollapsed
@@ -573,13 +591,13 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
 
     func openURLInBrowser(_ rawURL: String, inNewTab: Bool = true) {
         guard let normalized = URLNormalizer.normalize(rawURL) else {
-            LinkOpenLog.log("split.open_url", ["result": "normalize_failed", "raw": rawURL])
+            LinkOpenLog.log("split.open_url", ["result": .id("normalize_failed"), "raw": .link(rawURL)])
             return
         }
         let wasCollapsed = isBrowserCollapsed
         LinkOpenLog.log("split.open_url", [
-            "url": normalized, "was_collapsed": wasCollapsed, "ws": currentBrowserContext?.workspaceID,
-            "key": currentBrowserContext?.key, "new_tab": inNewTab,
+            "url": .link(normalized), "was_collapsed": .bool(wasCollapsed), "ws": .id(currentBrowserContext?.workspaceID),
+            "key": .id(currentBrowserContext?.key), "new_tab": .bool(inNewTab),
         ])
         isBrowserCollapsed = false
         mutateCurrentTabState { tab in
@@ -597,7 +615,7 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
 
     func collapseBrowserPane() {
         guard !isBrowserCollapsed else { return }
-        LinkOpenLog.log("split.collapse", ["ws": currentBrowserContext?.workspaceID])
+        LinkOpenLog.log("split.collapse", ["ws": .id(currentBrowserContext?.workspaceID)])
         isBrowserCollapsed = true
         mutateCurrentTabState { tab in
             tab.open = false
