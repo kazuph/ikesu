@@ -743,7 +743,7 @@ Go 1.27.5、スキーマ 2
 
 - github.com/kazuph/ikesu/internal/render（テスト 150 ファイル） `a8ee3844773020e555d2e6ff92ae4d91f807c9ba79bf3e95a83dee932e740c21`
 
-- github.com/kazuph/ikesu/internal/tui（テスト 196 ファイル） `9d2cb9c34dbc5309d20c86111fe9bc59cd83cacedba5e6b37a175d71bcb61df5`
+- github.com/kazuph/ikesu/internal/tui（テスト 196 ファイル） `10b68f436b6dbc69fd6120fce544315355b3a94e1adae690b966999ddcd2b4d1`
 
 ## Lean 4 の定理 (15 件)
 
