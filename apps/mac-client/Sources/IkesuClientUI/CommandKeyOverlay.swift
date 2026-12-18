@@ -103,9 +103,12 @@ enum CommandShortcutCatalog {
             }
         }
         for command in decoded.commands ?? [] {
-            guard let keys = commandKeys(command.key) else { continue }
             let description = (command.description ?? "").trimmingCharacters(in: .whitespaces)
-            rows.append(CommandShortcut(keys: keys, label: description.isEmpty ? commandName(command.command ?? "") : description))
+            let label = description.isEmpty ? commandName(command.command ?? "") : description
+            // A range that only partly applies comes as several keys.
+            for spec in command.key.split(separator: " ") {
+                if let keys = commandKeys(String(spec)) { rows.append(CommandShortcut(keys: keys, label: label)) }
+            }
         }
         return rows
     }
@@ -148,8 +151,12 @@ enum CommandShortcutCatalog {
 
     /// A command without a description is shown by its program name only, so
     /// a long line or a value in its arguments does not reach the screen.
+    /// Anything that is not plainly a program path (an assignment such as
+    /// TOKEN=value, quotes, shell syntax, a line break) is shown as コマンド.
     static func commandName(_ command: String) -> String {
-        let first = command.split(whereSeparator: { $0 == " " || $0 == "\t" }).first.map(String.init) ?? ""
+        let first = command.trimmingCharacters(in: .whitespaces).split(whereSeparator: { $0 == " " || $0 == "\t" }).first.map(String.init) ?? ""
+        let plain = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-/~+@")
+        guard !first.isEmpty, first.unicodeScalars.allSatisfy(plain.contains), !command.contains("\n") else { return "コマンド" }
         let name = (first as NSString).lastPathComponent
         return name.isEmpty ? "コマンド" : name
     }
@@ -431,7 +438,10 @@ final class IkesuKeysLoader {
         }
     }
 
-    /// Runs the CLI and gives up after `deadline`, ending only its own child.
+    /// Runs the CLI and gives up after `deadline`. It returns only after its
+    /// own child has exited: a child that ignores SIGTERM gets SIGKILL. The
+    /// output is read as it comes, so a grandchild holding the pipe open
+    /// cannot keep it waiting: once the child exits, what it wrote is used.
     static func runIkesu(ikesuBin: String, environment: [String: String], deadline: TimeInterval = deadline) -> IkesuKeys? {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: ikesuBin)
@@ -441,27 +451,39 @@ final class IkesuKeysLoader {
         proc.standardOutput = out
         proc.standardError = FileHandle.nullDevice
         let exited = DispatchSemaphore(value: 0)
+        let eof = DispatchSemaphore(value: 0)
+        let lock = NSLock()
+        var data = Data()
         proc.terminationHandler = { _ in exited.signal() }
+        out.fileHandleForReading.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+                eof.signal()
+                return
+            }
+            lock.lock(); data.append(chunk); lock.unlock()
+        }
+        defer {
+            out.fileHandleForReading.readabilityHandler = nil
+            try? out.fileHandleForReading.close()
+        }
         do {
             try proc.run()
         } catch {
             return nil
         }
-        var data = Data()
-        let reader = DispatchQueue(label: "ikesu.keys.read")
-        let readDone = DispatchSemaphore(value: 0)
-        reader.async {
-            data = out.fileHandleForReading.readDataToEndOfFile()
-            readDone.signal()
-        }
         if exited.wait(timeout: .now() + deadline) == .timedOut {
             proc.terminate()
-            _ = exited.wait(timeout: .now() + 1)
+            if exited.wait(timeout: .now() + 1) == .timedOut {
+                kill(proc.processIdentifier, SIGKILL)
+                exited.wait()
+            }
             return nil
         }
-        // A grandchild holding the pipe open must not keep this waiting, and
-        // the data is not touched until the reader has finished with it.
-        guard readDone.wait(timeout: .now() + 1) == .success, proc.terminationStatus == 0 else { return nil }
-        return CommandShortcutCatalog.ikesuKeys(json: data)
+        _ = eof.wait(timeout: .now() + 1)
+        guard proc.terminationStatus == 0 else { return nil }
+        lock.lock(); let output = data; lock.unlock()
+        return CommandShortcutCatalog.ikesuKeys(json: output)
     }
 }

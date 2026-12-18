@@ -91,3 +91,26 @@ func TestCanonicalChord(t *testing.T) {
 		}
 	}
 }
+
+// The client opens the space search before it looks at the prefix, and a
+// range that only partly overlaps keeps the digits nothing else takes.
+func TestEffectiveKeysSearchFirstAndFreeDigits(t *testing.T) {
+	t.Parallel()
+	actions, _ := effectiveFrom(t, `
+[keys]
+prefix = "cmd+1"
+workspace_search = "cmd+f"
+switch_workspace = "cmd+1..9"
+`)
+	got := actionKeys(actions)
+	if want := []string{"cmd+f", "prefix+/"}; !reflect.DeepEqual(got["workspace_search"], want) {
+		t.Errorf("workspace_search = %v, want %v", got["workspace_search"], want)
+	}
+	if want := []string{"cmd+2", "cmd+3", "cmd+4", "cmd+5", "cmd+6", "cmd+7", "cmd+8", "cmd+9"}; !reflect.DeepEqual(got["switch_workspace"], want) {
+		t.Errorf("switch_workspace = %v, want %v", got["switch_workspace"], want)
+	}
+	actions, _ = effectiveFrom(t, "[keys]\nprefix = \"cmd+f\"\nworkspace_search = \"cmd+f\"\n")
+	if got := actionKeys(actions)["workspace_search"]; len(got) == 0 || got[0] != "cmd+f" {
+		t.Errorf("search on the prefix's key = %v, want cmd+f first", got)
+	}
+}

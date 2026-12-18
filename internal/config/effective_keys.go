@@ -32,28 +32,54 @@ func (c Config) EffectiveKeys() ([]EffectiveAction, []EffectiveCommand) {
 	}
 	prefix, prefixErr := ParseChord(prefixSpec)
 	var taken []Chord
-	claim := func(spec string) (string, bool) {
-		chord, err := ParseChord(spec)
-		if err != nil || prefixErr == nil && chordsOverlap(prefix, chord) {
-			return "", false
+	free := func(chord Chord, skipPrefix bool) bool {
+		if !skipPrefix && prefixErr == nil && chordsOverlap(prefix, chord) {
+			return false
 		}
 		for _, prev := range taken {
 			if chordsOverlap(prev, chord) {
-				return "", false
+				return false
 			}
 		}
-		taken = append(taken, chord)
-		return CanonicalChord(chord, spec), true
+		return true
 	}
+	// claim takes the keys of spec that nothing earlier owns. An indexed
+	// chord that only partly overlaps keeps its free digits, one by one.
+	claim := func(spec string, skipPrefix bool) []string {
+		chord, err := ParseChord(spec)
+		if err != nil {
+			return nil
+		}
+		if free(chord, skipPrefix) {
+			taken = append(taken, chord)
+			return []string{CanonicalChord(chord, spec)}
+		}
+		if !chord.Indexed {
+			return nil
+		}
+		var keys []string
+		for code := '1'; code <= '9'; code++ {
+			digit := Chord{Key: chord.Key, Prefix: chord.Prefix}
+			digit.Key.Code = code
+			if free(digit, skipPrefix) {
+				taken = append(taken, digit)
+				keys = append(keys, CanonicalChord(digit, string(code)))
+			}
+		}
+		return keys
+	}
+	// The space search is taken before the prefix and every other key
+	// (the client opens it before it looks at the prefix).
+	searchKeys := claimAll(c.WorkspaceSearchBindings(), func(spec string) []string { return claim(spec, true) })
 	var commands []EffectiveCommand
 	for _, binding := range c.Keys.Command {
-		if key, ok := claim(binding.Key); ok {
-			commands = append(commands, EffectiveCommand{Key: key, Type: binding.Type, Description: binding.Description, Command: binding.Command})
+		if keys := claim(binding.Key, false); len(keys) > 0 {
+			commands = append(commands, EffectiveCommand{Key: strings.Join(keys, " "), Type: binding.Type, Description: binding.Description, Command: binding.Command})
 		}
 	}
 	names := make([]string, 0, len(ActionDefaults))
 	for name := range ActionDefaults {
-		if name == "fullscreen" || name == "remote_image_paste" || strings.HasPrefix(name, "navigate_") {
+		if name == "fullscreen" || name == "remote_image_paste" || name == "workspace_search" || strings.HasPrefix(name, "navigate_") {
 			continue
 		}
 		names = append(names, name)
@@ -65,20 +91,11 @@ func (c Config) EffectiveKeys() ([]EffectiveAction, []EffectiveCommand) {
 		return iSet && !jSet
 	})
 	var actions []EffectiveAction
+	if len(searchKeys) > 0 {
+		actions = append(actions, EffectiveAction{Action: "workspace_search", Keys: searchKeys})
+	}
 	for _, name := range names {
-		bindings := c.ActionBindings(name)
-		if name == "workspace_search" {
-			bindings = c.WorkspaceSearchBindings()
-		}
-		var keys []string
-		for _, spec := range bindings {
-			if spec == "" {
-				continue
-			}
-			if key, ok := claim(spec); ok {
-				keys = append(keys, key)
-			}
-		}
+		keys := claimAll(c.ActionBindings(name), func(spec string) []string { return claim(spec, false) })
 		if len(keys) > 0 {
 			actions = append(actions, EffectiveAction{Action: name, Keys: keys})
 		}
@@ -111,4 +128,14 @@ func CanonicalChord(c Chord, spec string) string {
 		key = "1..9"
 	}
 	return strings.Join(append(parts, key), "+")
+}
+
+func claimAll(bindings Bindings, claim func(string) []string) []string {
+	var keys []string
+	for _, spec := range bindings {
+		if spec != "" {
+			keys = append(keys, claim(spec)...)
+		}
+	}
+	return keys
 }

@@ -67,6 +67,10 @@ final class CommandKeyOverlayTests: XCTestCase {
         XCTAssertEqual(fitted.last?.label, "ほか 8 件")
         XCTAssertEqual(fitted[0].label.count, CommandKeyOverlayController.maxLabel)
         XCTAssertEqual(CommandShortcutCatalog.commandName("/usr/local/bin/deploy --token=SECRET prod"), "deploy")
+        XCTAssertEqual(CommandShortcutCatalog.commandName("TOKEN=example-value deploy"), "コマンド")
+        XCTAssertEqual(CommandShortcutCatalog.commandName("'my tool' run"), "コマンド")
+        XCTAssertEqual(CommandShortcutCatalog.commandName("deploy\nrm -rf x"), "コマンド")
+        XCTAssertEqual(CommandShortcutCatalog.commandName("exec \"${SHELL:-/bin/zsh}\" -l"), "exec")
         let json = #"{"actions":[],"commands":[{"key":"cmd+g","description":"","command":"lazygit -p ~/x"}]}"#
         XCTAssertEqual(CommandShortcutCatalog.ikesuShortcuts(json: Data(json.utf8)), [CommandShortcut(keys: "⌘G", label: "lazygit")])
     }
@@ -109,6 +113,24 @@ final class CommandKeyOverlayTests: XCTestCase {
         let start = Date()
         XCTAssertNil(IkesuKeysLoader.runIkesu(ikesuBin: hung.path, environment: [:], deadline: 0.5))
         XCTAssertLessThan(Date().timeIntervalSince(start), 3)
+        // A child that ignores SIGTERM is killed, and is gone when the call returns.
+        let stubborn = dir.appendingPathComponent("stubborn")
+        let pidFile = dir.appendingPathComponent("pid")
+        try "#!/bin/sh\necho $$ > \(pidFile.path)\ntrap '' TERM\nwhile :; do sleep 0.1; done\n".write(to: stubborn, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stubborn.path)
+        let t0 = Date()
+        XCTAssertNil(IkesuKeysLoader.runIkesu(ikesuBin: stubborn.path, environment: [:], deadline: 0.5))
+        XCTAssertLessThan(Date().timeIntervalSince(t0), 4)
+        let pid = try XCTUnwrap(Int32(String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+        XCTAssertEqual(kill(pid, 0), -1, "the stubborn child is still alive")
+        // A grandchild holding stdout open does not keep the call waiting, and
+        // what the child wrote is used.
+        let forks = dir.appendingPathComponent("forks")
+        try "#!/bin/sh\nsleep 5 &\necho '{\"actions\":[{\"action\":\"next_workspace\",\"keys\":[\"cmd+j\"]}],\"commands\":[]}'\n".write(to: forks, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: forks.path)
+        let t1 = Date()
+        XCTAssertEqual(IkesuKeysLoader.runIkesu(ikesuBin: forks.path, environment: [:])?.rows.map(\.keys), ["⌘J"])
+        XCTAssertLessThan(Date().timeIntervalSince(t1), 3)
         XCTAssertEqual(IkesuKeysLoader.runIkesu(ikesuBin: good.path, environment: [:])?.rows, [CommandShortcut(keys: "⌘J", label: "次のスペース・見出し")])
         XCTAssertNil(IkesuKeysLoader.runIkesu(ikesuBin: dir.appendingPathComponent("missing").path, environment: [:]))
     }
