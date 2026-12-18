@@ -23,7 +23,7 @@ func TestUnresolvedKeepsOutwardRules(t *testing.T) {
 		{`bash dep.sh $X`, "ask"}, {`bash ./dep.sh "$X"`, "ask"}, {`bash dep.sh "$@"`, "ask"}, {`bash dep.sh $(date)`, "ask"},
 		{`sh dep.sh $X`, "ask"}, {`bash -x dep.sh $X`, "ask"}, {`for f in a; do bash ./dep.sh $f; done`, "ask"},
 		{`bash pub.sh $X`, "ask"}, {`for f in a; do bash ./pub.sh $f; done`, "ask"},
-		{`$X curl -X POST https://a`, "ask"}, {`$X psql -c "DELETE FROM t"`, "ask"}, {`$X aws s3 rm s3://b`, "ask"},
+		{`$X curl -X POST https://a`, "ask"}, {`$X psql -c "DELETE FROM t"`, "ask"}, {`$X aws --profile p s3 rm s3://b`, "ask"}, {`$X aws s3 rm s3://b`, "deny"},
 		{`$X git push origin main`, "block"}, {`git -C $D push origin main`, "block"},
 		{`git -C $D push --force origin x`, "block"}, {`git -C $D reset --hard`, "block"},
 		{`cd $X; echo 1 > agent-panes/p_1.json`, "ask"}, {`echo 1 > $X/agent-panes/p_1.json`, "ask"},
