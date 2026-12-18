@@ -119,7 +119,7 @@ func TestViewerActionDoesNotOvertakeExpiredHeldKeys(t *testing.T) {
 	app.exec(model.CmdSelectWorkspace{Index: 0})
 	viewer := app.NewViewer(&bytes.Buffer{}, 80, 24, nil)
 	viewer.Input(app, []byte("\x1b[I")) // focus gain starts hold
-	viewer.Input(app, []byte("\x02"))  // prefix held
+	viewer.Input(app, []byte("\x02"))   // prefix held
 	// Expire deadline without calling Tick yet.
 	viewer.focusUntil = time.Now().Add(-time.Second)
 	viewer.InputAction(app, []byte("\x1b[50;9u"), nil, "switch_workspace", 1)

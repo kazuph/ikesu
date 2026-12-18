@@ -92,9 +92,9 @@ func (c Chord) matchCode(code rune, mod uv.KeyMod) bool {
 		mod |= uv.ModShift
 	}
 	if code == c.Key.Code && code > ' ' && code <= '~' && !(code >= 'a' && code <= 'z') && !(code >= '0' && code <= '9') {
-		// Terminals may retain Shift when reporting the resulting punctuation,
-		// but desktop ⌘ shortcuts distinguish shifted from unshifted (e.g. ⌘[ vs ⌘⇧[).
-		if !c.Key.Mod.Contains(uv.ModSuper) && !mod.Contains(uv.ModSuper) {
+		// Terminals may retain Shift when reporting shifted punctuation (e.g. cmd+!),
+		// but desktop ⌘[ vs ⌘⇧[ and ⌘] vs ⌘⇧] are distinct unshifted-key bindings.
+		if !((code == '[' || code == ']') && (c.Key.Mod.Contains(uv.ModSuper) || mod.Contains(uv.ModSuper))) {
 			mod = (mod &^ uv.ModShift) | (c.Key.Mod & uv.ModShift)
 		}
 	}
