@@ -171,6 +171,36 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         browserPane.onAllTabsClosed = { [weak self] in
             self?.collapseBrowserPane()
         }
+        refreshFocusHighlight()
+    }
+
+    // MARK: - Focus border
+
+    private let terminalFocusBorder = PaneFocusBorderView()
+    private let browserFocusBorder = PaneFocusBorderView()
+
+    /// The side the window's keys go to now (nil-safe for tests without a window).
+    var responderSide: PaneFocusSide {
+        guard let responder = view.window?.firstResponder as? NSView else { return .none }
+        if responder.isDescendant(of: browserPane.view) { return .browser }
+        if responder.isDescendant(of: terminalContainerVC.view) { return .terminal }
+        return .none
+    }
+
+    private(set) var highlightedSide: PaneFocusSide = .none
+
+    /// Puts the focus border on the side that takes the keys. Called whenever
+    /// the first responder, the key window or the layout changes.
+    func refreshFocusHighlight(windowIsKey: Bool? = nil) {
+        guard isViewLoaded, terminalContainerVC != nil else { return }
+        let side = PaneFocusHighlightPolicy.highlighted(
+            responderSide: responderSide,
+            browserVisible: !isBrowserCollapsed,
+            windowIsKey: windowIsKey ?? (view.window?.isKeyWindow ?? false)
+        )
+        highlightedSide = side
+        terminalFocusBorder.show(side == .terminal, on: terminalContainerVC.view)
+        browserFocusBorder.show(side == .browser, on: browserPane.view)
     }
 
     override func viewDidLayout() {
@@ -197,6 +227,7 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
     }
 
     func applyFrames() {
+        defer { refreshFocusHighlight() }
         let terminalView = terminalContainerVC.view
         let browserView = browserPane.view
 
@@ -685,5 +716,41 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         if let ghostty = terminalSurface as? GhosttyTerminalSurface {
             ghostty.performFontZoomAction(action)
         }
+    }
+}
+
+/// A thin accent frame over a pane that never takes clicks.
+final class PaneFocusBorderView: NSView {
+    static let width: CGFloat = 2
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.borderWidth = Self.width
+        isHidden = true
+        autoresizingMask = [.width, .height]
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        layer?.borderColor = NSColor.controlAccentColor.cgColor
+    }
+
+    func show(_ visible: Bool, on pane: NSView) {
+        if visible {
+            // Stay above pages and viewers the pane adds later.
+            if superview !== pane || pane.subviews.last !== self {
+                pane.addSubview(self, positioned: .above, relativeTo: nil)
+            }
+            frame = pane.bounds
+            needsDisplay = true
+        }
+        isHidden = !visible
     }
 }

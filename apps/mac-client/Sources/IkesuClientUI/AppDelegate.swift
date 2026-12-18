@@ -100,6 +100,37 @@ final class IkesuWindow: NSWindow {
         routeControlTab(event) || super.performKeyEquivalent(with: event)
     }
 
+    // Keep the focus border on the side that takes the keys. AppKit also moves
+    // the first responder without makeFirstResponder (a hidden view), so watch it too.
+    private var responderObservation: NSKeyValueObservation?
+
+    override init(contentRect: NSRect, styleMask style: NSWindow.StyleMask, backing backingStoreType: NSWindow.BackingStoreType, defer flag: Bool) {
+        super.init(contentRect: contentRect, styleMask: style, backing: backingStoreType, defer: flag)
+        responderObservation = observe(\.firstResponder) { window, _ in
+            window.refreshFocusHighlight()
+        }
+    }
+
+    private func refreshFocusHighlight() {
+        (contentViewController as? MainSplitViewController)?.refreshFocusHighlight()
+    }
+
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let result = super.makeFirstResponder(responder)
+        refreshFocusHighlight()
+        return result
+    }
+
+    override func becomeKey() {
+        super.becomeKey()
+        refreshFocusHighlight()
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        refreshFocusHighlight()
+    }
+
     override func sendEvent(_ event: NSEvent) {
         if !routeControlTab(event) { super.sendEvent(event) }
     }
