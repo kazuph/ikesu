@@ -213,7 +213,7 @@ func destinationAsk(i Input, rule, reason string) Verdict {
 // loopbackURL は localhost・127.0.0.0/8・::1 だけを指す http(s) の URL かどうか。
 func loopbackURL(s string) bool {
 	u, err := url.Parse(s)
-	if err != nil || u.Scheme != "http" && u.Scheme != "https" {
+	if err != nil || u.User != nil || u.Scheme != "http" && u.Scheme != "https" {
 		return false
 	}
 	host := u.Hostname()
@@ -221,88 +221,48 @@ func loopbackURL(s string) bool {
 		return true
 	}
 	ip, err := netip.ParseAddr(host)
-	return err == nil && ip.IsLoopback() && !ip.Is4In6()
+	return err == nil && ip.IsLoopback() && ip.Zone() == "" && !ip.Is4In6()
 }
 
-// awsAsk は aws の確認。エミュレーター（L1）と見なすのは、そのコマンドの引数に正確に
-// --endpoint-url があり、値が全部ループバックの http(s) URL で、省略形（--endpoint など）が
-// 無いときだけ。環境変数 AWS_ENDPOINT_URL は見ない（サービス別の AWS_ENDPOINT_URL_<サービス> が
-// 優先され、AWS_IGNORE_CONFIGURED_ENDPOINT_URLS で無視もでき、行の中の unset・export も追えないため）。
-// エミュレーターでなく、使うプロファイルが1つに決まると確かめられたときは L2
-// （awsSpaceProfile）。任せる（スペース許可。1・3・6・12・24時間）は、そのプロファイルにだけ効く。それ以外は L3。
-// どのプロファイルを任せるかは、確認のたびに人が選ぶ。設定ファイルには書かない（会社ごとの
-// プロファイル名が、公開した dotfiles などへ入ってしまうため。2026-12-16）。
+// awsAsk keeps profile-scoped approvals and checks destructive operations even
+// when the explicit endpoint is an emulator.
 func awsAsk(i Input) Verdict {
-	v := awsEndpointAsk(i)
-	if v.effectiveTier() != TierL3 {
-		return v
-	}
-	if !awsNamesProfile(i.Args) && !awsHelpOrVersion(i.Args) {
-		return result("deny", "aws-profile-required", awsProfileRequiredReason)
-	}
-	if profile, ok := awsSpaceProfile(i); ok {
-		reason := "AWSコマンドには承認が必要です。プロファイル " + profile + " を指定しているため、このプロファイルに限って任せる（1・3・6・12・24時間から選ぶ）を選べます。"
-		return askAt("aws", reason, TierL2, DestAWSProfile).withGrantClass(awsProfileClass(profile))
-	}
-	return v
-}
-
-// awsProfileRequiredReason は、--profile の無い aws を止めるときに AI へ返す文。
-const awsProfileRequiredReason = "aws コマンドには --profile <プロファイル名> を付けてください。既定のプロファイルを使うときも --profile default と書きます。--profile の無い aws は、承認を出さずに止めます。"
-
-// awsNamesProfile は、aws の引数に --profile NAME か --profile=NAME（NAME は空でない）があるか。
-// どのアカウントを触るかをコマンドの上に書かせるため、--profile の無い aws は聞かずに止める
-// （2026-12-18 ユーザーの決定）。省略形（--prof など）や AWS_PROFILE は数えない。
-// 1つに決まるか・値が確定しているかは、ここでは見ない（L2 にできるかは awsSpaceProfile が決める）。
-func awsNamesProfile(args []string) bool {
-	for n, arg := range args {
-		if arg == "--profile" && n+1 < len(args) && args[n+1] != "" {
-			return true
-		}
-		if value, ok := strings.CutPrefix(arg, "--profile="); ok && value != "" {
-			return true
-		}
-	}
-	return false
-}
-
-// awsHelpOrVersion は、アカウントに触らない aws --version と aws ... help か。
-// これらは --profile が無くても止めない（今までどおり聞く）。
-func awsHelpOrVersion(args []string) bool {
-	return len(args) > 0 && (args[len(args)-1] == "help" || slices.Equal(args, []string{"--version"}))
-}
-
-func awsEndpointAsk(i Input) Verdict {
 	const reason = "AWSコマンドには承認が必要です。"
-	const flag = "--endpoint-url"
-	var endpoints []string
-	args := i.Args
-	for n := 0; n < len(args); n++ {
-		name, value, joined := strings.Cut(args[n], "=")
-		if len(name) >= 3 && name != flag && strings.HasPrefix(flag, name) && strings.HasPrefix(name, "--e") {
-			return askAt("aws", reason, TierL3, DestUnknown)
-		}
-		if name != flag {
-			continue
-		}
-		if !joined {
-			if n+1 >= len(args) {
-				return askAt("aws", reason, TierL3, DestUnknown)
+	if awsLoopback(i) {
+		ops := targetArgs("aws", targetRuleFor("aws"), i.Args, func(string, string, bool) {})
+		if len(ops) >= 2 && !has([]string{"configure", "sso", "login", "logout"}, ops[0]) {
+			for _, word := range i.Args {
+				if awsIrreversible(word) {
+					return askAt("aws", reason, TierL3, DestEmulator)
+				}
 			}
-			value = args[n+1]
-			n++
+			return result("allow", "aws-emulator", "AWS の明示エンドポイントはプロキシを使わないループバックです。")
 		}
-		endpoints = append(endpoints, value)
-	}
-	if len(endpoints) == 0 {
 		return askAt("aws", reason, TierL3, DestUnknown)
 	}
-	for _, e := range endpoints {
-		if i.unknownValue(e) || !loopbackURL(e) {
-			return askAt("aws", reason, TierL3, DestUnknown)
-		}
+	if profile, ok := awsSpaceProfile(i); ok {
+		profileReason := reason + "プロファイル " + profile + " を指定しているため、このプロファイルに限って任せる（1・3・6・12・24時間から選ぶ）を選べます。"
+		return askAt("aws", profileReason, TierL2, DestAWSProfile).withGrantClass(awsProfileClass(profile))
 	}
-	return askAt("aws", reason, TierL1, DestEmulator)
+	return askAt("aws", reason, TierL3, DestUnknown)
+}
+
+func awsLoopback(i Input) bool {
+	if i.Unresolved || i.UnresolvedArg || i.proxyEnvUncertain || hasProxy(i.Env) {
+		return false
+	}
+	const flag = "--endpoint-url"
+	var endpoints []string
+	abbreviated := false
+	targetArgs("aws", targetRuleFor("aws"), i.Args, func(name, value string, _ bool) {
+		switch {
+		case name == flag:
+			endpoints = append(endpoints, value)
+		case strings.HasPrefix(name, "--e") && strings.HasPrefix(flag, name):
+			abbreviated = true
+		}
+	})
+	return !abbreviated && len(endpoints) == 1 && !i.unknownValue(endpoints[0]) && loopbackURL(endpoints[0])
 }
 
 // スペース許可の class は、プロファイルごとに分ける（あるプロファイルの許可で、別のプロファイルを通さない）。
@@ -427,12 +387,12 @@ var awsEnvChangingCommands = map[string]bool{
 	"trap": true, "cd": true, "pushd": true, "popd": true, "chdir": true,
 }
 
-// lineMayChangeAWSEnv は、行（またはスクリプト）の中に、aws が使うプロファイルの定義の場所・
+// lineMayChangeEnv は、行（またはスクリプト）の中に、aws が使うプロファイルの定義の場所・
 // 使うプロファイル・鍵（awsProfileEnvName）を変えうる形があるか。前置きの代入
 // （AWS_PROFILE=x aws ...）・文としての代入・export などの宣言・${X:=...}・算術・関数の定義と
 // 呼び出し・eval・source・cd などを、分からなければ変えうると見なす（fail closed）。
-// その行の aws だけを L2 にする判定（awsSpaceProfile）にだけ使う。
-func lineMayChangeAWSEnv(i Input, tree *syntax.File) bool {
+// 指定された名前や、環境を間接的に変える構文を調べる。
+func lineMayChangeEnv(i Input, tree *syntax.File, nameMatches func(string) bool) bool {
 	found := false
 	syntax.Walk(tree, func(node syntax.Node) bool {
 		if found {
@@ -440,7 +400,7 @@ func lineMayChangeAWSEnv(i Input, tree *syntax.File) bool {
 		}
 		switch n := node.(type) {
 		case *syntax.Assign:
-			if n.Name != nil && awsProfileEnvName(n.Name.Value) {
+			if n.Name != nil && nameMatches(n.Name.Value) {
 				found = true
 			}
 		case *syntax.DeclClause:
@@ -453,20 +413,20 @@ func lineMayChangeAWSEnv(i Input, tree *syntax.File) bool {
 				}
 			}
 		case *syntax.ParamExp:
-			if n.Exp != nil && n.Param != nil && (n.Exp.Op == syntax.AssignUnset || n.Exp.Op == syntax.AssignUnsetOrNull) && awsProfileEnvName(n.Param.Value) {
+			if n.Exp != nil && n.Param != nil && (n.Exp.Op == syntax.AssignUnset || n.Exp.Op == syntax.AssignUnsetOrNull) && nameMatches(n.Param.Value) {
 				found = true
 			}
 		case *syntax.ArithmExp, *syntax.ArithmCmd, *syntax.LetClause, *syntax.FuncDecl, *syntax.CoprocClause:
 			found = true
 		case *syntax.CallExpr:
-			found = callMayChangeAWSEnv(i, n)
+			found = callMayChangeEnv(i, n)
 		}
 		return !found
 	})
 	return found
 }
 
-func callMayChangeAWSEnv(i Input, call *syntax.CallExpr) bool {
+func callMayChangeEnv(i Input, call *syntax.CallExpr) bool {
 	words := call.Args
 	for len(words) > 0 {
 		name, ok := claudeLiteral(words[0])

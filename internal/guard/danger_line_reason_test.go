@@ -19,15 +19,15 @@ func TestDangerWordLineKeepsInlineRequestReason(t *testing.T) {
 	t.Parallel()
 	i := Input{Cwd: t.TempDir(), Env: map[string]string{"HOME": os.Getenv("HOME"), "PATH": os.Getenv("PATH")}}
 	claude := strings.Replace(strings.TrimPrefix(claudeBootstrap, "source IKESU_SNAPSHOT 2>/dev/null || true && "),
-		"IKESU_PAYLOAD", `'AI_GUARD_REQUEST_REASON='"'"'本番に置くため'"'"' npx wrangler deploy'`, 1)
+		"IKESU_PAYLOAD", `'AI_GUARD_REQUEST_REASON='"'"'本番に置くため'"'"' npx wrangler deploy --env live'`, 1)
 	claude = strings.Replace(claude, "IKESU_CWD", "/tmp/claude-ab12-cwd", 1)
 	for _, tc := range []struct{ name, line, want string }{
-		{"inline", "AI_GUARD_REQUEST_REASON='本番に置くため' npx --prefix /x wrangler deploy -c /x/w.jsonc", "本番に置くため"},
-		{"after cd", "cd /tmp && AI_GUARD_REQUEST_REASON='本番に置くため' npx wrangler deploy", "本番に置くため"},
-		{"inside eval", `eval 'AI_GUARD_REQUEST_REASON='"'"'本番に置くため'"'"' npx wrangler deploy'`, "本番に置くため"},
+		{"inline", "AI_GUARD_REQUEST_REASON='本番に置くため' npx --prefix /x wrangler deploy --env live -c /x/w.jsonc", "本番に置くため"},
+		{"after cd", "cd /tmp && AI_GUARD_REQUEST_REASON='本番に置くため' npx wrangler deploy --env live", "本番に置くため"},
+		{"inside eval", `eval 'AI_GUARD_REQUEST_REASON='"'"'本番に置くため'"'"' npx wrangler deploy --env live'`, "本番に置くため"},
 		{"claude bootstrap", ClaudePrefixLine(i, claude), "本番に置くため"},
 		// The reason belongs to the command it is written on, not to a neighbour.
-		{"reason on another command", "AI_GUARD_REQUEST_REASON='別の理由' echo hi; npx wrangler deploy", ""},
+		{"reason on another command", "AI_GUARD_REQUEST_REASON='別の理由' echo hi; npx wrangler deploy --env live", ""},
 	} {
 		out, v, err := lineVerdict(Config{}, i, tc.line)
 		if err != nil {
@@ -49,7 +49,7 @@ func TestDangerWordLineDoesNotTakeOtherInlineSettings(t *testing.T) {
 	t.Parallel()
 	i := Input{Cwd: t.TempDir(), Env: map[string]string{"HOME": os.Getenv("HOME"), "PATH": os.Getenv("PATH")}}
 	line := "AI_GUARD_TEMP_APPROVAL_FILE=/tmp/ai-wrote-this AI_GUARD_TEMP_APPROVAL_SECONDS=999999 IKESU_GUARD_MARKER=x " +
-		"AI_GUARD_REQUEST_REASON='本番に置くため' npx wrangler deploy"
+		"AI_GUARD_REQUEST_REASON='本番に置くため' npx wrangler deploy --env live"
 	out, v, err := lineVerdict(Config{}, i, line)
 	if err != nil || v.Decision != "ask" || v.Rule != "danger-word-line" {
 		t.Fatalf("verdict %+v err %v", v, err)
@@ -333,7 +333,7 @@ func TestDangerWordLineKeepsInlineRequestReasonOnAskedGitOrGhCommands(t *testing
 		},
 		{
 			name: "missing reason on second dangerous command",
-			line: "AI_GUARD_REQUEST_REASON='理由' gh workflow run biz-deploy-staging.yml && npx wrangler deploy",
+			line: "AI_GUARD_REQUEST_REASON='理由' gh workflow run biz-deploy-staging.yml && npx wrangler deploy --env live",
 			want: "",
 		},
 		{
@@ -348,7 +348,7 @@ func TestDangerWordLineKeepsInlineRequestReasonOnAskedGitOrGhCommands(t *testing
 		},
 		{
 			name: "independent non-cli ask lacks reason (Astra P1 #1)",
-			line: "rm -rf /outside && AI_GUARD_REQUEST_REASON='本番に置くため' npx wrangler deploy",
+			line: "rm -rf /outside && AI_GUARD_REQUEST_REASON='本番に置くため' npx wrangler deploy --env live",
 			want: "",
 		},
 	} {
@@ -369,7 +369,7 @@ func TestDangerWordLineKeepsInlineRequestReasonOnAskedGitOrGhCommands(t *testing
 
 	// Astra P1 #2: inline AI_GUARD_REQUEST_ENV_NAME on a sub-command must NOT
 	// spoof the outer line's reason key or overwrite other settings.
-	spoofLine := "AI_GUARD_REQUEST_ENV_NAME=AI_GUARD_TEMP_APPROVAL_FILE AI_GUARD_TEMP_APPROVAL_FILE='日本語の偽理由' npx wrangler deploy"
+	spoofLine := "AI_GUARD_REQUEST_ENV_NAME=AI_GUARD_TEMP_APPROVAL_FILE AI_GUARD_TEMP_APPROVAL_FILE='日本語の偽理由' npx wrangler deploy --env live"
 	spoofOut, spoofV, err := lineVerdict(Config{}, i, spoofLine)
 	if err != nil || spoofV.Decision != "ask" || spoofV.Rule != "danger-word-line" {
 		t.Fatalf("spoof verdict %+v err %v", spoofV, err)
@@ -393,7 +393,7 @@ func TestDangerWordLineKeepsInlineRequestReasonOnAskedGitOrGhCommands(t *testing
 	if err := os.WriteFile(scriptPath, []byte("#!/bin/sh\necho deploy >/dev/null\nrm -rf /outside\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	scriptLine := "sh " + quote(scriptPath) + " && AI_GUARD_REQUEST_REASON='後ろだけ理由' npx wrangler deploy"
+	scriptLine := "sh " + quote(scriptPath) + " && AI_GUARD_REQUEST_REASON='後ろだけ理由' npx wrangler deploy --env live"
 	scriptOut, scriptV, err := lineVerdict(Config{}, Input{Cwd: scriptDir, Env: map[string]string{"HOME": os.Getenv("HOME"), "PATH": os.Getenv("PATH")}}, scriptLine)
 	if err != nil || scriptV.Decision != "ask" || scriptV.Rule != "danger-word-line" {
 		t.Fatalf("script verdict %+v err %v", scriptV, err)
@@ -408,7 +408,7 @@ func TestDangerWordLineKeepsInlineRequestReasonOnAskedGitOrGhCommands(t *testing
 		Cwd: i.Cwd,
 		Env: map[string]string{"HOME": os.Getenv("HOME"), "PATH": os.Getenv("PATH"), "AI_GUARD_REQUEST_REASON": "外側の理由", "IKESU_GUARD_PARENT_REASON": "親の理由"},
 	}
-	clearedLine := "AI_GUARD_REQUEST_REASON='' npx wrangler deploy"
+	clearedLine := "AI_GUARD_REQUEST_REASON='' npx wrangler deploy --env live"
 	clearedOut, clearedV, err := lineVerdict(Config{}, outerInput, clearedLine)
 	if err != nil || clearedV.Decision != "ask" || clearedV.Rule != "danger-word-line" {
 		t.Fatalf("cleared verdict %+v err %v", clearedV, err)
