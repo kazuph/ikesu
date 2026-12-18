@@ -25,6 +25,10 @@ final class IkesuClientGhosttyTests: XCTestCase {
         XCTAssertTrue(directCfg.contains("env = TERM_PROGRAM=ghostty"))
         XCTAssertTrue(directCfg.contains("keybind = ctrl+tab=text:\\x1b[9;5u"))
         XCTAssertTrue(directCfg.contains("keybind = ctrl+shift+tab=text:\\x1b[9;6u"))
+        // ikesu's ⌘Z and ⌘⇧[ ⌘⇧] are not Ghostty's undo and tab switching.
+        XCTAssertTrue(directCfg.contains("keybind = super+z=unbind"))
+        XCTAssertTrue(directCfg.contains("keybind = super+shift+bracket_left=unbind"))
+        XCTAssertTrue(directCfg.contains("keybind = super+shift+bracket_right=unbind"))
         XCTAssertTrue(directCfg.contains("env = TERMINFO=/Applications/Ghostty.app/Contents/Resources/terminfo"))
         XCTAssertTrue(directCfg.contains("command = direct:/Users/sample/.local/bin/ikesu --session mac-bench"))
 

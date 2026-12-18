@@ -227,6 +227,12 @@ type App struct {
 	workspaceNavigate bool
 	// sidebarHeadingFocus is the section heading ⌘J/⌘K rests on.
 	sidebarHeadingFocus model.Section
+	// focusMode holds the sidebars as they were before zoom_focus_cycle hid
+	// them, while that focus mode lasts.
+	focusMode *focusModeSaved
+	// rightOpenMode is the right sidebar's mode before
+	// toggle_right_sidebar_visible closed it ("" or "compact").
+	rightOpenMode string
 	// headingNavSeq counts moves and folds on the sidebar headings.
 	headingNavSeq uint64
 	// headingReleases are key releases whose press a heading took.

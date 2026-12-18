@@ -6,6 +6,12 @@ import "fmt"
 const OpenLinkMessage = "open_link"
 const CopyTextMessage = "copy_text"
 const CopySelectionMessage = "copy_selection"
+
+// ViewActionMessage runs a named key action on the sending display's screen
+// (the client resolved the key with its own config, so it works on any
+// machine): zoom_focus_cycle, the sidebar toggles, focus history, space
+// switching. See tui.ViewActionAllowed.
+const ViewActionMessage = "view_action"
 const MaxClipboardBytes = 1 << 20
 
 // InputOrderMethod advertises client-wide input sequence numbers: the
@@ -57,7 +63,7 @@ const SidebarPanelRules = "sidebar_panel_rules"
 
 func Current() Peer {
 	peer := Peer{Protocol: ProtocolVersion, Generation: Generation, MinGeneration: MinGeneration,
-		Methods: []string{"client_view", "input", "paste", "resize", "rendered", "preferences_error", "config_result", "visibility", "workspace_select", "workspace_select_generation", "workspace_menu", "workspace_new", "section_toggle", SidebarMenuLeft, "oyagoi_view", "oyagoi_check", "view_config", "machine_menu", "decision_answer", "sidebar_panel", "sidebar_continuous", RightSidebarPlugins, SidebarPanelRules, "input_receipt", InputOrderMethod, "idle_panes", "idle_delete", PruneScan, PruneExec, PruneScanCancel, OpenLinkMessage, CopyTextMessage, CopySelectionMessage, Runaway}}
+		Methods: []string{"client_view", "input", "paste", "resize", "rendered", "preferences_error", "config_result", "visibility", "workspace_select", "workspace_select_generation", "workspace_menu", "workspace_new", "section_toggle", SidebarMenuLeft, "oyagoi_view", "oyagoi_check", "view_config", "machine_menu", "decision_answer", "sidebar_panel", "sidebar_continuous", RightSidebarPlugins, SidebarPanelRules, "input_receipt", InputOrderMethod, "idle_panes", "idle_delete", PruneScan, PruneExec, PruneScanCancel, OpenLinkMessage, CopyTextMessage, CopySelectionMessage, Runaway, ViewActionMessage}}
 	if ExperimentalFlatDiff {
 		peer.SurfaceCodecs = []string{FlatDiffCodec}
 	}

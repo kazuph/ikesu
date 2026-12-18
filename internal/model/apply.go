@@ -228,6 +228,16 @@ func (s *AppState) Apply(cmd Command) (effects []Effect) {
 	case CmdToggleRightSidebar:
 		s.ToggleRightSidebar()
 		return []Effect{EffSyncLayout{}}
+	case CmdSetSidebars:
+		s.SidebarVisible, s.SidebarHidden = c.SidebarVisible, c.SidebarHidden
+		if s.SidebarVisible {
+			s.SidebarSize = s.ExpandedSidebarWidth()
+		}
+		s.RightSidebarMode, s.RightSidebarBrowserShown = c.RightSidebarMode, c.RightSidebarBrowserShown
+		return []Effect{EffSyncLayout{}}
+	case CmdToggleRightSidebarVisible:
+		s.ToggleRightSidebarVisible(c.OpenMode)
+		return []Effect{EffSyncLayout{}}
 	case CmdResize:
 		s.Cols, s.Rows = c.Cols, c.Rows
 		return []Effect{EffSyncLayout{}}
