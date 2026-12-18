@@ -31,7 +31,7 @@ func (m *machineClient) commandKeyInput(event input.Event) (bool, error) {
 	if !ok {
 		switch event.Kind {
 		case input.KindKey, input.KindPaste, input.KindBlur, input.KindMouseClick, input.KindMouseRelease, input.KindMouseWheel, input.KindMouseMotion:
-			if event.Key.Code == uv.KeyLeftSuper || event.Key.Code == uv.KeyRightSuper {
+			if modifierKey(event.Key) {
 				return false, nil
 			}
 			if m.commandHeld || m.commandSentTo != "" {
@@ -99,9 +99,15 @@ func (m *machineClient) commandHints() (map[render.SidebarStop]string, map[strin
 		return nil, nil
 	}
 	s := active.snapshot.State
-	if s.Mobile() {
+	view := *active.snapshot
+	if m.forms != nil {
+		m.forms.Overlay(&view)
+	}
+	if s.Mobile() || keysTaken(view) || m.search != nil {
+		// The keys do something else now.
 		return nil, nil
 	}
+	_, cycles := m.clientCycles()
 	left := s.SidebarVisible && s.SidebarArea().W >= model.SidebarMinDefault
 	localCfg, activeCfg := local.snapshot.SidebarConfig, active.snapshot.SidebarConfig
 	// keyTo reports what the client does with k: cycle (1/-1), open the
@@ -135,8 +141,7 @@ func (m *machineClient) commandHints() (map[render.SidebarStop]string, map[strin
 	// The client moves ⌘J/⌘K with the local keys, unless the server holds
 	// a plugin heading (it moves on from there itself).
 	keys := localCfg.CommandHintKeys()
-	serverFocus := m.headingFocus == nil && active.snapshot.PanelKeyFocus != ""
-	if stops := m.sidebarStops(); len(stops) > 0 && !serverFocus {
+	if stops := m.sidebarStops(); len(stops) > 0 && cycles {
 		for _, move := range []struct {
 			dir  int
 			keys []config.CommandHint
@@ -187,4 +192,10 @@ func (m *machineClient) activeSwitchOrder() []int {
 		}
 	}
 	return order
+}
+
+// modifierKey reports a modifier key alone (Shift, ⌘, ...), which a pane
+// asking for every key makes the terminal report.
+func modifierKey(k uv.Key) bool {
+	return k.Code >= uv.KeyLeftShift && k.Code <= uv.KeyIsoLevel5Shift
 }

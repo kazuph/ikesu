@@ -149,6 +149,7 @@ enum CommandShortcutCatalog {
     private static func keyName(_ key: String) -> String {
         switch key {
         case "minus": return "-"
+        case "slash": return "/"
         case "plus": return "+"
         case "equal": return "="
         case "space": return "Space"
@@ -286,6 +287,9 @@ final class CommandKeyOverlayController {
     private var observers: [NSObjectProtocol] = []
     private var relay = CommandPressRelay()
     private let sendToTerminal: ((String) -> Void)?
+    private weak var keyListItem: NSMenuItem?
+    /// The Esc that closed the list: its repeats and release are taken too.
+    private var swallowingEsc = false
     /// Tests drive it with a window that is neither key nor on screen (and
     /// so put nothing on the screen).
     var requiresKeyWindow = true
@@ -296,13 +300,14 @@ final class CommandKeyOverlayController {
 
     var isSheetShown: Bool { panel != nil }
 
-    init(window: NSWindow, loader: IkesuKeysLoader, sendToTerminal: ((String) -> Void)? = nil, monitorEvents: Bool = true) {
+    init(window: NSWindow, loader: IkesuKeysLoader, sendToTerminal: ((String) -> Void)? = nil, monitorEvents: Bool = true, keyListItem: NSMenuItem? = nil) {
+        self.keyListItem = keyListItem
         self.window = window
         self.loader = loader
         self.sendToTerminal = sendToTerminal
         refresh()
         if monitorEvents {
-            monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel]) { [weak self] event in
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .keyUp, .leftMouseDown, .rightMouseDown, .scrollWheel]) { [weak self] event in
                 self?.filter(event)
             }
         }
@@ -326,10 +331,22 @@ final class CommandKeyOverlayController {
     /// Sees every key, modifier change and click before the app does. It
     /// returns nil only for the Esc that closes the sheet.
     func filter(_ event: NSEvent) -> NSEvent? {
+        if swallowingEsc, event.keyCode == 53, event.type == .keyDown || event.type == .keyUp {
+            // The rest of the Esc that closed the list.
+            if event.type == .keyUp {
+                swallowingEsc = false
+            }
+            return nil
+        }
+        if event.type == .keyUp {
+            // A release ends nothing; only a press does.
+            return event
+        }
         if event.type == .keyDown, panel != nil, event.keyCode == 53,
            event.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty {
             endHold()
             closeSheet()
+            swallowingEsc = true
             return nil
         }
         guard event.type == .flagsChanged, Self.commandAlone(event.modifierFlags) else {
@@ -369,6 +386,14 @@ final class CommandKeyOverlayController {
     private func endAll() {
         endHold()
         closeSheet()
+        swallowingEsc = false
+    }
+
+    /// The key of the menu's キーの一覧: ⌘/, unless ikesu uses ⌘/ itself (the
+    /// user's key wins; the list stays in the menu without a key).
+    static func keyListKeyEquivalent(_ state: State) -> String {
+        guard case let .loaded(keys) = state else { return "/" }
+        return (keys.rows + keys.inlineRows).contains { $0.keys == "⌘/" } ? "" : "/"
     }
 
     /// ⌘/ (the menu's キーの一覧): opens the key list, or closes it.
@@ -393,6 +418,7 @@ final class CommandKeyOverlayController {
         loader.load { [weak self] result in
             guard let self else { return }
             self.state = result.map { .loaded($0) } ?? .failed
+            self.keyListItem?.keyEquivalent = Self.keyListKeyEquivalent(self.state)
             if self.panel != nil { self.layOut() }
             if let send = self.sendToTerminal,
                let press = self.relay.loaded(self.state, sheetShown: self.holding, commandAlone: Self.commandAlone(NSEvent.modifierFlags)) {

@@ -120,6 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     private var yunomiMarkdownMenuItem: NSMenuItem?
     private let yunomiManager = YunomiSessionManager()
     private var commandKeyOverlay: CommandKeyOverlayController?
+    private var keyListMenuItem: NSMenuItem?
 
     init(options: LaunchOptions) {
         self.options = options
@@ -373,7 +374,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
                 // Only Ghostty can pass the request on; with SwiftTerm the
                 // sheet keeps every ⌘ key.
                 { [weak ghostty] text in ghostty?.sendText(text) }
-            })
+            }, keyListItem: self.keyListMenuItem)
             self.appUpdater.onUpdateAvailable = { [weak self] release in
                 self?.checkUpdatesMenuItem?.title = "v\(release.version) にアップデート…"
             }
@@ -453,7 +454,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         let decisionsItem = NSMenuItem(title: "判断待ちの一覧を開く", action: #selector(openDecisionList(_:)), keyEquivalent: "a")
         decisionsItem.keyEquivalentModifierMask = [.command, .shift]
         viewMenu.addItem(decisionsItem)
-        viewMenu.addItem(NSMenuItem(title: "キーの一覧", action: #selector(toggleKeyList(_:)), keyEquivalent: "/"))
+        let keyListItem = NSMenuItem(title: "キーの一覧", action: #selector(toggleKeyList(_:)), keyEquivalent: "/")
+        viewMenu.addItem(keyListItem)
+        self.keyListMenuItem = keyListItem
         let yunomiItem = NSMenuItem(
             title: "Markdown を yunomi で開く",
             action: #selector(toggleOpenMarkdownWithYunomi(_:)),
