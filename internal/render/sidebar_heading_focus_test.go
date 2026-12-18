@@ -95,3 +95,29 @@ func countSelection(f *Frame) int {
 	}
 	return n
 }
+
+// A heading pushed below the list by many spaces is scrolled into view.
+func TestScrollToShowRevealsHeadingBelow(t *testing.T) {
+	t.Parallel()
+	local := model.New(t.TempDir(), 120, 20)
+	for range 30 {
+		local.Apply(model.CmdNewWorkspace{})
+	}
+	remote := model.New(t.TempDir(), 120, 20)
+	m := &MachineSidebar{Groups: []MachineGroup{{ID: "local", Input: &Input{State: local}}, {ID: "mini", Status: "online", Input: &Input{State: remote}}}, Active: "local"}
+	in := Input{State: local}
+	stop := SidebarStop{Kind: StopMachine, Machine: "mini"}
+	scroll := m.ScrollToShow(in, stop)
+	if scroll == 0 {
+		t.Fatal("heading below the list was not scrolled to")
+	}
+	m.Scroll = scroll
+	f := NewFrame(120, 20)
+	m.drawExpanded(f, in, nil)
+	for _, hit := range m.Hits {
+		if hit.Header && hit.Machine == "mini" {
+			return
+		}
+	}
+	t.Fatal("heading still not drawn after scrolling")
+}

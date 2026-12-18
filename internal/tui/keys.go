@@ -73,6 +73,9 @@ func (a *App) handleKey(k uv.Key, raw []byte) {
 	if a.prefix {
 		a.prefix = false
 		a.dirty = true
+		if a.sidebarHeadingFocus != "" && !a.sidebarCycleKey(k, true) {
+			a.sidebarHeadingFocus = ""
+		}
 		if a.prefixMatches(k) {
 			if pid := a.focusedPane(); pid >= 0 {
 				a.sendPaneKey(k, raw, false)

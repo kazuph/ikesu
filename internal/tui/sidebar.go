@@ -7,6 +7,7 @@ import (
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/render"
+	"slices"
 	"strings"
 )
 
@@ -307,6 +308,8 @@ func (a *App) sidebarStops() []sidebarStop {
 			break
 		}
 	}
+	// A heading that is not on screen must not take Enter.
+	headings := !a.st.Mobile() && a.st.SidebarVisible && a.st.SidebarArea().W >= model.SidebarMinDefault
 	for _, sec := range model.SectionOrder {
 		var spaces []sidebarStop
 		for i, ws := range a.st.Workspaces {
@@ -318,7 +321,9 @@ func (a *App) sidebarStops() []sidebarStop {
 		if len(spaces) == 0 {
 			continue
 		}
-		stops = append(stops, sidebarStop{section: sec, workspace: -1})
+		if headings {
+			stops = append(stops, sidebarStop{section: sec, workspace: -1})
+		}
 		if !a.st.CollapsedSections[sec] {
 			stops = append(stops, spaces...)
 		}
@@ -348,34 +353,57 @@ func (a *App) cycleSidebarStop(dir int) {
 	a.headingNavSeq++
 	if stop.section != "" {
 		a.sidebarHeadingFocus = stop.section
+		a.revealSidebarHeading(stop.section)
 		return
 	}
 	a.sidebarHeadingFocus = ""
 	_ = a.exec(model.CmdSelectWorkspace{Index: stop.workspace})
 }
 
-// headingFocusKey handles a key while ⌘J/⌘K rests on a section heading:
-// Enter folds or opens it and Esc leaves it. Any other key leaves it and is
-// handled as usual.
-func (a *App) headingFocusKey(k uv.Key) bool {
+// sidebarCycleKey reports whether k is bound to next_workspace or
+// previous_workspace (prefix: the key after the prefix).
+func (a *App) sidebarCycleKey(k uv.Key, prefix bool) bool {
 	for _, name := range []string{"next_workspace", "previous_workspace"} {
 		for _, spec := range a.sidebarConfig.ActionBindings(name) {
-			if chord, err := config.ParseChord(spec); err == nil && chord.Match(k, false) {
-				return false
+			if chord, err := config.ParseChord(spec); err == nil && chord.Match(k, prefix) {
+				return true
 			}
 		}
 	}
-	if a.prefixMatches(k) {
-		// next_workspace may be a prefix binding; keep the heading for it.
+	return false
+}
+
+func (a *App) leaveSidebarHeading() {
+	if a.sidebarHeadingFocus != "" {
+		a.sidebarHeadingFocus = ""
+		a.dirty = true
+	}
+}
+
+// headingFocusKey handles a key while ⌘J/⌘K rests on a section heading:
+// Enter folds or opens it and Esc leaves it. Any other key leaves it and is
+// handled as usual. COPY, RESIZE and NAVIGATE keep their own Enter and Esc.
+func (a *App) headingFocusKey(k uv.Key) bool {
+	if a.sidebarCycleKey(k, false) {
+		return false
+	}
+	modal := a.cm != nil || a.resizeMode || a.workspaceNavigate
+	if a.prefixMatches(k) && !modal {
+		// next_workspace may be a prefix binding; the key after it decides.
 		return false
 	}
 	section := a.sidebarHeadingFocus
 	a.dirty = true
-	if k.Mod&^uv.ModShift == 0 {
+	if k.Mod&^uv.ModShift == 0 && !modal {
 		switch k.Code {
 		case uv.KeyEnter:
-			a.toggleSection(section)
 			a.takeHeadingKey(k.Code)
+			if !slices.Contains(a.sidebarStops(), sidebarStop{section: section, workspace: -1}) {
+				// The heading went away; do not fold what is no longer drawn.
+				a.sidebarHeadingFocus = ""
+				return true
+			}
+			a.toggleSection(section)
 			return true
 		case uv.KeyEscape:
 			a.sidebarHeadingFocus = ""

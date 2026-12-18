@@ -1,6 +1,7 @@
 package client
 
 import (
+	"slices"
 	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
@@ -46,11 +47,54 @@ func workspaceCycleDirection(c config.Config, key uv.Key) int {
 	return 0
 }
 
+// sidebarNavigationKey reports a key that moves along the sidebar or folds
+// a heading rather than typing in the pane, so it does not hold back the
+// approval popup. A command bound to the same key is typing.
+func (m *machineClient) sidebarNavigationKey(e *managedEndpoint, event input.Event) bool {
+	if event.Kind != input.KindKey || e.snapshot == nil {
+		return false
+	}
+	if workspaceCycleCommand(e.snapshot.SidebarConfig, event.Key) {
+		return false
+	}
+	if workspaceCycleDirection(e.snapshot.SidebarConfig, event.Key) != 0 {
+		return true
+	}
+	if local := m.endpoints["local"]; local != nil && local.snapshot != nil && workspaceCycleDirection(local.snapshot.SidebarConfig, event.Key) != 0 {
+		return true
+	}
+	// The server keeps the heading focus when one machine is shown alone.
+	return e.snapshot.SectionKeyFocus != "" && event.Key.Mod&^uv.ModShift == 0 && (event.Key.Code == uv.KeyEnter || event.Key.Code == uv.KeyEscape)
+}
+
 // sidebarStops lists where ⌘J/⌘K stop in the left sidebar, in the order
 // it is drawn: headings (🎏 HQ, machines, sections) and the space cards
 // they show. It needs no painted frame.
 func (m *machineClient) sidebarStops() []render.SidebarStop {
-	sidebar := render.MachineSidebar{Active: m.active, Collapsed: m.sidebar.Collapsed}
+	sidebar, active := m.stopSidebar()
+	headings := active.State != nil && !active.State.Mobile() && active.State.SidebarVisible && active.State.SidebarArea().W >= model.SidebarMinDefault
+	var stops []render.SidebarStop
+	for _, stop := range sidebar.KeyboardStops(active) {
+		if stop.IsHeading() && !headings {
+			// A heading that is not on screen must not take Enter.
+			continue
+		}
+		if !stop.IsHeading() {
+			// A space is a stop only while its machine can switch to it.
+			e := m.endpoints[stop.Machine]
+			if e == nil || !e.profile.Enabled || e.connection == nil || e.snapshot == nil || e.snapshot.State == nil {
+				continue
+			}
+		}
+		stops = append(stops, stop)
+	}
+	return stops
+}
+
+// stopSidebar is the left sidebar as the next paint lays it out, without
+// painting.
+func (m *machineClient) stopSidebar() (render.MachineSidebar, render.Input) {
+	sidebar := render.MachineSidebar{Active: m.active, Collapsed: m.sidebar.Collapsed, Scroll: m.sidebar.Scroll}
 	if m.oyagoi != nil {
 		sidebar.Oyagoi = m.oyagoiForSidebar()
 	}
@@ -63,18 +107,7 @@ func (m *machineClient) sidebarStops() []render.SidebarStop {
 	if e := m.endpoints[m.active]; e != nil && e.snapshot != nil {
 		active = *e.snapshot
 	}
-	var stops []render.SidebarStop
-	for _, stop := range sidebar.KeyboardStops(active) {
-		if !stop.IsHeading() {
-			// A space is a stop only while its machine can switch to it.
-			e := m.endpoints[stop.Machine]
-			if e == nil || !e.profile.Enabled || e.connection == nil || e.snapshot == nil || e.snapshot.State == nil {
-				continue
-			}
-		}
-		stops = append(stops, stop)
-	}
-	return stops
+	return sidebar, active
 }
 
 func (m *machineClient) workspaceCycleTargets() []workspaceCycleTarget {
@@ -116,6 +149,11 @@ func (m *machineClient) headingFocusInput(event input.Event) (bool, error) {
 		switch event.Key.Code {
 		case uv.KeyEnter:
 			m.consumeWorkspaceKey(event.Key.Code)
+			if !slices.Contains(m.sidebarStops(), focus) {
+				// The heading went away; do not fold what is no longer drawn.
+				m.headingFocus = nil
+				return true, m.paint()
+			}
 			return true, m.toggleHeading(focus)
 		case uv.KeyEscape:
 			m.consumeWorkspaceKey(event.Key.Code)
@@ -298,6 +336,8 @@ func (m *machineClient) workspaceCycleInput(event input.Event) bool {
 	if stop.IsHeading() {
 		// Stay on the current space; Enter folds the heading.
 		m.headingFocus = &stop
+		sidebar, active := m.stopSidebar()
+		m.sidebar.Scroll = sidebar.ScrollToShow(active, stop)
 		_ = m.paint()
 		return true
 	}
