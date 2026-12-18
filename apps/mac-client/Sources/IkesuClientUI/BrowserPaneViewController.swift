@@ -418,6 +418,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     private func showActiveTab() {
+        let restoreFocus = keepPageFocus()
+        defer { restoreFocus() }
         let active = activeTab()
         for tabs in tabsByContext.values {
             for tab in tabs {
@@ -681,6 +683,20 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
+    /// Hiding or removing the focused page makes AppKit hand the keys to the
+    /// window itself, so neither the browser nor the terminal gets Ctrl+Tab.
+    /// Call before changing the shown page; the returned closure gives the
+    /// keys back to the page now shown if the old page had them.
+    private func keepPageFocus() -> () -> Void {
+        guard let window = view.window,
+              (window.firstResponder as? NSView)?.isDescendant(of: webViewContainer) == true else { return {} }
+        return { [weak self, weak window] in
+            guard let self, let window, window === self.view.window,
+                  (window.firstResponder as? NSView)?.isDescendant(of: self.view) != true else { return }
+            self.focusBrowserContent()
+        }
+    }
+
     func cycleBrowserTab(_ action: GhosttyControlTabAction) {
         let count = browserTabCount
         guard count > 1, let current = activeTabIndexByContext[contextBucketKey()] else { return }
@@ -721,6 +737,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     func closeBrowserTab(at index: Int) {
         let key = contextBucketKey()
         guard var tabs = tabsByContext[key], index >= 0, index < tabs.count else { return }
+        let restoreFocus = keepPageFocus()
+        defer { restoreFocus() }
         hideSelectionButton()
         commentPopover?.close()
         let removed = tabs.remove(at: index)
