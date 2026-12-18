@@ -31,7 +31,7 @@ func preparedGuardInput(t *testing.T, root string, command string, args ...strin
 func TestRequestReasonRecordedAndRedacted(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	i := preparedGuardInput(t, root, "npx", "wrangler", "deploy")
+	i := preparedGuardInput(t, root, "npx", "wrangler", "deploy", "--env", "live")
 	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestAskLogRotationAndRecordLimit(t *testing.T) {
 func TestWaitFailureAfterCreateRecordsAskedHuman(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	i := preparedGuardInput(t, root, "npx", "wrangler", "deploy")
+	i := preparedGuardInput(t, root, "npx", "wrangler", "deploy", "--env", "live")
 	i.Env["AI_GUARD_REQUEST_REASON"] = "確認用の環境へ出すため"
 	await := func(api.DecisionCreateParams, time.Duration) (api.Decision, error) {
 		return api.Decision{DecisionID: "d9"}, errors.New("connection reset")

@@ -153,7 +153,7 @@ func TestGuardSpaceGrantAuthorization(t *testing.T) {
 	// あってもスペース許可の選択肢を出さない。L3 の ask を含む行も同じ。
 	fire(i, rm, false, plainOpts)
 	fire(i, rm+"; "+mv, false, plainOpts)
-	fire(i, rm+"; aws s3 ls", false, plainOpts)
+	fire(i, rm+"; aws --profile p --endpoint-url https://example.com s3 ls", false, plainOpts)
 	fire(i, "source ./opaque.sh", false, plainOpts)
 	fire(i, rm+"; "+http, false, plainOpts)
 	fire(i, http, false, l2SpaceOpts)

@@ -45,14 +45,24 @@ func defaults(v, d []string) []string {
 	return v
 }
 func (c Config) Commands() []string {
-	return defaults(c.Targets, strings.Fields("rm rmdir rimraf trash mv dd mkfs fdisk diskutil format parted gparted git gh curl wget http https aws npm npx pnpm pnpx yarn bun bunx deno cargo env arch firebase vercel flyctl fly wrangler sqlite3 psql mysql netlify railway render amplify cdk serverless sls pulumi terraform ikesu herdr touch tee cp ln"))
+	if c.Targets != nil {
+		return c.Targets
+	}
+	commands := strings.Fields("rm rmdir rimraf trash mv dd mkfs fdisk diskutil format parted gparted git gh curl wget http https npm npx pnpm pnpx yarn bun bunx deno cargo env arch vercel sqlite3 psql mysql netlify railway render amplify cdk serverless sls ikesu herdr touch tee cp ln")
+	for _, rule := range targetRules {
+		commands = append(commands, rule.names...)
+	}
+	return commands
 }
 
 type Input struct {
-	spaceMultiCommand  bool
-	SpaceIdentity      *api.GuardIdentityResult  `json:"-"`
-	VerifiedOutside    *Marker                   `json:"-"`
-	ApprovedInvocation func(string, string) bool `json:"-"`
+	targetAssignmentsKnown bool
+	workspaceAssignments   []string
+	proxyEnvUncertain      bool
+	spaceMultiCommand      bool
+	SpaceIdentity          *api.GuardIdentityResult  `json:"-"`
+	VerifiedOutside        *Marker                   `json:"-"`
+	ApprovedInvocation     func(string, string) bool `json:"-"`
 	// RevokeApproval は、承認のあとで中身が変わった判断待ち（id）の承認をサーバーで無効にする。
 	RevokeApproval       func(string) bool       `json:"-"`
 	ShellParentDirenv    func() (string, string) `json:"-"`
@@ -267,15 +277,18 @@ func classifyRules(c Config, i Input) Verdict {
 		return result("block", "wildcard", "宛先 '*' は --room を付けても room 内に限定されず、全agentへ一斉配信されます。これは承認では解除できません。")
 	}
 	if rest, ok := sandboxArgs(cmd, a); ok {
-		if inner, widen := sandboxInner(rest); widen != "" {
-			return askAt("sandbox-widen", "箱を広げる "+widen+" を付けた ikesu guard sandbox は、箱の中のコマンドを外への通信（--port N はどのホストの N 番へも）や作業ツリーの外への書き込みに使えるため承認が必要です。", TierL3, DestUnknown)
-		} else if len(inner) > 0 {
-			// 箱の中のコマンドも、箱の外と同じく判定する（包むだけで判定を抜けられないように）。
+		inner, widen := sandboxInner(rest)
+		if len(inner) > 0 {
 			in := i
 			in.Command, in.Args = inner[0], inner[1:]
 			v := classifyRules(c, in)
-			v.GrantClass = "" // Direct exec has no parsed inner command for an impact check.
-			return v
+			if widen == "" || blocksRun(v.Decision) {
+				v.GrantClass = ""
+				return v
+			}
+		}
+		if widen != "" {
+			return askAt("sandbox-widen", "箱を広げる "+widen+" を付けた ikesu guard sandbox は、箱の中のコマンドを外への通信（--port N はどのホストの N 番へも）や作業ツリーの外への書き込みに使えるため承認が必要です。", TierL3, DestUnknown)
 		}
 	}
 	// zsh の set -k は INTERACTIVE_COMMENTS なので、zsh の行では止めない。
@@ -311,20 +324,31 @@ func classifyRules(c Config, i Input) Verdict {
 	if v, ok := wideScan(i); ok {
 		return v
 	}
+	if v, ok := targetRequired(i); ok {
+		return v
+	}
 	allow := result("allow", "default", "")
-	// A direct `wrangler types` skips the generic --local match so that only
-	// wranglerLocalOnly decides it (a `--local` there is not a types option).
-	if cmd == "sqlite3" || localWrangler(i) && !(cmd == "wrangler" && arg(a, 0) == "types") {
+	if cmd == "sqlite3" {
 		return allow
 	}
-	if d1(i) {
-		if exactD1Help(i) || readonlySQL(sqlArgument(a)) && !fileSQL(a) {
+	if args, ok := wranglerInvocation(cmd, a); ok {
+		w := wranglerTarget(args)
+		if w.local && (w.d1 || w.command == "dev") {
 			return allow
 		}
-		return destinationAsk(i, "d1-sql-write", "D1 への書き込み SQL は確認が必要です")
+		if w.d1 {
+			if w.help || readonlySQL(w.sql) && !fileSQL(args) {
+				return allow
+			}
+			return destinationAsk(i, "d1-sql-write", "D1 への書き込み SQL は確認が必要です")
+		}
 	}
+
 	// deploy/publish の語があっても、下の規則（削除・外向き・SQL など）は必ず評価する。
 	rest := commandRules(c, i, cmd, a)
+	if blocksRun(rest.Decision) || rest.Rule == "aws-emulator" {
+		return rest
+	}
 	if danger(c, i) {
 		own := i
 		own.RawLine = ""
@@ -421,6 +445,9 @@ func commandRules(c Config, i Input, cmd string, a []string) Verdict {
 		if !readonlySQL(sqlArgument(a)) {
 			return askAt("sql-write", "SQLの書き込みには承認が必要です。", TierL3, DestUnknown)
 		}
+	}
+	if t := cloudTarget(i); t.requires && t.cmd == cmd && cmd != "terraform" && cmd != "tofu" {
+		return askAt("cloud-target", "クラウド CLI の操作には承認が必要です。", TierL3, DestUnknown)
 	}
 	return allow
 }

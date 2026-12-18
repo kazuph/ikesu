@@ -15,7 +15,7 @@ func TestUnresolvedKeepsOutwardRules(t *testing.T) {
 		t.Fatal(e)
 	}
 	os.WriteFile(filepath.Join(guard, "agent-panes", "p_1.json"), []byte("{}"), 0600)
-	for name, body := range map[string]string{"dep.sh": "wrangler deploy\n", "pub.sh": "npm publish $1\n"} {
+	for name, body := range map[string]string{"dep.sh": "wrangler deploy --env live\n", "pub.sh": "npm publish $1\n"} {
 		os.WriteFile(filepath.Join(root, name), []byte(body), 0600)
 	}
 	i := Input{Cwd: root, LaunchCwd: root, Env: map[string]string{"HOME": root, "PATH": "/usr/bin:/bin", "IKESU_GUARD_MARKER": guard + "/agent-panes/p_1.json"}}

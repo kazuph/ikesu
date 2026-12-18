@@ -28,7 +28,8 @@ func lineCommands(i Input, line string) ([]Input, error) {
 	}
 	i.GuardRoot = guardDirectory(i)
 	i.lineAssigned, i.lineClobbered = lineAssignments(i, tree)
-	i.awsEnvUncertain = i.awsEnvUncertain || lineMayChangeAWSEnv(i, tree)
+	i.awsEnvUncertain = i.awsEnvUncertain || lineMayChangeEnv(i, tree, awsProfileEnvName)
+	i.proxyEnvUncertain = i.proxyEnvUncertain || lineMayChangeEnv(i, tree, proxyEnvName)
 	originalCwd := i.Cwd
 	cdCall := (*syntax.CallExpr)(nil)
 	if newCwd, call, ok := literalCdChain(i, tree); ok && !i.CwdUncertain {
@@ -133,6 +134,8 @@ func lineCommands(i Input, line string) ([]Input, error) {
 		next.scriptLine = call.Pos().Line()
 		next.scriptKnownArgs = nil
 		next.Env = EnvMap(environment(i.Env))
+		next.targetAssignmentsKnown = true
+		next.workspaceAssignments = nil
 		next.RawLine = line
 		values := i.valuesAt(i.shellExpansionValues(), callOffset)
 		cfg := &expand.Config{NoUnset: true}
@@ -142,10 +145,20 @@ func lineCommands(i Input, line string) ([]Input, error) {
 				next.ClaudePrefixChanged = next.ClaudePrefixChanged || assignment.Name.Value == "CLAUDE_CODE_SHELL_PREFIX"
 			}
 			if assignment.Value == nil {
+				if assignment.Name.Value == "TF_WORKSPACE" {
+					next.workspaceAssignments = append(next.workspaceAssignments, "")
+				}
 				continue
 			}
 			cfg.Env = expand.ListEnviron(environment(values)...)
 			value, e := i.runtimeLiteral(cfg, assignment.Value)
+			if assignment.Name.Value == "TF_WORKSPACE" {
+				workspace := value
+				if e != nil || scriptWordUnknown(i, assignment.Value) || i.usesClobbered(assignment.Value) {
+					workspace = unresolvedPlaceholder
+				}
+				next.workspaceAssignments = append(next.workspaceAssignments, workspace)
+			}
 			if e != nil {
 				next.Unresolved = true
 				delete(next.Env, assignment.Name.Value)
@@ -364,6 +377,7 @@ func unwrapCommand(i Input) (Input, error) {
 				}
 				if option == "-c" {
 					i.Env = map[string]string{}
+					i.workspaceAssignments = nil
 					i.ShellEnvChanged = true
 					i.ClaudePrefixChanged = true
 				}
@@ -427,6 +441,8 @@ func unwrapCommand(i Input) (Input, error) {
 			}
 			// .envrc の変数は i.Env に入らない。aws のプロファイルを確かめられない。
 			i.awsEnvUncertain = true
+			i.proxyEnvUncertain = true
+			i.workspaceAssignments = nil
 			if info.IsDir() {
 				if len(args) < 3 {
 					return i, nil
@@ -591,7 +607,7 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 			grants = append(grants, key)
 			asks = append(asks, makeSpaceAsk(command, v, key))
 		}
-		if blocksRun(v.Decision) && !blocksRun(best.Decision) || v.Decision == "ask" && best.Decision == "allow" {
+		if blocksRun(v.Decision) && !blocksRun(best.Decision) || best.Decision == "allow" && (v.Decision == "ask" || v.Rule == "aws-emulator") {
 			i, best = command, v
 		}
 		if blocksRun(best.Decision) {
