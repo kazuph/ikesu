@@ -23,15 +23,15 @@ var DesktopKeyDefaults = []struct{ Action, Key string }{
 	{"focus_history_forward", "cmd+]"},
 	{"workspace_search", "cmd+f"},
 	{"zoom_focus_cycle", "cmd+z"},
-	{"toggle_sidebar", "cmd+shift+["},
+	{"toggle_sidebar_visible", "cmd+shift+["},
 	{"toggle_right_sidebar_visible", "cmd+shift+]"},
 }
 
 // WithDesktopKeys adds DesktopKeyDefaults to the actions the user left at
-// their defaults. The user's own keys win: an action they set keeps only
-// their keys, and a default ⌘ key that one of their keys (or the prefix, or
-// a custom command) already takes is left out. An action's default keys
-// (prefix+b for the left sidebar, prefix+/ for search) stay as well.
+// their defaults. The user's own keys win: an action they set (or turned
+// off) keeps only theirs, and a default ⌘ key that one of their keys (or the
+// prefix, or a custom command) already takes is left out; of cmd+1..9 only
+// the taken digits are. An action's default keys (prefix+/ for search) stay.
 func (c Config) WithDesktopKeys() Config {
 	out := c
 	out.Keys.Actions = maps.Clone(c.Keys.Actions)
@@ -55,26 +55,43 @@ func (c Config) WithDesktopKeys() Config {
 			taken = append(taken, chord)
 		}
 	}
+	free := func(chord Chord) bool {
+		return !slices.ContainsFunc(taken, func(prev Chord) bool { return chordsOverlap(prev, chord) })
+	}
 	for _, d := range DesktopKeyDefaults {
 		if c.userSetAction(d.Action) {
 			continue
 		}
 		chord, err := ParseChord(d.Key)
-		if err != nil || slices.ContainsFunc(taken, func(prev Chord) bool { return chordsOverlap(prev, chord) }) {
+		if err != nil {
 			continue
 		}
-		taken = append(taken, chord)
-		var bindings Bindings
-		for _, spec := range c.ActionBindings(d.Action) {
-			if spec != "" {
-				bindings = append(bindings, spec)
+		var keys Bindings
+		if free(chord) {
+			taken = append(taken, chord)
+			keys = Bindings{d.Key}
+		} else if chord.Indexed {
+			for code := '1'; code <= '9'; code++ {
+				digit := Chord{Key: chord.Key, Prefix: chord.Prefix}
+				digit.Key.Code = code
+				if free(digit) {
+					taken = append(taken, digit)
+					keys = append(keys, CanonicalChord(digit, string(code)))
+				}
 			}
 		}
-		if d.Action == "workspace_search" {
-			// WorkspaceSearchBindings adds prefix+/ to a configured key.
-			bindings = nil
+		if len(keys) == 0 {
+			continue
 		}
-		out.Keys.Actions[d.Action] = append(Bindings{d.Key}, bindings...)
+		if d.Action != "workspace_search" {
+			// WorkspaceSearchBindings adds prefix+/ to a configured key.
+			for _, spec := range c.ActionBindings(d.Action) {
+				if spec != "" {
+					keys = append(keys, spec)
+				}
+			}
+		}
+		out.Keys.Actions[d.Action] = keys
 	}
 	return out
 }
@@ -86,9 +103,12 @@ func (c Config) prefixSpec() string {
 	return c.Keys.Prefix
 }
 
-// userSetAction reports whether the user's config gives the action keys
-// other than its defaults (including the older key names some actions still
-// accept). Decoding fills every action in, so presence alone says nothing.
+// userSetAction reports whether the user's file gives the action keys of
+// its own or turns it off. A config without that record (from an older
+// ikesu) counts an action whose keys differ from its defaults.
 func (c Config) userSetAction(name string) bool {
+	if c.Keys.Explicit != nil {
+		return c.Keys.Explicit[name] || (name == "switch_workspace" && c.Keys.Indexed.Workspaces != "")
+	}
 	return !slices.Equal(c.ActionBindings(name), ActionDefaults[name])
 }

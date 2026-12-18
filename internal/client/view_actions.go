@@ -1,9 +1,13 @@
 package client
 
 import (
+	"encoding/base64"
+
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/input"
+	"github.com/kazuph/ikesu/internal/tui"
 )
 
 // desktopApp is read once: Ikesu.app sets the variable on the client it runs.
@@ -11,100 +15,148 @@ var desktopApp = config.DesktopApp()
 
 // localKeys is this client's own key config (the local machine's), with the
 // ⌘ defaults Ikesu.app adds. These keys act on whichever machine the client
-// shows, so a remote machine's own config does not decide them.
+// shows, so a remote machine's own config does not decide them. It is
+// worked out once per local snapshot, not per key.
 func (m *machineClient) localKeys() (config.Config, bool) {
 	local := m.endpoints["local"]
 	if local == nil || local.snapshot == nil {
 		return config.Config{}, false
 	}
-	keys := local.snapshot.SidebarConfig
-	if desktopApp {
-		keys = keys.WithDesktopKeys()
+	if m.localKeysFrom != local.snapshot || m.localKeysDesktop != desktopApp {
+		m.localKeysFrom, m.localKeysDesktop = local.snapshot, desktopApp
+		m.localKeysConfig = local.snapshot.SidebarConfig
+		if desktopApp {
+			m.localKeysConfig = m.localKeysConfig.WithDesktopKeys()
+		}
+		m.localKeysOwners = keyOwners(m.localKeysConfig)
 	}
-	return keys, true
+	return m.localKeysConfig, true
 }
 
 // viewKeyActions are the actions the client resolves with localKeys and
-// runs on the shown machine by name (endpoint.ViewActionMessage). The
-// space cycle (next/previous) is listed for one machine without HQ, where
-// the server draws the sidebar and moves along it itself.
-var viewKeyActions = []string{
-	"switch_workspace", "next_workspace", "previous_workspace",
-	"focus_history_back", "focus_history_forward",
-	"zoom_focus_cycle", "toggle_sidebar", "toggle_right_sidebar_visible",
+// names on the key it sends to the shown machine (tui.ViewActionAllowed).
+var viewKeyActions = map[string]bool{
+	"switch_workspace": true, "next_workspace": true, "previous_workspace": true,
+	"focus_history_back": true, "focus_history_forward": true,
+	"zoom_focus_cycle": true, "toggle_sidebar_visible": true, "toggle_right_sidebar_visible": true,
 }
 
-// viewKeyAction finds the action and space index a key runs by localKeys.
-// Chords after the prefix are not taken: the prefix belongs to the shown
-// machine's own keys.
-func viewKeyAction(keys config.Config, event input.Event) (string, int, bool) {
-	if workspaceCycleCommand(keys, event.Key) {
-		return "", 0, false
-	}
-	// A chord's punctuation matches with or without Shift (terminals keep
-	// Shift on the character it made), so ⌘⇧[ would also match ⌘[. The
-	// chord with exactly the pressed modifiers is tried first.
-	for _, exact := range []bool{true, false} {
-		for _, name := range viewKeyActions {
-			for _, spec := range keys.ActionBindings(name) {
-				chord, err := config.ParseChord(spec)
-				if err != nil || chord.Prefix || !chord.Match(event.Key, false) {
-					continue
-				}
-				if exact && chord.Key.Mod != event.Key.Mod {
-					continue
-				}
-				index := 0
-				if chord.Indexed {
-					index = int(chord.IndexCode(event.Key) - '1')
-				}
-				return name, index, true
-			}
+// keyOwner is one key of the local config: an action's, or a custom
+// command's (action "").
+type keyOwner struct {
+	action string
+	chord  config.Chord
+}
+
+func keyOwners(c config.Config) []keyOwner {
+	actions, commands := c.EffectiveKeys()
+	var owners []keyOwner
+	add := func(action, spec string) {
+		if chord, err := config.ParseChord(spec); err == nil && !chord.Prefix {
+			owners = append(owners, keyOwner{action, chord})
 		}
 	}
-	return "", 0, false
+	for _, cmd := range commands {
+		for _, spec := range splitKeys(cmd.Key) {
+			add("", spec)
+		}
+	}
+	for _, a := range actions {
+		for _, spec := range a.Keys {
+			add(a.Action, spec)
+		}
+	}
+	return owners
 }
 
-// viewActionInput runs a locally bound key action on the shown machine. An
-// older server without the message gets the key itself, as before.
-func (m *machineClient) viewActionInput(event input.Event) bool {
+func splitKeys(keys string) []string {
+	var out []string
+	start := 0
+	for i := 0; i <= len(keys); i++ {
+		if i == len(keys) || keys[i] == ' ' {
+			if i > start {
+				out = append(out, keys[start:i])
+			}
+			start = i + 1
+		}
+	}
+	return out
+}
+
+const keyMods = uv.ModShift | uv.ModAlt | uv.ModCtrl | uv.ModMeta | uv.ModHyper | uv.ModSuper
+
+// viewKeyAction finds the action this client's own config gives the key.
+// A key with an owner whose modifiers match exactly belongs to that owner
+// (⌘⇧[ is not ⌘[, though punctuation also matches with Shift left on); a
+// looser match counts only when no key matches exactly. Keys after the
+// prefix belong to the shown machine.
+func (m *machineClient) viewKeyAction(event input.Event) (string, int, bool) {
 	if event.Kind != input.KindKey {
-		return false
-	}
-	keys, ok := m.localKeys()
-	if !ok {
-		return false
-	}
-	name, index, ok := viewKeyAction(keys, event)
-	if !ok {
-		return false
-	}
-	if (name == "next_workspace" || name == "previous_workspace") && !(len(m.order) < 2 && m.oyagoi == nil) {
-		// With several machines or HQ the client moves along its own
-		// sidebar (workspaceCycleInput); when it declines, the key waits.
-		return false
+		return "", 0, false
 	}
 	active := m.endpoints[m.active]
-	if active == nil || active.connection == nil || active.snapshot == nil || active.snapshot.State == nil || m.pending != nil {
-		return false
+	if active == nil || active.connection == nil || active.connection.writer == nil || active.snapshot == nil || active.snapshot.Prefix {
+		return "", 0, false
 	}
-	view := *active.snapshot
-	if m.forms != nil {
-		m.forms.Overlay(&view)
+	if !endpoint.Allows(active.connection.writer.available, 1, active.connection.writer.methods, endpoint.ViewActionMessage) {
+		return "", 0, false
 	}
-	if view.Dialog != nil || view.Menu != nil || view.Help != nil || view.Navigator != nil || view.Settings != nil || view.Prefix || view.Copy != nil || view.ModeHint != "" {
-		return false
+	if _, ok := m.localKeys(); !ok {
+		return "", 0, false
+	}
+	owner, ok := ownerOf(m.localKeysOwners, event.Key)
+	if !ok || !viewKeyActions[owner.action] {
+		return "", 0, false
 	}
 	if workspaceCycleCommand(active.snapshot.SidebarConfig, event.Key) {
 		// The shown machine's own command on this key keeps it.
-		return false
+		return "", 0, false
 	}
-	if !endpoint.Allows(active.connection.writer.available, 1, active.connection.writer.methods, endpoint.ViewActionMessage) {
-		return false
+	if (owner.action == "next_workspace" || owner.action == "previous_workspace") && !(len(m.order) < 2 && m.oyagoi == nil) {
+		// With several machines or HQ the client moves along its own
+		// sidebar (workspaceCycleInput); a key it declined is the key.
+		return "", 0, false
 	}
-	if err := active.connection.enqueue(msg{Type: endpoint.ViewActionMessage, ViewAction: name, ActionIndex: index}); err != nil {
-		return false
+	index := 0
+	if owner.action == "switch_workspace" {
+		code := event.Key.Code
+		if owner.chord.Indexed {
+			code = owner.chord.IndexCode(event.Key)
+		}
+		if code < '1' || code > '9' {
+			return "", 0, false
+		}
+		index = int(code - '1')
 	}
-	m.consumeWorkspaceKey(event.Key.Code)
-	return true
+	if !tui.ViewActionAllowed(owner.action, index) {
+		return "", 0, false
+	}
+	return owner.action, index, true
+}
+
+func ownerOf(owners []keyOwner, key uv.Key) (keyOwner, bool) {
+	for _, exact := range []bool{true, false} {
+		for _, owner := range owners {
+			if !owner.chord.Match(key, false) {
+				continue
+			}
+			if exact && !owner.chord.Indexed && owner.chord.Key.Mod != key.Mod&keyMods {
+				continue
+			}
+			return owner, true
+		}
+	}
+	return keyOwner{}, false
+}
+
+// sendKeyAction sends the key as it is, naming the action this client's
+// config gives it. It is numbered and ordered like every other key; the
+// shown machine runs the action where its own binding would run.
+func (m *machineClient) sendKeyAction(id string, data []byte, name string, index int) error {
+	e := m.endpoints[id]
+	if e == nil || e.connection == nil || e.paste != nil || id == "local" && e.restarting {
+		// Held keys go out later as plain keys.
+		return m.sendInput(id, data)
+	}
+	return e.connection.enqueue(msg{Type: "input", Data: base64.StdEncoding.EncodeToString(data), ViewAction: name, ActionIndex: index})
 }

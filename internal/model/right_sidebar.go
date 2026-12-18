@@ -203,3 +203,34 @@ func (s *AppState) presetSidebarWidth(width int) int {
 	}
 	return min(width, max(0, (s.Cols-MinimumPresetPaneAreaWidth)/2))
 }
+
+// endStrayZooms ends the zoom of a tab whose focus moved off the zoomed
+// pane (a split that takes focus, a focus move): a zoomed tab shows only
+// that pane, so keys must not go to another one. It reports a change.
+func (s *AppState) endStrayZooms() bool {
+	changed := false
+	for _, ws := range s.Workspaces {
+		for _, t := range ws.Tabs {
+			if t.Zoomed != 0 && t.Layout != nil && (!t.Layout.HasPane(t.Zoomed) || t.Layout.Focused() != t.Zoomed) {
+				t.Zoomed = 0
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
+// ToggleSidebarVisible opens or closes the left sidebar: shown at any
+// width it is hidden; hidden it opens expanded, or collapsed when
+// openCollapsed.
+func (s *AppState) ToggleSidebarVisible(openCollapsed bool) {
+	if s.SidebarArea().W > 0 {
+		s.SidebarVisible, s.SidebarHidden = false, true
+		return
+	}
+	s.SidebarHidden = false
+	s.SidebarVisible = !openCollapsed
+	if s.SidebarVisible {
+		s.SidebarSize = s.ExpandedSidebarWidth()
+	}
+}

@@ -34,6 +34,11 @@ func (a *App) configuredKey(k uv.Key, prefix bool) bool {
 			return true
 		}
 	}
+	if action := a.viewKeyAction; action != nil && !prefix {
+		// The display client's own config gave this key the action.
+		a.viewKeyAction = nil
+		return a.runViewKeyAction(action, k)
+	}
 	names := make([]string, 0, len(config.ActionDefaults))
 	for name := range config.ActionDefaults {
 		names = append(names, name)
@@ -81,6 +86,8 @@ func (a *App) configAction(name string, k uv.Key) bool {
 		_ = a.exec(model.CmdToggleRightSidebar{})
 	case "toggle_right_sidebar_visible":
 		a.toggleRightSidebarVisible()
+	case "toggle_sidebar_visible":
+		a.toggleSidebarVisible()
 	case "zoom_focus_cycle":
 		a.zoomFocusCycle()
 	case "resize_mode":

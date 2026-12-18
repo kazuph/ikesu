@@ -102,6 +102,9 @@ func (a *App) drawAt(started time.Time) {
 		a.dirty = false
 		return
 	}
+	// A change another display or the API made may have ended the focus
+	// mode's zoom; its sidebars come back before this frame.
+	a.settleFocusMode()
 	panes := a.sharedPaneSnaps
 	if panes == nil {
 		panes = a.paneSnaps()

@@ -359,7 +359,10 @@ type (
 	// in any mode it is hidden; hidden (or hidden by the browser) it opens in
 	// OpenMode ("" or "compact").
 	CmdToggleRightSidebarVisible struct{ OpenMode string }
-	CmdSetSidebars               struct {
+	// CmdToggleSidebarVisible opens or closes the left sidebar (two states;
+	// it opens collapsed when OpenCollapsed).
+	CmdToggleSidebarVisible struct{ OpenCollapsed bool }
+	CmdSetSidebars          struct {
 		SidebarVisible, SidebarHidden bool
 		RightSidebarMode              string
 		RightSidebarBrowserShown      uint64
@@ -574,6 +577,7 @@ func (CmdCyclePane) isCommand()                 {}
 func (CmdToggleSidebar) isCommand()             {}
 func (CmdSetSidebars) isCommand()               {}
 func (CmdToggleRightSidebarVisible) isCommand() {}
+func (CmdToggleSidebarVisible) isCommand()      {}
 func (CmdResize) isCommand()                    {}
 func (CmdInput) isCommand()                     {}
 func (CmdQuit) isCommand()                      {}

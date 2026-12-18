@@ -14,14 +14,19 @@ func (v *Viewer) onInput(ui *App, event input.Event) {
 }
 
 type viewerInput struct {
-	event input.Event
-	order uint64
+	event  input.Event
+	order  uint64
+	action *viewKeyAction
 }
 
 func (v *Viewer) applyInput(ui *App, event input.Event) {
+	v.applyInputAction(ui, event, nil)
+}
+
+func (v *Viewer) applyInputAction(ui *App, event input.Event, action *viewKeyAction) {
 	root := ui.viewerOwner
 	root.sizeInputOrder++
-	pending := viewerInput{event, root.sizeInputOrder}
+	pending := viewerInput{event, root.sizeInputOrder, action}
 	if event.Kind == input.KindFocus {
 		v.awaitFocusFrame()
 	}
@@ -47,7 +52,9 @@ func (v *Viewer) deliverInput(ui *App, pending viewerInput) {
 	before := ui.currentSizeTab()
 	resizing := ui.resizeDragActive()
 	hadPrefix := ui.prefix
+	ui.viewKeyAction = pending.action
 	selected := ui.onInput(event)
+	ui.viewKeyAction = nil
 	after := ui.currentSizeTab()
 	basis := root.sizeOwners[after]
 	if after != before {

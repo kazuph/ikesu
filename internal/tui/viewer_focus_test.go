@@ -67,3 +67,46 @@ func TestViewerInputReceiptWaitsForFramingAndFocusDelivery(t *testing.T) {
 		t.Fatal("receipt did not follow actual prefix delivery")
 	}
 }
+
+// viewerActive is the space the viewer shows (it keeps its own selection).
+func viewerActive(app *App, viewer *Viewer) int {
+	active := -1
+	viewer.with(app, func(ui *App) { active = ui.st.Active })
+	return active
+}
+
+// A key the display client named an action for waits with the keys held
+// for a focus return, so it cannot overtake one typed before it.
+func TestViewerActionKeyWaitsBehindHeldKeys(t *testing.T) {
+	app := NewApp(model.New(t.TempDir(), 80, 24), runtime.NewSupervisor(), &bytes.Buffer{}, "")
+	app.exec(model.CmdNewWorkspace{Name: "second", Cwd: app.cwd})
+	app.exec(model.CmdSelectWorkspace{Index: 0})
+	viewer := app.NewViewer(&bytes.Buffer{}, 80, 24, nil)
+	viewer.Input(app, []byte("\x1b[I"))
+	viewer.Input(app, []byte("x"))
+	viewer.InputAction(app, []byte("\x1b[50;9u"), nil, "switch_workspace", 1)
+	if viewerActive(app, viewer) != 0 || len(viewer.heldKeys) != 2 {
+		t.Fatalf("the action key did not wait: active %d held %d", viewerActive(app, viewer), len(viewer.heldKeys))
+	}
+	viewer.Rendered(app, render.Output{}, viewer.FocusEpoch())
+	if viewerActive(app, viewer) != 1 {
+		t.Fatal("the held action key did not run")
+	}
+}
+
+// After the prefix the key is the prefix's: the named action does not run.
+func TestViewerActionKeyAfterPrefixIsThePrefixs(t *testing.T) {
+	app := NewApp(model.New(t.TempDir(), 80, 24), runtime.NewSupervisor(), &bytes.Buffer{}, "")
+	app.exec(model.CmdNewWorkspace{Name: "second", Cwd: app.cwd})
+	app.exec(model.CmdSelectWorkspace{Index: 0})
+	viewer := app.NewViewer(&bytes.Buffer{}, 80, 24, nil)
+	viewer.Input(app, []byte("\x02"))
+	viewer.InputAction(app, []byte("\x1b[50;9u"), nil, "switch_workspace", 1)
+	if viewerActive(app, viewer) != 0 {
+		t.Fatal("the named action ran after the prefix")
+	}
+	viewer.InputAction(app, []byte("\x1b[50;9u"), nil, "switch_workspace", 1)
+	if viewerActive(app, viewer) != 1 {
+		t.Fatal("the named action did not run without the prefix")
+	}
+}

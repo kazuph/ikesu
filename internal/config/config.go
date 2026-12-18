@@ -155,7 +155,11 @@ type Config struct {
 	Keys struct {
 		Prefix  string              `toml:"prefix"`
 		Actions map[string]Bindings `toml:"-"`
-		Indexed struct {
+		// Explicit lists the actions the user's file gives keys (or turns
+		// off) itself; the rest have their defaults. Nil when unknown (a
+		// config from an older ikesu).
+		Explicit map[string]bool `toml:"-" json:"explicit_actions"`
+		Indexed  struct {
 			Tabs       string `toml:"tabs"`
 			Workspaces string `toml:"workspaces"`
 			Agents     string `toml:"agents"`
