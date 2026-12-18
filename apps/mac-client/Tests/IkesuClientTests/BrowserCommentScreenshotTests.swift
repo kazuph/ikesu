@@ -223,4 +223,71 @@ final class BrowserCommentScreenshotTests: XCTestCase {
         XCTAssertTrue(browser.commentCountBadge.isHidden)
         XCTAssertEqual(browser.queuedComments.count, 1)
     }
+
+    func testRichHTMLPromptIncludesFilePathXPathElementAndRegion() {
+        let sel = BrowserSelectionContext(
+            quote: "",
+            pageURL: "file:///Users/kazuph/slides/report.html",
+            pageTitle: "レポート",
+            sourceFilePath: "/Users/kazuph/slides/report.html",
+            heading: "第2章 まとめ",
+            selector: "main > section:nth-of-type(2) > h2#summary",
+            xpath: "/html/body/main/section[2]/h2[1]",
+            elementTag: "h2#summary.slide-title",
+            elementText: "結果まとめと今後の課題",
+            elementAttributes: #"data-slide="2""#,
+            elementHTML: #"<h2 id="summary" class="slide-title" data-slide="2"></h2>"#,
+            elementRect: CGRect(x: 100, y: 80, width: 420, height: 40),
+            viewportPoint: CGPoint(x: 900, y: 120),
+            viewportSize: CGSize(width: 1200, height: 800),
+            scrollOffset: CGPoint(x: 0, y: 400),
+            pageX: 900,
+            pageY: 520
+        )
+        let shot = URL(fileURLWithPath: "/tmp/ikesu-review-rich/screenshot.png")
+        let formatted = BrowserCommentPromptFormatter.format(comments: [
+            BrowserReviewComment(selection: sel, comment: "文字を大きくして", screenshot: shot)
+        ])
+        XCTAssertTrue(formatted.contains("対象ファイル: /Users/kazuph/slides/report.html"))
+        XCTAssertTrue(formatted.contains("XPath: /html/body/main/section[2]/h2[1]"))
+        XCTAssertTrue(formatted.contains(#"要素: <h2#summary.slide-title> [data-slide="2"] テキスト: "結果まとめと今後の課題""#))
+        XCTAssertTrue(formatted.contains(#"HTML抜粋: <h2 id="summary" class="slide-title" data-slide="2"></h2>"#))
+        XCTAssertTrue(formatted.contains("位置: 画面の右上付近 (ビューポート 75%, 15% (900, 120) / 1200×800 / ページ座標 (900, 520) / 要素範囲 x=100, y=80, w=420, h=40)"))
+        XCTAssertTrue(formatted.contains("スクショ: /tmp/ikesu-review-rich/screenshot.png"))
+        XCTAssertTrue(formatted.contains("コメント:\n文字を大きくして"))
+    }
+
+    func testAnnotateScreenshotDrawsPinAndCalloutOntoBaseImage() throws {
+        // Create a solid white 400x300 PNG base image.
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 400, pixelsHigh: 300, bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.white.setFill()
+        NSRect(x: 0, y: 0, width: 400, height: 300).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        let basePNG = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+
+        let annotated = ReviewImage.annotateScreenshot(
+            basePNG: basePNG,
+            pinNumber: 2,
+            commentText: "ここの余白を詰めてほしい",
+            viewportPoint: CGPoint(x: 120, y: 90),
+            viewportSize: CGSize(width: 400, height: 300),
+            elementRect: CGRect(x: 80, y: 70, width: 160, height: 40)
+        )
+        XCTAssertNotEqual(annotated, basePNG)
+        let outRep = try XCTUnwrap(NSBitmapImageRep(data: annotated))
+        XCTAssertEqual(outRep.pixelsWide, 400)
+        XCTAssertEqual(outRep.pixelsHigh, 300)
+        // The red pin ring around (120, 90) must be painted (center may hold the white numeral).
+        let pinColor = try XCTUnwrap(outRep.colorAt(x: 120 + 8, y: 90)?.usingColorSpace(.sRGB))
+        XCTAssertTrue(pinColor.redComponent > 0.7 && pinColor.greenComponent < 0.4, "expected red pin badge near (120, 90), got \(pinColor)")
+        // Verify the callout card is placed below the highlighted element so it does not cover it.
+        let bubbleColor = try XCTUnwrap(outRep.colorAt(x: 120 + 40, y: 140)?.usingColorSpace(.sRGB))
+        XCTAssertTrue(bubbleColor.redComponent < 0.3 && bubbleColor.blueComponent < 0.4, "expected dark callout card below element, got \(bubbleColor)")
+    }
 }

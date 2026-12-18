@@ -1705,7 +1705,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         viewer.canvas.onComment = { [weak self, weak viewer] page, location, rect in
             guard let self, let viewer, self.visibleMarkup === viewer else { return }
             let selection = BrowserSelectionContext(quote: "", pageURL: doc.url.absoluteString,
-                                                   pageTitle: doc.url.lastPathComponent, location: location)
+                                                   pageTitle: doc.url.lastPathComponent,
+                                                   sourceFilePath: doc.url.isFileURL ? doc.url.path : nil,
+                                                   location: location)
             do {
                 let images = try page.capture(location)
                 self.onRequestRefreshPanes?()
@@ -1938,11 +1940,22 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
         popoverVC.contextImages = images
         let prepare: (BrowserSelectionContext, String) -> BrowserReviewComment? = { [weak self, weak popoverVC] context, text in
-            guard let popoverVC, self?.review === sourceReview else { return nil }
+            guard let self, let popoverVC, self.review === sourceReview else { return nil }
+            let annotatedPNG: Data? = popoverVC.screenshotPNG.map { basePNG in
+                ReviewImage.annotateScreenshot(
+                    basePNG: basePNG,
+                    pinNumber: self.review.nextNumber,
+                    commentText: text,
+                    viewportPoint: context.viewportPoint,
+                    viewportSize: context.viewportSize,
+                    elementRect: context.elementRect,
+                    pageZoom: self.visibleMarkup == nil ? (self.webView?.pageZoom ?? 1.0) : 1.0
+                )
+            }
             do {
                 return BrowserReviewComment(selection: context, comment: text,
                                             attachments: try ReviewImage.save(popoverVC.images),
-                                            screenshot: ReviewImage.saveScreenshot(popoverVC.screenshotPNG))
+                                            screenshot: ReviewImage.saveScreenshot(annotatedPNG))
             } catch {
                 popoverVC.showError("画像を保存できませんでした。もう一度お試しください")
                 return nil
@@ -1972,8 +1985,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         popover.show(relativeTo: anchor, of: source, preferredEdge: preferredEdge)
     }
 
-    /// Snapshot what the browser shows as the comment starts. The popover is its
-    /// own window, so it never appears in the capture. Failure leaves no screenshot.
+    /// Snapshot a clean (pin-free) view of the browser as the comment starts.
+    /// Existing comment bubbles are temporarily hidden during the capture so
+    /// subsequent comments never accumulate overlapping bubbles; the active
+    /// comment's own pin and callout are composited when the user submits.
     func captureVisibleBrowser(into popoverVC: BrowserCommentPopoverViewController) {
         if let viewer = visibleMarkup {
             let rect = viewer.bounds
@@ -1983,8 +1998,14 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             return
         }
         guard let webView, !webView.bounds.isEmpty else { return }
-        webView.takeSnapshot(with: nil) { [weak popoverVC] image, _ in
-            popoverVC?.setScreenshot(image.flatMap(ReviewImage.pngData))
+        let hidePinsJS = "(() => { const l = document.getElementById('__ikesu-pin-layer'); if (!l) return false; l.style.visibility = 'hidden'; return true; })()"
+        let showPinsJS = "(() => { const l = document.getElementById('__ikesu-pin-layer'); if (l) l.style.visibility = ''; })()"
+        webView.evaluateJavaScript(hidePinsJS) { [weak webView, weak popoverVC] _, _ in
+            guard let webView, !webView.bounds.isEmpty else { return }
+            webView.takeSnapshot(with: nil) { [weak webView, weak popoverVC] image, _ in
+                webView?.evaluateJavaScript(showPinsJS, completionHandler: nil)
+                popoverVC?.setScreenshot(image.flatMap(ReviewImage.pngData))
+            }
         }
     }
 
@@ -2231,15 +2252,35 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
+    private func resolvedOriginalLocalURL(for webView: WKWebView) -> URL? {
+        let wvID = ObjectIdentifier(webView)
+        if let orig = renderedDocOriginalURLByWebView[wvID] { return orig }
+        if let orig = videoViewerOriginalURLByWebView[wvID] { return orig }
+        if let orig = audioViewerOriginalURLByWebView[wvID] { return orig }
+        if let current = webView.url, current.isFileURL { return current }
+        return nil
+    }
+
     private func parseSelectionPayload(_ dict: [String: Any], allowEmptyQuote: Bool) -> (context: BrowserSelectionContext, rect: CGRect)? {
         let quote = (dict["quote"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !allowEmptyQuote && quote.isEmpty {
             return nil
         }
-        let pageURL = (dict["pageURL"] as? String) ?? webView.url?.absoluteString ?? ""
+        let origLocalURL = resolvedOriginalLocalURL(for: webView)
+        let rawPageURL = (dict["pageURL"] as? String) ?? webView.url?.absoluteString ?? ""
+        let pageURL = origLocalURL?.absoluteString ?? rawPageURL
+        let sourceFilePath: String? = origLocalURL?.path ?? {
+            if let u = URL(string: rawPageURL), u.isFileURL, !u.path.isEmpty { return u.path }
+            return nil
+        }()
         let pageTitle = (dict["pageTitle"] as? String) ?? ""
         let heading = (dict["heading"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let selector = (dict["selector"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let xpath = (dict["xpath"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let elementTag = (dict["elementTag"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let elementText = (dict["elementText"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let elementAttributes = (dict["elementAttributes"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let elementHTML = (dict["elementHTML"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let before = (dict["contextBefore"] as? String)
         let after = (dict["contextAfter"] as? String)
         let pageX = (dict["pageX"] as? NSNumber)?.doubleValue
@@ -2251,12 +2292,47 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         let w = (rectDict?["width"] as? NSNumber)?.doubleValue ?? 80
         let h = (rectDict?["height"] as? NSNumber)?.doubleValue ?? 18
 
+        let elementRect: CGRect? = (dict["elementRect"] as? [String: Any]).flatMap { r in
+            guard let rx = (r["x"] as? NSNumber)?.doubleValue,
+                  let ry = (r["y"] as? NSNumber)?.doubleValue,
+                  let rw = (r["width"] as? NSNumber)?.doubleValue,
+                  let rh = (r["height"] as? NSNumber)?.doubleValue,
+                  rw > 0, rh > 0 else { return nil }
+            return CGRect(x: rx, y: ry, width: rw, height: rh)
+        }
+        let viewportPoint: CGPoint? = (dict["viewportPoint"] as? [String: Any]).flatMap { p in
+            guard let vx = (p["x"] as? NSNumber)?.doubleValue,
+                  let vy = (p["y"] as? NSNumber)?.doubleValue else { return nil }
+            return CGPoint(x: vx, y: vy)
+        }
+        let viewportSize: CGSize? = (dict["viewportSize"] as? [String: Any]).flatMap { s in
+            guard let sw = (s["width"] as? NSNumber)?.doubleValue,
+                  let sh = (s["height"] as? NSNumber)?.doubleValue,
+                  sw > 0, sh > 0 else { return nil }
+            return CGSize(width: sw, height: sh)
+        }
+        let scrollOffset: CGPoint? = (dict["scrollOffset"] as? [String: Any]).flatMap { s in
+            guard let sx = (s["x"] as? NSNumber)?.doubleValue,
+                  let sy = (s["y"] as? NSNumber)?.doubleValue else { return nil }
+            return CGPoint(x: sx, y: sy)
+        }
+
         let context = BrowserSelectionContext(
             quote: quote,
             pageURL: pageURL,
             pageTitle: pageTitle,
+            sourceFilePath: sourceFilePath,
             heading: (heading?.isEmpty == false) ? heading : nil,
             selector: (selector?.isEmpty == false) ? selector : nil,
+            xpath: (xpath?.isEmpty == false) ? xpath : nil,
+            elementTag: (elementTag?.isEmpty == false) ? elementTag : nil,
+            elementText: (elementText?.isEmpty == false) ? elementText : nil,
+            elementAttributes: (elementAttributes?.isEmpty == false) ? elementAttributes : nil,
+            elementHTML: (elementHTML?.isEmpty == false) ? elementHTML : nil,
+            elementRect: elementRect,
+            viewportPoint: viewportPoint,
+            viewportSize: viewportSize,
+            scrollOffset: scrollOffset,
             contextBefore: before,
             contextAfter: after,
             pageX: pageX,
@@ -2784,6 +2860,81 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         return parts.join(' > ') || null;
       }
 
+      function xpathOf(node) {
+        let el = node && node.nodeType === Node.ELEMENT_NODE ? node : node && node.parentElement;
+        if (!el || el.nodeType !== Node.ELEMENT_NODE) return null;
+        const segments = [];
+        while (el && el.nodeType === Node.ELEMENT_NODE) {
+          const tag = el.tagName.toLowerCase();
+          let index = 1;
+          let sibling = el.previousElementSibling;
+          while (sibling) {
+            if (sibling.tagName === el.tagName) index += 1;
+            sibling = sibling.previousElementSibling;
+          }
+          let hasSameNext = false;
+          let next = el.nextElementSibling;
+          while (next) {
+            if (next.tagName === el.tagName) { hasSameNext = true; break; }
+            next = next.nextElementSibling;
+          }
+          segments.unshift((index > 1 || hasSameNext) ? (tag + '[' + index + ']') : tag);
+          el = el.parentElement;
+        }
+        return segments.length ? '/' + segments.join('/') : null;
+      }
+
+      function describeElement(node) {
+        const el = node && node.nodeType === Node.ELEMENT_NODE ? node : node && node.parentElement;
+        if (!el || el.nodeType !== Node.ELEMENT_NODE) return {};
+        let tagSummary = el.tagName.toLowerCase();
+        if (el.id) tagSummary += '#' + el.id;
+        if (typeof el.className === 'string' && el.className.trim()) {
+          const classes = el.className.trim().split(/\s+/).filter(c => !c.startsWith('__ikesu-')).slice(0, 3);
+          if (classes.length) tagSummary += '.' + classes.join('.');
+        }
+        const attrNames = ['role', 'aria-label', 'name', 'alt', 'title', 'type', 'href', 'src'];
+        const attrs = [];
+        for (const a of attrNames) {
+          const v = el.getAttribute && el.getAttribute(a);
+          if (v && v.trim()) {
+            const clean = v.trim().replace(/\s+/g, ' ').slice(0, 60);
+            attrs.push(a + '="' + clean + '"');
+          }
+        }
+        if (el.attributes) {
+          for (let i = 0; i < el.attributes.length && attrs.length < 6; i++) {
+            const attr = el.attributes[i];
+            if (attr && attr.name && attr.name.startsWith('data-') && !attr.name.startsWith('data-ikesu-') && attr.value) {
+              attrs.push(attr.name + '="' + String(attr.value).trim().replace(/\s+/g, ' ').slice(0, 40) + '"');
+            }
+          }
+        }
+        const rawText = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+        const elementText = rawText ? rawText.slice(0, 120) : null;
+        let elementHTML = null;
+        try {
+          const clone = el.cloneNode(false);
+          const openTag = (clone.outerHTML || '').replace(/\s+/g, ' ').trim();
+          elementHTML = openTag ? openTag.slice(0, 200) : null;
+        } catch (_) {}
+        let elementRect = null;
+        try {
+          const r = el.getBoundingClientRect();
+          if (r && r.width > 0 && r.height > 0) {
+            elementRect = { x: r.left, y: r.top, width: r.width, height: r.height };
+          }
+        } catch (_) {}
+        return {
+          xpath: xpathOf(el),
+          elementTag: tagSummary,
+          elementText,
+          elementAttributes: attrs.length ? attrs.join(', ').slice(0, 180) : null,
+          elementHTML,
+          elementRect
+        };
+      }
+
       function nearestHeading(node) {
         let cur = node && node.nodeType === Node.ELEMENT_NODE ? node : node && node.parentElement;
         while (cur && cur !== document.body) {
@@ -2855,6 +3006,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
           }
         } catch (_) {}
 
+        const info = describeElement(range.startContainer);
         return {
           type: 'selection',
           quote,
@@ -2862,6 +3014,15 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
           pageTitle: document.title || '',
           heading: nearestHeading(range.startContainer),
           selector: cssPath(range.startContainer),
+          xpath: info.xpath || null,
+          elementTag: info.elementTag || null,
+          elementText: info.elementText || null,
+          elementAttributes: info.elementAttributes || null,
+          elementHTML: info.elementHTML || null,
+          elementRect: info.elementRect || null,
+          viewportPoint: { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 },
+          viewportSize: { width: window.innerWidth || 0, height: window.innerHeight || 0 },
+          scrollOffset: { x: window.scrollX || 0, y: window.scrollY || 0 },
           contextBefore: contextBefore || null,
           contextAfter: contextAfter || null,
           pageX: rect.right + window.scrollX,
@@ -2922,6 +3083,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         if (!handler) return;
         const pageX = e.clientX + window.scrollX;
         const pageY = e.clientY + window.scrollY;
+        const info = describeElement(e.target);
         handler.postMessage({
           type: 'pin_click',
           quote: '',
@@ -2929,6 +3091,15 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
           pageTitle: document.title || '',
           heading: nearestHeading(e.target),
           selector: cssPath(e.target),
+          xpath: info.xpath || null,
+          elementTag: info.elementTag || null,
+          elementText: info.elementText || null,
+          elementAttributes: info.elementAttributes || null,
+          elementHTML: info.elementHTML || null,
+          elementRect: info.elementRect || null,
+          viewportPoint: { x: e.clientX, y: e.clientY },
+          viewportSize: { width: window.innerWidth || 0, height: window.innerHeight || 0 },
+          scrollOffset: { x: window.scrollX || 0, y: window.scrollY || 0 },
           pageX,
           pageY,
           rect: {
