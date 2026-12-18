@@ -1,6 +1,9 @@
 package tui
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/kazuph/ikesu/internal/config"
@@ -85,19 +88,36 @@ func TestNavigateKeysReachMouseOnlyActions(t *testing.T) {
 			t.Fatal("I did not list the jobs")
 		}
 		// A new job arrives first in the list before the choice: the chosen
-		// job is found by id, not by its old row.
-		a.jobRows = []render.JobRow{{ID: "j2", Label: "new"}, {ID: "j1", Label: "build"}}
-		opened := ""
-		a.menu.actions[0] = func() {
-			for _, row := range a.jobRows {
-				if row.ID == "j1" {
-					opened = row.Label
-				}
-			}
+		// job is found by id, so its own caller gets the focus.
+		callerA := a.st.Workspaces[1].TabRef().Layout.Focused()
+		callerB := a.st.Workspaces[2].TabRef().Layout.Focused()
+		logFile := filepath.Join(t.TempDir(), "job.log")
+		if err := os.WriteFile(logFile, []byte("log"), 0o600); err != nil {
+			t.Fatal(err)
 		}
-		a.menu.actions[0]()
-		if opened != "build" {
-			t.Fatal("job lookup by id failed")
+		a.jobRows = []render.JobRow{{ID: "j1", Label: "build", CallerPane: fmt.Sprintf("p%d", callerA), LogPath: logFile}}
+		a.exec(model.CmdSelectWorkspace{Index: 0})
+		a.workspaceNavigate = true
+		specFeed(a, "I")
+		choose := a.menu.actions[0]
+		a.jobRows = []render.JobRow{{ID: "j2", Label: "new", CallerPane: fmt.Sprintf("p%d", callerB), LogPath: logFile}, a.jobRows[0]}
+		a.menu = nil
+		choose()
+		if a.focusedPane() != callerA {
+			t.Fatalf("focused %d, want the chosen job's caller %d", a.focusedPane(), callerA)
+		}
+	})
+	t.Run("an unrelated setting keeps m", func(t *testing.T) {
+		a := newApp(t)
+		cfg, err := config.Decode([]byte("[keys]\nnext_workspace=\"cmd+j\"\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.SetSidebarConfig(cfg, false)
+		a.workspaceNavigate, a.navigateSelected = true, 0
+		specFeed(a, "m")
+		if a.menu == nil || a.menu.kind != menuMove {
+			t.Fatal("m did not open the chooser with an unrelated setting")
 		}
 	})
 	t.Run("an explicit binding keeps its key", func(t *testing.T) {
@@ -182,5 +202,42 @@ func TestTabMenuCloseFollowsTheTabAfterReorder(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("the other tab was closed")
+	}
+}
+
+// Close space from the space menu closes the space it was opened for, even
+// after another viewer moved the spaces.
+func TestSpaceMenuCloseFollowsTheSpaceAfterReorder(t *testing.T) {
+	teststate.Lock(t)
+	a := specRuntimeApp(t)
+	a.exec(model.CmdNewWorkspace{Name: "second", Cwd: a.cwd})
+	first := a.st.Workspaces[0].ID
+	a.openWorkspaceMenu(2, 2, 0)
+	a.exec(model.CmdMoveWorkspace{Index: 1, InsertIndex: 0})
+	for i, item := range a.menu.m.Items {
+		if item.Label == "Close space" {
+			a.menu.m.Sel = i
+		}
+	}
+	specFeed(a, "\r")
+	if a.dialog != nil {
+		a.dialog.run(a)
+		a.dialog = nil
+	}
+	if len(a.st.Workspaces) != 1 || a.st.Workspaces[0].ID == first {
+		t.Fatalf("the menu's space %d was not the one closed", first)
+	}
+}
+
+// Renaming a tab that another viewer closed meanwhile does nothing.
+func TestRenameTabAfterItClosedIsRefused(t *testing.T) {
+	teststate.Lock(t)
+	a := specRuntimeApp(t)
+	a.exec(model.CmdNewTab{Workspace: 0})
+	a.openRenameTabDialog(0, 1)
+	a.exec(model.CmdCloseTab{Workspace: 0, Tab: 1})
+	a.dialog.run(a)
+	if len(a.st.Workspaces[0].Tabs) != 1 {
+		t.Fatal("unexpected tabs")
 	}
 }

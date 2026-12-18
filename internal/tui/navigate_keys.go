@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/kazuph/ikesu/internal/config"
 
@@ -91,7 +92,11 @@ func (a *App) explicitlyBound(k uv.Key) bool {
 			return true
 		}
 	}
-	for _, specs := range a.sidebarConfig.Keys.Actions {
+	for name, specs := range a.sidebarConfig.Keys.Actions {
+		// Decode fills in the defaults; only a binding the user changed counts.
+		if slices.Equal(specs, config.ActionDefaults[name]) {
+			continue
+		}
 		for _, spec := range specs {
 			if spec != "" && match(spec) {
 				return true
@@ -143,10 +148,10 @@ func (a *App) openNavigateMenu() {
 			a.ShowToast("タブが見つかりません", "", "error", -1)
 		})
 	}
-	if pid := a.focusedPane(); pid >= 0 {
+	if pid := a.focusedPane(); pid >= 0 && a.paneInLayout(pid) {
 		labels = append(labels, "今のペインのメニュー")
 		actions = append(actions, func() {
-			if wi, _ := a.st.FindPane(pid); wi >= 0 {
+			if a.paneInLayout(pid) {
 				a.openPaneMenu(x, y, pid)
 				return
 			}
@@ -235,4 +240,11 @@ func (a *App) openJobsMenu() {
 	}
 	a.workspaceNavigate = false
 	a.openMoveMenu(2, 2, "ジョブのログ", labels, actions)
+}
+
+// paneInLayout reports a pane of a tab's layout (not a popup), which the
+// pane menu acts on.
+func (a *App) paneInLayout(pid int) bool {
+	wi, _ := a.st.FindPane(pid)
+	return wi >= 0
 }

@@ -395,6 +395,11 @@ func (a *App) headingFocusKey(k uv.Key) bool {
 	section := a.sidebarHeadingFocus
 	a.dirty = true
 	code := typedRune(k)
+	if code == '+' && a.explicitlyBound(k) {
+		// The user's own binding on + keeps it.
+		a.sidebarHeadingFocus = ""
+		return false
+	}
 	if k.Mod&^uv.ModShift == 0 && !modal {
 		switch code {
 		case '+':
