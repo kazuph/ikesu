@@ -8,11 +8,15 @@ struct CommandShortcut: Equatable {
 
 /// What `ikesu config keys --json` gave.
 struct IkesuKeys: Equatable {
+    /// The ⌘ rows of actions ikesu does not draw in place.
     let rows: [CommandShortcut]
     let configError: String?
     /// Actions this ikesu draws in place while ⌘ is held (its sidebar shows
     /// ⌘1…⌘9 and ⌘J/⌘K). Empty for an ikesu that does not.
     var inlineHints: [String] = []
+    /// The ⌘ rows of those actions: shown in the sheet when they cannot be
+    /// shown in place.
+    var inlineRows: [CommandShortcut] = []
 }
 
 /// Builds the rows shown while ⌘ is held: the ⌘ keys ikesu itself handles
@@ -84,8 +88,13 @@ enum CommandShortcutCatalog {
     /// config and listed its defaults, as the screen then uses them.
     static func ikesuKeys(json: Data) -> IkesuKeys? {
         guard let decoded = try? JSONDecoder().decode(KeysJSON.self, from: json) else { return nil }
-        let inline = decoded.inline_hints ?? []
-        return IkesuKeys(rows: rows(decoded, skipping: Set(inline)), configError: decoded.error.flatMap { $0.isEmpty ? nil : $0 }, inlineHints: inline)
+        let inline = Set(decoded.inline_hints ?? [])
+        return IkesuKeys(
+            rows: rows(decoded) { !inline.contains($0) },
+            configError: decoded.error.flatMap { $0.isEmpty ? nil : $0 },
+            inlineHints: decoded.inline_hints ?? [],
+            inlineRows: rows(decoded, commands: false) { inline.contains($0) }
+        )
     }
 
     /// The ⌘ rows only (empty when the output is not that JSON).
@@ -95,21 +104,21 @@ enum CommandShortcutCatalog {
 
     /// Chords that start with the prefix are left out: they are typed after
     /// the prefix, not with ⌘ held.
-    /// Actions in `skipping` are left out: ikesu draws them in place.
-    private static func rows(_ decoded: KeysJSON, skipping: Set<String> = []) -> [CommandShortcut] {
+    /// The rows of the actions `include` accepts (and of the commands).
+    private static func rows(_ decoded: KeysJSON, commands: Bool = true, include: (String) -> Bool = { _ in true }) -> [CommandShortcut] {
         let rank = Dictionary(uniqueKeysWithValues: actionOrder.enumerated().map { ($1, $0) })
         let actions = decoded.actions.sorted {
             let l = rank[$0.action] ?? actionOrder.count, r = rank[$1.action] ?? actionOrder.count
             return l != r ? l < r : $0.action < $1.action
         }
         var rows: [CommandShortcut] = []
-        for action in actions where !skipping.contains(action.action) {
+        for action in actions where include(action.action) {
             let label = actionLabels[action.action] ?? action.action.replacingOccurrences(of: "_", with: " ")
             for spec in action.keys {
                 if let keys = commandKeys(spec) { rows.append(CommandShortcut(keys: keys, label: label)) }
             }
         }
-        for command in decoded.commands ?? [] {
+        for command in commands ? decoded.commands ?? [] : [] {
             let description = (command.description ?? "").trimmingCharacters(in: .whitespaces)
             let label = description.isEmpty ? commandName(command.command ?? "") : description
             // A range that only partly applies comes as several keys.
@@ -218,8 +227,10 @@ enum CommandShortcutCatalog {
 /// kitty's LeftSuper press when the sheet shows, its release when the sheet
 /// goes. An ikesu that does not report inline_hints gets nothing.
 struct CommandPressRelay {
-    static let press = "\u{1b}[57444;9u"
-    static let release = "\u{1b}[57444;9:3u"
+    /// An APC string no keyboard sends, so a physical ⌘ (which a pane asking
+    /// for every key makes the terminal report) is never taken for it.
+    static let press = "\u{1b}_ikesu;command-hints=1\u{1b}\\"
+    static let release = "\u{1b}_ikesu;command-hints=0\u{1b}\\"
     private(set) var sent = false
 
     /// The press to send as ⌘ is held long enough, or nil.
@@ -227,6 +238,13 @@ struct CommandPressRelay {
         guard !sent, case let .loaded(keys) = state, !keys.inlineHints.isEmpty else { return nil }
         sent = true
         return Self.press
+    }
+
+    /// The request to send when the keys arrive while the sheet is up: only
+    /// if ⌘ alone is still held, and once.
+    mutating func loaded(_ state: CommandKeyOverlayController.State, sheetShown: Bool, commandAlone: Bool) -> String? {
+        guard sheetShown, commandAlone else { return nil }
+        return held(state)
     }
 
     /// The release to send as the hold ends: only after a press was sent.
@@ -318,6 +336,10 @@ final class CommandKeyOverlayController {
             guard let self else { return }
             self.state = result.map { .loaded($0) } ?? .failed
             if self.panel != nil { self.layOut() }
+            if let send = self.sendToTerminal,
+               let press = self.relay.loaded(self.state, sheetShown: self.panel != nil, commandAlone: Self.commandAlone(NSEvent.modifierFlags)) {
+                send(press)
+            }
         }
     }
 
@@ -341,7 +363,7 @@ final class CommandKeyOverlayController {
 
     private func layOut() {
         guard let panel, let window else { return }
-        let content = Self.makeContent(state: state, app: CommandShortcutCatalog.menuShortcuts(NSApp.mainMenu))
+        let content = Self.makeContent(state: state, app: CommandShortcutCatalog.menuShortcuts(NSApp.mainMenu), inlineShown: sendToTerminal != nil)
         panel.contentView = content
         let visible = window.screen?.visibleFrame ?? window.frame
         var size = content.fittingSize
@@ -354,7 +376,22 @@ final class CommandKeyOverlayController {
         panel.setFrame(NSRect(origin: origin, size: size), display: true)
     }
 
-    static func ikesuRows(_ state: State) -> [CommandShortcut] {
+    /// Said in the sheet where the in-place keys went.
+    static let inlineNote = "⌘1〜9・⌘J/⌘K はサイドバーに表示中"
+
+    /// The ikesu rows; the in-place actions' rows only when inlineShown is
+    /// false (the request cannot reach ikesu, as with SwiftTerm).
+    static func ikesuRows(_ state: State, inlineShown: Bool = false) -> [CommandShortcut] {
+        if case let .loaded(keys) = state, !keys.inlineRows.isEmpty {
+            if inlineShown && !keys.inlineHints.isEmpty {
+                var rows = [CommandShortcut(keys: "", label: inlineNote)] + keys.rows
+                if keys.configError != nil {
+                    rows.insert(CommandShortcut(keys: "⚠︎", label: "設定を読めないため、既定の割り当て"), at: 0)
+                }
+                return rows
+            }
+            return ikesuRows(.loaded(IkesuKeys(rows: keys.inlineRows + keys.rows, configError: keys.configError)))
+        }
         switch state {
         case .loading:
             return [CommandShortcut(keys: "", label: "読み込み中…")]
@@ -380,7 +417,7 @@ final class CommandKeyOverlayController {
         return out
     }
 
-    static func makeContent(state: State, app: [CommandShortcut]) -> NSView {
+    static func makeContent(state: State, app: [CommandShortcut], inlineShown: Bool = false) -> NSView {
         let effect = NSVisualEffectView()
         effect.material = .hudWindow
         effect.blendingMode = .behindWindow
@@ -390,7 +427,7 @@ final class CommandKeyOverlayController {
         effect.layer?.masksToBounds = true
 
         let columns = NSStackView(views: [
-            column(title: "ikesu", rows: fitted(ikesuRows(state))),
+            column(title: "ikesu", rows: fitted(ikesuRows(state, inlineShown: inlineShown))),
             column(title: "Ikesu.app", rows: fitted(app)),
         ])
         columns.orientation = .horizontal

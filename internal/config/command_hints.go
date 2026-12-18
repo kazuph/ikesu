@@ -9,22 +9,47 @@ import (
 
 // InlineHintActions are the actions whose ⌘ keys ikesu draws in place (on
 // the space cards and headings) while ⌘ is held. `ikesu config keys --json`
-// reports them as inline_hints, so Ikesu.app knows this ikesu draws them
-// and leaves them out of its cheat sheet.
+// reports them as inline_hints, so Ikesu.app knows this ikesu draws them.
 var InlineHintActions = []string{"switch_workspace", "next_workspace", "previous_workspace"}
 
-// CommandHintKeys are the labels of the ⌘ keys drawn in place while ⌘ is
-// held. Only keys typed with ⌘ (Super) and without the prefix count: the
-// hints show only while ⌘ is down.
+// CommandHint is one ⌘ key to draw: its label and the key it stands for.
+type CommandHint struct {
+	Label string
+	Key   uv.Key
+}
+
+// CommandHintKeys are the ⌘ keys drawn in place while ⌘ is held. Only keys
+// typed with ⌘ (Super) and without the prefix count: the hints show only
+// while ⌘ is down. Every such key of an action is kept, in config order.
 type CommandHintKeys struct {
-	// Digits[i] is the key for the (i+1)-th space ("⌘1"), "" for none.
-	Digits         [9]string
-	Next, Previous string
+	// Digits[i] are the keys for the (i+1)-th space ("⌘1").
+	Digits         [9][]CommandHint
+	Next, Previous []CommandHint
 }
 
 // Any reports whether there is a hint to draw.
 func (k CommandHintKeys) Any() bool {
-	return k.Next != "" || k.Previous != "" || k.Digits != [9]string{}
+	if len(k.Next) > 0 || len(k.Previous) > 0 {
+		return true
+	}
+	for _, d := range k.Digits {
+		if len(d) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// JoinHints writes the labels of the hints keep accepts (all with nil),
+// space separated.
+func JoinHints(hints []CommandHint, keep func(uv.Key) bool) string {
+	var labels []string
+	for _, h := range hints {
+		if keep == nil || keep(h.Key) {
+			labels = append(labels, h.Label)
+		}
+	}
+	return strings.Join(labels, " ")
 }
 
 // CommandHintKeys reads the keys in effect (EffectiveKeys) for the actions
@@ -41,18 +66,16 @@ func (c Config) CommandHintKeys() CommandHintKeys {
 			switch a.Action {
 			case "switch_workspace":
 				for d := '1'; d <= '9'; d++ {
-					if (chord.Indexed || chord.Key.Code == d) && out.Digits[d-'1'] == "" {
-						out.Digits[d-'1'] = CommandHintLabel(chord.Key.Mod, d)
+					if chord.Indexed || chord.Key.Code == d {
+						key := chord.Key
+						key.Code = d
+						out.Digits[d-'1'] = append(out.Digits[d-'1'], CommandHint{Label: CommandHintLabel(key), Key: key})
 					}
 				}
 			case "next_workspace":
-				if out.Next == "" {
-					out.Next = CommandHintLabel(chord.Key.Mod, chord.Key.Code)
-				}
+				out.Next = append(out.Next, CommandHint{Label: CommandHintLabel(chord.Key), Key: chord.Key})
 			case "previous_workspace":
-				if out.Previous == "" {
-					out.Previous = CommandHintLabel(chord.Key.Mod, chord.Key.Code)
-				}
+				out.Previous = append(out.Previous, CommandHint{Label: CommandHintLabel(chord.Key), Key: chord.Key})
 			}
 		}
 	}
@@ -60,21 +83,31 @@ func (c Config) CommandHintKeys() CommandHintKeys {
 }
 
 // CommandHintLabel writes a ⌘ key as the Mac menus do: ⌃⌥⇧⌘ then the key.
-func CommandHintLabel(mod uv.KeyMod, code rune) string {
-	names := map[rune]string{uv.KeyUp: "↑", uv.KeyDown: "↓", uv.KeyLeft: "←", uv.KeyRight: "→", uv.KeyEnter: "↩", uv.KeyTab: "⇥", ' ': "Space"}
-	key, ok := names[code]
+// Hyper, which has no Mac symbol, is written out. A key without a symbol is
+// written by name (F1, Pgup, ...).
+func CommandHintLabel(k uv.Key) string {
+	names := map[rune]string{uv.KeyUp: "↑", uv.KeyDown: "↓", uv.KeyLeft: "←", uv.KeyRight: "→", uv.KeyEnter: "↩", uv.KeyTab: "⇥", uv.KeyBackspace: "⌫", uv.KeyEscape: "⎋", ' ': "Space"}
+	key, ok := names[k.Code]
 	if !ok {
-		if !unicode.IsPrint(code) || code >= uv.KeyExtended {
-			return ""
+		if unicode.IsPrint(k.Code) && k.Code < uv.KeyExtended {
+			key = strings.ToUpper(string(k.Code))
+		} else {
+			name := uv.Key{Code: k.Code}.String()
+			if name == "" {
+				name = "?"
+			}
+			key = strings.ToUpper(name[:1]) + name[1:]
 		}
-		key = strings.ToUpper(string(code))
 	}
 	var b strings.Builder
+	if k.Mod.Contains(uv.ModHyper) {
+		b.WriteString("Hyper+")
+	}
 	for _, m := range []struct {
 		mod  uv.KeyMod
 		mark string
 	}{{uv.ModCtrl, "⌃"}, {uv.ModAlt, "⌥"}, {uv.ModShift, "⇧"}} {
-		if mod.Contains(m.mod) {
+		if k.Mod.Contains(m.mod) {
 			b.WriteString(m.mark)
 		}
 	}
