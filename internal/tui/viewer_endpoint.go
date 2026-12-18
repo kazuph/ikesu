@@ -74,6 +74,12 @@ func (v *Viewer) ToggleSection(a *App, section model.Section) {
 	v.with(a, func(ui *App) { ui.toggleSection(section) })
 }
 
+// TogglePanelSection folds or opens a plugin's section by its Key, as
+// clicking its heading does.
+func (v *Viewer) TogglePanelSection(a *App, key string) {
+	v.with(a, func(ui *App) { ui.togglePanelSection(key) })
+}
+
 func (v *Viewer) HasWorkspace(a *App, id int, generation string) bool {
 	for _, ws := range a.st.Workspaces {
 		if ws.ID == id && generation != "" && ws.Generation == generation {
