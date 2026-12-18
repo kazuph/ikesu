@@ -9938,8 +9938,8 @@
         "kind": "discarded-result",
         "path": "internal/guard/shell_boundary.go",
         "decl": "appendLiteralCloudDenials",
-        "ordinal": 3,
-        "text": "result 2 of lineCommands(child, i.Args[n+1])"
+        "ordinal": 1,
+        "text": "result 2 of lineCommands(child, body)"
       },
       {
         "kind": "discarded-result",
@@ -16716,8 +16716,8 @@
         "kind": "discarded-result",
         "path": "internal/guard/shell_boundary.go",
         "decl": "appendLiteralCloudDenials",
-        "ordinal": 3,
-        "text": "result 2 of lineCommands(child, i.Args[n+1])"
+        "ordinal": 1,
+        "text": "result 2 of lineCommands(child, body)"
       },
       {
         "kind": "discarded-result",
