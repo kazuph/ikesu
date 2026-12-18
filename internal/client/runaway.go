@@ -288,8 +288,8 @@ func (m *machineClient) finishRunawayFocus(machine string, response msg) {
 
 // runawayToastKey opens the runaway warning's details from the keyboard:
 // prefix then open_notification_target (prefix+o by default), as clicking
-// the warning does. The server is in prefix mode for that key; Esc leaves
-// it, so the next key types as usual.
+// the warning does. The server is in prefix mode for that key; it is told
+// to leave it, so the next key types as usual.
 func (m *machineClient) runawayToastKey(event input.Event) bool {
 	if event.Kind != input.KindKey || m.runawayToast.id == "" {
 		return false
@@ -314,7 +314,13 @@ func (m *machineClient) runawayToastKey(event input.Event) bool {
 	}
 	m.consumeWorkspaceKey(event.Key.Code)
 	m.inspectRunaway(m.runawayToast)
-	if err := m.sendInput(m.active, []byte("\x1b")); err != nil {
+	// The details replace the key after the prefix: end the server's wait,
+	// as the space search does.
+	if active.connection.writer.available >= endpoint.NotificationGeneration {
+		if err := active.connection.enqueue(msg{Type: "input", EndPrefix: true}); err != nil {
+			m.notify(err.Error())
+		}
+	} else if err := m.sendInput(m.active, eventBytes(event)); err != nil {
 		m.notify(err.Error())
 	}
 	return true

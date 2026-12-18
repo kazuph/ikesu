@@ -251,3 +251,48 @@ func TestServerHeadingEnterStillCountsAsTyping(t *testing.T) {
 		t.Fatal("Enter sent to the server was not counted as typing")
 	}
 }
+
+// + on a section heading is its [new]: a space in that machine and section.
+func TestPlusOnSectionHeadingMakesASpace(t *testing.T) {
+	t.Parallel()
+	m := headingFixture(t)
+	m.headingFocus = &render.SidebarStop{Kind: render.StopSection, Machine: "mini", Section: model.SectionWork}
+	if err := m.input(input.Event{Kind: input.KindKey, Key: uv.Key{Code: '=', Mod: uv.ModShift, Text: "+"}}); err != nil {
+		t.Fatal(err)
+	}
+	if m.headingFocus != nil {
+		t.Fatal("heading kept after +")
+	}
+	var sent []msg
+	for _, item := range m.endpoints["mini"].connection.queue {
+		if item.Type == "workspace_new" {
+			sent = append(sent, item)
+		}
+	}
+	if len(sent) != 1 || sent[0].Section == nil || *sent[0].Section != string(model.SectionWork) {
+		t.Fatalf("no new space in mini's work section: %+v", sent)
+	}
+	if len(queued(m.endpoints["local"], "input")) != 0 || len(queued(m.endpoints["mini"], "input")) != 0 {
+		t.Fatal("+ reached a pane")
+	}
+}
+
+// prefix then o opens the runaway warning's details and leaves prefix mode.
+func TestRunawayToastKeyLeavesPrefix(t *testing.T) {
+	t.Parallel()
+	m := headingFixture(t)
+	local := m.endpoints["local"]
+	local.snapshot.Prefix = true
+	m.runawayToast = runawaySelection{machine: "local", id: "r1"}
+	if !m.runawayToastKey(input.Event{Kind: input.KindKey, Key: uv.Key{Code: 'o'}}) {
+		t.Fatal("prefix+o was not taken for the runaway warning")
+	}
+	inputs := queued(local, "input")
+	if len(inputs) != 1 || !inputs[0].EndPrefix || len(inputs[0].Data) != 0 {
+		t.Fatalf("prefix mode was not left: %+v", inputs)
+	}
+	local.snapshot.Prefix = false
+	if m.runawayToastKey(input.Event{Kind: input.KindKey, Key: uv.Key{Code: 'o'}}) {
+		t.Fatal("o without prefix was taken")
+	}
+}
