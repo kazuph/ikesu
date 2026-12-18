@@ -446,9 +446,6 @@ func commandRules(c Config, i Input, cmd string, a []string) Verdict {
 			return askAt("sql-write", "SQLの書き込みには承認が必要です。", TierL3, DestUnknown)
 		}
 	}
-	if t := cloudTarget(i); t.requires && t.cmd == cmd && cmd != "terraform" && cmd != "tofu" {
-		return askAt("cloud-target", "クラウド CLI の操作には承認が必要です。", TierL3, DestUnknown)
-	}
 	return allow
 }
 func physical(p string) string {
