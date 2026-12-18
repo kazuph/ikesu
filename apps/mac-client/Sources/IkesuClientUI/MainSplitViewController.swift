@@ -188,15 +188,34 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
     }
 
     private(set) var highlightedSide: PaneFocusSide = .none
+    /// The last pane that held the keys, to give them back when AppKit drops
+    /// them on the window (a focused button or viewer in the browser went away).
+    private var lastKeySide: PaneFocusSide = .none
+    private var takeBackScheduled = false
 
     /// Puts the focus border on the side that takes the keys. Called whenever
     /// the first responder, the key window or the layout changes.
-    func refreshFocusHighlight(windowIsKey: Bool? = nil) {
+    func refreshFocusHighlight() {
         guard isViewLoaded, terminalContainerVC != nil else { return }
+        let responder = responderSide
+        if responder != .none {
+            lastKeySide = responder
+        } else if lastKeySide == .browser, !isBrowserCollapsed, !takeBackScheduled,
+                  let window = view.window, BrowserPaneViewController.keysDropped(in: window) {
+            // Let the browser finish what it is showing, then take the keys back
+            // unless something else took them meanwhile.
+            takeBackScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.takeBackScheduled = false
+                guard !self.isBrowserCollapsed, self.lastKeySide == .browser else { return }
+                self.browserPane.takeBackDroppedKeys()
+            }
+        }
         let side = PaneFocusHighlightPolicy.highlighted(
-            responderSide: responderSide,
+            responderSide: responder,
             browserVisible: !isBrowserCollapsed,
-            windowIsKey: windowIsKey ?? (view.window?.isKeyWindow ?? false)
+            windowIsKey: view.window?.isKeyWindow ?? false
         )
         highlightedSide = side
         terminalFocusBorder.show(side == .terminal, on: terminalContainerVC.view)

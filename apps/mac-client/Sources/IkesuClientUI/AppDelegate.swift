@@ -77,7 +77,7 @@ extension NSEvent {
     }
 }
 
-final class IkesuWindow: NSWindow {
+class IkesuWindow: NSWindow {
     // AppKit can dispatch Ctrl+Tab either as a key equivalent or directly as
     // keyDown. Route it before WebKit or the window's key-view loop consumes it.
     private func routeControlTab(_ event: NSEvent) -> Bool {
