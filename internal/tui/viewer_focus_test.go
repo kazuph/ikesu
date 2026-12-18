@@ -110,3 +110,20 @@ func TestViewerActionKeyAfterPrefixIsThePrefixs(t *testing.T) {
 		t.Fatal("the named action did not run without the prefix")
 	}
 }
+
+// Even after focusUntil expires before Tick runs, queued heldKeys flush first
+// so a named action cannot overtake a held prefix or character.
+func TestViewerActionDoesNotOvertakeExpiredHeldKeys(t *testing.T) {
+	app := NewApp(model.New(t.TempDir(), 80, 24), runtime.NewSupervisor(), &bytes.Buffer{}, "")
+	app.exec(model.CmdNewWorkspace{Name: "second", Cwd: app.cwd})
+	app.exec(model.CmdSelectWorkspace{Index: 0})
+	viewer := app.NewViewer(&bytes.Buffer{}, 80, 24, nil)
+	viewer.Input(app, []byte("\x1b[I")) // focus gain starts hold
+	viewer.Input(app, []byte("\x02"))  // prefix held
+	// Expire deadline without calling Tick yet.
+	viewer.focusUntil = time.Now().Add(-time.Second)
+	viewer.InputAction(app, []byte("\x1b[50;9u"), nil, "switch_workspace", 1)
+	if viewerActive(app, viewer) != 0 {
+		t.Fatal("switch_workspace overtook expired held prefix")
+	}
+}

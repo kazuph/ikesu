@@ -545,7 +545,15 @@ func (m *machineClient) input(event input.Event) error {
 			}
 		}
 	}
+	if event.Kind == input.KindKeyRelease && m.workspaceKeyReleases[event.Key.Code] {
+		delete(m.workspaceKeyReleases, event.Key.Code)
+		return nil
+	}
 	if name, index, ok := m.viewKeyAction(event); ok {
+		if m.workspaceKeyReleases == nil {
+			m.workspaceKeyReleases = map[rune]bool{}
+		}
+		m.workspaceKeyReleases[event.Key.Code] = true
 		return m.sendKeyAction(m.active, eventBytes(event), name, index)
 	}
 	return m.sendInput(m.active, eventBytes(event))
@@ -609,7 +617,7 @@ func contains(x, y, w, h, px, py int) bool { return px >= x && py >= y && px < x
 func (m *machineClient) sendInput(id string, data []byte) error {
 	e := m.endpoints[id]
 	if id == "local" && e.restarting {
-		e.restartInput = append(e.restartInput, data...)
+		e.restartHeld = append(e.restartHeld, clipboardItem{data: append([]byte(nil), data...)})
 		return nil
 	}
 	if e.paste != nil {

@@ -121,6 +121,12 @@ func (a *App) applyViewPreferences(p *endpoint.ViewPreferences) {
 	if p.RightSidebarWidth > 0 {
 		a.st.RightSidebarSize = max(model.SidebarCollapsedWidth, min(hi, p.RightSidebarWidth))
 	}
+	if f := a.focusMode; f != nil {
+		// Keep focus-mode restore targets aligned with newly applied preferences.
+		f.sidebarVisible = !p.SidebarCollapsed
+		f.sidebarHidden = p.SidebarHidden
+		f.rightMode = p.RightSidebarMode
+	}
 }
 
 func (a *App) configureStandalonePreferences() error {

@@ -250,3 +250,37 @@ func TestFocusModeIsNotSaved(t *testing.T) {
 		t.Fatalf("closing the right saved %+v", saved)
 	}
 }
+
+func TestClosingOtherPaneEndsZoomAndTraditionalToggleMarksTouched(t *testing.T) {
+	t.Parallel()
+	a, _ := zoomFocusApp(t)
+	var saved []endpoint.ViewPreferences
+	a.preferenceSave = func(p endpoint.ViewPreferences) error { saved = append(saved, p); return nil }
+	tab := a.st.ActiveWorkspace().TabRef()
+	ids := tab.Layout.PaneIDs()
+	paneA, paneB := ids[0], ids[1]
+	tab.Layout.Focus(paneA)
+	// Zoom paneA, then close paneB -> down to 1 pane, zoom must clear.
+	a.exec(model.CmdZoomPane{Pane: int(paneA), Mode: "on"})
+	if tab.Zoomed != paneA {
+		t.Fatalf("Zoomed = %d, want %d", tab.Zoomed, paneA)
+	}
+	a.exec(model.CmdClosePane{Pane: int(paneB)})
+	if tab.Zoomed != 0 {
+		t.Fatalf("Zoomed = %d after shrinking to 1 pane, want 0", tab.Zoomed)
+	}
+
+	// In focus mode on 1 pane, traditional CmdToggleRightSidebar marks rightTouched and persists.
+	a.st.RightSidebarMode = "compact"
+	specFeed(a, cmdZ) // enters focus mode (hides both sidebars)
+	saved = nil
+	a.exec(model.CmdToggleRightSidebar{}) // traditional toggle opens right sidebar
+	if len(saved) != 1 || saved[0].RightSidebarMode == "compact" {
+		t.Fatalf("traditional right toggle during focus saved %+v", saved)
+	}
+	afterToggle := a.st.RightSidebarMode
+	specFeed(a, cmdZ) // exit focus mode -> manually toggled right side stays as set
+	if a.st.RightSidebarMode != afterToggle {
+		t.Fatalf("RightSidebarMode = %q after leaving focus, want %q", a.st.RightSidebarMode, afterToggle)
+	}
+}

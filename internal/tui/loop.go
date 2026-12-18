@@ -617,9 +617,15 @@ func (a *App) exec(cmd model.Command) error {
 	a.settleFocusMode()
 	switch cmd.(type) {
 	case model.CmdToggleSidebar, model.CmdToggleSidebarVisible:
+		if a.focusMode != nil {
+			a.focusMode.leftTouched = true
+		}
 		a.saveViewPreferences()
 	case model.CmdToggleRightSidebar, model.CmdToggleRightSidebarVisible:
 		if !a.st.Portrait { // a portrait screen ignores the key
+			if a.focusMode != nil {
+				a.focusMode.rightTouched = true
+			}
 			a.saveViewPreferences()
 		}
 	}
