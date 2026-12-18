@@ -76,6 +76,7 @@ func TestReviewedAWSLoopback(t *testing.T) {
 		{line: "aws --endpoint-url http://localhost:4566 deploy list-applications", decision: "allow", rule: awsEmulatorRule, dest: DestEmulator},
 		{line: "aws --endpoint-url http://localhost:4566 s3 ls", decision: "allow", rule: awsEmulatorRule, dest: DestEmulator},
 		askCase("aws --endpoint-url http://localhost:4566 deploy list-applications; printf deploy", "danger-word-line", TierL3, ""),
+		{line: "printf '%n' HTTPS_PROXY; aws --endpoint-url https://localhost:4566 s3 ls", decision: "deny", rule: "target-required"},
 		askCase("aws --endpoint-url http://localhost:4566 deploy list-applications # publish", "danger-word-line", TierL1, ""),
 		{line: "aws --endpoint-url http://localhost:4566 deploy list-applications; kubectl get pods", decision: "deny", rule: "target-required"},
 		{line: "AWS_ENDPOINT_URL=http://localhost:4566 aws dynamodb list-tables", decision: "deny", rule: "target-required"},
