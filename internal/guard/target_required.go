@@ -126,6 +126,9 @@ var targetValueOptions = map[string][]string{
 // visit sees only actual options, with their operands removed from the
 // positional words. The command after an exec separator is never inspected.
 func targetArgs(cmd string, rule *targetRule, args []string, visit func(name, value string, joined bool)) []string {
+	if rule == nil {
+		return nil
+	}
 	var positional []string
 	for n := 0; n < len(args); n++ {
 		word := args[n]
