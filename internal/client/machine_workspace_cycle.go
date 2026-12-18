@@ -2,6 +2,7 @@ package client
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
@@ -68,7 +69,43 @@ func (m *machineClient) sidebarStops() []render.SidebarStop {
 		}
 		stops = append(stops, stop)
 	}
+	if headings {
+		// The active machine's plugin headings at the bottom (マシン, usage, ...) come last.
+		for _, key := range m.panelHeadingKeys() {
+			stops = append(stops, render.SidebarStop{Kind: render.StopPanel, Machine: m.active, Panel: key})
+		}
+	}
 	return stops
+}
+
+// panelHeadingKeys lists the plugin headings the active machine's panels
+// draw, left panel first, while that machine can fold them by key.
+func (m *machineClient) panelHeadingKeys() []string {
+	e := m.endpoints[m.active]
+	if e == nil || e.connection == nil || e.snapshot == nil || e.snapshot.State == nil ||
+		!endpoint.Allows(e.connection.writer.available, 1, e.connection.writer.methods, endpoint.SidebarPanelToggle) {
+		return nil
+	}
+	in := e.snapshot
+	headings := render.SidebarPanelLayout(in.State, in.SidebarPanel)
+	if in.RightSidebarPanel != nil {
+		headings = append(headings, render.SidebarPanelHeadings(in.RightSidebarPanel, render.RightSidebarPanelRect(in.State, in.RightSidebarPanel))...)
+	}
+	var keys []string
+	for _, h := range headings {
+		if strings.TrimSpace(h.Key) != "" && h.Rect.W > 0 && h.Rect.H > 0 {
+			keys = append(keys, h.Key)
+		}
+	}
+	return keys
+}
+
+// panelKeyFocus is the active machine's plugin heading ⌘J/⌘K rests on.
+func (m *machineClient) panelKeyFocus() string {
+	if f := m.headingFocus; f != nil && f.Kind == render.StopPanel && f.Machine == m.active {
+		return f.Panel
+	}
+	return ""
 }
 
 // stopSidebar is the left sidebar as the next paint lays it out, without
@@ -255,8 +292,12 @@ func (m *machineClient) headingDrawn(stop render.SidebarStop) bool {
 			if hit.Machine == stop.Machine && hit.Row.Kind == render.RowSection && hit.Row.Section == stop.Section {
 				return true
 			}
-		case render.StopWorkspace:
+		case render.StopWorkspace, render.StopPanel:
 		}
+	}
+	if stop.Kind == render.StopPanel {
+		// The panel is drawn from the active machine's own view.
+		return stop.Machine == m.active && slices.Contains(m.panelHeadingKeys(), stop.Panel)
 	}
 	return false
 }
@@ -269,9 +310,22 @@ func (m *machineClient) toggleHeading(stop render.SidebarStop) error {
 		return m.toggleMachineHeading(stop.Machine, false, true)
 	case render.StopSection:
 		return m.toggleSectionHeading(stop.Machine, stop.Section)
+	case render.StopPanel:
+		return m.togglePanelHeading(stop.Machine, stop.Panel)
 	case render.StopWorkspace:
 	}
 	return nil
+}
+
+// togglePanelHeading asks the machine to fold or open a plugin section, as
+// clicking its heading does.
+func (m *machineClient) togglePanelHeading(id, key string) error {
+	e := m.endpoints[id]
+	if e == nil || e.connection == nil || !endpoint.Allows(e.connection.writer.available, 1, e.connection.writer.methods, endpoint.SidebarPanelToggle) {
+		m.notify("endpoint_action_unsupported: " + endpoint.SidebarPanelToggle)
+		return m.paint()
+	}
+	return e.connection.enqueue(msg{Type: endpoint.SidebarPanelToggle, PanelKey: &key})
 }
 
 func (m *machineClient) toggleOyagoiHeading() error {

@@ -331,3 +331,60 @@ func TestRunawayToastKeyNeedsReceipts(t *testing.T) {
 		t.Fatal("took prefix+o without receipts")
 	}
 }
+
+// ⌘J/⌘K also stop at the active machine's plugin headings (マシン, usage,
+// ...) after every space, and Enter asks that machine to fold the plugin.
+// A server that cannot fold by key keeps them out of the stops.
+func TestWorkspaceCycleStopsAtPluginHeadingsAndEnterFolds(t *testing.T) {
+	t.Parallel()
+	m := headingFixture(t)
+	local := m.endpoints["local"]
+	panel := &render.SidebarPanel{Rules: true, Sections: []render.SidebarPanelSection{
+		{Key: "resources.1m.sh", Title: "マシン", Lines: []render.SidebarPanelLine{{Text: "CPU 40%"}}},
+		{Key: "usage.5m.sh", Title: "usage", Lines: []render.SidebarPanelLine{{Text: "Claude W 12%"}}},
+	}}
+	local.snapshot.SidebarPanel = panel
+	local.snapshot.State.SidebarPanelRows = render.SidebarPanelRows(panel, local.snapshot.State.SidebarArea().H-5)
+	stops := m.sidebarStops()
+	machinePanel := render.SidebarStop{Kind: render.StopPanel, Machine: "local", Panel: "resources.1m.sh"}
+	usagePanel := render.SidebarStop{Kind: render.StopPanel, Machine: "local", Panel: "usage.5m.sh"}
+	if n := len(stops); n < 3 || stops[n-2] != machinePanel || stops[n-1] != usagePanel {
+		t.Fatalf("plugin headings are not the last stops: %+v", stops)
+	}
+	// From the first heading, ⌘K wraps to the last plugin heading.
+	m.headingFocus = &stops[0]
+	if !m.workspaceCycleInput(cycleKey('k')) || m.headingFocus == nil || *m.headingFocus != usagePanel {
+		t.Fatalf("cmd+k did not wrap to the usage heading: %+v", m.headingFocus)
+	}
+	if m.panelKeyFocus() != "usage.5m.sh" {
+		t.Fatalf("panel focus = %q", m.panelKeyFocus())
+	}
+	if err := m.input(headingKey(uv.KeyEnter)); err != nil {
+		t.Fatal(err)
+	}
+	toggles := queued(local, endpoint.SidebarPanelToggle)
+	if len(toggles) != 1 || toggles[0].PanelKey == nil || *toggles[0].PanelKey != "usage.5m.sh" {
+		t.Fatalf("plugin toggle not sent: %+v", toggles)
+	}
+	for _, e := range m.endpoints {
+		if len(queued(e, "input")) != 0 {
+			t.Fatal("Enter on a plugin heading reached a pane")
+		}
+	}
+	if err := m.input(headingKey(uv.KeyEscape)); err != nil || m.headingFocus != nil {
+		t.Fatal("Esc did not leave the plugin heading", err)
+	}
+	// A server without the method: no plugin stops, so Enter never reaches it.
+	var methods []string
+	for _, method := range local.connection.writer.methods {
+		if method != endpoint.SidebarPanelToggle {
+			methods = append(methods, method)
+		}
+	}
+	local.connection.writer.methods = methods
+	for _, stop := range m.sidebarStops() {
+		if stop.Kind == render.StopPanel {
+			t.Fatalf("an older server got a plugin stop: %+v", stop)
+		}
+	}
+}
