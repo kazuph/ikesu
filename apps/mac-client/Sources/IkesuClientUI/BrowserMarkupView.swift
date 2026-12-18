@@ -16,6 +16,8 @@ final class BrowserMarkupView: NSView {
     private var fitted = false
     private var lastZoom: CGFloat = 0
     var onZoom: (() -> Void)?
+    /// The right-click menu for the shown file (copy, download).
+    var fileMenu: (() -> NSMenu?)?
     var isDrawing = false {
         didSet {
             tools.isHidden = !isDrawing
@@ -24,6 +26,10 @@ final class BrowserMarkupView: NSView {
     }
     var zoom: CGFloat { scroll.magnification }
     var fit: CGFloat { min(1, max(scroll.minMagnification, (scroll.contentSize.width - 2) / document.size.width)) }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        fileMenu?() ?? super.menu(for: event)
+    }
 
     init(document: ReviewDocument) {
         self.document = document
