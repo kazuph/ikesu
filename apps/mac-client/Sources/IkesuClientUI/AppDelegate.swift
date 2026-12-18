@@ -453,6 +453,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         let decisionsItem = NSMenuItem(title: "判断待ちの一覧を開く", action: #selector(openDecisionList(_:)), keyEquivalent: "a")
         decisionsItem.keyEquivalentModifierMask = [.command, .shift]
         viewMenu.addItem(decisionsItem)
+        viewMenu.addItem(NSMenuItem(title: "キーの一覧", action: #selector(toggleKeyList(_:)), keyEquivalent: "/"))
         let yunomiItem = NSMenuItem(
             title: "Markdown を yunomi で開く",
             action: #selector(toggleOpenMarkdownWithYunomi(_:)),
@@ -530,6 +531,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
 
     @objc private func reloadBrowser(_ sender: Any?) {
         splitVC.browserPane.reloadPage()
+    }
+
+    /// ⌘/: the list of every ⌘ key of ikesu and of the app, over the window.
+    @objc private func toggleKeyList(_ sender: Any?) {
+        commandKeyOverlay?.toggleSheet()
     }
 
     @objc private func openDecisionList(_ sender: Any?) {
