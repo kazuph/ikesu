@@ -226,13 +226,15 @@ func loopbackURL(s string) bool {
 
 const awsEmulatorRule = "aws-emulator"
 
-// awsAsk keeps profile-scoped approvals and checks destructive operations even
-// when the explicit endpoint is an emulator.
+// awsAsk keeps profile-scoped approvals. A loopback endpoint does not
+// remove approval for operations that can also modify local state.
 func awsAsk(i Input) Verdict {
 	const reason = "AWSコマンドには承認が必要です。"
 	if awsLoopback(i) {
-		ops := targetArgs("aws", targetRuleFor("aws"), i.Args, func(string, string, bool) {})
-		if len(ops) >= 2 && !has([]string{"configure", "sso", "login", "logout"}, ops[0]) {
+		ops, _ := targetArgs("aws", targetRuleFor("aws"), i.Args, func(string, string, bool) {})
+		operation := arg(ops, 1)
+		if !has([]string{"configure", "sso", "login", "logout"}, arg(ops, 0)) &&
+			(operation == "ls" && arg(ops, 0) == "s3" || strings.HasPrefix(operation, "list-") || strings.HasPrefix(operation, "describe-")) {
 			for _, word := range i.Args {
 				if awsIrreversible(word) || word == "--cli-auto-prompt" {
 					return askAt("aws", reason, TierL3, DestEmulator)
@@ -242,7 +244,7 @@ func awsAsk(i Input) Verdict {
 			verdict.Dest = DestEmulator
 			return verdict
 		}
-		return askAt("aws", reason, TierL3, DestUnknown)
+		return askAt("aws", reason, TierL3, DestEmulator)
 	}
 	if profile, ok := awsSpaceProfile(i); ok {
 		profileReason := reason + "プロファイル " + profile + " を指定しているため、このプロファイルに限って任せる（1・3・6・12・24時間から選ぶ）を選べます。"

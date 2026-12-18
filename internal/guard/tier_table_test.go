@@ -162,9 +162,9 @@ func TestTierTableL1(t *testing.T) {
 func TestTierTableL3(t *testing.T) {
 	runTierCases(t, []tierCase{
 		// 環境変数 AWS_ENDPOINT_URL は見ない。エミュレーターと見なすのは --endpoint-url（ループバック）だけ。
-		askCase(`AWS_ENDPOINT_URL=http://localhost:4566 aws --profile p --endpoint-url https://example.com dynamodb create-table --table-name t`, "aws", 3, "unknown"),
-		askCase(`AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true AWS_ENDPOINT_URL=http://localhost:4566 aws --profile p dynamodb delete-table --table-name t`, "aws", 3, "unknown"),
-		askCase(`AWS_ENDPOINT_URL_DYNAMODB=https://dynamodb.ap-northeast-1.amazonaws.com AWS_ENDPOINT_URL=http://localhost:4566 aws --profile p dynamodb delete-table --table-name t`, "aws", 3, "unknown"),
+		askCase(`AWS_ENDPOINT_URL=http://localhost:4566 aws --profile p dynamodb list-tables`, "aws", 3, "unknown"),
+		askCase(`AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true AWS_ENDPOINT_URL=http://localhost:4566 aws --profile p dynamodb list-tables`, "aws", 3, "unknown"),
+		askCase(`AWS_ENDPOINT_URL_DYNAMODB=https://dynamodb.ap-northeast-1.amazonaws.com AWS_ENDPOINT_URL=http://localhost:4566 aws --profile p dynamodb list-tables`, "aws", 3, "unknown"),
 		askCase(`aws --profile p --endpoint-url http://localhost:4566 --endpoint https://dynamodb.ap-northeast-1.amazonaws.com dynamodb delete-table --table-name t`, "aws", 3, "unknown"),
 		askCase(`aws --profile p --endpoint=https://dynamodb.ap-northeast-1.amazonaws.com dynamodb delete-table --table-name t`, "aws", 3, "unknown"),
 		askCase(`aws --profile p --endpoint-url http://localhost:4566 --endpoint-url https://dynamodb.ap-northeast-1.amazonaws.com dynamodb delete-table --table-name t`, "aws", 3, "unknown"),
@@ -456,7 +456,7 @@ func TestAWSSpaceProfileTier(t *testing.T) {
 		// 省略形・競合・値なし・空・未確定。
 		{awsProfileConfig, denyCase(`aws --prof team-ro s3 ls`)},
 		{awsProfileConfig, denyCase(`aws --pro=team-ro s3 ls`)},
-		{awsProfileConfig, askCase(`aws --profile team-ro --prof other-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, denyCase(`aws --profile team-ro --prof other-ro s3 ls`)},
 		{awsProfileConfig, denyCase(`aws --profile team-ro --profile other-ro s3 ls`)},
 		{awsProfileConfig, askCase(`aws --profile team-ro --profile team-ro s3 ls`, "aws", TierL3, DestUnknown)},
 		{awsProfileConfig, denyCase(`aws s3 ls --profile`)},

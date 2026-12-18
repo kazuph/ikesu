@@ -477,13 +477,56 @@ func scriptInputTier(i Input, shell bool) int {
 	return TierL3
 }
 
+// Preserve the startup-environment check, but let a definite cloud denial
+// in a literal -c body win over that approval. Other findings from this
+// partial scan do not stand in for the usual child-shell check.
+func appendLiteralCloudDenials(i Input, commands *[]Input) {
+	if !shellRuntimeArguments(i.Args) {
+		return
+	}
+	for n := 0; n < len(i.Args); n++ {
+		option := i.Args[n]
+		if option == "-o" || option == "+o" {
+			n++
+			continue
+		}
+		if !strings.HasPrefix(option, "-") || option == "--" {
+			return
+		}
+		if strings.HasPrefix(option, "--") || !strings.Contains(option, "c") {
+			continue
+		}
+		_, _, prefixOK, noexec := shellFileArgument(i.Args[:n])
+		if !prefixOK || noexec {
+			return
+		}
+		if strings.Contains(option, "n") || n+1 >= len(i.Args) || i.unknownValue(i.Args[n+1]) {
+			return
+		}
+		child := i
+		child.ShellEnvChanged, child.ClaudePrefixChanged = false, false
+		child.shellVariables, child.shellArrays = nil, nil
+		child.runtimeLine = false
+		nested, _ := lineCommands(child, i.Args[n+1])
+		for _, command := range nested {
+			if _, denied := targetRequired(command); denied {
+				*commands = append(*commands, command)
+			}
+		}
+		return
+	}
+}
+
 func commandScript(i Input, redirs []*syntax.Redirect, commands *[]Input) error {
 	cmd := filepath.Base(i.Command)
+	shell := has([]string{"sh", "bash", "zsh", "dash", "ksh"}, cmd)
+	interpreter := shell || has([]string{"fish", "python", "python2", "python3", "perl", "ruby", "node", "osascript"}, cmd)
+	if shell && (i.ClaudePrefixChanged || i.ShellEnvChanged) {
+		appendLiteralCloudDenials(i, commands)
+	}
 	if i.ClaudePrefixChanged {
 		return fmt.Errorf("Claudeの実行前判定を外す環境の変更には承認が必要です")
 	}
-	shell := has([]string{"sh", "bash", "zsh", "dash", "ksh"}, cmd)
-	interpreter := shell || has([]string{"fish", "python", "python2", "python3", "perl", "ruby", "node", "osascript"}, cmd)
 	if !interpreter {
 		return nil
 	}

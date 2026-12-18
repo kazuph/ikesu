@@ -99,7 +99,9 @@ type Input struct {
 	scriptLine           uint
 	scriptKnownArgs      []string
 	scriptUnknownCommand bool
-	callOffset           int // lineCommands が解析した文字列の中での、この命令の位置（表示用の行の割り当て専用）
+	callEnd              int    // End of a direct command in RawLine.
+	dangerLine           string // RawLine with confirmed local AWS calls blanked for danger words.
+	callOffset           int    // lineCommands が解析した文字列の中での、この命令の位置（表示用の行の割り当て専用）
 	judgement            *lineJudgement
 	TriggerCommand       string            `json:"-"` // Display only; never used by policy or approval keys.
 	CwdUncertain         bool              `json:"-"`
@@ -331,7 +333,7 @@ func classifyRules(c Config, i Input) Verdict {
 	if cmd == "sqlite3" {
 		return allow
 	}
-	if args, ok := wranglerInvocation(cmd, a); ok {
+	if name, args := cloudCommand(cmd, a); name == "wrangler" {
 		w := wranglerTarget(args)
 		if w.local && (w.d1 || w.command == "dev") {
 			return allow
@@ -773,7 +775,11 @@ func hasDangerWord(c Config, i Input) bool {
 		i.RawLine = ""
 		i.Args = i.scriptKnownArgs
 	}
-	for _, w := range strings.FieldsFunc(strings.ToLower(i.Line()), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+	line := i.Line()
+	if i.RawLine != "" && i.dangerLine != "" {
+		line = i.dangerLine
+	}
+	for _, w := range strings.FieldsFunc(strings.ToLower(line), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
 		if has(defaults(c.DangerWords, []string{"publish", "deploy"}), w) {
 			return true
 		}
