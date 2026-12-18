@@ -225,6 +225,11 @@ type App struct {
 	navigator         *navigatorView
 	resizeMode        bool
 	workspaceNavigate bool
+	// commandHeld is set while ⌘ alone is held (kitty's LeftSuper/RightSuper
+	// press until its release or any other input); the sidebar then shows
+	// the ⌘ keys in place.
+	commandHeld   bool
+	commandHeldAt time.Time
 	// sidebarHeadingFocus is the section heading ⌘J/⌘K rests on.
 	sidebarHeadingFocus model.Section
 	// focusMode holds the sidebars as they were before zoom_focus_cycle hid

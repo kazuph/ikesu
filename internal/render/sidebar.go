@@ -342,6 +342,7 @@ func drawSidebar(f *Frame, s *model.AppState, in Input) {
 		number := sidebarSpaceNumber{value: ranks.number(s, pos.Row), width: numberWidth}
 		drawSidebarRow(f, s, in, pos.Row, ix, pos.Y, width, bar, number)
 	}
+	drawCommandHints(f, s, in, view, ix, iw)
 	if !in.ServerUI {
 		drawSidebarScrollbar(f, view.Workspace, (s.WorkspaceDensity == "slim" || s.WorkspaceDensity == "oneline") && in.SidebarConfig.UI.Sidebar.Spaces.Rows == nil)
 	}

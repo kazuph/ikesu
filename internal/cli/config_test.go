@@ -178,6 +178,7 @@ func TestConfigKeysJSON(t *testing.T) {
 		`{"action":"workspace_search","keys":["cmd+f","prefix+/"]}`,
 		`{"action":"new_tab","keys":["prefix+c"]}`,
 		`"commands":[{"key":"prefix+t","type":"popup","description":"open scratch terminal","command":"sh"}]`,
+		`"inline_hints":["switch_workspace","next_workspace","previous_workspace"]`,
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %s in %s", want, out.String())

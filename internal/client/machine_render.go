@@ -138,6 +138,8 @@ func (m *machineClient) paint() error {
 		m.sidebar.PaneStatus = []string{machineDisplayReason(e)}
 	}
 	m.sidebar.KeyFocus = m.headingFocus
+	var panelHints map[string]string
+	m.sidebar.CommandHints, panelHints = m.commandHints()
 	m.sidebar.Groups = m.sidebar.Groups[:0]
 	m.sidebar.Active = m.active
 	m.sidebar.Oyagoi = nil
@@ -169,6 +171,11 @@ func (m *machineClient) paint() error {
 		// takes the next Enter. One machine without HQ keeps it too.
 		if m.headingFocus != nil {
 			in.PanelKeyFocus = m.panelKeyFocus()
+		}
+		// The client draws the ⌘ hints of the composed sidebar.
+		in.CommandHints = nil
+		if panelHints != nil {
+			in.CommandHints = &render.CommandHints{Panels: panelHints}
 		}
 		composed = m.composer.ComposeClient(in, &m.sidebar, m.clientVersion, m.notice != "")
 	}

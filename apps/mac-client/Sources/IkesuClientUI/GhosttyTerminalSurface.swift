@@ -937,6 +937,13 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
         return ghostty_surface_binding_action(surface, binding, UInt(binding.utf8.count))
     }
 
+    func sendText(_ text: String) {
+        guard let surface else { return }
+        text.withCString { ptr in
+            ghostty_surface_text(surface, ptr, UInt(text.utf8.count))
+        }
+    }
+
     @discardableResult
     func handleControlTab(_ event: NSEvent) -> Bool {
         guard let tabAction = event.controlTabAction else { return false }
@@ -1307,6 +1314,12 @@ final class GhosttyTerminalSurface: @preconcurrency TerminalSurface {
     @discardableResult
     func performFontZoomAction(_ action: BrowserZoomAction) -> Bool {
         terminalView.performFontZoomAction(action)
+    }
+
+    /// Writes text to the program in the terminal as if typed (an escape
+    /// sequence goes as is, as Ctrl+Tab's does).
+    func sendText(_ text: String) {
+        terminalView.sendText(text)
     }
 }
 
