@@ -114,7 +114,7 @@ func TestReviewedTerraformWorkspaceShell(t *testing.T) {
 				if err := os.Mkdir(fake, 0700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(fake, tool), []byte("#!/bin/sh\nprintf 'ran:%s\u005cn' \"$TF_WORKSPACE\"\n"), 0700); err != nil {
+				if err := os.WriteFile(filepath.Join(fake, tool), []byte("#!/bin/sh\nprintf 'ran:%s\\n' \"$TF_WORKSPACE\"\n"), 0700); err != nil {
 					t.Fatal(err)
 				}
 				env := prepareGuardOptionsFixture(t, root, binary, shell, "PATH="+fake+":/usr/bin:/bin", "TF_WORKSPACE=inherited")

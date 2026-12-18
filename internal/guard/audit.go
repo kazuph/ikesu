@@ -21,6 +21,7 @@ import (
 // 規則の種類。規則名は1か所のこの表で決める。
 const (
 	KindOutward  = "外向き"
+	KindLocal    = "ローカル"
 	KindDelete   = "削除"
 	KindUnjudged = "判定不能"
 	KindBoundary = "guard 境界"
@@ -31,7 +32,7 @@ var auditRuleKinds = map[string]string{
 	"http-write": KindOutward, "sql-write": KindOutward, "aws": KindOutward, "wrangler": KindOutward,
 	"gh-write": KindOutward, "git-main": KindOutward, "git-push-force": KindOutward,
 	"danger-word": KindOutward, "danger-word-line": KindOutward,
-	"target-required": KindOutward, "cloud-target": KindOutward,
+	"target-required": KindOutward, awsEmulatorRule: KindLocal,
 	"rm-paths": KindDelete, "mv-paths": KindDelete,
 	"shell-line": KindUnjudged, "shell-script": KindUnjudged,
 	"guard-boundary": KindBoundary, "ownership": KindBoundary,
