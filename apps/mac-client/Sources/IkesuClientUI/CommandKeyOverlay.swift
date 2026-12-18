@@ -10,6 +10,9 @@ struct CommandShortcut: Equatable {
 struct IkesuKeys: Equatable {
     let rows: [CommandShortcut]
     let configError: String?
+    /// Actions this ikesu draws in place while ⌘ is held (its sidebar shows
+    /// ⌘1…⌘9 and ⌘J/⌘K). Empty for an ikesu that does not.
+    var inlineHints: [String] = []
 }
 
 /// Builds the rows shown while ⌘ is held: the ⌘ keys ikesu itself handles
@@ -72,6 +75,8 @@ enum CommandShortcutCatalog {
         let actions: [Action]
         let commands: [Command]?
         let error: String?
+        // swiftlint:disable:next identifier_name
+        let inline_hints: [String]?
     }
 
     /// The ⌘ rows from `ikesu config keys --json`, or nil when the output is
@@ -79,7 +84,8 @@ enum CommandShortcutCatalog {
     /// config and listed its defaults, as the screen then uses them.
     static func ikesuKeys(json: Data) -> IkesuKeys? {
         guard let decoded = try? JSONDecoder().decode(KeysJSON.self, from: json) else { return nil }
-        return IkesuKeys(rows: rows(decoded), configError: decoded.error.flatMap { $0.isEmpty ? nil : $0 })
+        let inline = decoded.inline_hints ?? []
+        return IkesuKeys(rows: rows(decoded, skipping: Set(inline)), configError: decoded.error.flatMap { $0.isEmpty ? nil : $0 }, inlineHints: inline)
     }
 
     /// The ⌘ rows only (empty when the output is not that JSON).
@@ -89,14 +95,15 @@ enum CommandShortcutCatalog {
 
     /// Chords that start with the prefix are left out: they are typed after
     /// the prefix, not with ⌘ held.
-    private static func rows(_ decoded: KeysJSON) -> [CommandShortcut] {
+    /// Actions in `skipping` are left out: ikesu draws them in place.
+    private static func rows(_ decoded: KeysJSON, skipping: Set<String> = []) -> [CommandShortcut] {
         let rank = Dictionary(uniqueKeysWithValues: actionOrder.enumerated().map { ($1, $0) })
         let actions = decoded.actions.sorted {
             let l = rank[$0.action] ?? actionOrder.count, r = rank[$1.action] ?? actionOrder.count
             return l != r ? l < r : $0.action < $1.action
         }
         var rows: [CommandShortcut] = []
-        for action in actions {
+        for action in actions where !skipping.contains(action.action) {
             let label = actionLabels[action.action] ?? action.action.replacingOccurrences(of: "_", with: " ")
             for spec in action.keys {
                 if let keys = commandKeys(spec) { rows.append(CommandShortcut(keys: keys, label: label)) }
@@ -207,6 +214,29 @@ enum CommandShortcutCatalog {
 /// background, or the window stops being the key window, closes, shrinks to
 /// the Dock or changes full screen. It never takes focus or mouse events, so
 /// it cannot change where typed keys go.
+/// Tells ikesu that ⌘ alone is held, so it draws ⌘1…⌘9 and ⌘J/⌘K in place:
+/// kitty's LeftSuper press when the sheet shows, its release when the sheet
+/// goes. An ikesu that does not report inline_hints gets nothing.
+struct CommandPressRelay {
+    static let press = "\u{1b}[57444;9u"
+    static let release = "\u{1b}[57444;9:3u"
+    private(set) var sent = false
+
+    /// The press to send as ⌘ is held long enough, or nil.
+    mutating func held(_ state: CommandKeyOverlayController.State) -> String? {
+        guard !sent, case let .loaded(keys) = state, !keys.inlineHints.isEmpty else { return nil }
+        sent = true
+        return Self.press
+    }
+
+    /// The release to send as the hold ends: only after a press was sent.
+    mutating func ended() -> String? {
+        guard sent else { return nil }
+        sent = false
+        return Self.release
+    }
+}
+
 final class CommandKeyOverlayController {
     static let holdDelay: TimeInterval = 0.7
     /// Rows per column; the rest is summed up in one line.
@@ -226,10 +256,13 @@ final class CommandKeyOverlayController {
     private var panel: NSPanel?
     private var monitor: Any?
     private var observers: [NSObjectProtocol] = []
+    private var relay = CommandPressRelay()
+    private let sendToTerminal: ((String) -> Void)?
 
-    init(window: NSWindow, loader: IkesuKeysLoader) {
+    init(window: NSWindow, loader: IkesuKeysLoader, sendToTerminal: ((String) -> Void)? = nil) {
         self.window = window
         self.loader = loader
+        self.sendToTerminal = sendToTerminal
         refresh()
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel]) { [weak self] event in
             self?.observe(event)
@@ -269,6 +302,9 @@ final class CommandKeyOverlayController {
     private func cancel() {
         timer?.invalidate()
         timer = nil
+        if let release = relay.ended() {
+            sendToTerminal?(release)
+        }
         if let panel {
             panel.parent?.removeChildWindow(panel)
             panel.orderOut(nil)
@@ -296,6 +332,9 @@ final class CommandKeyOverlayController {
         layOut()
         window.addChildWindow(panel, ordered: .above)
         panel.orderFront(nil)
+        if let send = sendToTerminal, let press = relay.held(state) {
+            send(press)
+        }
         // Pick up config edits; the sheet redraws if they change it.
         refresh()
     }

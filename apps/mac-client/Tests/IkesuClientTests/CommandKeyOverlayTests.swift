@@ -186,3 +186,47 @@ final class CommandKeyOverlaySnapshot: XCTestCase {
         try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: out))
     }
 }
+
+final class CommandPressRelayTests: XCTestCase {
+    private func keys(_ inline: [String]) -> CommandKeyOverlayController.State {
+        .loaded(IkesuKeys(rows: [], configError: nil, inlineHints: inline))
+    }
+
+    /// An ikesu that draws the keys in place gets the press once, then the
+    /// release when the hold ends.
+    func testPressThenReleaseForAnIkesuThatDrawsHints() {
+        var relay = CommandPressRelay()
+        XCTAssertEqual(relay.held(keys(["switch_workspace"])), "\u{1b}[57444;9u")
+        XCTAssertNil(relay.held(keys(["switch_workspace"])), "a second press while held")
+        XCTAssertEqual(relay.ended(), "\u{1b}[57444;9:3u")
+        XCTAssertNil(relay.ended(), "a release without a press")
+    }
+
+    /// An older ikesu (no inline_hints), keys not read yet or unreadable: nothing is sent.
+    func testNothingForAnIkesuWithoutHints() {
+        var relay = CommandPressRelay()
+        for state in [keys([]), .loading, .failed] as [CommandKeyOverlayController.State] {
+            XCTAssertNil(relay.held(state))
+            XCTAssertNil(relay.ended())
+        }
+    }
+
+    /// The actions ikesu draws in place leave the cheat sheet; the rest stay.
+    func testInlineHintActionsLeaveTheSheet() throws {
+        let json = """
+        {"prefix":"ctrl+t","actions":[
+          {"action":"switch_workspace","keys":["cmd+1..9"]},
+          {"action":"next_workspace","keys":["cmd+j"]},
+          {"action":"focus_history_back","keys":["cmd+["]},
+          {"action":"workspace_search","keys":["cmd+f"]}
+        ],"commands":[],"inline_hints":["switch_workspace","next_workspace","previous_workspace"]}
+        """
+        let keys = try XCTUnwrap(CommandShortcutCatalog.ikesuKeys(json: Data(json.utf8)))
+        XCTAssertEqual(keys.inlineHints, ["switch_workspace", "next_workspace", "previous_workspace"])
+        XCTAssertEqual(keys.rows.map(\.keys), ["⌘[", "⌘F"])
+        // Without inline_hints (an older ikesu) every ⌘ key stays.
+        let old = try XCTUnwrap(CommandShortcutCatalog.ikesuKeys(json: Data(json.replacingOccurrences(of: #","inline_hints":["switch_workspace","next_workspace","previous_workspace"]"#, with: "").utf8)))
+        XCTAssertEqual(old.inlineHints, [])
+        XCTAssertEqual(old.rows.map(\.keys), ["⌘1…9", "⌘J", "⌘[", "⌘F"])
+    }
+}

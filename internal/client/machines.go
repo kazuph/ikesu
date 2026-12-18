@@ -152,7 +152,10 @@ type machineClient struct {
 	workers           sync.WaitGroup
 	sidebar           render.MachineSidebar
 	// headingFocus is the sidebar heading ⌘J/⌘K rests on.
-	headingFocus    *render.SidebarStop
+	headingFocus *render.SidebarStop
+	// commandHeld is set while ⌘ alone is held (kitty's LeftSuper press
+	// from Ikesu.app until its release or any other input).
+	commandHeld     bool
 	frames          render.Encoder
 	nativeMenu      render.NativeMenuSignal
 	nativePanes     render.NativePaneSignal

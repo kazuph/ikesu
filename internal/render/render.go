@@ -182,6 +182,8 @@ type Input struct {
 	SelectedWorkspace *int
 	// SectionKeyFocus is the section heading ⌘J/⌘K rests on.
 	SectionKeyFocus model.Section
+	// CommandHints are drawn over the left sidebar while ⌘ is held.
+	CommandHints *CommandHints
 	// PanelKeyFocus is the plugin heading (its Key) ⌘J/⌘K rests on.
 	PanelKeyFocus    string
 	DropIndex        *int
@@ -360,7 +362,7 @@ func composeInto(in Input, machines *MachineSidebar, version string, notice bool
 	if machines != nil {
 		machines.draw(f, in)
 	}
-	drawSidebarPanelAt(f, in.RightSidebarPanel, RightSidebarPanelRect(s, in.RightSidebarPanel), in.bandedSidebars, in.PanelKeyFocus)
+	drawSidebarPanelAt(f, in.RightSidebarPanel, RightSidebarPanelRect(s, in.RightSidebarPanel), in.bandedSidebars, in.PanelKeyFocus, in.panelHints())
 	drawKoiDecoration(f, in, machines)
 	drawTabBar(f, s, in, out)
 	previewPalette := f.Palette

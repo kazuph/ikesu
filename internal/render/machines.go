@@ -99,6 +99,8 @@ type MachineSidebar struct {
 	RightCollapsed map[string]bool
 	// KeyFocus is the heading ⌘J/⌘K stopped at; Enter folds it.
 	KeyFocus *SidebarStop
+	// CommandHints are the ⌘ keys drawn on stops while ⌘ is held.
+	CommandHints map[SidebarStop]string
 }
 
 func (m *MachineSidebar) connectionDim() bool {
@@ -259,6 +261,8 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 			continue
 		}
 		hit := MachineHit{Machine: group.ID, Row: entry.row, Rect: layout.Rect{X: x, Y: y, W: width, H: 1}, Header: entry.header, Oyagoi: entry.hqWorkspace}
+		// A ⌘ hint ends before a heading's button ([new], [connect], ...).
+		hintWidth := width
 		if entry.oyagoi {
 			hit.OyagoiHeading = true
 			hit.Row.Kind = RowMobileOyagoi
@@ -297,6 +301,7 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 			}
 			style, contentEnd := drawMachineHeader(f, active, hit, labelEnd, group, group.isCollapsed(m.Collapsed), m.connectionDim())
 			if buttonHit.Rect.W > 0 {
+				hintWidth = beforeButton(buttonHit.Rect, x, width)
 				style.Underline = uv.UnderlineSingle
 				f.Text(buttonHit.Rect.X, y, button, style, x+width)
 				m.Hits = append(m.Hits, buttonHit)
@@ -355,6 +360,14 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 		if m.KeyFocus != nil {
 			if stop, ok := entry.headingStop(m.Groups); ok && stop == *m.KeyFocus {
 				drawMachineSelection(f, area.X, y, area.W)
+			}
+		}
+		if len(m.CommandHints) > 0 {
+			if stop, ok := entry.hintStop(m.Groups); ok {
+				if stop.Kind == StopSection {
+					hintWidth = beforeButton(SectionNewRect(x, y, width), x, width)
+				}
+				drawCommandHint(f, x, y, hintWidth, m.CommandHints[stop])
 			}
 		}
 		m.Hits = append(m.Hits, hit)
