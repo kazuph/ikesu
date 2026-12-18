@@ -2,9 +2,9 @@ package client
 
 import (
 	"os"
-	"time"
 	"path/filepath"
 	"testing"
+	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/kazuph/ikesu/internal/input"
