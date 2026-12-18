@@ -519,9 +519,21 @@ final class IkesuBridge {
             proc.arguments = ["--session", sessionName, "browser", subcommand] + args
             proc.environment = Self.sanitizedChildEnvironmentDict()
             proc.standardOutput = Pipe()
-            proc.standardError = Pipe()
-            try? proc.run()
+            let errPipe = Pipe()
+            proc.standardError = errPipe
+            do {
+                try proc.run()
+            } catch {
+                LinkOpenLog.log("bridge.browser_command", ["sub": subcommand, "args": args, "status": "launch_failed", "error": error.localizedDescription])
+                return
+            }
+            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
             proc.waitUntilExit()
+            let stderr = String(decoding: errData.prefix(400), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            LinkOpenLog.log("bridge.browser_command", [
+                "sub": subcommand, "args": args, "status": proc.terminationStatus,
+                "stderr": stderr.isEmpty ? nil : stderr,
+            ])
         }
     }
 

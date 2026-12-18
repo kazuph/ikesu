@@ -770,10 +770,21 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
         if isCmdClick {
             let openExternally = event.modifierFlags.contains(.shift)
             DispatchQueue.main.async { [weak self] in
-                guard let self, !self.openURLHandledForCurrentClick else { return }
-                if let resolved = self.resolveWrappedLink(rawURL: nil) {
+                guard let self else { return }
+                if self.openURLHandledForCurrentClick {
+                    LinkOpenLog.log("cmd_click.fallback", ["result": "ghostty_handled"])
+                    return
+                }
+                let resolved = self.resolveWrappedLink(rawURL: nil)
+                let paneID = resolved == nil ? nil : self.clickedPaneID()
+                LinkOpenLog.log("cmd_click.fallback", [
+                    "result": resolved == nil ? "no_link" : "open",
+                    "resolved": resolved, "pane": paneID, "external": openExternally,
+                    "cell": self.lastMouseCell.map { "\($0.col),\($0.row)" },
+                ])
+                if let resolved {
                     self.openURLHandledForCurrentClick = true
-                    GhosttyRuntime.shared.onOpenURL?(resolved, openExternally, self.clickedPaneID())
+                    GhosttyRuntime.shared.onOpenURL?(resolved, openExternally, paneID)
                 }
             }
         }
