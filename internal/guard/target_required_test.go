@@ -73,6 +73,8 @@ func TestCloudTargetRequired(t *testing.T) {
 	} {
 		cases = append(cases, tierCase{line: line, decision: "deny", rule: "target-required"})
 	}
+	// With the target written, the command goes on to the rules it had before
+	// (no new approval for naming an environment).
 	cases = append(cases,
 		askCase("aws --profile default s3 ls", "aws", TierL2, DestAWSProfile),
 		askCase("aws --profile \"$P\" s3 ls", "aws", TierL3, ""),
@@ -80,19 +82,20 @@ func TestCloudTargetRequired(t *testing.T) {
 		askCase("aws s3 help", "aws", TierL3, ""),
 		askCase("aws s3 cp help", "aws", TierL3, ""),
 		askCase("aws --endpoint-url http://localhost:4566 s3 sync . s3://b --delete", "aws", TierL3, DestEmulator),
-		askCase("gcloud --project=p compute instances list", "cloud-target", TierL3, ""),
-		askCase("bq --project_id=p query 'select 1'", "cloud-target", TierL3, ""),
-		askCase("kubectl --context kind-test get pods", "cloud-target", TierL3, ""),
-		askCase("kubectl --context=\"$CTX\" get pods", "cloud-target", TierL3, ""),
+		allowLine("gcloud --project=p compute instances list"),
+		allowLine("bq --project_id=p query 'select 1'"),
+		allowLine("kubectl --context kind-test get pods"),
+		// The line knows CTX is unset here, so kubectl would use its default context.
+		tierCase{line: "kubectl --context=\"$CTX\" get pods", decision: "deny", rule: "target-required"},
 		askCase("wrangler d1 execute db --env live --command=DELETE --command=SELECT", "d1-sql-write", TierL3, ""),
 		askCase("wrangler deploy --env stage", "", TierL3, ""),
 		askCase("wrangler deploy -estage", "", TierL3, ""),
 		askCase("wrangler pages deploy ./dist --project-name my-pages", "", TierL3, ""),
-		askCase("pulumi up -sdev", "cloud-target", TierL3, ""),
+		allowLine("pulumi up -sdev"),
 		askCase("firebase deploy -Pdev", "", TierL3, ""),
 		askCase("flyctl deploy -adev", "", TierL3, ""),
-		askCase("heroku ps -a dev", "cloud-target", TierL3, ""),
-		askCase("az --subscription=dev vm list", "cloud-target", TierL3, ""),
+		allowLine("heroku ps -a dev"),
+		allowLine("az --subscription=dev vm list"),
 		tierCase{line: "aws --endpoint-url http://localhost:4566 s3 ls", decision: "allow", rule: "aws-emulator"},
 		tierCase{line: "aws --endpoint-url http://127.0.0.1:4566 --profile x s3 ls", decision: "allow", rule: "aws-emulator"},
 		tierCase{line: "aws --endpoint-url='http://[::1]:4566' s3 ls", decision: "allow", rule: "aws-emulator"},
