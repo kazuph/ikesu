@@ -101,6 +101,7 @@ type clientMsg struct {
 	DecisionAnswer      *api.DecisionAnswerParams    `json:"decision_answer,omitempty"`
 	MachineAction       string                       `json:"machine_action,omitempty"`
 	Section             *string                      `json:"section,omitempty"`
+	PanelKey            *string                      `json:"panel_key,omitempty"`
 }
 
 // Server is one running session.
@@ -1195,6 +1196,7 @@ func (s *Server) attach(conn net.Conn) {
 		c.viewer.SetContinuousSidebarRows(endpoint.Allows(available, 1, hello.Methods, "sidebar_continuous"))
 		c.viewer.SetRightSidebarPlugins(endpoint.Allows(available, 1, hello.Methods, endpoint.RightSidebarPlugins) &&
 			endpoint.Allows(available, 1, s.endpointPeer.Methods, endpoint.RightSidebarPlugins))
+		c.viewer.SetSidebarPanelKeys(endpoint.Allows(available, 1, hello.Methods, endpoint.SidebarPanelToggle))
 		c.viewer.SetSidebarPanelRules(endpoint.Allows(available, 1, hello.Methods, endpoint.SidebarPanelRules) &&
 			endpoint.Allows(available, 1, s.endpointPeer.Methods, endpoint.SidebarPanelRules))
 		if hello.Visible != nil && !*hello.Visible {
@@ -1357,6 +1359,13 @@ func (s *Server) attach(conn net.Conn) {
 				continue
 			}
 			s.app.Do(func() { c.viewer.NewWorkspace(s.app) })
+		case endpoint.SidebarPanelToggle:
+			if m.PanelKey == nil || *m.PanelKey == "" {
+				_ = c.send(clientMsg{Type: "error", Reason: "endpoint_panel_invalid"})
+				continue
+			}
+			key := *m.PanelKey
+			s.app.Do(func() { c.viewer.TogglePanelSection(s.app, key) })
 		case "section_toggle":
 			if m.Section == nil || !model.Section(*m.Section).Valid() {
 				_ = c.send(clientMsg{Type: "error", Reason: "endpoint_section_invalid"})

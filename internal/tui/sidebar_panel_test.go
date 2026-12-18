@@ -213,3 +213,26 @@ func TestSidebarPanelPopulatesIntervalBadges(t *testing.T) {
 		}
 	}
 }
+
+// A display folds a plugin by its key (⌘J/⌘K rests on its heading and Enter
+// is pressed there); a key no plugin has changes nothing.
+func TestViewerTogglesPanelSectionByKey(t *testing.T) {
+	a := NewApp(model.New(t.TempDir(), 120, 40), runtime.NewSupervisor(), &bytes.Buffer{}, "")
+	a.st.SidebarVisible = true
+	a.panel = &sidebarPanelState{plugins: []sidebarplugin.Item{
+		{File: "resources.1m.sh", Name: "マシン", Lines: []string{"CPU"}, Ran: true},
+	}}
+	v := a.NewViewer(nil, 120, 40, nil)
+	v.TogglePanelSection(a, "resources.1m.sh")
+	if !a.panel.collapsed["resources.1m.sh"] {
+		t.Fatal("the plugin was not folded")
+	}
+	v.TogglePanelSection(a, "resources.1m.sh")
+	if a.panel.collapsed["resources.1m.sh"] {
+		t.Fatal("the plugin was not opened again")
+	}
+	v.TogglePanelSection(a, "../missing.sh")
+	if _, ok := a.panel.collapsed["../missing.sh"]; ok {
+		t.Fatal("an unknown key was recorded")
+	}
+}

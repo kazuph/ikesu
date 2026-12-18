@@ -5520,6 +5520,13 @@
         "path": "internal/server/server.go",
         "decl": "Server.attach",
         "ordinal": 8,
+        "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_panel_invalid\"})"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/server.go",
+        "decl": "Server.attach",
+        "ordinal": 9,
         "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_section_invalid\"})"
       },
       {
@@ -22968,6 +22975,22 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestPluginStopsDuringSameMachineSelect",
+        "fingerprint": "40320c8d6585ea8e",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `pluginFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `mini` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestPluginStopsWaitForMachineSwitch",
+        "fingerprint": "5d6f32b8b652e7c9",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `pluginFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `mini` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestPlusOnSectionHeadingMakesASpace",
         "fingerprint": "642636820bfcf8e4",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `headingFixture(t)` to `m` at \u003c位置\u003e",
@@ -22979,6 +23002,14 @@
         "function": "TestPlusOnSectionHeadingMakesASpace",
         "fingerprint": "6ddbd08488b54a17",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `headingFixture(t)` to `m` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestPlusOnVanishedPluginGoesOn",
+        "fingerprint": "4cd774a93de249a0",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `pluginFixture(t)` to `m` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -23160,6 +23191,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestServerPluginFocusShownAndOwnedInComposedView",
+        "fingerprint": "813a0f815a606f6d",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `pluginFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `local` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestSidebarContinuousDifferentEndpointPanels",
         "fingerprint": "1597ef5adaa56324",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `m.endpoints[...]` to `local` at \u003c位置\u003e",
@@ -23187,6 +23226,14 @@
         "function": "TestSidebarMotionSnapshotDoesNotCompleteRelease",
         "fingerprint": "7b24de7d9804f1f1",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestSingleMachinePaintKeepsServerPluginFocus",
+        "fingerprint": "953f564f0939adfb",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `pluginFixture(t)` to `m` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -23411,6 +23458,22 @@
         "function": "TestWorkspaceCycleStopsAtHeadingsAndEnterFolds",
         "fingerprint": "8b1ce43f6892893c",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `headingFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `local` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestWorkspaceCycleStopsAtPluginHeadingsAndEnterFolds",
+        "fingerprint": "585bedddafe0e814",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `headingFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `local` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestWorkspaceCycleStopsAtPluginHeadingsAndEnterFolds",
+        "fingerprint": "a802846a1b2812c5",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `headingFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `local` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -24656,6 +24719,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "pluginFixture",
+        "fingerprint": "5e20f66cf04eb0f6",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `headingFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[id]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "pumpMachines",
         "fingerprint": "a3c8e6743e3acac6",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` accessed field `identity` via the assignment(s): - `nil` to `m.settings.upgrade` at \u003c位置\u003e, - `m.settings.upgrade` to `candidate` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -24667,7 +24738,23 @@
         "function": "queued",
         "fingerprint": "07a6370f599f6ddd",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; passed as arg `e` to `queued()` via the assignment(s): - `headingFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `local` at \u003c位置\u003e - \u003c位置\u003e: function parameter `e` accessed field `connection`",
-        "count": 3
+        "count": 4
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "queued",
+        "fingerprint": "0985d0eeac60c168",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; passed as arg `e` to `queued()` via the assignment(s): - `pluginFixture(t)` to `m` at \u003c位置\u003e - \u003c位置\u003e: function parameter `e` accessed field `connection`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "queued",
+        "fingerprint": "741ea18c381e6c43",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; passed as arg `e` to `queued()` via the assignment(s): - `pluginFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `mini` at \u003c位置\u003e - \u003c位置\u003e: function parameter `e` accessed field `connection`",
+        "count": 1
       },
       {
         "analyzer": "nilaway",
@@ -29482,6 +29569,22 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestPluginStopsDuringSameMachineSelect",
+        "fingerprint": "40320c8d6585ea8e",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `pluginFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `mini` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestPluginStopsWaitForMachineSwitch",
+        "fingerprint": "5d6f32b8b652e7c9",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `pluginFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `mini` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestPlusOnSectionHeadingMakesASpace",
         "fingerprint": "642636820bfcf8e4",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `headingFixture(t)` to `m` at \u003c位置\u003e",
@@ -29493,6 +29596,14 @@
         "function": "TestPlusOnSectionHeadingMakesASpace",
         "fingerprint": "6ddbd08488b54a17",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `headingFixture(t)` to `m` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestPlusOnVanishedPluginGoesOn",
+        "fingerprint": "4cd774a93de249a0",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `pluginFixture(t)` to `m` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -29674,6 +29785,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestServerPluginFocusShownAndOwnedInComposedView",
+        "fingerprint": "813a0f815a606f6d",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `pluginFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `local` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestSidebarContinuousDifferentEndpointPanels",
         "fingerprint": "1597ef5adaa56324",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `m.endpoints[...]` to `local` at \u003c位置\u003e",
@@ -29701,6 +29820,14 @@
         "function": "TestSidebarMotionSnapshotDoesNotCompleteRelease",
         "fingerprint": "7b24de7d9804f1f1",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestSingleMachinePaintKeepsServerPluginFocus",
+        "fingerprint": "953f564f0939adfb",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `pluginFixture(t)` to `m` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -29925,6 +30052,22 @@
         "function": "TestWorkspaceCycleStopsAtHeadingsAndEnterFolds",
         "fingerprint": "8b1ce43f6892893c",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `headingFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `local` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestWorkspaceCycleStopsAtPluginHeadingsAndEnterFolds",
+        "fingerprint": "585bedddafe0e814",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `headingFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `local` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestWorkspaceCycleStopsAtPluginHeadingsAndEnterFolds",
+        "fingerprint": "a802846a1b2812c5",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `headingFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `local` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -31170,6 +31313,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "pluginFixture",
+        "fingerprint": "5e20f66cf04eb0f6",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `headingFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[id]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "pumpMachines",
         "fingerprint": "a3c8e6743e3acac6",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` accessed field `identity` via the assignment(s): - `nil` to `m.settings.upgrade` at \u003c位置\u003e, - `m.settings.upgrade` to `candidate` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -31181,7 +31332,23 @@
         "function": "queued",
         "fingerprint": "07a6370f599f6ddd",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; passed as arg `e` to `queued()` via the assignment(s): - `headingFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `local` at \u003c位置\u003e - \u003c位置\u003e: function parameter `e` accessed field `connection`",
-        "count": 3
+        "count": 4
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "queued",
+        "fingerprint": "0985d0eeac60c168",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; passed as arg `e` to `queued()` via the assignment(s): - `pluginFixture(t)` to `m` at \u003c位置\u003e - \u003c位置\u003e: function parameter `e` accessed field `connection`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "queued",
+        "fingerprint": "741ea18c381e6c43",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; passed as arg `e` to `queued()` via the assignment(s): - `pluginFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `mini` at \u003c位置\u003e - \u003c位置\u003e: function parameter `e` accessed field `connection`",
+        "count": 1
       },
       {
         "analyzer": "nilaway",
@@ -38278,7 +38445,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/render": {
-      "sha256": "de0c38622ba1925ffc8375a6207f5ed48b9ff5d030b1b78e92c975d111adfa57",
+      "sha256": "af6375f9a5f6cbceae8a7282fba80cabf32b90fa703ffc8caa3209c2f37042c9",
       "files": [
         "internal/render/agent_priority_test.go",
         "internal/render/agent_ui_contract_test.go",
@@ -38432,7 +38599,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/tui": {
-      "sha256": "52db2b0a48fc66bea93e8fbcce0d9a76e57d76a8a1b634d9a9550b3f22e18f46",
+      "sha256": "e6214a5d114e1cdfefa32f57055a253e3a4d5a3f7a49de04e211baa2a2605f7f",
       "files": [
         "internal/tui/agent_ui_dialog_test.go",
         "internal/tui/agent_ui_load_test.go",

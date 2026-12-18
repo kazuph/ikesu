@@ -7,6 +7,7 @@ import (
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/render"
+	"github.com/kazuph/ikesu/internal/sidebarplugin"
 	"slices"
 	"strings"
 )
@@ -328,7 +329,76 @@ func (a *App) sidebarStops() []sidebarStop {
 			stops = append(stops, spaces...)
 		}
 	}
+	// The plugin headings at the bottom (マシン, usage, ...) come last, on a
+	// display that can show which one is chosen.
+	if a.viewerContext == nil || a.viewerContext.panelKeys {
+		for _, key := range a.panelHeadingKeys(headings) {
+			stops = append(stops, sidebarStop{section: panelFocus(key), workspace: -1})
+		}
+	}
 	return stops
+}
+
+// panelFocusPrefix marks a plugin heading in sidebarHeadingFocus, which
+// otherwise holds a section. No section name starts with NUL, so the two
+// never meet, and every key that leaves a section heading leaves this too.
+const panelFocusPrefix = "\x00panel:"
+
+func panelFocus(key string) model.Section { return model.Section(panelFocusPrefix + key) }
+
+// panelFocusKey is the plugin Key of a plugin heading focus.
+func panelFocusKey(focus model.Section) (string, bool) {
+	return strings.CutPrefix(string(focus), panelFocusPrefix)
+}
+
+// panelHeadingKeys lists the plugin headings on screen, left panel first
+// (when left, the left sidebar's headings are shown), in drawing order. The
+// right panel stands on its own: it is drawn whenever the right sidebar is.
+func (a *App) panelHeadingKeys(left bool) []string {
+	if a.panel == nil || a.st.Mobile() {
+		return nil
+	}
+	var headings []render.SidebarPanelHeading
+	if left {
+		headings = render.SidebarPanelLayout(a.st, a.sidebarPanel(sidebarplugin.Left))
+	}
+	if right := a.sidebarPanel(sidebarplugin.Right); right != nil {
+		headings = append(headings, render.SidebarPanelHeadings(right, render.RightSidebarPanelRect(a.st, right))...)
+	}
+	var keys []string
+	for _, h := range headings {
+		if strings.TrimSpace(h.Key) != "" && h.Rect.W > 0 && h.Rect.H > 0 {
+			keys = append(keys, h.Key)
+		}
+	}
+	return keys
+}
+
+// togglePanelSection folds or opens a plugin's section, as clicking its
+// heading does.
+func (a *App) togglePanelSection(key string) {
+	if a.panel == nil || !slices.ContainsFunc(a.panel.plugins, func(it sidebarplugin.Item) bool { return it.File == key }) {
+		return
+	}
+	if a.panel.collapsed == nil {
+		a.panel.collapsed = map[string]bool{}
+	}
+	a.panel.collapsed[key] = !a.panel.collapsed[key]
+	a.dirty = true
+}
+
+// sectionKeyFocus is the section heading ⌘J/⌘K rests on ("" on a plugin heading).
+func (a *App) sectionKeyFocus() model.Section {
+	if _, ok := panelFocusKey(a.sidebarHeadingFocus); ok {
+		return ""
+	}
+	return a.sidebarHeadingFocus
+}
+
+// panelKeyFocus is the plugin heading ⌘J/⌘K rests on.
+func (a *App) panelKeyFocus() string {
+	key, _ := panelFocusKey(a.sidebarHeadingFocus)
+	return key
 }
 
 // cycleSidebarStop moves to the next or previous stop. A space is selected
@@ -353,7 +423,9 @@ func (a *App) cycleSidebarStop(dir int) {
 	a.headingNavSeq++
 	if stop.section != "" {
 		a.sidebarHeadingFocus = stop.section
-		a.revealSidebarHeading(stop.section)
+		if _, panel := panelFocusKey(stop.section); !panel {
+			a.revealSidebarHeading(stop.section)
+		}
 		return
 	}
 	a.sidebarHeadingFocus = ""
@@ -395,6 +467,21 @@ func (a *App) headingFocusKey(k uv.Key) bool {
 	section := a.sidebarHeadingFocus
 	a.dirty = true
 	code := typedRune(k)
+	if key, panel := panelFocusKey(section); panel {
+		// A plugin heading: Enter folds it and Esc leaves it.
+		if k.Mod&^uv.ModShift == 0 && !modal && (code == uv.KeyEnter || code == uv.KeyEscape) {
+			a.takeHeadingKey(k.Code)
+			if code == uv.KeyEscape || !slices.Contains(a.sidebarStops(), sidebarStop{section: section, workspace: -1}) {
+				// Esc, or the heading went away; do not fold what is no longer drawn.
+				a.sidebarHeadingFocus = ""
+				return true
+			}
+			a.togglePanelSection(key)
+			return true
+		}
+		a.sidebarHeadingFocus = ""
+		return false
+	}
 	if code == '+' && a.explicitlyBound(k) {
 		// The user's own binding on + keeps it.
 		a.sidebarHeadingFocus = ""
