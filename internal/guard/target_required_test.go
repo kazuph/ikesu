@@ -137,8 +137,6 @@ func TestCloudTargetAuthorization(t *testing.T) {
 	}
 	log, err := os.ReadFile(filepath.Join(root, "guard", "decisions.jsonl"))
 	if err != nil || !bytes.Contains(log, []byte(`"rule":"aws-emulator"`)) {
-		t.Fatalf("local emulator decision missing from audit log: %v
-%s", err, log)
+		t.Fatalf("local emulator decision missing from audit log: %v\n%s", err, log)
 	}
-
 }
