@@ -232,9 +232,7 @@ func awsAsk(i Input) Verdict {
 	const reason = "AWSコマンドには承認が必要です。"
 	if awsLoopback(i) {
 		ops, _ := targetArgs("aws", targetRuleFor("aws"), i.Args, func(string, string, bool) {})
-		operation := arg(ops, 1)
-		if !has([]string{"configure", "sso", "login", "logout"}, arg(ops, 0)) &&
-			(operation == "ls" && arg(ops, 0) == "s3" || strings.HasPrefix(operation, "list-") || strings.HasPrefix(operation, "describe-")) {
+		if awsEmulatorRead(arg(ops, 0), arg(ops, 1)) {
 			for _, word := range i.Args {
 				if awsIrreversible(word) || word == "--cli-auto-prompt" {
 					return askAt("aws", reason, TierL3, DestEmulator)
@@ -251,6 +249,24 @@ func awsAsk(i Input) Verdict {
 		return askAt("aws", profileReason, TierL2, DestAWSProfile).withGrantClass(awsProfileClass(profile))
 	}
 	return askAt("aws", reason, TierL3, DestUnknown)
+}
+
+// These reads report to stdout. Operations with output files (for example
+// s3api get-object) and operations that change credentials still need approval.
+var awsEmulatorReadOperations = map[string][]string{
+	"dynamodb": {"get-item", "batch-get-item", "query", "scan"},
+	"s3":       {"ls"},
+	"s3api":    {"head-object", "head-bucket"},
+	"sqs":      {"get-queue-url", "get-queue-attributes"},
+	"sts":      {"get-caller-identity"},
+}
+
+func awsEmulatorRead(service, operation string) bool {
+	if has([]string{"configure", "sso", "login", "logout"}, service) {
+		return false
+	}
+	return strings.HasPrefix(operation, "list-") || strings.HasPrefix(operation, "describe-") ||
+		has(awsEmulatorReadOperations[service], operation)
 }
 
 func awsLoopback(i Input) bool {
