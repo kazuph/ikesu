@@ -147,7 +147,7 @@ var targetValueOptions = map[string][]string{
 	"bq":        strings.Fields("--flagfile --location --format --dataset_id --credential_file --impersonate_service_account"),
 	"wrangler":  strings.Fields("--config -c --cwd --env-file --name --project-name --branch --command --file --persist-to --ip --port --var --compatibility-date"),
 	"az":        strings.Fields("--output -o --query --resource-group -g --name -n --location -l --tenant --username -u --password -p"),
-	"kubectl":   strings.Fields("--namespace -n --kubeconfig --server -s --cluster --user --token --certificate-authority --client-certificate --client-key --request-timeout --as --as-group --as-uid --cache-dir -f --filename -o --output -c --container -l --selector -v --v --from-literal --from-file --from-env-file --field-manager --field-selector --dry-run --chunk-size --sort-by --subresource --timeout --validate --raw --log-flush-frequency --patch -p --type --image --replicas --grace-period --propagation-policy --cascade --kustomize -k --since --since-time --tail --limit-bytes --max-log-requests --pod-running-timeout"),
+	"kubectl":   strings.Fields("--namespace -n --kubeconfig --server -s --cluster --user --token --certificate-authority --client-certificate --client-key --request-timeout --as --as-group --as-uid --as-user-extra --kuberc --cache-dir -f --filename -o --output -c --container -l --selector -v --v --from-literal --from-file --from-env-file --field-manager --field-selector --chunk-size --sort-by --subresource --timeout --raw --prune-allowlist --template --log-flush-frequency --patch -p --type --image --replicas --grace-period --propagation-policy --kustomize -k --since --since-time --tail --limit-bytes --max-log-requests --pod-running-timeout"),
 	"helm":      strings.Fields("--kubeconfig --namespace -n --kube-apiserver --kube-as-user --kube-as-group --kube-ca-file --kube-token --kube-tls-server-name --repository-cache --repository-config --registry-config --values -f --set --set-string --set-file --set-json --set-literal --burst-limit --qps --filter --max -m --offset --output -o --timeout --version --description --post-renderer --post-renderer-args --repo --username --password --kube-context --labels --revision --history-max"),
 	"terraform": {"-chdir"},
 	"tofu":      {"-chdir"},
@@ -158,8 +158,9 @@ var targetValueOptions = map[string][]string{
 	"heroku":    strings.Fields("--remote -r"),
 }
 
-var targetBooleanOptions = map[string][]string{
-	"kubectl": strings.Fields("-h --help --client --insecure-skip-tls-verify --match-server-version --disable-compression --insecure-skip-tls-verify-backend --ignore-not-found --all --all-namespaces -A --watch -w --watch-only --show-labels --show-kind --no-headers --minify --flatten --now --interactive --timestamps --prefix --ignore-errors --all-containers --all-pods --follow --previous --recursive -R --server-side --force-conflicts --wait --force --prune --tty -t --stdin -i --show-managed-fields"),
+// pflag options with NoOptDefVal (including booleans) take values only with "=".
+var targetNoOperandOptions = map[string][]string{
+	"kubectl": strings.Fields("-h --help --client --insecure-skip-tls-verify --match-server-version --disable-compression --insecure-skip-tls-verify-backend --ignore-not-found --all --all-namespaces -A --watch -w --watch-only --show-labels --show-kind --no-headers --dry-run --cascade --validate --minify --flatten --now --interactive --timestamps --prefix --ignore-errors --all-containers --all-pods --follow --previous --recursive -R --server-side --force-conflicts --wait --force --prune --tty -t --stdin -i --show-managed-fields"),
 	"helm":    strings.Fields("-h --help --debug --kube-insecure-skip-tls-verify --all -a --all-namespaces -A --deployed --failed --pending --superseded --uninstalled --uninstalling --date -d --reverse -r --short -q --no-headers --dry-run --create-namespace --atomic --wait --wait-for-jobs --install -i --dependency-update --include-crds --skip-crds --is-upgrade --verify --force --reset-values --reuse-values --insecure-skip-tls-verify --plain-http --hide-secret --no-hooks"),
 }
 
@@ -175,8 +176,8 @@ func targetArgs(cmd string, rule *targetRule, args []string, visit func(name, va
 		return nil, ambiguity
 	}
 	values := targetValueOptions[cmd]
-	booleans, pflag := targetBooleanOptions[cmd]
-	isBool := func(name string) bool {
+	noOperandOptions, pflag := targetNoOperandOptions[cmd]
+	noOperand := func(name string) bool {
 		if cmd == "kubectl" {
 			switch arg(positional, 0) {
 			case "logs":
@@ -189,10 +190,10 @@ func targetArgs(cmd string, rule *targetRule, args []string, visit func(name, va
 				}
 			}
 		}
-		return has(booleans, name)
+		return has(noOperandOptions, name)
 	}
 	takesValue := func(name string) bool {
-		return !isBool(name) && (has(rule.flags, name) || has(rule.short, name) || has(values, name) ||
+		return !noOperand(name) && (has(rule.flags, name) || has(rule.short, name) || has(values, name) ||
 			cmd == "aws" && awsProfileAbbreviation(name) ||
 			cmd == "helm" && arg(positional, 0) == "template" && has([]string{"-s", "--show-only", "--output-dir"}, name))
 	}
@@ -209,7 +210,7 @@ func targetArgs(cmd string, rule *targetRule, args []string, visit func(name, va
 			// pflag permits boolean shorthands before another flag or a
 			// shorthand with an attached operand, such as -itcsidecar.
 			shorts := word[1:]
-			for len(shorts) > 1 && shorts[1] != '=' && isBool("-"+shorts[:1]) {
+			for len(shorts) > 1 && shorts[1] != '=' && noOperand("-"+shorts[:1]) {
 				visit("-"+shorts[:1], "", false)
 				shorts = shorts[1:]
 			}
@@ -229,7 +230,7 @@ func targetArgs(cmd string, rule *targetRule, args []string, visit func(name, va
 				}
 				n++
 				value = args[n]
-			} else if pflag && !isBool(name) {
+			} else if pflag && !noOperand(name) {
 				// An unfamiliar pflag option may consume a following token,
 				// including another flag. Keep already identified local
 				// operations, but do not trust a potentially hidden target.
