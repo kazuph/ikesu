@@ -489,6 +489,7 @@ func (a *App) onTick() {
 	a.refreshPaneMetadata()
 	a.refreshWorkspaceGit(now)
 	a.expireToast()
+	a.expireCommandHints(time.Now())
 	a.expireCopied(now)
 	select {
 	case a.processPollRequests <- a.sidebarConfig.ClaudeTeamsEnabled():

@@ -11,6 +11,7 @@ import (
 	"github.com/kazuph/ikesu/internal/sidebarplugin"
 	"slices"
 	"strings"
+	"time"
 )
 
 // SetGuardRoot は、このサーバーのペインの guard の作業フォルダを置く場所。セッションごとに分ける（Issue #67）。
@@ -444,31 +445,36 @@ func (a *App) nextSidebarStop(stops []sidebarStop, dir int) sidebarStop {
 // they move to. Nothing when no such key is a ⌘ key, or the sidebar is not
 // shown wide enough to hold them.
 func (a *App) commandHints() *render.CommandHints {
-	if !a.commandHeld || a.st.Mobile() || !a.st.SidebarVisible || a.st.SidebarArea().W < model.SidebarMinDefault {
+	if !a.commandHeld || a.st.Mobile() {
 		return nil
 	}
 	keys := a.sidebarConfig.CommandHintKeys()
 	if !keys.Any() {
 		return nil
 	}
+	// With the left sidebar closed or narrow only the right sidebar's plugin
+	// headings can carry a hint.
+	left := a.st.SidebarVisible && a.st.SidebarArea().W >= model.SidebarMinDefault
 	hints := &render.CommandHints{Workspaces: map[int]string{}, Sections: map[model.Section]string{}, Panels: map[string]string{}}
 	for i, ws := range a.visibleWorkspaceOrder() {
-		if i >= len(keys.Digits) {
+		if !left || i >= len(keys.Digits) {
 			break
 		}
-		render.AddCommandHint(hints.Workspaces, ws, keys.Digits[i])
+		render.AddCommandHint(hints.Workspaces, ws, config.JoinHints(keys.Digits[i], nil))
 	}
 	if stops := a.sidebarStops(); len(stops) > 0 {
 		for _, move := range []struct {
 			dir   int
 			label string
-		}{{1, keys.Next}, {-1, keys.Previous}} {
+		}{{1, config.JoinHints(keys.Next, nil)}, {-1, config.JoinHints(keys.Previous, nil)}} {
 			if move.label == "" {
 				continue
 			}
 			stop := a.nextSidebarStop(stops, move.dir)
 			if key, panel := panelFocusKey(stop.section); panel {
 				render.AddCommandHint(hints.Panels, key, move.label)
+			} else if !left {
+				continue
 			} else if stop.section != "" {
 				render.AddCommandHint(hints.Sections, stop.section, move.label)
 			} else {
@@ -479,27 +485,45 @@ func (a *App) commandHints() *render.CommandHints {
 	return hints
 }
 
-// commandKeyEvent takes the ⌘ key alone pressed or released (Ikesu.app sends
-// it after ⌘ is held a moment, as kitty's LeftSuper): while it is down the
-// sidebar shows the ⌘ keys in place. Any other key, a mouse event, paste or
-// the window losing focus ends that.
+// commandHintsTTL ends a hold whose end never arrives (a lost message, a
+// display that went away).
+const commandHintsTTL = 15 * time.Second
+
+// commandKeyEvent takes Ikesu.app's request (⌘ alone held a moment, and its
+// end): while it lasts the sidebar shows the ⌘ keys in place. Any other key,
+// a mouse event, paste or the window losing focus ends it. A physical ⌘ key
+// (which a pane asking for every key makes the terminal report) is not the
+// request and changes nothing.
 func (a *App) commandKeyEvent(ev input.Event) bool {
-	super := ev.Key.Code == uv.KeyLeftSuper || ev.Key.Code == uv.KeyRightSuper
-	if super && (ev.Kind == input.KindKey || ev.Kind == input.KindKeyRelease) {
-		if held := ev.Kind == input.KindKey; a.commandHeld != held {
-			a.commandHeld = held
-			a.dirty = true
-		}
+	if held, ok := input.CommandHintsRequest(ev); ok {
+		a.setCommandHeld(held, time.Now())
 		return true
 	}
 	switch ev.Kind {
 	case input.KindKey, input.KindPaste, input.KindBlur, input.KindMouseClick, input.KindMouseRelease, input.KindMouseWheel, input.KindMouseMotion:
-		if a.commandHeld {
-			a.commandHeld = false
-			a.dirty = true
+		if ev.Key.Code == uv.KeyLeftSuper || ev.Key.Code == uv.KeyRightSuper {
+			return false
 		}
+		a.setCommandHeld(false, time.Now())
 	}
 	return false
+}
+
+func (a *App) setCommandHeld(held bool, now time.Time) {
+	if held {
+		a.commandHeldAt = now
+	}
+	if a.commandHeld != held {
+		a.commandHeld = held
+		a.dirty = true
+	}
+}
+
+// expireCommandHints ends a hold older than commandHintsTTL.
+func (a *App) expireCommandHints(now time.Time) {
+	if a.commandHeld && now.Sub(a.commandHeldAt) > commandHintsTTL {
+		a.setCommandHeld(false, now)
+	}
 }
 
 // sidebarCycleKey reports whether k is bound to next_workspace or

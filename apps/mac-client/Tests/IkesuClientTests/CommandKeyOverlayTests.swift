@@ -192,14 +192,14 @@ final class CommandPressRelayTests: XCTestCase {
         .loaded(IkesuKeys(rows: [], configError: nil, inlineHints: inline))
     }
 
-    /// An ikesu that draws the keys in place gets the press once, then the
-    /// release when the hold ends.
-    func testPressThenReleaseForAnIkesuThatDrawsHints() {
+    /// The request is an APC string no keyboard sends (a physical ⌘ is not
+    /// it): sent once for an ikesu that draws the keys in place, then its end.
+    func testRequestThenEndForAnIkesuThatDrawsHints() {
         var relay = CommandPressRelay()
-        XCTAssertEqual(relay.held(keys(["switch_workspace"])), "\u{1b}[57444;9u")
-        XCTAssertNil(relay.held(keys(["switch_workspace"])), "a second press while held")
-        XCTAssertEqual(relay.ended(), "\u{1b}[57444;9:3u")
-        XCTAssertNil(relay.ended(), "a release without a press")
+        XCTAssertEqual(relay.held(keys(["switch_workspace"])), "\u{1b}_ikesu;command-hints=1\u{1b}\\")
+        XCTAssertNil(relay.held(keys(["switch_workspace"])), "a second request while held")
+        XCTAssertEqual(relay.ended(), "\u{1b}_ikesu;command-hints=0\u{1b}\\")
+        XCTAssertNil(relay.ended(), "an end without a request")
     }
 
     /// An older ikesu (no inline_hints), keys not read yet or unreadable: nothing is sent.
@@ -211,22 +211,45 @@ final class CommandPressRelayTests: XCTestCase {
         }
     }
 
-    /// The actions ikesu draws in place leave the cheat sheet; the rest stay.
-    func testInlineHintActionsLeaveTheSheet() throws {
-        let json = """
-        {"prefix":"ctrl+t","actions":[
-          {"action":"switch_workspace","keys":["cmd+1..9"]},
-          {"action":"next_workspace","keys":["cmd+j"]},
-          {"action":"focus_history_back","keys":["cmd+["]},
-          {"action":"workspace_search","keys":["cmd+f"]}
-        ],"commands":[],"inline_hints":["switch_workspace","next_workspace","previous_workspace"]}
-        """
+    /// Keys read while the sheet is up and ⌘ alone still held send the
+    /// request then; after the hold ended, or with the sheet gone, nothing.
+    func testRequestWhenKeysArriveDuringTheHold() {
+        var relay = CommandPressRelay()
+        XCTAssertNil(relay.loaded(keys(["switch_workspace"]), sheetShown: false, commandAlone: true))
+        XCTAssertNil(relay.loaded(keys(["switch_workspace"]), sheetShown: true, commandAlone: false))
+        XCTAssertNotNil(relay.loaded(keys(["switch_workspace"]), sheetShown: true, commandAlone: true))
+        XCTAssertNil(relay.loaded(keys(["switch_workspace"]), sheetShown: true, commandAlone: true), "sent twice")
+    }
+
+    private let json = """
+    {"prefix":"ctrl+t","actions":[
+      {"action":"switch_workspace","keys":["cmd+1..9"]},
+      {"action":"next_workspace","keys":["cmd+j"]},
+      {"action":"focus_history_back","keys":["cmd+["]},
+      {"action":"workspace_search","keys":["cmd+f"]}
+    ],"commands":[],"inline_hints":["switch_workspace","next_workspace","previous_workspace"]}
+    """
+
+    /// The actions ikesu draws in place leave the sheet only when the request
+    /// can reach it (Ghostty); with SwiftTerm they stay. A note says where
+    /// they went.
+    func testInlineRowsLeaveTheSheetOnlyWhenShownInPlace() throws {
         let keys = try XCTUnwrap(CommandShortcutCatalog.ikesuKeys(json: Data(json.utf8)))
         XCTAssertEqual(keys.inlineHints, ["switch_workspace", "next_workspace", "previous_workspace"])
-        XCTAssertEqual(keys.rows.map(\.keys), ["⌘[", "⌘F"])
+        let inPlace = CommandKeyOverlayController.ikesuRows(.loaded(keys), inlineShown: true)
+        XCTAssertEqual(inPlace.first?.label, CommandKeyOverlayController.inlineNote)
+        XCTAssertEqual(inPlace.dropFirst().map(\.keys), ["⌘[", "⌘F"])
+        XCTAssertEqual(CommandKeyOverlayController.ikesuRows(.loaded(keys), inlineShown: false).map(\.keys), ["⌘1…9", "⌘J", "⌘[", "⌘F"])
         // Without inline_hints (an older ikesu) every ⌘ key stays.
         let old = try XCTUnwrap(CommandShortcutCatalog.ikesuKeys(json: Data(json.replacingOccurrences(of: #","inline_hints":["switch_workspace","next_workspace","previous_workspace"]"#, with: "").utf8)))
-        XCTAssertEqual(old.inlineHints, [])
-        XCTAssertEqual(old.rows.map(\.keys), ["⌘1…9", "⌘J", "⌘[", "⌘F"])
+        XCTAssertEqual(CommandKeyOverlayController.ikesuRows(.loaded(old), inlineShown: true).map(\.keys), ["⌘1…9", "⌘J", "⌘[", "⌘F"])
+    }
+
+    /// When the in-place keys are the only ⌘ keys, the sheet says where they
+    /// are rather than that there are none.
+    func testOnlyInlineKeysSayWhereTheyAre() throws {
+        let only = #"{"prefix":"ctrl+t","actions":[{"action":"next_workspace","keys":["cmd+j"]}],"commands":[],"inline_hints":["switch_workspace","next_workspace","previous_workspace"]}"#
+        let keys = try XCTUnwrap(CommandShortcutCatalog.ikesuKeys(json: Data(only.utf8)))
+        XCTAssertEqual(CommandKeyOverlayController.ikesuRows(.loaded(keys), inlineShown: true).map(\.label), [CommandKeyOverlayController.inlineNote])
     }
 }

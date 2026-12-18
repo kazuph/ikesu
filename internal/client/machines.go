@@ -153,9 +153,13 @@ type machineClient struct {
 	sidebar           render.MachineSidebar
 	// headingFocus is the sidebar heading ⌘J/⌘K rests on.
 	headingFocus *render.SidebarStop
-	// commandHeld is set while ⌘ alone is held (kitty's LeftSuper press
-	// from Ikesu.app until its release or any other input).
-	commandHeld     bool
+	// commandHeld is set while Ikesu.app says ⌘ alone is held, until the
+	// end of the hold, any other input or commandHintsTTL.
+	commandHeld   bool
+	commandHeldAt time.Time
+	// commandSentTo is the machine told of the hold (its server draws the
+	// sidebar); the end goes there whatever the layout is then.
+	commandSentTo   string
 	frames          render.Encoder
 	nativeMenu      render.NativeMenuSignal
 	nativePanes     render.NativePaneSignal
@@ -466,6 +470,7 @@ func (m *machineClient) nextDeadline() time.Time {
 		}
 	}
 	include(m.noticeUntil)
+	include(m.commandHintsDeadline())
 	include(m.machineConnectionBlinkDeadline())
 	if !m.paintQueued {
 		include(m.koiNext)
@@ -530,6 +535,7 @@ func (m *machineClient) advance(now time.Time) {
 		}
 	}
 	m.traceProbeTimeout(now)
+	m.expireCommandHints(now)
 	if !m.noticeUntil.IsZero() && !now.Before(m.noticeUntil) {
 		m.notice = ""
 		m.machineToast = nil
