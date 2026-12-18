@@ -69,33 +69,41 @@ func (m *machineClient) sidebarStops() []render.SidebarStop {
 		}
 		stops = append(stops, stop)
 	}
-	if headings {
-		// The active machine's plugin headings at the bottom (マシン, usage, ...) come last.
-		for _, key := range m.panelHeadingKeys() {
-			stops = append(stops, render.SidebarStop{Kind: render.StopPanel, Machine: m.active, Panel: key})
-		}
+	// The active machine's plugin headings at the bottom (マシン, usage, ...) come last.
+	for _, key := range m.panelHeadingKeys() {
+		stops = append(stops, render.SidebarStop{Kind: render.StopPanel, Machine: m.active, Panel: key})
 	}
 	return stops
 }
 
 // panelHeadingKeys lists the plugin headings the active machine's panels
-// draw, left panel first, while that machine can fold them by key.
+// draw on this terminal, left panel first, while that machine can fold them
+// by key. The left panel needs the left sidebar's headings on screen; the
+// right one is drawn whenever the right sidebar is. While a switch to
+// another machine waits, the panels shown are about to be replaced, so none
+// is a stop. A heading past the terminal's edge (the frame not yet resized)
+// is not one either.
 func (m *machineClient) panelHeadingKeys() []string {
 	e := m.endpoints[m.active]
-	if e == nil || e.connection == nil || e.snapshot == nil || e.snapshot.State == nil ||
+	if m.pending != nil || e == nil || e.connection == nil || e.snapshot == nil || e.snapshot.State == nil || e.snapshot.State.Mobile() ||
 		!endpoint.Allows(e.connection.writer.available, 1, e.connection.writer.methods, endpoint.SidebarPanelToggle) {
 		return nil
 	}
 	in := e.snapshot
-	headings := render.SidebarPanelLayout(in.State, in.SidebarPanel)
+	var headings []render.SidebarPanelHeading
+	if in.State.SidebarVisible && in.State.SidebarArea().W >= model.SidebarMinDefault {
+		headings = render.SidebarPanelLayout(in.State, in.SidebarPanel)
+	}
 	if in.RightSidebarPanel != nil {
 		headings = append(headings, render.SidebarPanelHeadings(in.RightSidebarPanel, render.RightSidebarPanelRect(in.State, in.RightSidebarPanel))...)
 	}
 	var keys []string
 	for _, h := range headings {
-		if strings.TrimSpace(h.Key) != "" && h.Rect.W > 0 && h.Rect.H > 0 {
-			keys = append(keys, h.Key)
+		r := h.Rect
+		if strings.TrimSpace(h.Key) == "" || r.W <= 0 || r.H <= 0 || r.X+r.W > m.size.Cols || r.Y+r.H > m.size.Rows {
+			continue
 		}
+		keys = append(keys, h.Key)
 	}
 	return keys
 }
@@ -164,6 +172,11 @@ func (m *machineClient) headingFocusInput(event input.Event) (bool, error) {
 		return false, nil
 	}
 	focus := *m.headingFocus
+	if focus.Kind == render.StopPanel && (focus.Machine != m.active || m.pending != nil) {
+		// The plugin belongs to a machine no longer shown; the key goes on.
+		m.headingFocus = nil
+		return false, m.paint()
+	}
 	code := event.Key.Code
 	if event.Key.Mod.Contains(uv.ModShift) && event.Key.ShiftedCode != 0 {
 		code = event.Key.ShiftedCode
@@ -176,7 +189,7 @@ func (m *machineClient) headingFocusInput(event input.Event) (bool, error) {
 		m.headingFocus = nil
 		return false, m.paint()
 	}
-	if (code == '+' || code == 'm') && (!slices.Contains(m.sidebarStops(), focus) || !m.headingDrawn(focus)) {
+	if (code == '+' || code == 'm') && focus.Kind != render.StopPanel && (!slices.Contains(m.sidebarStops(), focus) || !m.headingDrawn(focus)) {
 		// The heading went away (a machine removed, a section emptied).
 		m.consumeWorkspaceKey(event.Key.Code)
 		m.headingFocus = nil
@@ -297,7 +310,7 @@ func (m *machineClient) headingDrawn(stop render.SidebarStop) bool {
 	}
 	if stop.Kind == render.StopPanel {
 		// The panel is drawn from the active machine's own view.
-		return stop.Machine == m.active && slices.Contains(m.panelHeadingKeys(), stop.Panel)
+		return stop.Machine == m.active && m.pending == nil && slices.Contains(m.panelHeadingKeys(), stop.Panel)
 	}
 	return false
 }

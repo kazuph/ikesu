@@ -28,6 +28,7 @@ type Viewer struct {
 	legacySidebarRows   bool
 	rightSidebarPlugins bool
 	panelRules          bool
+	panelKeys           bool
 	copyText            func(string, error)
 	copySelection       func(string)
 }
@@ -45,6 +46,12 @@ func (v *Viewer) SetRightSidebarPlugins(supported bool) {
 // the right sidebar is hidden by default.
 func (v *Viewer) SetBrowserBeside(beside bool) {
 	v.display.browserBeside = beside
+}
+
+// SetSidebarPanelKeys records that the display shows the plugin heading
+// ⌘J/⌘K rests on; a display that cannot gets no plugin stops.
+func (v *Viewer) SetSidebarPanelKeys(supported bool) {
+	v.panelKeys = supported
 }
 
 // SetSidebarPanelRules picks the plugin layout both ends draw and hit-test.

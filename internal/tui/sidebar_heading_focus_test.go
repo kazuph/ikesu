@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/kazuph/ikesu/internal/sidebarplugin"
@@ -185,5 +186,49 @@ func TestCmdJKStopsAtPluginHeadingsAndEnterFolds(t *testing.T) {
 	specFeed(a, "x")
 	if a.sidebarHeadingFocus != "" {
 		t.Fatal("a typed key did not leave the plugin heading")
+	}
+}
+
+// A display that does not know plugin heading focus (an older client) gets
+// no plugin stops from the server: it could not show the selection, and
+// Enter would fold a section the person cannot see is chosen.
+func TestPluginStopsNeedADisplayThatShowsThem(t *testing.T) {
+	teststate.Lock(t)
+	a := specRuntimeApp(t)
+	a.panel = &sidebarPanelState{plugins: []sidebarplugin.Item{
+		{File: "usage.5m.sh", Name: "usage", Lines: []string{"Claude W 12%"}, Ran: true},
+	}}
+	v := a.NewViewer(nil, 120, 40, nil)
+	stopsWith := func() (found bool) {
+		v.with(a, func(ui *App) {
+			ui.layoutSidebarPanel()
+			found = slices.Contains(ui.sidebarStops(), sidebarStop{section: panelFocus("usage.5m.sh"), workspace: -1})
+		})
+		return found
+	}
+	if stopsWith() {
+		t.Fatal("a display without plugin focus got a plugin stop")
+	}
+	v.SetSidebarPanelKeys(true)
+	if !stopsWith() {
+		t.Fatal("a display that shows plugin focus got no plugin stop")
+	}
+}
+
+// With the left sidebar closed, the right sidebar's plugin headings are
+// still stops, as long as the right sidebar draws them.
+func TestRightPluginStopsWithLeftSidebarClosed(t *testing.T) {
+	teststate.Lock(t)
+	a := specRuntimeApp(t)
+	a.panel = &sidebarPanelState{plugins: []sidebarplugin.Item{
+		{File: "tenki.1h.sh", Name: "tenki", Lines: []string{"sunny"}, Ran: true, Position: sidebarplugin.Right},
+	}}
+	a.st.SidebarVisible = false
+	right := a.sidebarPanel(sidebarplugin.Right)
+	if render.RightSidebarPanelRect(a.st, right).H == 0 {
+		t.Fatalf("precondition: the right sidebar does not draw the plugin (area %+v)", a.st.RightSidebarArea())
+	}
+	if !slices.Contains(a.sidebarStops(), sidebarStop{section: panelFocus("tenki.1h.sh"), workspace: -1}) {
+		t.Fatalf("right plugin heading is not a stop: %+v", a.sidebarStops())
 	}
 }
