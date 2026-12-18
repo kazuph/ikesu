@@ -1145,12 +1145,19 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     func openURL(_ raw: String, inNewTab: Bool = true, persistToWorkspace: Bool = true) {
-        guard let normalized = URLNormalizer.normalize(raw), URL(string: normalized) != nil else { return }
+        guard let normalized = URLNormalizer.normalize(raw), URL(string: normalized) != nil else {
+            LinkOpenLog.log("browser.open_url", ["result": "invalid_url", "raw": raw])
+            return
+        }
         let key = contextBucketKey()
         var tabs = tabsByContext[key] ?? []
 
         // Reuse an already-open tab with the exact same URL.
         if let existingIdx = tabs.firstIndex(where: { $0.urlString == normalized }) {
+            LinkOpenLog.log("browser.open_url", [
+                "result": "reuse_tab", "url": normalized, "bucket": key, "index": existingIdx, "tabs": tabs.count,
+                "context": currentContextKey, "hidden": view.isHidden, "in_window": view.window != nil,
+            ])
             activeTabIndexByContext[key] = existingIdx
             loadedContextKey = currentContextKey
             showActiveTab()
@@ -1164,6 +1171,11 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             return
         }
 
+        LinkOpenLog.log("browser.open_url", [
+            "result": inNewTab && !(activeTab()?.urlString.isEmpty ?? true) ? "new_tab" : "current_tab",
+            "url": normalized, "bucket": key, "tabs": tabs.count, "context": currentContextKey,
+            "hidden": view.isHidden, "in_window": view.window != nil,
+        ])
         if inNewTab, let current = activeTab(), !current.urlString.isEmpty {
             let newTab = BrowserPageTab(urlString: normalized, title: "", webView: makeWebView())
             tabs.append(newTab)

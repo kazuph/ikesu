@@ -256,6 +256,11 @@ final class GhosttyRuntime {
                 let resolved = view?.resolveWrappedLink(rawURL: raw) ?? raw
                 let sourcePaneID = view?.clickedPaneID()
                 let openExternally = GhosttyRuntime.shared.lastMouseClickHadShift
+                LinkOpenLog.log("ghostty.open_url", [
+                    "raw": raw, "resolved": resolved, "pane": sourcePaneID,
+                    "external": openExternally, "view": view != nil,
+                    "handler": GhosttyRuntime.shared.onOpenURL != nil,
+                ])
                 if let handler = GhosttyRuntime.shared.onOpenURL {
                     handler(resolved, openExternally, sourcePaneID)
                 } else if let url = URL(string: resolved) ?? resolved.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed).flatMap(URL.init(string:)) {
