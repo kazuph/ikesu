@@ -9406,7 +9406,7 @@
         "path": "internal/guard/line_claim_test.go",
         "decl": "TestLineApprovalClaimsOnlyFromFirstStages",
         "ordinal": 4,
-        "text": "result 3 of lineVerdict(Config{}, i, \"aws dynamodb delete-table --table-name t\")"
+        "text": "result 3 of lineVerdict(Config{}, i, \"aws --profile p --endpoint-url https://example.com dynamodb delete-table --table-name t\")"
       },
       {
         "kind": "discarded-result",
@@ -16177,7 +16177,7 @@
         "path": "internal/guard/line_claim_test.go",
         "decl": "TestLineApprovalClaimsOnlyFromFirstStages",
         "ordinal": 4,
-        "text": "result 3 of lineVerdict(Config{}, i, \"aws dynamodb delete-table --table-name t\")"
+        "text": "result 3 of lineVerdict(Config{}, i, \"aws --profile p --endpoint-url https://example.com dynamodb delete-table --table-name t\")"
       },
       {
         "kind": "discarded-result",
@@ -25273,6 +25273,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/guard",
+        "function": "targetArgs",
+        "fingerprint": "ff84cff68ce11177",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `targetRuleFor()` in position 0 - \u003c位置\u003e: result 0 of `targetRuleFor()` passed as arg `rule` to `targetArgs()` - \u003c位置\u003e: function parameter `rule` accessed field `short`",
+        "count": 3
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/guard",
         "function": "walkLogLines",
         "fingerprint": "e5b30fd791654b64",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `openDecisionLogFiles()` in position 0 - \u003c位置\u003e: result 0 of `openDecisionLogFiles()` passed as arg `files` to `walkLogLines()` via the assignment(s): - `openDecisionLogFiles(...)` to `files` at \u003c位置\u003e - \u003c位置\u003e: function parameter `files` sliced into",
@@ -31779,6 +31787,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/guard",
+        "function": "targetArgs",
+        "fingerprint": "ff84cff68ce11177",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `targetRuleFor()` in position 0 - \u003c位置\u003e: result 0 of `targetRuleFor()` passed as arg `rule` to `targetArgs()` - \u003c位置\u003e: function parameter `rule` accessed field `short`",
+        "count": 3
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/guard",
         "function": "walkLogLines",
         "fingerprint": "e5b30fd791654b64",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `openDecisionLogFiles()` in position 0 - \u003c位置\u003e: result 0 of `openDecisionLogFiles()` passed as arg `files` to `walkLogLines()` via the assignment(s): - `openDecisionLogFiles(...)` to `files` at \u003c位置\u003e - \u003c位置\u003e: function parameter `files` sliced into",
@@ -34632,6 +34648,8 @@
         "internal/guard/sync_quiet_darwin_test.go",
         "internal/guard/sync_symlink_darwin_test.go",
         "internal/guard/target_command_presentation_test.go",
+        "internal/guard/target_required.go",
+        "internal/guard/target_required_test.go",
         "internal/guard/tier.go",
         "internal/guard/tier_authorize_test.go",
         "internal/guard/tier_table_test.go",
@@ -36658,6 +36676,8 @@
         "internal/guard/stop_output.go",
         "internal/guard/stop_output_test.go",
         "internal/guard/target_command_presentation_test.go",
+        "internal/guard/target_required.go",
+        "internal/guard/target_required_test.go",
         "internal/guard/tier.go",
         "internal/guard/tier_authorize_test.go",
         "internal/guard/tier_table_test.go",
