@@ -65,6 +65,10 @@ func (a *App) configAction(name string, k uv.Key) bool {
 	if a.workspaceNavigate && !strings.HasPrefix(name, "focus_pane_") && name != "workspace_picker" && name != "cycle_pane_next" && name != "cycle_pane_previous" {
 		a.workspaceNavigate = false
 	}
+	if name != "next_workspace" && name != "previous_workspace" && a.sidebarHeadingFocus != "" {
+		a.sidebarHeadingFocus = ""
+		a.dirty = true
+	}
 	switch name {
 	case "toggle_right_sidebar":
 		_ = a.exec(model.CmdToggleRightSidebar{})
@@ -75,9 +79,9 @@ func (a *App) configAction(name string, k uv.Key) bool {
 		dirs := map[string]layout.NavDir{"swap_pane_left": layout.NavLeft, "swap_pane_down": layout.NavDown, "swap_pane_up": layout.NavUp, "swap_pane_right": layout.NavRight}
 		_ = a.exec(model.CmdSwapDir{Pane: a.focusedPane(), Dir: dirs[name]})
 	case "previous_workspace":
-		a.cycleWorkspace(-1)
+		a.cycleSidebarStop(-1)
 	case "next_workspace":
-		a.cycleWorkspace(1)
+		a.cycleSidebarStop(1)
 	case "switch_workspace":
 		order := a.visibleWorkspaceOrder()
 		i := int(k.Code - '1')

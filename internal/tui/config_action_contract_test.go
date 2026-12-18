@@ -170,7 +170,14 @@ func prepareRemapAction(t *testing.T, a *App, name string) func() bool {
 		return dialog("Rename pane")
 	case "new_tab":
 		return dialog("New tab")
-	case "previous_workspace", "next_workspace", "switch_workspace":
+	case "previous_workspace":
+		// Going back from the first space stops at the "spaces" heading, so
+		// start from the second one.
+		a.exec(model.CmdNewWorkspace{Name: "second", Cwd: a.cwd})
+		a.exec(model.CmdNewWorkspace{Name: "third", Cwd: a.cwd})
+		a.exec(model.CmdSelectWorkspace{Index: 2})
+		return func() bool { return a.st.Active == 1 }
+	case "next_workspace", "switch_workspace":
 		a.exec(model.CmdNewWorkspace{Name: "second", Cwd: a.cwd})
 		a.exec(model.CmdSelectWorkspace{Index: 0})
 		return func() bool { return a.st.Active == 1 }

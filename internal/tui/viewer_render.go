@@ -25,7 +25,9 @@ func (v *Viewer) applyInput(ui *App, event input.Event) {
 	if event.Kind == input.KindFocus {
 		v.awaitFocusFrame()
 	}
-	if time.Now().Before(v.focusUntil) && (event.Kind == input.KindKey || event.Kind == input.KindPaste) {
+	held := event.Kind == input.KindKey || event.Kind == input.KindPaste || event.Kind == input.KindKeyRelease && len(v.heldKeys) > 0
+	if time.Now().Before(v.focusUntil) && held {
+		// A release waits behind its held press so they stay in order.
 		v.heldKeys = append(v.heldKeys, pending)
 		return
 	}
@@ -53,6 +55,10 @@ func (v *Viewer) deliverInput(ui *App, pending viewerInput) {
 		return
 	}
 	if selected {
+		if ui.lastInputHeadingOnly {
+			// A heading is not a tab entry; nobody's size changes.
+			return
+		}
 		if v.mobileAutoFit() && root.sizeOwners[after].viewer != v {
 			v.takeSize(root)
 			ui.syncLayout()

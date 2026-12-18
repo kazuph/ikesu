@@ -151,29 +151,31 @@ type machineClient struct {
 	ctx               context.Context
 	workers           sync.WaitGroup
 	sidebar           render.MachineSidebar
-	frames            render.Encoder
-	nativeMenu        render.NativeMenuSignal
-	nativePanes       render.NativePaneSignal
-	composer          render.Composer
-	outputFence       render.OutputFence
-	paintQueued       bool
-	inputBatch        bool
-	title             windowTitleState
-	regions           *render.Output
-	tabFeedback       *tabFeedback
-	held              []input.Event
-	suppressRelease   bool
-	blurred           bool
-	notice            string
-	noticeUntil       time.Time
-	machineToast      *render.Toast
-	forms             *tui.MachineForms
-	idle              *idleDialog
-	prune             *machinePrune
-	pruneRequest      uint64
-	idleRequest       uint64
-	idleToast         string
-	readClipboard     func(context.Context) (clipboardContent, error)
+	// headingFocus is the sidebar heading ⌘J/⌘K rests on.
+	headingFocus    *render.SidebarStop
+	frames          render.Encoder
+	nativeMenu      render.NativeMenuSignal
+	nativePanes     render.NativePaneSignal
+	composer        render.Composer
+	outputFence     render.OutputFence
+	paintQueued     bool
+	inputBatch      bool
+	title           windowTitleState
+	regions         *render.Output
+	tabFeedback     *tabFeedback
+	held            []input.Event
+	suppressRelease bool
+	blurred         bool
+	notice          string
+	noticeUntil     time.Time
+	machineToast    *render.Toast
+	forms           *tui.MachineForms
+	idle            *idleDialog
+	prune           *machinePrune
+	pruneRequest    uint64
+	idleRequest     uint64
+	idleToast       string
+	readClipboard   func(context.Context) (clipboardContent, error)
 
 	focusKnown           bool
 	lastClientView       *api.ClientView
