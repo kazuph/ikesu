@@ -963,10 +963,37 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
         return ghostty_surface_binding_action(surface, binding, UInt(binding.utf8.count))
     }
 
+    /// Encodes raw bytes as a Ghostty `text:` keybind action so escape
+    /// sequences reach the PTY verbatim without bracketed-paste wrapping or
+    /// ESC sanitization (which `ghostty_surface_text` performs).
+    static func ghosttyBindingTextAction(for raw: String) -> String {
+        var encoded = "text:"
+        for byte in raw.utf8 {
+            switch byte {
+            case 0x5c: // '\'
+                encoded += "\\\\"
+            case 0x20...0x7e:
+                encoded.append(Character(UnicodeScalar(byte)))
+            default:
+                encoded += String(format: "\\x%02x", byte)
+            }
+        }
+        return encoded
+    }
+
     func sendText(_ text: String) {
         guard let surface else { return }
         text.withCString { ptr in
             ghostty_surface_text(surface, ptr, UInt(text.utf8.count))
+        }
+    }
+
+    @discardableResult
+    func sendEscapeSequence(_ seq: String) -> Bool {
+        guard let surface else { return false }
+        let action = Self.ghosttyBindingTextAction(for: seq)
+        return action.withCString { ptr in
+            ghostty_surface_binding_action(surface, ptr, UInt(action.utf8.count))
         }
     }
 
@@ -986,9 +1013,7 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
             return true
         }
         let seq = tabAction.kittyEscapeSequence
-        seq.withCString { ptr in
-            ghostty_surface_text(surface, ptr, UInt(seq.utf8.count))
-        }
+        _ = sendEscapeSequence(seq)
         onNavigationHint?()
         return true
     }
@@ -1342,8 +1367,13 @@ final class GhosttyTerminalSurface: @preconcurrency TerminalSurface {
         terminalView.performFontZoomAction(action)
     }
 
-    /// Writes text to the program in the terminal as if typed (an escape
-    /// sequence goes as is, as Ctrl+Tab's does).
+    /// Writes a raw escape sequence to the program in the terminal verbatim
+    /// (bypassing Ghostty's paste/text ESC sanitization).
+    func sendEscapeSequence(_ seq: String) {
+        _ = terminalView.sendEscapeSequence(seq)
+    }
+
+    /// Writes text to the program in the terminal as pasted/typed text.
     func sendText(_ text: String) {
         terminalView.sendText(text)
     }

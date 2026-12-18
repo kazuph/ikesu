@@ -410,9 +410,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             self.commandKeyOverlay = CommandKeyOverlayController(window: self.window, loader: IkesuKeysLoader {
                 IkesuKeysLoader.runIkesu(ikesuBin: ikesuBin, environment: environment)
             }, sendToTerminal: (self.terminalSurface as? GhosttyTerminalSurface).map { ghostty in
-                // Only Ghostty can pass the request on; with SwiftTerm the
-                // sheet keeps every ⌘ key.
-                { [weak ghostty] text in ghostty?.sendText(text) }
+                // Only Ghostty can pass the raw APC escape sequence verbatim;
+                // with SwiftTerm the sheet keeps every ⌘ key.
+                { [weak ghostty] text in ghostty?.sendEscapeSequence(text) }
             }, keyListItem: self.keyListMenuItem)
             self.appUpdater.onUpdateAvailable = { [weak self] release in
                 self?.checkUpdatesMenuItem?.title = "v\(release.version) にアップデート…"
