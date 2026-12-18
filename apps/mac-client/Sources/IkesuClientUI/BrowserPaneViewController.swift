@@ -418,6 +418,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     private func showActiveTab() {
+        let restoreFocus = keepPageFocus()
+        defer { restoreFocus() }
         let active = activeTab()
         for tabs in tabsByContext.values {
             for tab in tabs {
@@ -681,6 +683,41 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
+    /// Hiding or removing the focused page makes AppKit hand the keys to the
+    /// window itself, so neither the browser nor the terminal gets Ctrl+Tab.
+    /// Call before changing the shown page; the returned closure gives the
+    /// keys back to the page now shown if the old page had them.
+    private func keepPageFocus() -> () -> Void {
+        guard let window = view.window,
+              (window.firstResponder as? NSView)?.isDescendant(of: webViewContainer) == true else { return {} }
+        return { [weak self, weak window] in
+            guard let self, let window, window === self.view.window, Self.keysDropped(in: window) else { return }
+            self.focusBrowserContent()
+        }
+    }
+
+    /// AppKit gave the keys to the window itself (the view holding them was
+    /// hidden or removed), so no pane takes them.
+    static func keysDropped(in window: NSWindow) -> Bool {
+        window.firstResponder == nil || window.firstResponder === window
+    }
+
+    /// Whether the image/PDF viewer of `tab` holds the keys.
+    private func markupHasKeys(_ tab: BrowserPageTab) -> Bool {
+        guard let markup = tab.markup else { return false }
+        return (view.window?.firstResponder as? NSView)?.isDescendant(of: markup) == true
+    }
+
+    /// Gives the keys back to the browser after something in it that held them
+    /// went away. Called by the window when the keys fell to the window itself.
+    func takeBackDroppedKeys() {
+        guard let window = view.window, Self.keysDropped(in: window) else { return }
+        // Only a page or viewer that is shown in this window can take them.
+        let target: NSView = visibleMarkup?.canvas ?? webView
+        guard target.window === window, !target.isHiddenOrHasHiddenAncestor else { return }
+        focusBrowserContent()
+    }
+
     func cycleBrowserTab(_ action: GhosttyControlTabAction) {
         let count = browserTabCount
         guard count > 1, let current = activeTabIndexByContext[contextBucketKey()] else { return }
@@ -721,6 +758,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     func closeBrowserTab(at index: Int) {
         let key = contextBucketKey()
         guard var tabs = tabsByContext[key], index >= 0, index < tabs.count else { return }
+        let restoreFocus = keepPageFocus()
+        defer { restoreFocus() }
         hideSelectionButton()
         commentPopover?.close()
         let removed = tabs.remove(at: index)
@@ -1571,12 +1610,16 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) {
         guard let tab = tab(for: view) else { return }
         tab.navigationID = UUID()
+        // Reloading an image/PDF drops its viewer: hand the keys to the page
+        // that loads the new one, and refreshMarkup moves them into it later.
+        let hadKeys = markupHasKeys(tab)
         tab.markup?.removeFromSuperview()
         tab.markup = nil
         tab.original = false
         if view === webView {
             commentPopover?.close()
             refreshMarkup()
+            if hadKeys { focusBrowserContent() }
         }
     }
 
@@ -1616,6 +1659,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     private func installMarkup(_ doc: ReviewDocument, in tab: BrowserPageTab) {
         let viewer = BrowserMarkupView(document: doc)
+        let hadKeys = markupHasKeys(tab)
         tab.markup?.removeFromSuperview()
         tab.markup = viewer
         viewer.isHidden = true
@@ -1650,7 +1694,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             }
         }
         if tab.mimeType == "image/gif" && !isCommentModeEnabled { tab.original = true }
-        if tab === activeTab() { refreshMarkup() }
+        if tab === activeTab() {
+            refreshMarkup()
+            if hadKeys, let window = view.window, Self.keysDropped(in: window) { focusBrowserContent() }
+        }
     }
 
     // MARK: - Zoom Controls
