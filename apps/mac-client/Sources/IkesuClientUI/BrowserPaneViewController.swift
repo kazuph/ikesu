@@ -249,7 +249,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     private var closedTabsByContext: [String: [ClosedBrowserTab]] = [:]
     private var faviconCache: [String: NSImage] = [:]
     private var activeDownloads: [ObjectIdentifier: URL] = [:]
-    private var trackedLinkWebViews: Set<ObjectIdentifier> = []
+    private var pendingNavigationContext: [ObjectIdentifier: String] = [:]
+    private var trackedNavigations: [ObjectIdentifier: String] = [:]
     /// Remote files being fetched for copy or download, by their folder.
     private var shownFileFetches: [(folder: URL, fetch: BrowserShownFileFetch)] = []
     private var copySequence = 0
@@ -1229,10 +1230,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             activeTabIndexByContext[key] = tabs.count - 1
             attachWebView(newTab.webView)
             showActiveTab()
-            trackedLinkWebViews.insert(ObjectIdentifier(newTab.webView))
         } else {
-            let tab = ensureContextHasTab()
-            trackedLinkWebViews.insert(ObjectIdentifier(tab.webView))
+            _ = ensureContextHasTab()
         }
 
         loadURLString(normalized, persistToWorkspace: persistToWorkspace)
@@ -1241,6 +1240,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     func loadURLString(_ raw: String, persistToWorkspace: Bool = true) {
         guard let normalized = URLNormalizer.normalize(raw), let url = URL(string: normalized) else { return }
         let tab = ensureContextHasTab()
+        pendingNavigationContext[ObjectIdentifier(tab.webView)] = currentContextKey ?? ""
         tab.urlString = normalized
         if tab.title.isEmpty || tab.title == "新しいタブ" {
             tab.title = tabDisplayTitle(for: tab)
@@ -2280,10 +2280,16 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         return false
     }
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if let ctx = pendingNavigationContext.removeValue(forKey: ObjectIdentifier(webView)), let navigation {
+            trackedNavigations[ObjectIdentifier(navigation)] = ctx
+        }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         let wvID = ObjectIdentifier(webView)
-        if trackedLinkWebViews.remove(wvID) != nil {
-            LinkOpenLog.log("browser.navigation", ["result": .id("finish"), "context": .id(currentContextKey)])
+        if let navigation, let ctx = trackedNavigations.removeValue(forKey: ObjectIdentifier(navigation)) {
+            LinkOpenLog.log("browser.navigation", ["result": .id("finish"), "context": .id(ctx.isEmpty ? nil : ctx)])
         }
         let effectiveURLString: String?
         if let originalVideo = videoViewerOriginalURLByWebView[wvID],
@@ -2471,22 +2477,24 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if trackedLinkWebViews.remove(ObjectIdentifier(webView)) != nil {
+        if let navigation, let ctx = trackedNavigations.removeValue(forKey: ObjectIdentifier(navigation)),
+           !BrowserDownloadPolicy.shouldIgnoreNavigationError(error) {
             let nsError = error as NSError
             LinkOpenLog.log("browser.navigation", [
                 "result": .id("provisional_fail"), "error_domain": .id(nsError.domain),
-                "error_code": .int(nsError.code), "context": .id(currentContextKey),
+                "error_code": .int(nsError.code), "context": .id(ctx.isEmpty ? nil : ctx),
             ])
         }
         handleNavigationError(error)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        if trackedLinkWebViews.remove(ObjectIdentifier(webView)) != nil {
+        if let navigation, let ctx = trackedNavigations.removeValue(forKey: ObjectIdentifier(navigation)),
+           !BrowserDownloadPolicy.shouldIgnoreNavigationError(error) {
             let nsError = error as NSError
             LinkOpenLog.log("browser.navigation", [
                 "result": .id("fail"), "error_domain": .id(nsError.domain),
-                "error_code": .int(nsError.code), "context": .id(currentContextKey),
+                "error_code": .int(nsError.code), "context": .id(ctx.isEmpty ? nil : ctx),
             ])
         }
         handleNavigationError(error)

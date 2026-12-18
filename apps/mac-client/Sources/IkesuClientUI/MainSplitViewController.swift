@@ -537,7 +537,7 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         LinkOpenLog.log("server.browser_event", [
             "event": .id(event.event), "action": .id(event.action), "ws": .id(state.workspaceID),
             "open": .bool(state.open), "rev": .int(state.revision),
-            "applied_rev": .int(lastAppliedBrowserRevision), "url": .link(state.url),
+            "applied_rev": .int(lastAppliedBrowserRevision),
             "current_ws": .id(currentBrowserContext?.workspaceID),
         ])
         if state.revision > 0 {
@@ -584,10 +584,11 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         }
 
         let wasCollapsed = isBrowserCollapsed
+        let logURL: String? = (action == "open" || action == "url") ? effectiveURL : nil
         LinkOpenLog.log("server.browser_event.apply", [
             "ws": .id(currentBrowserContext?.workspaceID), "open": .bool(state.open),
             "was_collapsed": .bool(wasCollapsed), "collapsed": .bool(!state.open),
-            "action": .id(action), "url": .link(effectiveURL),
+            "action": .id(action), "url": .link(logURL),
         ])
         setBrowserLayout(open: state.open, browserOnLeft: targetLeft)
 
