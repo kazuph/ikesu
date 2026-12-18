@@ -104,6 +104,8 @@ type msg struct {
 	MenuY               int                       `json:"menu_y,omitempty"`
 	MachineAction       string                    `json:"machine_action,omitempty"`
 	Section             *string                   `json:"section,omitempty"`
+	ViewAction          string                    `json:"view_action,omitempty"`
+	ActionIndex         int                       `json:"action_index,omitempty"`
 }
 
 // Attach connects the local terminal to the session's server, spawning it

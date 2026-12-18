@@ -44,6 +44,11 @@ public enum GhosttyConfigOverlayBuilder {
             "env = TERM_PROGRAM=ghostty",
             "keybind = ctrl+tab=text:\\x1b[9;5u",
             "keybind = ctrl+shift+tab=text:\\x1b[9;6u",
+            // ikesu's own ⌘ keys (zoom → focus, the sidebars) reach it rather
+            // than Ghostty's built-in undo and tab switching.
+            "keybind = super+z=unbind",
+            "keybind = super+shift+bracket_left=unbind",
+            "keybind = super+shift+bracket_right=unbind",
         ]
         if let terminfoDir, !terminfoDir.isEmpty {
             lines.append("env = TERMINFO=\(terminfoDir)")
@@ -202,5 +207,15 @@ public enum HoveredLinkDisplay {
             return url.path
         }
         return link.removingPercentEncoding ?? link
+    }
+}
+
+/// The ⌘ keys the focused terminal keeps from the app's menus, so they reach
+/// ikesu: ⌘Z (zoom → focus → back) would otherwise be the Edit menu's Undo,
+/// which has nothing to undo in a terminal.
+public enum TerminalCommandKeyPolicy {
+    public static func terminalTakes(charactersIgnoringModifiers: String?, hasCommand: Bool, hasShift: Bool, hasControl: Bool, hasOption: Bool) -> Bool {
+        guard hasCommand, !hasControl, !hasOption, !hasShift else { return false }
+        return charactersIgnoringModifiers?.lowercased() == "z"
     }
 }

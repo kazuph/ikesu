@@ -101,6 +101,8 @@ type clientMsg struct {
 	DecisionAnswer      *api.DecisionAnswerParams    `json:"decision_answer,omitempty"`
 	MachineAction       string                       `json:"machine_action,omitempty"`
 	Section             *string                      `json:"section,omitempty"`
+	ViewAction          string                       `json:"view_action,omitempty"`
+	ActionIndex         int                          `json:"action_index,omitempty"`
 }
 
 // Server is one running session.
@@ -1357,6 +1359,13 @@ func (s *Server) attach(conn net.Conn) {
 				continue
 			}
 			s.app.Do(func() { c.viewer.NewWorkspace(s.app) })
+		case endpoint.ViewActionMessage:
+			if !tui.ViewActionAllowed(m.ViewAction, m.ActionIndex) {
+				_ = c.send(clientMsg{Type: "error", Reason: "endpoint_view_action_invalid"})
+				continue
+			}
+			name, index := m.ViewAction, m.ActionIndex
+			s.app.Do(func() { c.viewer.RunViewAction(s.app, name, index) })
 		case "section_toggle":
 			if m.Section == nil || !model.Section(*m.Section).Valid() {
 				_ = c.send(clientMsg{Type: "error", Reason: "endpoint_section_invalid"})

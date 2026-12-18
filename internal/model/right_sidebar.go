@@ -70,6 +70,39 @@ func (s *AppState) BrowserHidesRightSidebar() bool {
 		(s.RightSidebarBrowserShown == 0 || s.RightSidebarBrowserShown != s.BrowserGeneration)
 }
 
+// RightSidebarShown reports whether the right sidebar takes columns now.
+func (s *AppState) RightSidebarShown() bool {
+	return !s.Portrait && s.RightSidebarMode != "hidden" && !s.BrowserHidesRightSidebar()
+}
+
+// ToggleRightSidebarVisible closes a shown right sidebar, or opens a hidden
+// one in openMode ("" for the full width, "compact"). Unlike
+// ToggleRightSidebar it never stops at compact on the way.
+func (s *AppState) ToggleRightSidebarVisible(openMode string) {
+	if s.Portrait {
+		return
+	}
+	if s.RightSidebarShown() {
+		if s.BrowserShown() {
+			s.RightSidebarBrowserShown = s.BrowserGeneration
+		}
+		s.RightSidebarMode = "hidden"
+		return
+	}
+	if s.BrowserShown() {
+		s.RightSidebarBrowserShown = s.BrowserGeneration
+	}
+	if s.RightSidebarMode != "hidden" {
+		// Hidden by the browser: showing it keeps the mode the user chose.
+		return
+	}
+	if openMode != "compact" {
+		openMode = ""
+		s.RightSidebarSize = s.ExpandedRightSidebarWidth()
+	}
+	s.RightSidebarMode = openMode
+}
+
 func (s *AppState) ToggleRightSidebar() {
 	if s.Portrait {
 		return

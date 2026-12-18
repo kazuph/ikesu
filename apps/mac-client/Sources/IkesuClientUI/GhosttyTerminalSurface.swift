@@ -980,6 +980,17 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
             ) {
                 return performFontZoomAction(action)
             }
+            if TerminalCommandKeyPolicy.terminalTakes(
+                charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+                hasCommand: true,
+                hasShift: mods.contains(.shift),
+                hasControl: mods.contains(.control),
+                hasOption: mods.contains(.option)
+            ) {
+                // Sent to ikesu before the Edit menu's Undo can take it.
+                keyDown(with: event)
+                return true
+            }
             return false
         }
 

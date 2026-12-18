@@ -79,6 +79,10 @@ func (a *App) configAction(name string, k uv.Key) bool {
 	switch name {
 	case "toggle_right_sidebar":
 		_ = a.exec(model.CmdToggleRightSidebar{})
+	case "toggle_right_sidebar_visible":
+		a.toggleRightSidebarVisible()
+	case "zoom_focus_cycle":
+		a.zoomFocusCycle()
 	case "resize_mode":
 		a.resizeMode = !a.resizeMode
 		a.dirty = true

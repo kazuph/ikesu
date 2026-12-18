@@ -136,6 +136,10 @@ func (r *runner) configKeys() int {
 	if err != nil {
 		out.Error = err.Error()
 	}
+	if config.DesktopApp() {
+		// Ikesu.app asks with its variable set: its ⌘ defaults are in effect.
+		c = c.WithDesktopKeys()
+	}
 	actions, commands := c.EffectiveKeys()
 	for _, a := range actions {
 		out.Actions = append(out.Actions, configKeysAction{Action: a.Action, Keys: a.Keys})

@@ -245,6 +245,11 @@ func (m *machineClient) input(event input.Event) error {
 			undoTyping()
 			return nil
 		}
+		if m.viewActionInput(event) {
+			// The shown machine runs the action; the pane saw nothing.
+			undoTyping()
+			return nil
+		}
 	}
 	if m.holdPendingInput(event, time.Now()) {
 		return nil

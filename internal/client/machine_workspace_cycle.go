@@ -123,7 +123,7 @@ func (m *machineClient) headingFocusInput(event input.Event) (bool, error) {
 	if event.Kind != input.KindKey {
 		return false, nil
 	}
-	if local := m.endpoints["local"]; local != nil && local.snapshot != nil && workspaceCycleDirection(local.snapshot.SidebarConfig, event.Key) != 0 {
+	if keys, ok := m.localKeys(); ok && workspaceCycleDirection(keys, event.Key) != 0 {
 		return false, nil
 	}
 	focus := *m.headingFocus
@@ -364,7 +364,8 @@ func (m *machineClient) workspaceCycleInput(event input.Event) bool {
 	if m.pending != nil && len(m.pending.keys) > 0 {
 		return false
 	}
-	dir := workspaceCycleDirection(local.snapshot.SidebarConfig, event.Key)
+	keys, _ := m.localKeys()
+	dir := workspaceCycleDirection(keys, event.Key)
 	if dir == 0 || workspaceCycleCommand(active.snapshot.SidebarConfig, event.Key) {
 		return false
 	}
