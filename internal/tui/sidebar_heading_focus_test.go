@@ -3,6 +3,8 @@ package tui
 import (
 	"testing"
 
+	"github.com/kazuph/ikesu/internal/sidebarplugin"
+
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/render"
@@ -129,5 +131,59 @@ func TestSidebarHeadingStaysVisibleAfterFold(t *testing.T) {
 	specFeed(a, "\r")
 	if !a.st.CollapsedSections[model.SectionWork] || !shown() {
 		t.Fatal("folded heading went off screen")
+	}
+}
+
+// ⌘J/⌘K also stop at the plugin headings at the bottom (マシン, usage, ...),
+// after the spaces, and Enter folds or opens the one they rest on.
+func TestCmdJKStopsAtPluginHeadingsAndEnterFolds(t *testing.T) {
+	teststate.Lock(t)
+	a := specRuntimeApp(t)
+	cfg, err := config.Decode([]byte("[keys]\nprefix=\"ctrl+t\"\nnext_workspace=\"cmd+j\"\nprevious_workspace=\"cmd+k\"\n"))
+	if err != nil || len(cfg.Warnings) != 0 {
+		t.Fatal(cfg.Warnings, err)
+	}
+	a.SetSidebarConfig(cfg, false)
+	a.exec(model.CmdNewWorkspace{Name: "second", Cwd: a.cwd})
+	a.exec(model.CmdSelectWorkspace{Index: 1})
+	a.panel = &sidebarPanelState{plugins: []sidebarplugin.Item{
+		{File: "resources.1m.sh", Name: "マシン", Lines: []string{"CPU 40%"}, Ran: true},
+		{File: "usage.5m.sh", Name: "usage", Lines: []string{"Claude W 12%"}, Ran: true},
+	}}
+	a.layoutSidebarPanel()
+	const cmdJ, cmdK, enter, esc = "\x1b[106;9u", "\x1b[107;9u", "\r", "\x1b[27u"
+	// stops: [spaces heading, 0, 1, マシン, usage]; the last space is active.
+	specFeed(a, cmdJ)
+	if a.panelKeyFocus() != "resources.1m.sh" || a.sectionKeyFocus() != "" || a.st.Active != 1 {
+		t.Fatalf("cmd+j did not stop at the first plugin heading: %q active %d", a.sidebarHeadingFocus, a.st.Active)
+	}
+	specFeed(a, enter)
+	if !a.panel.collapsed["resources.1m.sh"] || a.panel.collapsed["usage.5m.sh"] || a.panelKeyFocus() != "resources.1m.sh" {
+		t.Fatal("Enter did not fold only that plugin")
+	}
+	specFeed(a, cmdJ)
+	if a.panelKeyFocus() != "usage.5m.sh" {
+		t.Fatalf("cmd+j did not reach the next plugin heading: %q", a.sidebarHeadingFocus)
+	}
+	// The last stop wraps to the first heading.
+	specFeed(a, cmdJ)
+	if a.sidebarHeadingFocus != model.SectionNone {
+		t.Fatalf("cmd+j did not wrap to the top: %q", a.sidebarHeadingFocus)
+	}
+	specFeed(a, cmdK)
+	specFeed(a, cmdK)
+	specFeed(a, enter)
+	if a.panel.collapsed["resources.1m.sh"] {
+		t.Fatal("Enter did not open the plugin again")
+	}
+	specFeed(a, esc)
+	if a.sidebarHeadingFocus != "" || a.st.Active != 1 || a.panel.collapsed["resources.1m.sh"] {
+		t.Fatal("Esc did not just leave the plugin heading")
+	}
+	// Any other key leaves the heading and goes on to the pane.
+	specFeed(a, cmdK)
+	specFeed(a, "x")
+	if a.sidebarHeadingFocus != "" {
+		t.Fatal("a typed key did not leave the plugin heading")
 	}
 }

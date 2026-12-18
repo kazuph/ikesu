@@ -138,6 +138,7 @@ func (m *machineClient) paint() error {
 		m.sidebar.PaneStatus = []string{machineDisplayReason(e)}
 	}
 	m.sidebar.KeyFocus = m.headingFocus
+	in.PanelKeyFocus = m.panelKeyFocus()
 	m.sidebar.Groups = m.sidebar.Groups[:0]
 	m.sidebar.Active = m.active
 	m.sidebar.Oyagoi = nil

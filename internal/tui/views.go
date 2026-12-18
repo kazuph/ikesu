@@ -203,7 +203,7 @@ func (a *App) drawAt(started time.Time) {
 		ConfigWarningBanner: banner,
 		Settings:            a.settings,
 		MobileSwitcher:      a.mobileSwitcher, MobileScroll: a.mobileScroll, MobileOyagoi: a.oyagoiWorkspace, MobileOyagoiGeneration: a.oyagoiGeneration, MobileForeignOyagoi: a.oyagoiForeignName, MobileOyagoiCollapsed: a.oyagoiCollapsed,
-		SidebarConfig: a.sidebarConfig, WorkspaceTokens: tokens, SectionKeyFocus: a.sidebarHeadingFocus,
+		SidebarConfig: a.sidebarConfig, WorkspaceTokens: tokens, SectionKeyFocus: a.sectionKeyFocus(), PanelKeyFocus: a.panelKeyFocus(),
 		Panes:             panes,
 		Scroll:            a.scroll,
 		SidebarHover:      a.sidebarHover || a.sidebarGesture != nil && a.sidebarGesture.divider && !a.sidebarGesture.right,
