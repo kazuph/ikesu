@@ -105,6 +105,7 @@ type msg struct {
 	MachineAction       string                    `json:"machine_action,omitempty"`
 	Section             *string                   `json:"section,omitempty"`
 	PanelKey            *string                   `json:"panel_key,omitempty"`
+	CommandHeld         *bool                     `json:"command_held,omitempty"`
 }
 
 // Attach connects the local terminal to the session's server, spawning it

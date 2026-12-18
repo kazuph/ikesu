@@ -157,6 +157,10 @@ func (m *machineClient) input(event input.Event) error {
 		}
 		return nil
 	}
+	// ⌘ alone held shows the ⌘ keys in place; it is not typing either.
+	if handled, err := m.commandKeyInput(event); handled || err != nil {
+		return err
+	}
 	// Enter on a sidebar heading folds it; it is not typing in the pane.
 	if handled, err := m.headingFocusInput(event); handled || err != nil {
 		return err
