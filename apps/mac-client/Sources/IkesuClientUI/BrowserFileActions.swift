@@ -1,11 +1,25 @@
 import AppKit
+import ImageIO
 import UniformTypeIdentifiers
+import WebKit
 
 /// Copy and download for the file a browser tab shows (an image, video,
 /// audio file or PDF), from the right-click menu.
 enum BrowserFileActions {
     static let copyMenuItemIdentifier = NSUserInterfaceItemIdentifier("ikesu.copyShownFile")
     static let downloadMenuItemIdentifier = NSUserInterfaceItemIdentifier("ikesu.downloadShownFile")
+
+    enum Failure: LocalizedError {
+        case unreadable(String)
+        case badResponse(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .unreadable(let name): return "\(name) を読めません"
+            case .badResponse(let reason): return reason
+            }
+        }
+    }
 
     /// Whether a page of this MIME type is itself a file worth copying.
     static func isFileMIMEType(_ mimeType: String) -> Bool {
@@ -14,32 +28,65 @@ enum BrowserFileActions {
     }
 
     /// The two menu items, first in the menu, then a separator.
-    static func insertItems(into menu: NSMenu, target: AnyObject, copy: Selector, download: Selector) {
+    static func insertItems(into menu: NSMenu, target: AnyObject, copy: Selector, download: Selector, representedObject: Any? = nil) {
         guard !menu.items.contains(where: { $0.identifier == copyMenuItemIdentifier }) else { return }
         let copyItem = NSMenuItem(title: "ファイルをコピー", action: copy, keyEquivalent: "")
         copyItem.identifier = copyMenuItemIdentifier
         copyItem.target = target
+        copyItem.representedObject = representedObject
         let downloadItem = NSMenuItem(title: "ダウンロード", action: download, keyEquivalent: "")
         downloadItem.identifier = downloadMenuItemIdentifier
         downloadItem.target = target
+        downloadItem.representedObject = representedObject
         menu.insertItem(NSMenuItem.separator(), at: 0)
         menu.insertItem(downloadItem, at: 0)
         menu.insertItem(copyItem, at: 0)
     }
 
-    /// Puts the file on the pasteboard the way Finder's Copy does, so it can be
-    /// pasted into Finder, Slack or a mail. An image also carries its picture,
-    /// for apps that only take images.
-    static func writeToPasteboard(_ fileURL: URL, pasteboard: NSPasteboard = .general) -> Bool {
-        let item = NSPasteboardItem()
-        item.setString(fileURL.absoluteString, forType: .fileURL)
-        if let type = UTType(filenameExtension: fileURL.pathExtension), type.conforms(to: .image),
-           let image = NSImage(contentsOf: fileURL), let tiff = image.tiffRepresentation {
-            item.setData(tiff, forType: .tiff)
-            if let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
-                item.setData(png, forType: .png)
-            }
+    /// What goes on the pasteboard, prepared away from the main thread.
+    struct PreparedCopy {
+        let fileURL: URL
+        let png: Data?
+        let tiff: Data?
+        /// The page showed an image but no picture could be made from it.
+        let pictureMissing: Bool
+    }
+
+    /// Checks the file is there and readable and, for a picture, encodes it.
+    /// `isImage` comes from the shown page's MIME type, so a name without an
+    /// image extension still copies as a picture.
+    static func prepareCopy(of fileURL: URL, isImage: Bool, fileManager: FileManager = .default) throws -> PreparedCopy {
+        var directory: ObjCBool = false
+        guard fileManager.fileExists(atPath: fileURL.path, isDirectory: &directory), !directory.boolValue,
+              fileManager.isReadableFile(atPath: fileURL.path) else {
+            throw Failure.unreadable(fileURL.lastPathComponent)
         }
+        let looksLikeImage = isImage || UTType(filenameExtension: fileURL.pathExtension)?.conforms(to: .image) == true
+        guard looksLikeImage else { return PreparedCopy(fileURL: fileURL, png: nil, tiff: nil, pictureMissing: false) }
+        guard let source = CGImageSourceCreateWithURL(fileURL as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            return PreparedCopy(fileURL: fileURL, png: nil, tiff: nil, pictureMissing: true)
+        }
+        let png = encode(image, as: .png)
+        let tiff = encode(image, as: .tiff)
+        return PreparedCopy(fileURL: fileURL, png: png, tiff: tiff, pictureMissing: png == nil && tiff == nil)
+    }
+
+    private static func encode(_ image: CGImage, as type: UTType) -> Data? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        return CGImageDestinationFinalize(destination) ? data as Data : nil
+    }
+
+    /// Puts the file on the pasteboard the way Finder's Copy does, so it can be
+    /// pasted into Finder, Slack or a mail. A picture also goes on as an image.
+    @discardableResult
+    static func write(_ prepared: PreparedCopy, to pasteboard: NSPasteboard = .general) -> Bool {
+        let item = NSPasteboardItem()
+        item.setString(prepared.fileURL.absoluteString, forType: .fileURL)
+        if let tiff = prepared.tiff { item.setData(tiff, forType: .tiff) }
+        if let png = prepared.png { item.setData(png, forType: .png) }
         pasteboard.clearContents()
         return pasteboard.writeObjects([item])
     }
@@ -51,32 +98,77 @@ enum BrowserFileActions {
         return destination
     }
 
-    /// A local copy of the shown file: the file itself, or a remote file
-    /// fetched into a temporary folder.
-    static func localFile(for url: URL, completion: @escaping (Result<URL, Error>) -> Void) {
-        if url.isFileURL {
-            completion(.success(url))
+    /// The root of the folders remote files are fetched into.
+    static var fetchRoot: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("ikesu-browser-files", isDirectory: true)
+    }
+
+    /// A fresh folder for one remote file.
+    static func makeFetchFolder() throws -> URL {
+        let folder = fetchRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    /// Whether a response really carries the kind of file the page showed:
+    /// a 2xx status and the same kind (image, video, audio or PDF). A login
+    /// page or an error body is refused. Returns the reason to refuse.
+    static func refusal(for response: URLResponse, expectedMIMEType: String) -> String? {
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            return "サーバーが \(http.statusCode) を返しました"
+        }
+        let got = (response.mimeType ?? "").lowercased()
+        let want = expectedMIMEType.lowercased()
+        let kind: (String) -> String = { $0 == "application/pdf" ? $0 : String($0.split(separator: "/").first ?? "") }
+        guard isFileMIMEType(got), isFileMIMEType(want), kind(got) == kind(want) else {
+            return "表示していたものと違う形式（\(got.isEmpty ? "不明" : got)）が返りました"
+        }
+        return nil
+    }
+}
+
+/// Fetches a remote file with the web view's own session (its cookies and
+/// sign-ins), and keeps it only when the response matches the page.
+final class BrowserShownFileFetch: NSObject, WKDownloadDelegate {
+    private let folder: URL
+    private let expectedMIMEType: String
+    private var destination: URL?
+    private var refusal: String?
+    private var completion: ((Result<URL, Error>) -> Void)?
+
+    init(folder: URL, expectedMIMEType: String, completion: @escaping (Result<URL, Error>) -> Void) {
+        self.folder = folder
+        self.expectedMIMEType = expectedMIMEType
+        self.completion = completion
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+        if let reason = BrowserFileActions.refusal(for: response, expectedMIMEType: expectedMIMEType) {
+            refusal = reason
+            completionHandler(nil)
             return
         }
-        let task = URLSession.shared.downloadTask(with: url) { temporary, response, error in
-            let result: Result<URL, Error>
-            if let temporary {
-                do {
-                    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ikesu-browser-files", isDirectory: true)
-                        .appendingPathComponent(UUID().uuidString, isDirectory: true)
-                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                    let name = response?.suggestedFilename ?? url.lastPathComponent
-                    let destination = BrowserDownloadPolicy.uniqueDestinationURL(in: folder, suggestedFilename: name)
-                    try FileManager.default.moveItem(at: temporary, to: destination)
-                    result = .success(destination)
-                } catch {
-                    result = .failure(error)
-                }
-            } else {
-                result = .failure(error ?? URLError(.unknown))
-            }
-            DispatchQueue.main.async { completion(result) }
+        let name = suggestedFilename.isEmpty ? (response.url?.lastPathComponent ?? "download") : suggestedFilename
+        let target = BrowserDownloadPolicy.uniqueDestinationURL(in: folder, suggestedFilename: name)
+        destination = target
+        completionHandler(target)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        if let destination, refusal == nil {
+            finish(.success(destination))
+        } else {
+            finish(.failure(BrowserFileActions.Failure.badResponse(refusal ?? "取得できませんでした")))
         }
-        task.resume()
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        finish(.failure(refusal.map { BrowserFileActions.Failure.badResponse($0) } ?? error))
+    }
+
+    private func finish(_ result: Result<URL, Error>) {
+        let done = completion
+        completion = nil
+        done?(result)
     }
 }
