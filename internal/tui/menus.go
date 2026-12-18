@@ -526,8 +526,9 @@ func (a *App) activateMenu(i int) {
 			})
 		}
 	case menuWorkspace:
-		switch m.m.Items[i].Label {
-		case "🎏 HQ", "⭐ favorite", "💼 work", "🏠 personal", "No section", "New worktree", "Open worktree...", "Delete worktree checkout...", "Move to worktree group", "Collapse", "Expand":
+		// Every item finds the space by id: another viewer may have moved or
+		// closed spaces since the menu opened.
+		if m.m.Items[i].Label != "New workspace" {
 			index := -1
 			for j, ws := range a.st.Workspaces {
 				if ws.ID == m.wsID && ws.Generation == m.wsGeneration {
@@ -607,7 +608,12 @@ func (a *App) activateMenu(i int) {
 			_ = a.exec(model.CmdSelectTab{Workspace: wi, Tab: ti})
 			a.openRenameTabDialog(wi, ti)
 		case "New tab":
-			_ = a.exec(model.CmdNewTab{Workspace: m.ws})
+			wi, _ := a.tabIndexByID(m.tabID)
+			if wi < 0 {
+				a.ShowToast("new tab failed", "the tab's space no longer exists", "error", a.focusedPane())
+				break
+			}
+			_ = a.exec(model.CmdNewTab{Workspace: wi})
 		case menuMoveTabLeft, menuMoveTabRight, menuMoveTabToSpace:
 			// Resolve the tab by id: another client may have reordered tabs.
 			wi, ti := a.tabIndexByID(m.tabID)

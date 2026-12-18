@@ -183,7 +183,19 @@ func (m *machineClient) headingFocusInput(event input.Event) (bool, error) {
 // key, typed without the prefix.
 func (m *machineClient) activeCommandBound(key uv.Key) bool {
 	active := m.endpoints[m.active]
-	return active != nil && active.snapshot != nil && workspaceCycleCommand(active.snapshot.SidebarConfig, key)
+	if active == nil || active.snapshot == nil {
+		return false
+	}
+	cfg := active.snapshot.SidebarConfig
+	prefix := cfg.Keys.Prefix
+	if prefix == "" {
+		prefix = "ctrl+b"
+	}
+	if chord, err := config.ParseChord(prefix); err == nil && chord.Match(key, false) {
+		// The user's prefix starts a command, not a heading action.
+		return true
+	}
+	return workspaceCycleCommand(cfg, key)
 }
 
 // openMachineHeadingMenu opens what right-clicking the machine's heading
