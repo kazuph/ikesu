@@ -161,11 +161,23 @@ func (m *machineClient) input(event input.Event) error {
 	if handled, err := m.headingFocusInput(event); handled || err != nil {
 		return err
 	}
-	if e := m.endpoints[m.active]; e != nil && e.snapshot != nil && e.snapshot.State != nil && (event.Kind == input.KindKey || event.Kind == input.KindPaste) && !e.guardApproval.takesKeys() && !m.sidebarNavigationKey(e, event) {
+	// Every key counts as typing until the client itself is known to have
+	// used it; undo restores the earlier time for a key the sidebar took.
+	undoTyping := func() {}
+	if e := m.endpoints[m.active]; e != nil && e.snapshot != nil && e.snapshot.State != nil && (event.Kind == input.KindKey || event.Kind == input.KindPaste) && !e.guardApproval.takesKeys() {
 		if e.approvalInput == nil {
 			e.approvalInput = make(map[string]time.Time)
 		}
-		e.approvalInput[fmt.Sprintf("p%d", e.snapshot.State.FocusedPane())] = time.Now()
+		pane := fmt.Sprintf("p%d", e.snapshot.State.FocusedPane())
+		previous, had := e.approvalInput[pane]
+		e.approvalInput[pane] = time.Now()
+		undoTyping = func() {
+			if had {
+				e.approvalInput[pane] = previous
+			} else {
+				delete(e.approvalInput, pane)
+			}
+		}
 	}
 	switch event.Kind {
 	case input.KindMouseClick, input.KindMouseRelease, input.KindMouseMotion, input.KindMouseWheel:
@@ -225,6 +237,8 @@ func (m *machineClient) input(event input.Event) error {
 			return m.paint()
 		}
 		if m.workspaceCycleInput(event) {
+			// The client moved along the sidebar; the pane saw nothing.
+			undoTyping()
 			return nil
 		}
 	}

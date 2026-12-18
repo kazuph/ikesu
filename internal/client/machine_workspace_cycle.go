@@ -47,26 +47,6 @@ func workspaceCycleDirection(c config.Config, key uv.Key) int {
 	return 0
 }
 
-// sidebarNavigationKey reports a key that moves along the sidebar or folds
-// a heading rather than typing in the pane, so it does not hold back the
-// approval popup. A command bound to the same key is typing.
-func (m *machineClient) sidebarNavigationKey(e *managedEndpoint, event input.Event) bool {
-	if event.Kind != input.KindKey || e.snapshot == nil {
-		return false
-	}
-	if workspaceCycleCommand(e.snapshot.SidebarConfig, event.Key) {
-		return false
-	}
-	if workspaceCycleDirection(e.snapshot.SidebarConfig, event.Key) != 0 {
-		return true
-	}
-	if local := m.endpoints["local"]; local != nil && local.snapshot != nil && workspaceCycleDirection(local.snapshot.SidebarConfig, event.Key) != 0 {
-		return true
-	}
-	// The server keeps the heading focus when one machine is shown alone.
-	return e.snapshot.SectionKeyFocus != "" && event.Key.Mod&^uv.ModShift == 0 && (event.Key.Code == uv.KeyEnter || event.Key.Code == uv.KeyEscape)
-}
-
 // sidebarStops lists where ⌘J/⌘K stop in the left sidebar, in the order
 // it is drawn: headings (🎏 HQ, machines, sections) and the space cards
 // they show. It needs no painted frame.
@@ -149,7 +129,7 @@ func (m *machineClient) headingFocusInput(event input.Event) (bool, error) {
 		switch event.Key.Code {
 		case uv.KeyEnter:
 			m.consumeWorkspaceKey(event.Key.Code)
-			if !slices.Contains(m.sidebarStops(), focus) {
+			if !slices.Contains(m.sidebarStops(), focus) || !m.headingDrawn(focus) {
 				// The heading went away; do not fold what is no longer drawn.
 				m.headingFocus = nil
 				return true, m.paint()
@@ -177,6 +157,32 @@ func (m *machineClient) headingFocusCovered() bool {
 		m.forms.Overlay(&view)
 	}
 	return view.Dialog != nil || view.Menu != nil || view.Help != nil || view.Navigator != nil || view.Settings != nil || view.Prefix || view.Copy != nil || view.ModeHint != ""
+}
+
+// headingDrawn reports whether the last paint drew the heading, so Enter
+// never folds a heading the person cannot see.
+func (m *machineClient) headingDrawn(stop render.SidebarStop) bool {
+	for _, hit := range m.sidebar.Hits {
+		if hit.Right || hit.Rect.W <= 0 {
+			continue
+		}
+		switch stop.Kind {
+		case render.StopOyagoi:
+			if hit.OyagoiHeading {
+				return true
+			}
+		case render.StopMachine:
+			if hit.Header && hit.Machine == stop.Machine && hit.Row.Kind == render.RowWorkspace && hit.Workspace == 0 {
+				return true
+			}
+		case render.StopSection:
+			if hit.Machine == stop.Machine && hit.Row.Kind == render.RowSection && hit.Row.Section == stop.Section {
+				return true
+			}
+		case render.StopWorkspace:
+		}
+	}
+	return false
 }
 
 func (m *machineClient) toggleHeading(stop render.SidebarStop) error {
@@ -331,13 +337,26 @@ func (m *machineClient) workspaceCycleInput(event input.Event) bool {
 	if at < 0 && dir < 0 {
 		at = 0
 	}
-	stop := stops[(at+dir+len(stops))%len(stops)]
 	m.consumeWorkspaceKey(key)
-	if stop.IsHeading() {
-		// Stay on the current space; Enter folds the heading.
+	var stop render.SidebarStop
+	for step := 1; step <= len(stops); step++ {
+		stop = stops[(at+dir*step+len(stops)*step)%len(stops)]
+		if !stop.IsHeading() {
+			break
+		}
+		// Stay on the current space; Enter folds the heading. A heading the
+		// list cannot show is passed over.
+		scroll := m.sidebar.Scroll
 		m.headingFocus = &stop
 		sidebar, active := m.stopSidebar()
 		m.sidebar.Scroll = sidebar.ScrollToShow(active, stop)
+		_ = m.paint()
+		if m.headingDrawn(stop) {
+			return true
+		}
+		m.headingFocus, m.sidebar.Scroll = nil, scroll
+	}
+	if stop.IsHeading() {
 		_ = m.paint()
 		return true
 	}

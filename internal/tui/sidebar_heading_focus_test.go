@@ -5,6 +5,7 @@ import (
 
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/model"
+	"github.com/kazuph/ikesu/internal/render"
 	"github.com/kazuph/ikesu/internal/teststate"
 )
 
@@ -93,5 +94,40 @@ func TestSidebarHeadingLeftByPastePrefixAndCopy(t *testing.T) {
 				t.Fatal("Enter did not reach RESIZE")
 			}
 		})
+	}
+}
+
+// A heading below a long section stays on screen after Enter folds it.
+func TestSidebarHeadingStaysVisibleAfterFold(t *testing.T) {
+	teststate.Lock(t)
+	a := specRuntimeApp(t)
+	cfg, err := config.Decode([]byte("[keys]\nnext_workspace=\"cmd+j\"\nprevious_workspace=\"cmd+k\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.SetSidebarConfig(cfg, false)
+	for range 15 {
+		a.exec(model.CmdNewWorkspace{Cwd: a.cwd})
+	}
+	for i := range 15 {
+		a.exec(model.CmdSetSection{Index: i, Section: model.SectionFavorite})
+	}
+	a.exec(model.CmdSetSection{Index: 15, Section: model.SectionWork})
+	a.exec(model.CmdSelectWorkspace{Index: 14})
+	shown := func() bool {
+		for _, pos := range a.sidebarView().Rows {
+			if pos.Row.Kind == render.RowSection && pos.Row.Section == model.SectionWork {
+				return true
+			}
+		}
+		return false
+	}
+	specFeed(a, "\x1b[106;9u")
+	if a.sidebarHeadingFocus != model.SectionWork || !shown() {
+		t.Fatalf("work heading not reached and shown: %q", a.sidebarHeadingFocus)
+	}
+	specFeed(a, "\r")
+	if !a.st.CollapsedSections[model.SectionWork] || !shown() {
+		t.Fatal("folded heading went off screen")
 	}
 }
