@@ -3,7 +3,6 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
-	"sort"
 
 	"github.com/kazuph/ikesu/internal/config"
 )
@@ -124,9 +123,10 @@ type configKeysOutput struct {
 	Error    string              `json:"error,omitempty"`
 }
 
-// configKeys は、実際に効いているキーの割り当てを JSON で出す（Ikesu.app が
-// ⌘ を長押ししたときの早見表に使う）。設定が読めないときは、画面と同じく
-// 既定の割り当てを出し、error に理由を書く。
+// configKeys は、ふだん（モードの外で）実際に効くキーの割り当てを JSON で出す（Ikesu.app が
+// ⌘ を長押ししたときの早見表に使う）。画面と同じ順で同じキーの持ち主を決め、キーは
+// config.CanonicalChord の形で書く。設定が読めないときは、画面と同じく既定の割り当てを
+// 出し、error に理由を書く。
 func (r *runner) configKeys() int {
 	c, err := config.Load()
 	out := configKeysOutput{Prefix: c.Keys.Prefix, Actions: []configKeysAction{}, Commands: []configKeysCommand{}}
@@ -136,31 +136,12 @@ func (r *runner) configKeys() int {
 	if err != nil {
 		out.Error = err.Error()
 	}
-	names := make([]string, 0, len(config.ActionDefaults))
-	for name := range config.ActionDefaults {
-		names = append(names, name)
+	actions, commands := c.EffectiveKeys()
+	for _, a := range actions {
+		out.Actions = append(out.Actions, configKeysAction{Action: a.Action, Keys: a.Keys})
 	}
-	sort.Strings(names)
-	for _, name := range names {
-		bindings := c.ActionBindings(name)
-		if name == "workspace_search" {
-			bindings = c.WorkspaceSearchBindings()
-		}
-		keys := []string{}
-		for _, spec := range bindings {
-			if spec != "" {
-				keys = append(keys, spec)
-			}
-		}
-		if len(keys) > 0 {
-			out.Actions = append(out.Actions, configKeysAction{Action: name, Keys: keys})
-		}
-	}
-	for _, binding := range c.Keys.Command {
-		if binding.Key == "" {
-			continue
-		}
-		out.Commands = append(out.Commands, configKeysCommand{Key: binding.Key, Type: binding.Type, Description: binding.Description, Command: binding.Command})
+	for _, cmd := range commands {
+		out.Commands = append(out.Commands, configKeysCommand{Key: cmd.Key, Type: cmd.Type, Description: cmd.Description, Command: cmd.Command})
 	}
 	raw, err := json.Marshal(out)
 	if err != nil {

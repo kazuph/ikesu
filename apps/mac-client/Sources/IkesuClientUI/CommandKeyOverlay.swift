@@ -6,6 +6,12 @@ struct CommandShortcut: Equatable {
     let label: String
 }
 
+/// What `ikesu config keys --json` gave.
+struct IkesuKeys: Equatable {
+    let rows: [CommandShortcut]
+    let configError: String?
+}
+
 /// Builds the rows shown while ⌘ is held: the ⌘ keys ikesu itself handles
 /// (read from `ikesu config keys --json`, so they follow the user's config)
 /// and the ⌘ keys of the app's own menus.
@@ -65,12 +71,25 @@ enum CommandShortcutCatalog {
         struct Command: Decodable { let key: String; let description: String?; let command: String? }
         let actions: [Action]
         let commands: [Command]?
+        let error: String?
     }
 
-    /// The ⌘ rows from `ikesu config keys --json`. Chords that start with the
-    /// prefix are left out: they are typed after the prefix, not with ⌘ held.
+    /// The ⌘ rows from `ikesu config keys --json`, or nil when the output is
+    /// not that JSON. `configError` is set when ikesu could not read the
+    /// config and listed its defaults, as the screen then uses them.
+    static func ikesuKeys(json: Data) -> IkesuKeys? {
+        guard let decoded = try? JSONDecoder().decode(KeysJSON.self, from: json) else { return nil }
+        return IkesuKeys(rows: rows(decoded), configError: decoded.error.flatMap { $0.isEmpty ? nil : $0 })
+    }
+
+    /// The ⌘ rows only (empty when the output is not that JSON).
     static func ikesuShortcuts(json: Data) -> [CommandShortcut] {
-        guard let decoded = try? JSONDecoder().decode(KeysJSON.self, from: json) else { return [] }
+        ikesuKeys(json: json)?.rows ?? []
+    }
+
+    /// Chords that start with the prefix are left out: they are typed after
+    /// the prefix, not with ⌘ held.
+    private static func rows(_ decoded: KeysJSON) -> [CommandShortcut] {
         let rank = Dictionary(uniqueKeysWithValues: actionOrder.enumerated().map { ($1, $0) })
         let actions = decoded.actions.sorted {
             let l = rank[$0.action] ?? actionOrder.count, r = rank[$1.action] ?? actionOrder.count
@@ -85,22 +104,25 @@ enum CommandShortcutCatalog {
         }
         for command in decoded.commands ?? [] {
             guard let keys = commandKeys(command.key) else { continue }
-            let description = command.description ?? ""
-            rows.append(CommandShortcut(keys: keys, label: description.isEmpty ? (command.command ?? "") : description))
+            let description = (command.description ?? "").trimmingCharacters(in: .whitespaces)
+            rows.append(CommandShortcut(keys: keys, label: description.isEmpty ? commandName(command.command ?? "") : description))
         }
         return rows
     }
 
     /// "cmd+shift+1..9" → "⇧⌘1…9". Nil for a chord without ⌘ or after the prefix.
     static func commandKeys(_ spec: String) -> String? {
-        let parts = spec.lowercased().split(separator: "+", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count >= 2, let key = parts.last, !key.isEmpty else { return nil }
-        let mods = Set(parts.dropLast())
+        let raw = spec.trimmingCharacters(in: .whitespaces).split(separator: "+", omittingEmptySubsequences: false).map(String.init)
+        guard raw.count >= 2, let rawKey = raw.last?.trimmingCharacters(in: .whitespaces), !rawKey.isEmpty else { return nil }
+        let key = rawKey.lowercased()
+        let mods = Set(raw.dropLast().map { $0.lowercased().trimmingCharacters(in: .whitespaces) })
         guard !mods.contains("prefix"), !mods.isDisjoint(with: ["cmd", "super", "command"]) else { return nil }
-        var out = ""
+        // An upper-case letter means Shift, as it does to the screen.
+        let upper = rawKey.count == 1 && rawKey != key
+        var out = mods.contains("hyper") ? "Hyper+" : ""
         if mods.contains("ctrl") || mods.contains("control") { out += "⌃" }
-        if mods.contains("alt") || mods.contains("option") || mods.contains("opt") { out += "⌥" }
-        if mods.contains("shift") { out += "⇧" }
+        if !mods.isDisjoint(with: ["alt", "option", "opt", "meta"]) { out += "⌥" }
+        if mods.contains("shift") || upper { out += "⇧" }
         out += "⌘"
         return out + keyName(key)
     }
@@ -122,6 +144,14 @@ enum CommandShortcutCatalog {
             if key.hasSuffix("..9"), let first = key.first { return "\(first)…9" }
             return key.count == 1 ? key.uppercased() : key
         }
+    }
+
+    /// A command without a description is shown by its program name only, so
+    /// a long line or a value in its arguments does not reach the screen.
+    static func commandName(_ command: String) -> String {
+        let first = command.split(whereSeparator: { $0 == " " || $0 == "\t" }).first.map(String.init) ?? ""
+        let name = (first as NSString).lastPathComponent
+        return name.isEmpty ? "コマンド" : name
     }
 
     /// The ⌘ items of the app's menus, as AppKit will dispatch them.
@@ -166,52 +196,66 @@ enum CommandShortcutCatalog {
 }
 
 /// Shows the ⌘ cheat sheet while ⌘ alone is held, and hides it as soon as
-/// another key or modifier is pressed, ⌘ is released, or the app goes to the
-/// background. It never takes focus or mouse events, so it cannot change
-/// where typed keys go.
+/// another key or modifier is pressed, ⌘ is released, the app goes to the
+/// background, or the window stops being the key window, closes, shrinks to
+/// the Dock or changes full screen. It never takes focus or mouse events, so
+/// it cannot change where typed keys go.
 final class CommandKeyOverlayController {
     static let holdDelay: TimeInterval = 0.7
+    /// Rows per column; the rest is summed up in one line.
+    static let maxRows = 22
+    static let maxLabel = 40
+
+    enum State: Equatable {
+        case loading
+        case failed
+        case loaded(IkesuKeys)
+    }
 
     private weak var window: NSWindow?
-    private let loadIkesuShortcuts: () -> [CommandShortcut]?
-    private var ikesuShortcuts: [CommandShortcut]?
+    private let loader: IkesuKeysLoader
+    private(set) var state: State = .loading
     private var timer: Timer?
     private var panel: NSPanel?
     private var monitor: Any?
-    private var resignObserver: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
 
-    init(window: NSWindow, loadIkesuShortcuts: @escaping () -> [CommandShortcut]?) {
+    init(window: NSWindow, loader: IkesuKeysLoader) {
         self.window = window
-        self.loadIkesuShortcuts = loadIkesuShortcuts
-        refreshIkesuShortcuts()
+        self.loader = loader
+        refresh()
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel]) { [weak self] event in
             self?.observe(event)
             return event
         }
-        resignObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in self?.cancel() }
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.cancel() })
+        for name in [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification, NSWindow.willMiniaturizeNotification,
+                     NSWindow.willEnterFullScreenNotification, NSWindow.willExitFullScreenNotification] {
+            observers.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in self?.cancel() })
+        }
     }
 
     deinit {
         if let monitor { NSEvent.removeMonitor(monitor) }
-        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+    }
+
+    private static func commandAlone(_ flags: NSEvent.ModifierFlags) -> Bool {
+        flags.intersection([.command, .shift, .control, .option, .function, .capsLock]) == [.command]
     }
 
     private func observe(_ event: NSEvent) {
-        guard event.type == .flagsChanged else {
+        guard event.type == .flagsChanged, Self.commandAlone(event.modifierFlags) else {
             cancel()
             return
         }
-        let mods = event.modifierFlags.intersection([.command, .shift, .control, .option, .function, .capsLock])
-        if mods == [.command] {
-            guard timer == nil, panel == nil else { return }
-            timer = Timer.scheduledTimer(withTimeInterval: Self.holdDelay, repeats: false) { [weak self] _ in
-                self?.timer = nil
-                self?.show()
-            }
-        } else {
-            cancel()
+        guard timer == nil, panel == nil else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: Self.holdDelay, repeats: false) { [weak self] _ in
+            self?.timer = nil
+            // ⌘ may have been released while no event reached the monitor.
+            guard Self.commandAlone(NSEvent.modifierFlags) else { return }
+            self?.show()
         }
     }
 
@@ -225,34 +269,72 @@ final class CommandKeyOverlayController {
         }
     }
 
-    private func refreshIkesuShortcuts() {
-        let load = loadIkesuShortcuts
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            let rows = load()
-            DispatchQueue.main.async { self?.ikesuShortcuts = rows }
+    /// Reads the keys again; a result arriving while the sheet is up redraws it.
+    private func refresh() {
+        loader.load { [weak self] result in
+            guard let self else { return }
+            self.state = result.map { .loaded($0) } ?? .failed
+            if self.panel != nil { self.layOut() }
         }
     }
 
     private func show() {
-        guard let window, window.isKeyWindow else { return }
-        let content = Self.makeContent(ikesu: ikesuShortcuts, app: CommandShortcutCatalog.menuShortcuts(NSApp.mainMenu))
-        let size = content.fittingSize
-        let frame = window.frame
-        let origin = NSPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2)
-        let panel = NSPanel(contentRect: NSRect(origin: origin, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        guard let window, window.isKeyWindow, window.isVisible, !window.isMiniaturized else { return }
+        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.ignoresMouseEvents = true
-        panel.contentView = content
+        self.panel = panel
+        layOut()
         window.addChildWindow(panel, ordered: .above)
         panel.orderFront(nil)
-        self.panel = panel
-        // Pick up config edits for the next time.
-        refreshIkesuShortcuts()
+        // Pick up config edits; the sheet redraws if they change it.
+        refresh()
     }
 
-    static func makeContent(ikesu: [CommandShortcut]?, app: [CommandShortcut]) -> NSView {
+    private func layOut() {
+        guard let panel, let window else { return }
+        let content = Self.makeContent(state: state, app: CommandShortcutCatalog.menuShortcuts(NSApp.mainMenu))
+        panel.contentView = content
+        let visible = window.screen?.visibleFrame ?? window.frame
+        var size = content.fittingSize
+        size.width = min(size.width, visible.width - 40)
+        size.height = min(size.height, visible.height - 40)
+        let frame = window.frame
+        var origin = NSPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2)
+        origin.x = max(visible.minX + 20, min(origin.x, visible.maxX - 20 - size.width))
+        origin.y = max(visible.minY + 20, min(origin.y, visible.maxY - 20 - size.height))
+        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+    }
+
+    static func ikesuRows(_ state: State) -> [CommandShortcut] {
+        switch state {
+        case .loading:
+            return [CommandShortcut(keys: "", label: "読み込み中…")]
+        case .failed:
+            return [CommandShortcut(keys: "", label: "ikesu から割り当てを読めませんでした")]
+        case let .loaded(keys):
+            var rows = keys.rows.isEmpty ? [CommandShortcut(keys: "", label: "⌘ を使う割り当てはありません")] : keys.rows
+            if keys.configError != nil {
+                rows.insert(CommandShortcut(keys: "⚠︎", label: "設定を読めないため、既定の割り当て"), at: 0)
+            }
+            return rows
+        }
+    }
+
+    /// Long labels are cut, and rows past maxRows are summed up in one line.
+    static func fitted(_ rows: [CommandShortcut]) -> [CommandShortcut] {
+        var out = rows.prefix(maxRows).map { row -> CommandShortcut in
+            row.label.count > maxLabel ? CommandShortcut(keys: row.keys, label: String(row.label.prefix(maxLabel - 1)) + "…") : row
+        }
+        if rows.count > maxRows {
+            out.append(CommandShortcut(keys: "", label: "ほか \(rows.count - maxRows) 件"))
+        }
+        return out
+    }
+
+    static func makeContent(state: State, app: [CommandShortcut]) -> NSView {
         let effect = NSVisualEffectView()
         effect.material = .hudWindow
         effect.blendingMode = .behindWindow
@@ -262,8 +344,8 @@ final class CommandKeyOverlayController {
         effect.layer?.masksToBounds = true
 
         let columns = NSStackView(views: [
-            column(title: "ikesu", rows: ikesuRows(ikesu)),
-            column(title: "Ikesu.app", rows: app),
+            column(title: "ikesu", rows: fitted(ikesuRows(state))),
+            column(title: "Ikesu.app", rows: fitted(app)),
         ])
         columns.orientation = .horizontal
         columns.alignment = .top
@@ -279,11 +361,6 @@ final class CommandKeyOverlayController {
         return effect
     }
 
-    private static func ikesuRows(_ rows: [CommandShortcut]?) -> [CommandShortcut] {
-        guard let rows else { return [CommandShortcut(keys: "", label: "ikesu の設定を読めませんでした")] }
-        return rows.isEmpty ? [CommandShortcut(keys: "", label: "⌘ を使う割り当てはありません")] : rows
-    }
-
     private static func column(title: String, rows: [CommandShortcut]) -> NSView {
         let heading = NSTextField(labelWithString: title)
         heading.font = .boldSystemFont(ofSize: 15)
@@ -294,6 +371,7 @@ final class CommandKeyOverlayController {
             keys.alignment = .right
             let label = NSTextField(labelWithString: row.label)
             label.font = .systemFont(ofSize: 14)
+            label.lineBreakMode = .byTruncatingTail
             return [keys, label]
         })
         grid.rowSpacing = 6
@@ -304,5 +382,86 @@ final class CommandKeyOverlayController {
         stack.alignment = .leading
         stack.spacing = 10
         return stack
+    }
+}
+
+/// Runs `ikesu config keys --json` off the main thread: one run at a time
+/// (callers while it runs share its result, and one more run follows for
+/// them so a config edit is not missed), stopped after a deadline, and a
+/// result never replaces a newer one.
+final class IkesuKeysLoader {
+    static let deadline: TimeInterval = 3
+
+    private let run: () -> IkesuKeys?
+    private var running = false
+    private var again = false
+    private var waiting: [(IkesuKeys?) -> Void] = []
+
+    init(run: @escaping () -> IkesuKeys?) {
+        self.run = run
+    }
+
+    /// Calls `done` on the main thread.
+    func load(_ done: @escaping (IkesuKeys?) -> Void) {
+        waiting.append(done)
+        if running {
+            again = true
+            return
+        }
+        start()
+    }
+
+    private func start() {
+        running = true
+        again = false
+        let run = self.run
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let result = run()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.running = false
+                if self.again {
+                    self.start()
+                    return
+                }
+                let callbacks = self.waiting
+                self.waiting = []
+                callbacks.forEach { $0(result) }
+            }
+        }
+    }
+
+    /// Runs the CLI and gives up after `deadline`, ending only its own child.
+    static func runIkesu(ikesuBin: String, environment: [String: String], deadline: TimeInterval = deadline) -> IkesuKeys? {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: ikesuBin)
+        proc.arguments = ["config", "keys", "--json"]
+        proc.environment = environment
+        let out = Pipe()
+        proc.standardOutput = out
+        proc.standardError = FileHandle.nullDevice
+        let exited = DispatchSemaphore(value: 0)
+        proc.terminationHandler = { _ in exited.signal() }
+        do {
+            try proc.run()
+        } catch {
+            return nil
+        }
+        var data = Data()
+        let reader = DispatchQueue(label: "ikesu.keys.read")
+        let readDone = DispatchSemaphore(value: 0)
+        reader.async {
+            data = out.fileHandleForReading.readDataToEndOfFile()
+            readDone.signal()
+        }
+        if exited.wait(timeout: .now() + deadline) == .timedOut {
+            proc.terminate()
+            _ = exited.wait(timeout: .now() + 1)
+            return nil
+        }
+        // A grandchild holding the pipe open must not keep this waiting, and
+        // the data is not touched until the reader has finished with it.
+        guard readDone.wait(timeout: .now() + 1) == .success, proc.terminationStatus == 0 else { return nil }
+        return CommandShortcutCatalog.ikesuKeys(json: data)
     }
 }
