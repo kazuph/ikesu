@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "b252bef4a9e3ac8d6c14be6fc34b8a3b7ee2ed1e283a6ccbcf0061151f4249c9",
+      "sha256": "5983f1a06d4f2fa052b6b8ced1a69c32a67557042cb84bee23f4281648e55fbf",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -358,6 +358,7 @@
         "third_party/vt/reflow_stream_reference_test.go",
         "third_party/vt/reflow_stream_test.go",
         "third_party/vt/repeat_bound_test.go",
+        "third_party/vt/repeat_multibyte_test.go",
         "third_party/vt/runtime_ascii.go",
         "third_party/vt/runtime_ascii_alias_legacy_test.go",
         "third_party/vt/runtime_ascii_flat.go",
@@ -34320,6 +34321,8 @@
         "internal/config/default.go",
         "internal/config/default_transparent_test.go",
         "internal/config/edit.go",
+        "internal/config/effective_keys.go",
+        "internal/config/effective_keys_test.go",
         "internal/config/key_conflicts.go",
         "internal/config/koi_menu_test.go",
         "internal/config/main_test.go",
@@ -36350,6 +36353,8 @@
         "internal/config/default.go",
         "internal/config/default_transparent_test.go",
         "internal/config/edit.go",
+        "internal/config/effective_keys.go",
+        "internal/config/effective_keys_test.go",
         "internal/config/key_conflicts.go",
         "internal/config/koi_menu_test.go",
         "internal/config/main_test.go",
@@ -38160,7 +38165,7 @@
   ],
   "specs": {
     "github.com/kazuph/ikesu/internal/cli": {
-      "sha256": "7d5b7abe19fac485e495df4c609b95581174e2c71f4035767953cd13d7ec8db7",
+      "sha256": "44c41317c4061dc82c54075bd9207da5c49abb81d986979476bfabcea281c694",
       "files": [
         "internal/cli/agent_explain_test.go",
         "internal/cli/agent_prompt_test.go",
