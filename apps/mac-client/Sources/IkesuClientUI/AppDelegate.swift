@@ -213,6 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             splitVC?.swapPanes()
         }
         titlebarControls.onToggleBrowser = { [weak splitVC] in
+            LinkOpenLog.log("user.toggle_browser", ["source": .id("titlebar")])
             splitVC?.toggleBrowserPane()
         }
         splitVC.onLayoutStateChanged = { [weak titlebarControls] isBrowserOnLeft, isBrowserCollapsed in
@@ -253,6 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         }
         GhosttyRuntime.shared.onOpenURL = { [weak self, weak splitVC] rawURL, openExternally, sourcePaneID in
             if openExternally {
+                LinkOpenLog.log("app.open_url", ["branch": .id("external"), "url": .link(rawURL), "pane": .id(sourcePaneID)])
                 if let normalized = URLNormalizer.normalize(rawURL), let url = URL(string: normalized) {
                     NSWorkspace.shared.open(url)
                 } else if let url = URL(string: rawURL) ?? rawURL.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed).flatMap(URL.init(string:)) {
@@ -266,6 +268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
                     let targetPaneID = sourcePaneID ?? self.bridge?.activeFocusedPaneID
                     let ikesuBin = self.bridge?.ikesuBin ?? self.options.ikesuBin ?? "ikesu"
                     let sessionName = self.bridge?.sessionName ?? self.options.sessionName
+                    LinkOpenLog.log("app.open_url", ["branch": .id("yunomi_markdown"), "url": .link(rawURL), "path": .link(mdPath), "pane": .id(sourcePaneID), "target_pane": .id(targetPaneID)])
                     NSApp.activate(ignoringOtherApps: true)
                     self.window?.makeKeyAndOrderFront(nil)
                     self.yunomiManager.openMarkdown(
@@ -274,6 +277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
                         ikesuBin: ikesuBin,
                         sessionName: sessionName
                     ) { [weak splitVC] yunomiURL in
+                        LinkOpenLog.log("app.yunomi_result", ["yunomi_url": .link(yunomiURL), "fallback": .bool(yunomiURL == nil), "split": .bool(splitVC != nil)])
                         if let yunomiURL {
                             splitVC?.openURLInBrowser(yunomiURL, inNewTab: true)
                         } else {
@@ -282,6 +286,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
                     }
                     return
                 }
+                LinkOpenLog.log("app.open_url", ["branch": .id("browser"), "url": .link(rawURL), "pane": .id(sourcePaneID), "split": .bool(splitVC != nil)])
                 splitVC?.openURLInBrowser(rawURL, inNewTab: true)
                 NSApp.activate(ignoringOtherApps: true)
                 self?.window?.makeKeyAndOrderFront(nil)
@@ -547,10 +552,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             keyWindow.performClose(sender)
             return
         }
+        LinkOpenLog.log("user.close_tab_or_collapse", ["source": .id("menu_cmd_w")])
         splitVC.closeActiveBrowserTabOrCollapse()
     }
 
     @objc private func toggleBrowser(_ sender: Any?) {
+        LinkOpenLog.log("user.toggle_browser", ["source": .id("menu")])
         splitVC.toggleBrowserPane()
     }
 
