@@ -40,7 +40,7 @@ func (m *machineClient) commandKeyInput(event input.Event) (bool, error) {
 					return true, err
 				}
 			}
-		default:
+		case input.KindFocus, input.KindUnknown, input.KindTerminalReport, input.KindKeyRelease:
 		}
 		return false, nil
 	}
