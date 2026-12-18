@@ -41,8 +41,8 @@ var targetRules = []targetRule{
 	}, example: "fly deploy --app my-app-dev"},
 	{names: []string{"heroku"}, flags: []string{"--app"}, short: []string{"-a"}, requires: func(a []string) bool {
 		op := arg(a, 0)
-		return !has(strings.Fields("login logout apps apps:create version help update"), op) &&
-			!strings.HasPrefix(op, "auth:") && !strings.HasPrefix(op, "plugins")
+		return !has(strings.Fields("login logout apps:create version help update"), op) &&
+			!(op == "apps" && len(a) == 1) && !strings.HasPrefix(op, "auth:") && !strings.HasPrefix(op, "plugins")
 	}, example: "heroku ps --app my-app-dev"},
 }
 
@@ -252,7 +252,7 @@ func targetRequired(i Input) (Verdict, bool) {
 
 type wranglerOperation struct {
 	command   string
-	sql       string
+	sql       []string
 	d1, local bool
 	help      bool
 }
@@ -269,7 +269,7 @@ func wranglerTarget(args []string) wranglerOperation {
 		case "--help":
 			help = !joined || value == "true"
 		case "--command":
-			w.sql = value
+			w.sql = append(w.sql, value)
 		}
 	})
 	w.command = arg(pos, 0)

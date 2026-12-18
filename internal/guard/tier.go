@@ -234,7 +234,7 @@ func awsAsk(i Input) Verdict {
 		ops := targetArgs("aws", targetRuleFor("aws"), i.Args, func(string, string, bool) {})
 		if len(ops) >= 2 && !has([]string{"configure", "sso", "login", "logout"}, ops[0]) {
 			for _, word := range i.Args {
-				if awsIrreversible(word) {
+				if awsIrreversible(word) || word == "--cli-auto-prompt" {
 					return askAt("aws", reason, TierL3, DestEmulator)
 				}
 			}

@@ -56,8 +56,8 @@ func (c Config) Commands() []string {
 }
 
 type Input struct {
-	targetAssignmentsKnown bool
-	workspaceAssignments   []string
+	targetAssignmentsKnown bool     // whether the shell call supplied assignment provenance
+	workspaceAssignments   []string // TF_WORKSPACE values attached to that call only
 	proxyEnvUncertain      bool
 	spaceMultiCommand      bool
 	SpaceIdentity          *api.GuardIdentityResult  `json:"-"`
@@ -337,7 +337,7 @@ func classifyRules(c Config, i Input) Verdict {
 			return allow
 		}
 		if w.d1 {
-			if w.help || readonlySQL(w.sql) && !fileSQL(args) {
+			if w.help || len(w.sql) == 1 && readonlySQL(w.sql[0]) && !fileSQL(args) {
 				return allow
 			}
 			return destinationAsk(i, "d1-sql-write", "D1 への書き込み SQL は確認が必要です")
