@@ -196,35 +196,78 @@ final class BrowserFocusTests: XCTestCase {
         XCTAssertTrue(h.window.firstResponder === h.terminalView)
     }
 
+    /// A control in the browser that takes the keys (a tab or comment-row button).
+    private final class FocusableControl: NSView {
+        override var acceptsFirstResponder: Bool { true }
+    }
+
     @MainActor
     func testKeysDroppedByTheBrowserComeBackToIt() async throws {
         let h = try Harness()
         h.split.openURLInBrowser(try h.page("A"), inNewTab: false)
         h.split.openURLInBrowser(try h.page("B"), inNewTab: true)
         try await h.settle()
-        // Any view of the browser that holds the keys and goes away (a rebuilt
-        // tab button, a comment row) leaves them on the window.
-        let spare = NSButton(title: "x", target: nil, action: nil)
-        h.browser.view.addSubview(spare)
-        spare.refusesFirstResponder = false
-        if h.window.makeFirstResponder(spare) {
-            spare.removeFromSuperview()
-            XCTAssertTrue(h.window.firstResponder === h.window, "the keys did not fall to the window")
-            try await h.wait("the browser to take its keys back") { h.focusIsInBrowser }
-            try h.assertControlTabCyclesBrowser("after a focused browser control went away")
-        } else {
-            // Buttons cannot take the keys here; drop the page itself instead.
-            h.focusPage()
-            let shown: WKWebView = h.browser.webView
-            shown.removeFromSuperview()
-            XCTAssertTrue(h.window.firstResponder === h.window, "the keys did not fall to the window")
-            try await h.wait("the browser to take its keys back") { h.focusIsInBrowser }
-        }
+        h.window.simulateBecomeKey()
+        // A control of the browser holds the keys and is rebuilt away.
+        let control = FocusableControl(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+        h.browser.view.addSubview(control)
+        XCTAssertTrue(h.window.makeFirstResponder(control))
+        XCTAssertTrue(h.window.firstResponder === control)
+        control.removeFromSuperview()
+        XCTAssertTrue(h.window.firstResponder === h.window, "the keys did not fall to the window")
+        try await h.wait("the browser to take its keys back") { h.focusIsInBrowser }
+        XCTAssertEqual(h.split.takeBackAttempts, 1)
+        h.assertBorder(.browser, "keys taken back")
+        try h.assertControlTabCyclesBrowser("after a focused browser control went away")
+    }
 
-        // Keys the terminal holds are never taken back.
+    @MainActor
+    func testKeysTakenElsewhereBeforeTheTakeBackStayThere() async throws {
+        let h = try Harness()
+        h.split.openURLInBrowser(try h.page("A"), inNewTab: false)
+        h.split.openURLInBrowser(try h.page("B"), inNewTab: true)
+        try await h.settle()
+        let control = FocusableControl(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+
+        // The terminal is clicked between the drop and the take-back.
+        h.browser.view.addSubview(control)
+        XCTAssertTrue(h.window.makeFirstResponder(control))
+        control.removeFromSuperview()
+        XCTAssertTrue(h.window.firstResponder === h.window)
         h.terminal.focus()
         try await h.turn()
+        try await h.turn()
         XCTAssertTrue(h.window.firstResponder === h.terminalView)
+
+        // The URL bar is chosen between the drop and the take-back.
+        h.browser.view.addSubview(control)
+        XCTAssertTrue(h.window.makeFirstResponder(control))
+        control.removeFromSuperview()
+        h.browser.focusURLBar()
+        try await h.turn()
+        try await h.turn()
+        XCTAssertTrue(h.window.firstResponder === h.browser.urlField.currentEditor())
+    }
+
+    @MainActor
+    func testTakeBackTriesOnceWhenTheBrowserCannotTakeTheKeys() async throws {
+        let h = try Harness()
+        h.split.openURLInBrowser(try h.page("A"), inNewTab: false)
+        try await h.settle()
+        h.focusPage()
+        // The page holding the keys leaves the window and nothing can take them back.
+        let shown: WKWebView = h.browser.webView
+        shown.removeFromSuperview()
+        XCTAssertTrue(h.window.firstResponder === h.window)
+        for _ in 0..<10 { try await h.turn() }
+        XCTAssertLessThanOrEqual(h.split.takeBackAttempts, 1, "the browser keeps retrying to take the keys back")
+        XCTAssertTrue(h.window.firstResponder === h.window)
+
+        // The terminal takes the keys and keeps them.
+        h.terminal.focus()
+        for _ in 0..<3 { try await h.turn() }
+        XCTAssertTrue(h.window.firstResponder === h.terminalView)
+        XCTAssertLessThanOrEqual(h.split.takeBackAttempts, 1)
     }
 
     @MainActor
@@ -287,7 +330,11 @@ final class BrowserFocusTests: XCTestCase {
         h.assertBorder(.browser, "keys came back")
 
         // The shown tab closes while the page holds the keys.
-        h.browser.closeBrowserTab(at: h.browser.browserTabCount - 1)
+        let shownBeforeClose: WKWebView = h.browser.webView
+        let shownIndex = try XCTUnwrap(h.browser.browserTabURLs.firstIndex(of: shownBeforeClose.url?.absoluteString ?? ""))
+        h.browser.closeBrowserTab(at: shownIndex)
+        XCTAssertFalse(h.browser.webView === shownBeforeClose, "the shown tab did not close")
+        XCTAssertTrue(h.focusIsInBrowser)
         h.assertBorder(.browser, "after closing the shown tab")
 
         // Move to a space whose browser is closed, then open one there.
