@@ -142,3 +142,112 @@ func TestReviewedTerraformWorkspaceShell(t *testing.T) {
 		}
 	}
 }
+
+func TestFinalReviewKubernetesContextOperands(t *testing.T) {
+	cases := []tierCase{
+		allowLine("kubectl logs pod-a -f --context=prod"),
+		allowLine("kubectl logs pod-a -p --context=prod"),
+		allowLine("kubectl logs pod-a -fp --context=prod"),
+		allowLine("kubectl logs pod-a --follow=false --previous --context=prod"),
+		allowLine("kubectl logs pod-a --since 10m --timestamps --context=prod"),
+		allowLine("kubectl delete pod pod-a --now --context=prod"),
+		allowLine("kubectl delete pod pod-a --cascade --context=literal --context=prod"),
+		allowLine("kubectl delete -f manifest.yml --context=dev"),
+		allowLine("kubectl create configmap demo --from-literal --context=literal --context=dev"),
+		allowLine("kubectl exec -it pod --context=dev -- echo --context=prod"),
+		allowLine("helm template ./chart --show-only templates/service.yaml"),
+		allowLine("helm template ./chart -s templates/service.yaml"),
+		allowLine("helm template ./chart --future-option data"),
+		allowLine("kubectl config view --minify --flatten"),
+		allowLine("kubectl config view --future-option data"),
+	}
+	for _, line := range []string{
+		"kubectl --context dev logs pod-a -f --context=prod",
+		"kubectl --context dev logs pod-a -p --context prod",
+		"kubectl --context dev logs pod-a -fp --context=prod",
+		"kubectl --context dev logs pod-a --since 10m --timestamps --context=prod",
+		"kubectl --context dev delete pod pod-a --now --context prod",
+		"kubectl --context dev delete pod pod-a --interactive --context prod",
+		"kubectl --context dev get pods --future-option --context=prod",
+		"kubectl --context dev get pods --future-option --context prod",
+		"helm list --kube-context dev --future-option --kube-context=prod",
+		"kubectl create configmap demo --from-literal --context=dev",
+		"kubectl delete -f --context=dev",
+		"helm --future-option may-be-data template ./chart",
+		"kubectl --future-option may-be-data config view",
+	} {
+		cases = append(cases, tierCase{line: line, decision: "deny", rule: "target-required"})
+	}
+	runTierCases(t, cases)
+}
+
+func TestFinalReviewWranglerWorkspaceRunners(t *testing.T) {
+	var cases []tierCase
+	for _, runner := range []string{
+		"npm exec -w app -- wrangler",
+		"npm exec --workspace app -- wrangler",
+		"npm exec -w=app -- wrangler",
+		"npm --loglevel warn exec --userconfig /tmp/fixture.npmrc -- wrangler",
+		"npm exec --workspace=app -- wrangler",
+		"npm -w app exec --workspace=second -- wrangler",
+		"npm --workspace app x -w second -- wrangler",
+		"npm exec -w app -w second --package wrangler -- wrangler",
+		"npm exec --ws -- wrangler",
+		"npx --workspace app -- wrangler",
+		"pnpm --filter app exec wrangler",
+		"pnpm --filter-prod app --filter second exec wrangler",
+		"pnpm -w exec wrangler",
+		"bun x --package wrangler wrangler",
+		"yarn dlx --package wrangler wrangler",
+		"yarn exec wrangler",
+	} {
+		body := runner + " d1 execute db"
+		cases = append(cases,
+			tierCase{line: body + " --remote --command 'UPDATE t SET x=1'", decision: "deny", rule: "target-required"},
+			askCase(body+" --remote --env live --command 'UPDATE t SET x=1'", "d1-sql-write", TierL3, ""),
+			allowLine(body+" --local --command 'UPDATE t SET x=1'"),
+		)
+	}
+	cases = append(cases,
+		allowLine("npm exec --workspace wrangler -- echo wrangler d1 execute db"),
+		allowLine("pnpm --filter wrangler exec echo wrangler d1 execute db"),
+	)
+	runTierCases(t, cases)
+}
+
+func TestFinalReviewAWSLocalReads(t *testing.T) {
+	const aws = "aws --endpoint-url http://localhost:4566 "
+	var cases []tierCase
+	for _, operation := range []string{
+		"sts get-caller-identity",
+		"dynamodb get-item --table-name t --key '{}'",
+		"dynamodb batch-get-item --request-items '{}'",
+		"dynamodb query --table-name t",
+		"dynamodb scan --table-name t",
+		"sqs get-queue-url --queue-name jobs",
+		"s3api head-object --bucket b --key k",
+	} {
+		cases = append(cases, tierCase{line: aws + operation, decision: "allow", rule: awsEmulatorRule, dest: DestEmulator})
+	}
+	cases = append(cases,
+		askCase(aws+"s3api get-object --bucket b --key k ./out", "aws", TierL3, DestEmulator),
+		askCase(aws+"sts assume-role --role-arn example --role-session-name test", "aws", TierL3, DestEmulator),
+		askCase(aws+"eks update-kubeconfig --name t", "aws", TierL3, DestEmulator),
+		tierCase{line: "HTTPS_PROXY=http://proxy.example.com " + aws + "sts get-caller-identity", decision: "deny", rule: "target-required"},
+	)
+	runTierCases(t, cases)
+}
+
+func TestFinalReviewLoginShellCloudDenials(t *testing.T) {
+	runTierCases(t, []tierCase{
+		{line: "env -i bash -lc 'aws s3 ls'", decision: "deny", rule: "target-required"},
+		{line: "env -i bash -ilc 'aws s3 ls'", decision: "deny", rule: "target-required"},
+		{line: "env -i bash --login -c 'aws s3 ls'", decision: "deny", rule: "target-required"},
+		{line: "env -i bash -l -o errexit -c 'kubectl get pods'", decision: "deny", rule: "target-required"},
+		{line: "env -u BASH_ENV bash -cl 'aws s3 ls'", decision: "deny", rule: "target-required"},
+		askCase("env -i bash -lc 'aws --profile dev s3 ls'", "shell-line", TierL3, ""),
+		askCase("env -i bash -lc 'echo ok' 'aws s3 ls'", "shell-line", TierL3, ""),
+		askCase("env -i bash -nlc 'aws s3 ls'", "shell-line", TierL3, ""),
+		askCase("env -i bash -l -o noexec -c 'aws s3 ls'", "shell-line", TierL3, ""),
+	})
+}
