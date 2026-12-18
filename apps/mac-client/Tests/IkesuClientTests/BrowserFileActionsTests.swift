@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import XCTest
 @testable import IkesuClientUI
 import IkesuClientCore
@@ -90,11 +91,54 @@ final class BrowserFileActionsTests: XCTestCase {
         func response(_ status: Int, _ type: String) -> URLResponse {
             HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": type])!
         }
-        XCTAssertNil(BrowserFileActions.refusal(for: response(200, "video/mp4"), expectedMIMEType: "video/quicktime"))
+        XCTAssertNil(BrowserFileActions.refusal(for: response(200, "video/mp4"), expectedMIMEType: "video/mp4"))
+        XCTAssertNil(BrowserFileActions.refusal(for: response(200, "image/jpeg; charset=binary"), expectedMIMEType: "image/jpg"))
         XCTAssertNil(BrowserFileActions.refusal(for: response(200, "application/pdf"), expectedMIMEType: "application/pdf"))
+        XCTAssertNil(BrowserFileActions.refusal(for: response(200, "video/quicktime"), expectedMIMEType: "video/*"))
+        XCTAssertNotNil(BrowserFileActions.refusal(for: response(200, "video/mp4"), expectedMIMEType: "video/quicktime"))
+        XCTAssertNotNil(BrowserFileActions.refusal(for: response(206, "video/mp4"), expectedMIMEType: "video/mp4"))
+        let ranged = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "video/mp4", "Content-Range": "bytes 0-99/1000"])!
+        XCTAssertNotNil(BrowserFileActions.refusal(for: ranged, expectedMIMEType: "video/mp4"))
         XCTAssertNotNil(BrowserFileActions.refusal(for: response(403, "video/mp4"), expectedMIMEType: "video/mp4"))
         XCTAssertNotNil(BrowserFileActions.refusal(for: response(200, "text/html"), expectedMIMEType: "video/mp4"))
         XCTAssertNotNil(BrowserFileActions.refusal(for: response(200, "image/png"), expectedMIMEType: "video/mp4"))
+    }
+
+    // A refused fetch reports once, even if WebKit calls back again.
+    func testFetchFinishesOnce() {
+        var results = 0
+        let fetch = BrowserShownFileFetch(folder: FileManager.default.temporaryDirectory, expectedMIMEType: "video/mp4") { _ in results += 1 }
+        fetch.finish(.failure(BrowserFileActions.Failure.badResponse("403")))
+        fetch.finish(.failure(BrowserFileActions.Failure.badResponse("late")))
+        XCTAssertEqual(results, 1)
+    }
+
+    // Copying the file of an earlier remote copy keeps that copy's folder.
+    func testFetchFolderOfAFile() throws {
+        let folder = try BrowserFileActions.makeFetchFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("clip.mp4")
+        XCTAssertEqual(BrowserFileActions.fetchFolder(containing: file)?.lastPathComponent, folder.lastPathComponent)
+        XCTAssertNil(BrowserFileActions.fetchFolder(containing: URL(fileURLWithPath: "/tmp/clip.mp4")))
+        XCTAssertNil(BrowserFileActions.fetchFolder(containing: BrowserFileActions.fetchRoot))
+    }
+
+    // A photo turned by EXIF pastes the way it is shown (orientation 6:
+    // stored 4x2, shown 2x4).
+    func testPictureKeepsExifOrientation() throws {
+        let dir = try tempDir()
+        let photo = dir.appendingPathComponent("photo.jpg")
+        let context = CGContext(data: nil, width: 4, height: 2, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 4, height: 2))
+        let destination = CGImageDestinationCreateWithURL(photo as CFURL, "public.jpeg" as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, context.makeImage()!, [kCGImagePropertyOrientation: 6] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        let copy = try BrowserFileActions.prepareCopy(of: photo, isImage: true)
+        let png = try XCTUnwrap(copy.png)
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: png))
+        XCTAssertEqual(rep.pixelsWide, 2)
+        XCTAssertEqual(rep.pixelsHigh, 4)
     }
 
     func testSaveCopyKeepsTheOriginalAndAvoidsNames() throws {
@@ -156,9 +200,16 @@ final class BrowserFileMenuTests: XCTestCase {
 }
 
 final class BrowserShownFileTests: XCTestCase {
+    @MainActor
     private func load(_ browser: BrowserPaneViewController, _ url: URL, until done: () -> Bool) async throws {
         browser.loadURLString(url.absoluteString)
+        try await wait(done)
+    }
+
+    @MainActor
+    private func wait(_ done: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
         for _ in 0..<250 where !done() { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertTrue(done(), "timed out", file: file, line: line)
     }
 
     // After the video viewer, a normal page in the same tab shows no file,
@@ -192,7 +243,7 @@ final class BrowserShownFileTests: XCTestCase {
         XCTAssertEqual(browser.shownFileURL(in: webView())?.standardizedFileURL, image.standardizedFileURL)
 
         webView().goBack()
-        for _ in 0..<250 where webView().url?.lastPathComponent != "page.html" || webView().isLoading { try await Task.sleep(nanoseconds: 20_000_000) }
+        try await wait { webView().url?.lastPathComponent == "page.html" && !webView().isLoading }
         try await Task.sleep(nanoseconds: 100_000_000)
         XCTAssertNil(browser.shownFileURL(in: webView()))
     }
