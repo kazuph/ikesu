@@ -237,11 +237,39 @@ func awsAsk(i Input) Verdict {
 	if v.effectiveTier() != TierL3 {
 		return v
 	}
+	if !awsNamesProfile(i.Args) && !awsHelpOrVersion(i.Args) {
+		return result("deny", "aws-profile-required", awsProfileRequiredReason)
+	}
 	if profile, ok := awsSpaceProfile(i); ok {
 		reason := "AWSコマンドには承認が必要です。プロファイル " + profile + " を指定しているため、このプロファイルに限って任せる（1・3・6・12・24時間から選ぶ）を選べます。"
 		return askAt("aws", reason, TierL2, DestAWSProfile).withGrantClass(awsProfileClass(profile))
 	}
 	return v
+}
+
+// awsProfileRequiredReason は、--profile の無い aws を止めるときに AI へ返す文。
+const awsProfileRequiredReason = "aws コマンドには --profile <プロファイル名> を付けてください。既定のプロファイルを使うときも --profile default と書きます。--profile の無い aws は、承認を出さずに止めます。"
+
+// awsNamesProfile は、aws の引数に --profile NAME か --profile=NAME（NAME は空でない）があるか。
+// どのアカウントを触るかをコマンドの上に書かせるため、--profile の無い aws は聞かずに止める
+// （2026-12-18 ユーザーの決定）。省略形（--prof など）や AWS_PROFILE は数えない。
+// 1つに決まるか・値が確定しているかは、ここでは見ない（L2 にできるかは awsSpaceProfile が決める）。
+func awsNamesProfile(args []string) bool {
+	for n, arg := range args {
+		if arg == "--profile" && n+1 < len(args) && args[n+1] != "" {
+			return true
+		}
+		if value, ok := strings.CutPrefix(arg, "--profile="); ok && value != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// awsHelpOrVersion は、アカウントに触らない aws --version と aws ... help か。
+// これらは --profile が無くても止めない（今までどおり聞く）。
+func awsHelpOrVersion(args []string) bool {
+	return len(args) > 0 && (args[len(args)-1] == "help" || slices.Equal(args, []string{"--version"}))
 }
 
 func awsEndpointAsk(i Input) Verdict {

@@ -419,6 +419,9 @@ var awsProfileConfig = Config{}
 func TestAWSSpaceProfileTier(t *testing.T) {
 	t.Parallel()
 	i, _, _ := tierPane(t, false)
+	denyCase := func(line string) tierCase {
+		return tierCase{line: line, decision: "deny", rule: "aws-profile-required"}
+	}
 	l2 := func(line, profile string) tierCase {
 		// tierRule の欄に、期待するスペース許可の class を入れる。
 		return tierCase{line: line, decision: "ask", rule: "aws", tier: TierL2, dest: DestAWSProfile, tierRule: "aws-profile." + profile}
@@ -452,16 +455,27 @@ func TestAWSSpaceProfileTier(t *testing.T) {
 		{Config{AWSSpaceProfiles: []string{"team-ro"}}, l2(`aws --profile other-ro s3 ls`, "other-ro")},
 		{Config{AWSSpaceProfiles: []string{}}, l2(`aws --profile team-ro s3 ls`, "team-ro")},
 		// 省略形・2回・値なし・空・未確定。
-		{awsProfileConfig, askCase(`aws --prof team-ro s3 ls`, "aws", TierL3, DestUnknown)},
-		{awsProfileConfig, askCase(`aws --pro=team-ro s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, denyCase(`aws --prof team-ro s3 ls`)},
+		{awsProfileConfig, denyCase(`aws --pro=team-ro s3 ls`)},
 		{awsProfileConfig, askCase(`aws --profile team-ro --prof other-ro s3 ls`, "aws", TierL3, DestUnknown)},
 		{awsProfileConfig, askCase(`aws --profile team-ro --profile other-ro s3 ls`, "aws", TierL3, DestUnknown)},
 		{awsProfileConfig, askCase(`aws --profile team-ro --profile team-ro s3 ls`, "aws", TierL3, DestUnknown)},
-		{awsProfileConfig, askCase(`aws s3 ls --profile`, "aws", TierL3, DestUnknown)},
-		{awsProfileConfig, askCase(`aws --profile= s3 ls`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, denyCase(`aws s3 ls --profile`)},
+		{awsProfileConfig, denyCase(`aws --profile= s3 ls`)},
 		{awsProfileConfig, askCase(`aws --profile "$P" s3 ls`, "aws", TierL3, "")},
 		{awsProfileConfig, askCase(`aws --profile team-ro s3 ls "$X"`, "aws", TierL3, "")},
-		{awsProfileConfig, askCase(`aws s3 ls`, "aws", TierL3, DestUnknown)},
+		// --profile が無い aws は聞かずに止める。既定のプロファイルも --profile default と書く。
+		{awsProfileConfig, denyCase(`aws s3 ls`)},
+		{awsProfileConfig, denyCase(`aws sts get-caller-identity`)},
+		{awsProfileConfig, denyCase(`AWS_PROFILE=team-ro aws s3 ls`)},
+		{awsProfileConfig, denyCase(`aws s3 ls | jq .`)},
+		{awsProfileConfig, denyCase(`bash -c 'aws s3 ls'`)},
+		{awsProfileConfig, l2(`aws --profile default s3 ls`, "default")},
+		// アカウントに触らない --version と help は、今までどおり聞く。
+		{awsProfileConfig, askCase(`aws --version`, "aws", TierL3, DestUnknown)},
+		{awsProfileConfig, askCase(`aws s3 help`, "aws", TierL3, DestUnknown)},
+		// ループバックのエミュレーターは --profile が無くても今までどおり L1。
+		{awsProfileConfig, askCase(`aws --endpoint-url http://localhost:4566 s3 ls`, "aws", TierL1, DestEmulator)},
 		// configure はプロファイルを書き換えられる。
 		{awsProfileConfig, askCase(`aws --profile team-ro configure set region us-east-1`, "aws", TierL3, DestUnknown)},
 		{awsProfileConfig, askCase(`aws configure --profile team-ro list`, "aws", TierL3, DestUnknown)},
@@ -597,7 +611,7 @@ func TestAWSSpaceProfileGrantsPerProfile(t *testing.T) {
 		t.Fatalf("one profile's grant covered a line with two: classes=%v matched=%v", classes, matched)
 	}
 	// L3 の aws には、許可があっても出さず、覆わない。
-	for _, line := range []string{`aws s3 ls`, `AWS_PROFILE=other-ro aws --profile team-ro s3 ls`, `aws --profile team-ro configure list`} {
+	for _, line := range []string{`aws --profile team-ro s3 rm s3://b/k`, `AWS_PROFILE=other-ro aws --profile team-ro s3 ls`, `aws --profile team-ro configure list`} {
 		v, classes, matched := judge(line, teamGrant)
 		if v.Tier != TierL3 || len(classes) != 0 || len(matched) != 0 {
 			t.Fatalf("%q: tier=%d classes=%v matched=%v", line, v.Tier, classes, matched)
