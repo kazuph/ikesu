@@ -147,7 +147,7 @@ func TestAskRecordFailureKeepsVerdict(t *testing.T) {
 	if err := os.Mkdir(AsksPath(root), 0o700); err != nil { // ファイルの場所をフォルダにして書けなくする
 		t.Fatal(err)
 	}
-	i := Input{Command: "npx", Args: []string{"wrangler", "deploy"}, Cwd: root, Env: EnvMap(env)}
+	i := Input{Command: "npx", Args: []string{"wrangler", "deploy", "--env", "live"}, Cwd: root, Env: EnvMap(env)}
 	i.Env["AI_GUARD_REQUEST_REASON"] = "確認用のデプロイを行うため"
 	var out bytes.Buffer
 	if Authorize(Config{}, root, i, "shim", &out, nil) {

@@ -129,7 +129,7 @@ func cancelAwait(t *testing.T, root string, called *bool) Await {
 // L3 は一時許可・1日許可のファイルがあっても確認になる。環境変数で別のファイルを指しても読まない。
 func TestAuthorizeL3IgnoresGrantsAndEnvironmentFile(t *testing.T) {
 	root, env := tierAuthorizeRoot(t)
-	i := Input{Command: "aws", Args: []string{"s3", "ls"}, Cwd: root, Env: env}
+	i := Input{Command: "aws", Args: []string{"--profile", "p", "--endpoint-url", "https://example.com", "s3", "ls"}, Cwd: root, Env: env}
 	i.Env["AI_GUARD_REQUEST_REASON"] = "対象のバケットを確認するため"
 	v := Evaluate(Config{}, i)
 	if v.Tier != TierL3 || v.TempKey == "" {
@@ -186,7 +186,7 @@ func TestAuthorizeGrantFileComesFromStateRootNotEnvironment(t *testing.T) {
 // L3 は承認しても一時許可・1日許可を書かない。
 func TestAuthorizeL3ApprovalWritesNoGrant(t *testing.T) {
 	root, env := tierAuthorizeRoot(t)
-	i := Input{Command: "aws", Args: []string{"s3", "ls"}, Cwd: root, Env: env}
+	i := Input{Command: "aws", Args: []string{"--profile", "p", "--endpoint-url", "https://example.com", "s3", "ls"}, Cwd: root, Env: env}
 	i.Env["AI_GUARD_REQUEST_REASON"] = "対象のバケットを確認するため"
 	store, err := dispatch.Open(filepath.Join(root, "ledger.db"))
 	if err != nil {
@@ -368,7 +368,7 @@ func TestL3AskHasNoDayAllowOption(t *testing.T) {
 		in   Input
 		want string
 	}{
-		{"L3", Input{Command: "aws", Args: []string{"s3", "ls"}, Cwd: root, Env: env}, "approve,reject"},
+		{"L3", Input{Command: "aws", Args: []string{"--profile", "p", "--endpoint-url", "https://example.com", "s3", "ls"}, Cwd: root, Env: env}, "approve,reject"},
 		{"L2", Input{Command: "curl", Args: []string{"-X", "POST", "https://example.com/x"}, Cwd: root, Env: env}, "approve,day_allow,reject"},
 	} {
 		tc.in.Env["AI_GUARD_REQUEST_REASON"] = "確認のため"
@@ -426,7 +426,7 @@ func TestUnresolvedDeleteWithDangerWordIsNotAutoAllowed(t *testing.T) {
 		`rm -rf "$X" # deploy`,
 		`git commit -m deploy; rm -rf "$X"`,
 		`/bin/rm -rf "$X" # publish`,
-		`"$TOOL" aws s3 rb s3://b # deploy`,
+		`"$TOOL" aws --profile p s3 rb s3://b # deploy`,
 		`git log --grep publish; "$TOOL" diskutil eraseDisk JHFS+ x disk9`,
 		`rm -rf "$X/deploy" --env dev`,
 	} {

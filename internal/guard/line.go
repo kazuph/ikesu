@@ -87,7 +87,7 @@ func AuthorizeLine(c Config, root string, i Input, line string, errOut io.Writer
 	if parseErr != nil {
 		fmt.Fprintln(errOut, i.shellDiagnostic(parseErr.Error(), line))
 	}
-	if verdict.Decision == "allow" {
+	if verdict.Decision == "allow" && verdict.Rule != awsEmulatorRule {
 		if strings.HasPrefix(verdict.Reason, undeterminedPrefix) {
 			// 未確定を理由に通したことを、後から区別できるよう記録する。
 			logUndetermined(root, i, m, verdict, line, errOut)
