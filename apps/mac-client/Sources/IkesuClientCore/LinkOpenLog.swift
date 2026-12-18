@@ -67,7 +67,9 @@ public enum LinkOpenLog {
         }
     }
 
-    /// `kind/ext/len#hash`, e.g. `file/html/71#3fa2c81d` or `https:example.com/-/9#…`.
+    /// `kind/ext/len#hash`, e.g. `file/html/71#3fa2c81d` or `https:loopback/-/9#…`.
+    /// Never includes raw hostnames, userinfo, queries, fragments, or unknown
+    /// extensions (which could carry secrets like `invite.482951`).
     static func linkShape(_ raw: String, salt: UInt64) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return "empty" }
@@ -75,56 +77,91 @@ public enum LinkOpenLog {
         let ext = parts.path.split(separator: "/").last.map { name -> String in
             guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return "-" }
             let ext = String(name[name.index(after: dot)...]).lowercased()
-            return ext.count <= 8 && ext.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) && $0.isASCII }) ? ext : "?"
+            return knownExtensions.contains(ext) ? ext : "-"
         } ?? "-"
         var kind = parts.scheme
-        if let host = parts.host {
-            kind += ":" + identifier(host.lowercased())
+        if let hostClass = parts.hostClass {
+            kind += ":" + hostClass
         }
         let hash = String(fnv1a(parts.identity, salt: salt) & 0xffff_ffff, radix: 16)
         return "\(kind)/\(ext)/\(parts.path.count)#\(hash)"
     }
 
-    /// The scheme, host and decoded path of a link, without user info, query
-    /// or fragment. A bare path counts as a file link, so the same file has
-    /// the same identity whether a step saw `/a/b.html` or `file:///a/b.html`.
-    private static func linkParts(_ raw: String) -> (scheme: String, host: String?, path: String, identity: String) {
+    private static let knownExtensions: Set<String> = [
+        "html", "htm", "md", "markdown", "txt", "pdf",
+        "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico",
+        "mp4", "mov", "webm", "m4a", "mp3", "wav", "ogg",
+        "json", "yaml", "yml", "toml", "xml", "csv", "log",
+        "go", "swift", "rs", "ts", "tsx", "js", "jsx", "py", "sh", "zsh",
+    ]
+
+    private static func classifyScheme(_ raw: String) -> String {
+        switch raw.lowercased() {
+        case "http": return "http"
+        case "https": return "https"
+        case "file": return "file"
+        default: return "other"
+        }
+    }
+
+    private static func classifyHost(_ host: String?) -> String? {
+        guard let host, !host.isEmpty else { return nil }
+        let lower = host.lowercased()
+        if lower == "localhost" || lower == "127.0.0.1" || lower == "::1" || lower == "[::1]" {
+            return "loopback"
+        }
+        return "other"
+    }
+
+    /// The fixed scheme class, host class (`loopback`/`other`) and decoded path
+    /// of a link, without user info, query or fragment. Identity includes port
+    /// so distinct localhost servers hash differently.
+    private static func linkParts(_ raw: String) -> (scheme: String, hostClass: String?, path: String, identity: String) {
         if raw.hasPrefix("/") || raw.hasPrefix("~/") {
             let path = stripQueryAndFragment(raw)
             return ("file", nil, path, "file:" + path)
         }
-        if let components = URLComponents(string: raw), let scheme = components.scheme?.lowercased(), !scheme.isEmpty {
+        if let components = URLComponents(string: raw), let rawScheme = components.scheme, !rawScheme.isEmpty {
+            let scheme = classifyScheme(rawScheme)
             let path = components.path.removingPercentEncoding ?? components.path
             if scheme == "file" {
                 return ("file", nil, path, "file:" + path)
             }
             let host = components.host?.isEmpty == false ? components.host : nil
-            let safeScheme = identifier(scheme)
-            return (safeScheme, host, path, safeScheme + "://" + (host ?? "") + path)
+            let port = components.port.map { ":\($0)" } ?? ""
+            return (scheme, classifyHost(host), path, rawScheme.lowercased() + "://" + (host ?? "") + port + path)
         }
-        // Not a URL Foundation can parse (unencoded characters): fall back to
-        // the text before any query or fragment.
+        // Not a URL Foundation can parse (e.g. unencoded characters): never
+        // emit raw substrings; only classify fixed scheme and hash the prefix
+        // before query/fragment.
         if let range = raw.range(of: "://") {
-            let scheme = identifier(String(raw[..<range.lowerBound]).lowercased())
+            let rawScheme = String(raw[..<range.lowerBound]).lowercased()
+            let scheme = classifyScheme(rawScheme)
             var rest = stripQueryAndFragment(String(raw[range.upperBound...]))
             if scheme == "file" {
                 return ("file", nil, rest, "file:" + rest)
             }
-            var host: String?
+            var hostPort: String?
             if let slash = rest.firstIndex(of: "/") {
-                host = String(rest[..<slash])
+                hostPort = String(rest[..<slash])
                 rest = String(rest[slash...])
             } else {
-                host = rest
+                hostPort = rest
                 rest = ""
             }
-            if let at = host?.lastIndex(of: "@") {
-                host = String(host![host!.index(after: at)...])
+            if let at = hostPort?.lastIndex(of: "@") {
+                hostPort = String(hostPort![hostPort!.index(after: at)...])
             }
-            return (scheme, host, rest, scheme + "://" + (host ?? "") + rest)
+            let hostOnly = hostPort.map { hp -> String in
+                if let colon = hp.lastIndex(of: ":"), !hp.hasPrefix("[") {
+                    return String(hp[..<colon])
+                }
+                return hp
+            }
+            return (scheme, classifyHost(hostOnly), rest, rawScheme + "://" + (hostPort ?? "") + rest)
         }
         let path = stripQueryAndFragment(raw)
-        return ("other", nil, path, "other:" + path)
+        return ("other", nil, "", "other:" + path)
     }
 
     private static func stripQueryAndFragment(_ text: String) -> String {

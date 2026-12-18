@@ -6,7 +6,9 @@ import XCTest
 /// and must always remain single-line `key=value` records.
 final class LinkOpenLogTests: XCTestCase {
     func testSecretsAndRawPathsNeverAppearInFormattedLines() {
-        let secretURL = "https://user:PASS123@example.invalid/share/SECRET_DIR/doc.html?token=TOK_XYZ#FRAG_ABC"
+        let secretURL = "https://user:PASS123@tenant-7f3a.example.invalid/share/SECRET_DIR/invite.482951?token=TOK_XYZ#FRAG_ABC"
+        let wrappedCredFragment = "https://u123456"
+        let secretReport = "/tmp/report.482951"
         let unencodedSecretURL = "https://alice:TOPSECRET@example.invalid/日本語/PRIVATE_NAME.pdf?key=KEY999#SEC"
         let secretPath = "/Users/sample/private_repo/SECRET_FILE.md?foo=BAR#BAZ"
         let secretFileURL = "file:///Users/sample/private_repo/SECRET_FILE.md"
@@ -14,8 +16,12 @@ final class LinkOpenLogTests: XCTestCase {
 
         let lines = [
             LinkOpenLog.format("ghostty.open_url", [
-                "raw": .link(secretURL), "resolved": .link(unencodedSecretURL),
+                "raw": .link(wrappedCredFragment), "resolved": .link(secretURL),
                 "pane": .id("p7"), "external": .bool(false), "view": .bool(true), "handler": .bool(true),
+            ], salt: 42),
+            LinkOpenLog.format("ghostty.open_url", [
+                "raw": .link(secretReport), "resolved": .link(unencodedSecretURL),
+                "pane": .id("p7"),
             ], salt: 42),
             LinkOpenLog.format("app.open_url", [
                 "branch": .id("yunomi_markdown"), "url": .link(secretFileURL), "path": .link(secretPath),
@@ -28,20 +34,35 @@ final class LinkOpenLogTests: XCTestCase {
                 "stderr_bytes": .int(rawStderr.count),
             ], salt: 42),
             LinkOpenLog.format("split.open_url", [
-                "result": .id("normalize_failed"), "raw": .link("bad://u:PASS123@h.invalid/SECRET?token=TOK_XYZ"),
+                "result": .id("normalize_failed"), "raw": .link("not a url :// tenant-7f3a/SECRET.482951?token=TOK_XYZ"),
             ], salt: 42),
         ]
 
         let forbidden = [
-            "user", "PASS123", "alice", "TOPSECRET", "SECRET_DIR", "TOK_XYZ", "FRAG_ABC",
-            "PRIVATE_NAME", "KEY999", "private_repo", "SECRET_FILE", "kazuph", "PW", "FOO", "BAR", "BAZ",
+            "user", "pass123", "tenant-7f3a", "example.invalid", "482951", "u123456", "report", "invite",
+            "alice", "topsecret", "secret_dir", "tok_xyz", "frag_abc",
+            "private_name", "key999", "private_repo", "secret_file", "kazuph", "pw", "foo", "bar", "baz",
             "\n", "\r",
         ]
         for line in lines {
+            let lowered = line.lowercased()
             for needle in forbidden {
-                XCTAssertFalse(line.contains(needle), "secret \(needle) leaked in: \(line)")
+                XCTAssertFalse(lowered.contains(needle), "secret \(needle) leaked in: \(line)")
             }
         }
+    }
+
+    func testLoopbackPortsProduceDistinctHashesAndSafeHostClass() {
+        let a = LinkOpenLog.format("a", ["url": .link("http://localhost:3000/doc.html")], salt: 7)
+        let b = LinkOpenLog.format("a", ["url": .link("http://localhost:4000/doc.html")], salt: 7)
+        let remote = LinkOpenLog.format("a", ["url": .link("https://secret.example.com/doc.html")], salt: 7)
+
+        XCTAssertTrue(a.hasPrefix("a url=http:loopback/html/"))
+        XCTAssertTrue(b.hasPrefix("a url=http:loopback/html/"))
+        XCTAssertNotEqual(a, b)
+        XCTAssertTrue(remote.hasPrefix("a url=https:other/html/"))
+        XCTAssertFalse(remote.contains("secret"))
+        XCTAssertFalse(remote.contains("example"))
     }
 
     func testFilePathAndFileURLShareIdentityHash() {

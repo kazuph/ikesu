@@ -546,10 +546,17 @@ final class IkesuBridge {
             let errLock = NSLock()
             var errSample = Data()
             var totalErrBytes = 0
+            var eofSignaled = false
+            let errEOF = DispatchSemaphore(value: 0)
             errPipe.fileHandleForReading.readabilityHandler = { handle in
                 let chunk = handle.availableData
                 if chunk.isEmpty {
                     handle.readabilityHandler = nil
+                    errLock.lock()
+                    let shouldSignal = !eofSignaled
+                    eofSignaled = true
+                    errLock.unlock()
+                    if shouldSignal { errEOF.signal() }
                     return
                 }
                 errLock.lock()
@@ -575,6 +582,7 @@ final class IkesuBridge {
                 return
             }
             proc.waitUntilExit()
+            let eofReached = errEOF.wait(timeout: .now() + .milliseconds(200)) == .success
             errPipe.fileHandleForReading.readabilityHandler = nil
             errLock.lock()
             let sample = errSample
@@ -585,6 +593,7 @@ final class IkesuBridge {
                 "exit_code": .int(proc.terminationStatus),
                 "stderr_class": .id(LinkOpenLog.stderrClass(sample)),
                 "stderr_bytes": .int(byteCount),
+                "stderr_eof": .bool(eofReached),
             ])
         }
     }
