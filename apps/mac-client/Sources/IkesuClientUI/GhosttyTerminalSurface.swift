@@ -770,10 +770,36 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
         if isCmdClick {
             let openExternally = event.modifierFlags.contains(.shift)
             DispatchQueue.main.async { [weak self] in
-                guard let self, !self.openURLHandledForCurrentClick else { return }
+                guard let self else { return }
+                if self.openURLHandledForCurrentClick {
+                    LinkOpenLog.log("cmd_click.fallback", ["result": .id("ghostty_handled")])
+                    return
+                }
                 if let resolved = self.resolveWrappedLink(rawURL: nil) {
                     self.openURLHandledForCurrentClick = true
-                    GhosttyRuntime.shared.onOpenURL?(resolved, openExternally, self.clickedPaneID())
+                    if let handler = GhosttyRuntime.shared.onOpenURL {
+                        let paneID = self.clickedPaneID()
+                        LinkOpenLog.log("cmd_click.fallback", [
+                            "result": .id("open"),
+                            "resolved": .link(resolved), "pane": .id(paneID),
+                            "external": .bool(openExternally),
+                            "col": .int(self.lastMouseCell?.col), "row": .int(self.lastMouseCell?.row),
+                        ])
+                        handler(resolved, openExternally, paneID)
+                    } else {
+                        LinkOpenLog.log("cmd_click.fallback", [
+                            "result": .id("no_handler"),
+                            "resolved": .link(resolved),
+                            "external": .bool(openExternally),
+                            "col": .int(self.lastMouseCell?.col), "row": .int(self.lastMouseCell?.row),
+                        ])
+                    }
+                } else {
+                    LinkOpenLog.log("cmd_click.fallback", [
+                        "result": .id("no_link"),
+                        "external": .bool(openExternally),
+                        "col": .int(self.lastMouseCell?.col), "row": .int(self.lastMouseCell?.row),
+                    ])
                 }
             }
         }
