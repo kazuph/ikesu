@@ -157,11 +157,27 @@ func (m *machineClient) input(event input.Event) error {
 		}
 		return nil
 	}
+	// Enter on a sidebar heading folds it; it is not typing in the pane.
+	if handled, err := m.headingFocusInput(event); handled || err != nil {
+		return err
+	}
+	// Every key counts as typing until the client itself is known to have
+	// used it; undo restores the earlier time for a key the sidebar took.
+	undoTyping := func() {}
 	if e := m.endpoints[m.active]; e != nil && e.snapshot != nil && e.snapshot.State != nil && (event.Kind == input.KindKey || event.Kind == input.KindPaste) && !e.guardApproval.takesKeys() {
 		if e.approvalInput == nil {
 			e.approvalInput = make(map[string]time.Time)
 		}
-		e.approvalInput[fmt.Sprintf("p%d", e.snapshot.State.FocusedPane())] = time.Now()
+		pane := fmt.Sprintf("p%d", e.snapshot.State.FocusedPane())
+		previous, had := e.approvalInput[pane]
+		e.approvalInput[pane] = time.Now()
+		undoTyping = func() {
+			if had {
+				e.approvalInput[pane] = previous
+			} else {
+				delete(e.approvalInput, pane)
+			}
+		}
 	}
 	switch event.Kind {
 	case input.KindMouseClick, input.KindMouseRelease, input.KindMouseMotion, input.KindMouseWheel:
@@ -221,6 +237,8 @@ func (m *machineClient) input(event input.Event) error {
 			return m.paint()
 		}
 		if m.workspaceCycleInput(event) {
+			// The client moved along the sidebar; the pane saw nothing.
+			undoTyping()
 			return nil
 		}
 	}
@@ -446,45 +464,12 @@ func (m *machineClient) input(event input.Event) error {
 					// A ▾/▸ header folds that machine's rows: space rows on the left,
 					// agent or job rows on the right.
 					toggled := (!hit.Right || hit.Fold) && event.Mouse.Button == uv.MouseLeft
-					if toggled {
-						folded := &m.sidebar.Collapsed
-						if hit.Right {
-							folded = &m.sidebar.RightCollapsed
-						}
-						if *folded == nil {
-							*folded = map[string]bool{}
-						}
-						(*folded)[hit.Machine] = !(*folded)[hit.Machine]
-					}
-					if e := m.endpoints[hit.Machine]; !e.profile.Enabled || e.autoDisconnected {
-						m.suppressRelease = true
-						if toggled {
-							return m.paint()
-						}
-						return nil
-					}
-					if e := m.endpoints[hit.Machine]; e.connection == nil {
-						if e.approval != "" || e.status == "awaiting approval" || e.status == machine.ApprovalStopped {
-							if err := machine.ClearApproval(e.profile.ID); err != nil {
-								return err
-							}
-							e.approval = ""
-						}
-						e.retry.retryNow(time.Now())
-						m.advance(time.Now())
-					}
 					m.suppressRelease = true
-					return m.paint()
+					return m.toggleMachineHeading(hit.Machine, hit.Right, toggled)
 				}
 				if hit.OyagoiHeading && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseLeft {
 					m.suppressRelease = true
-					if err := m.oyagoiStore.toggleCollapsed(); err != nil {
-						return err
-					}
-					if err := m.refreshOyagoi(); err != nil {
-						return err
-					}
-					return m.paint()
+					return m.toggleOyagoiHeading()
 				}
 				if hit.Row.Kind == render.RowSection {
 					if event.Kind != input.KindMouseClick {
@@ -499,8 +484,7 @@ func (m *machineClient) input(event input.Event) error {
 							}
 							if endpoint.Allows(e.connection.writer.available, endpoint.MachineGeneration, e.connection.writer.methods, "section_toggle") {
 								m.suppressRelease = true
-								sec := string(hit.Row.Section)
-								return e.connection.enqueue(msg{Type: "section_toggle", Section: &sec})
+								return m.toggleSectionHeading(hit.Machine, hit.Row.Section)
 							}
 						}
 					}

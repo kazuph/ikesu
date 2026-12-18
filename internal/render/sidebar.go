@@ -472,6 +472,9 @@ func drawSidebarRowContent(f *Frame, s *model.AppState, in Input, r SidebarRow, 
 		}
 	case RowSection:
 		drawSectionHeading(f, ix, y, iw, r.Section.Label(), s.CollapsedSections[r.Section], in.DragSection == r.Section, true)
+		if in.SectionKeyFocus != "" && in.SectionKeyFocus == r.Section {
+			drawMachineSelection(f, ix, y, iw)
+		}
 	case RowSep:
 		drawRightSidebarHeader(f, s, in, y)
 	case RowJob:

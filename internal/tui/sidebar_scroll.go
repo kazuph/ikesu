@@ -53,6 +53,34 @@ func (a *App) revealServerWorkspace() {
 	}
 }
 
+// revealSidebarHeading scrolls the space list so the section heading is
+// drawn, as revealServerWorkspace does for the active space.
+func (a *App) revealSidebarHeading(section model.Section) {
+	if a.st.SidebarArea().W == 0 {
+		return
+	}
+	view := a.sidebarView()
+	for _, pos := range view.Rows {
+		if pos.Row.Kind == render.RowSection && pos.Row.Section == section {
+			return
+		}
+	}
+	cards := 0
+	for _, row := range render.SidebarRows(a.st, a.paneSnaps(), a.sidebarConfig)[2:] {
+		if row.Kind == render.RowSep {
+			return
+		}
+		if row.Kind == render.RowSection && row.Section == section {
+			// Start the list at the first space under the heading.
+			a.sidebarScroll = cards
+			return
+		}
+		if row.Kind != render.RowSection && row.Kind != render.RowRule {
+			cards++
+		}
+	}
+}
+
 func (a *App) sidebarWheel(m uv.Mouse, up bool) {
 	if a.legacyCompactSidebar() && pointIn(m.X, m.Y, a.st.RightSidebarArea()) {
 		if up {

@@ -39,7 +39,7 @@ func TestOyagoiCycleUsesNormalWorkspaceInOtherSessionReview(t *testing.T) {
 			if !m.oyagoiForSidebar().Offline {
 				t.Fatal("old HQ must remain offline")
 			}
-			if !m.workspaceCycleInput(cycleKey(tc.key)) {
+			if !cyclePastHeadings(m, cycleKey(tc.key)) {
 				t.Fatal("cycle key not handled")
 			}
 			if m.pending == nil || m.pending.id != "mini" || m.pending.workspace != ws.ID || m.pending.generation != "" {
@@ -72,7 +72,7 @@ func TestOyagoiCycleHQCarriesGenerationAndRejectsReplacementReview(t *testing.T)
 	m.oyagoi = &selected
 	m.endpoints["local"].snapshot.State.Active = 0
 	m.size.Cols, m.size.Rows = 120, 40
-	if !m.workspaceCycleInput(cycleKey('k')) {
+	if !cyclePastHeadings(m, cycleKey('k')) {
 		t.Fatal("cycle key not handled")
 	}
 	if m.pending == nil || m.pending.id != "mini" || m.pending.generation != selected.Generation {
@@ -112,7 +112,7 @@ func TestOyagoiCycleSameHQActualPTYReview(t *testing.T) {
 	}
 	local.snapshot.SidebarConfig, remote.snapshot.SidebarConfig = bindings, bindings
 	local.snapshot.State.Active = 0
-	if !m.workspaceCycleInput(cycleKey('k')) {
+	if !cyclePastHeadings(m, cycleKey('k')) {
 		t.Fatal("cycle key not handled")
 	}
 	if m.pending == nil || m.pending.generation != ws.Generation {
@@ -158,7 +158,7 @@ func TestOyagoiCycleOtherSessionActualPTYReview(t *testing.T) {
 			if !m.oyagoiForSidebar().Offline {
 				t.Fatal("old HQ must remain offline")
 			}
-			if !m.workspaceCycleInput(cycleKey(tc.key)) {
+			if !cyclePastHeadings(m, cycleKey(tc.key)) {
 				t.Fatal("cycle key not handled")
 			}
 			h.until("normal workspace selected", func() bool { return m.active == "remote" && m.pending == nil })
@@ -262,8 +262,14 @@ func TestWorkspaceCyclePrecedenceAndLegacy(t *testing.T) {
 func TestWorkspaceCyclePendingRepeatReleaseTimeout(t *testing.T) {
 	m := cycleFixture(t)
 	m.endpoints["local"].snapshot.State.Active = 1
-	if err := m.input(cycleKey('j')); err != nil {
-		t.Fatal(err)
+	for m.pending == nil {
+		// The first press stops at the mini heading, the next at its space.
+		if err := m.input(cycleKey('j')); err != nil {
+			t.Fatal(err)
+		}
+		if m.headingFocus == nil && m.pending == nil {
+			t.Fatal("cycle key did not move")
+		}
 	}
 	pending := m.pending
 	for i := 0; i < 3; i++ {
@@ -410,10 +416,30 @@ func TestWorkspaceCycleReceiptOrderingWithRealServers(t *testing.T) {
 			return e.snapshot.Dialog == nil && !e.snapshot.Prefix && e.processedInput == e.connection.lastSentInput()
 		})
 	}
-	if err := m.input(cycleKey('j')); err != nil {
-		t.Fatal(err)
+	// The first press stops at the remote machine heading.
+	for range 2 {
+		if err := m.input(cycleKey('j')); err != nil {
+			t.Fatal(err)
+		}
 	}
 	h.until("cross machine after receipt", func() bool {
 		return m.pending == nil && m.active == "remote" && m.endpoints["remote"].snapshot.State.Active == 0
 	})
+}
+
+// cyclePastHeadings presses the cycle key until a space is selected. ⌘J/⌘K
+// also stop at the sidebar headings (🎏 HQ, machines, sections).
+func cyclePastHeadings(m *machineClient, event input.Event) bool {
+	for range 16 {
+		if !m.workspaceCycleInput(event) {
+			return false
+		}
+		if m.headingFocus == nil {
+			return true
+		}
+		release := event
+		release.Kind = input.KindKeyRelease
+		m.workspaceCycleInput(release)
+	}
+	return false
 }
