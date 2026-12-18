@@ -614,10 +614,11 @@ func (a *App) exec(cmd model.Command) error {
 	if metadataOrder != nil {
 		a.reindexWorkspaceMetadata(metadataOrder)
 	}
+	a.settleFocusMode()
 	switch cmd.(type) {
-	case model.CmdToggleSidebar:
+	case model.CmdToggleSidebar, model.CmdToggleSidebarVisible:
 		a.saveViewPreferences()
-	case model.CmdToggleRightSidebar:
+	case model.CmdToggleRightSidebar, model.CmdToggleRightSidebarVisible:
 		if !a.st.Portrait { // a portrait screen ignores the key
 			a.saveViewPreferences()
 		}

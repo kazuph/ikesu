@@ -233,6 +233,11 @@ type App struct {
 	// rightOpenMode is the right sidebar's mode before
 	// toggle_right_sidebar_visible closed it ("" or "compact").
 	rightOpenMode string
+	// leftOpenCollapsed: toggle_sidebar_visible closed a collapsed sidebar.
+	leftOpenCollapsed bool
+	// viewKeyAction is the action a display client named for the key being
+	// handled (Viewer.InputAction).
+	viewKeyAction *viewKeyAction
 	// headingNavSeq counts moves and folds on the sidebar headings.
 	headingNavSeq uint64
 	// headingReleases are key releases whose press a heading took.

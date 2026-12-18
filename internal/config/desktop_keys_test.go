@@ -1,7 +1,9 @@
 package config
 
 import (
+	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -28,7 +30,7 @@ func TestDesktopKeysFillUnassignedActions(t *testing.T) {
 		"focus_history_forward":        {"cmd+]"},
 		"workspace_search":             {"cmd+f", "prefix+/"},
 		"zoom_focus_cycle":             {"cmd+z"},
-		"toggle_sidebar":               {"shift+cmd+[", "prefix+b"},
+		"toggle_sidebar_visible":       {"shift+cmd+["},
 		"toggle_right_sidebar_visible": {"shift+cmd+]"},
 	} {
 		if !reflect.DeepEqual(got[name], want) {
@@ -89,5 +91,49 @@ func TestNoDesktopKeysWithoutTheApp(t *testing.T) {
 	t.Setenv(DesktopAppEnv, "1")
 	if !DesktopApp() {
 		t.Error("DesktopApp with the variable")
+	}
+}
+
+// A key the user turned off stays off, also after the config crossed to
+// the display client as JSON (the snapshot).
+func TestDesktopKeysKeepExplicitUnbind(t *testing.T) {
+	t.Parallel()
+	c, err := Decode([]byte("[keys]\nprefix = \"ctrl+t\"\nzoom_focus_cycle = \"\"\nnext_workspace = []\ntoggle_sidebar = \"prefix+b\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var crossed Config
+	if err := json.Unmarshal(data, &crossed); err != nil {
+		t.Fatal(err)
+	}
+	for _, cfg := range []Config{c, crossed} {
+		actions, _ := cfg.WithDesktopKeys().EffectiveKeys()
+		got := actionKeys(actions)
+		for _, name := range []string{"zoom_focus_cycle", "next_workspace"} {
+			if keys, ok := got[name]; ok {
+				t.Errorf("%s was turned off but has %v", name, keys)
+			}
+		}
+		if want := []string{"prefix+b"}; !reflect.DeepEqual(got["toggle_sidebar"], want) {
+			t.Errorf("toggle_sidebar = %v, want only %v", got["toggle_sidebar"], want)
+		}
+		if want := []string{"cmd+j"}; reflect.DeepEqual(got["previous_workspace"], want) {
+			t.Errorf("previous_workspace took next's key")
+		}
+	}
+}
+
+// A digit the user gave to something else leaves the other eight to
+// switch_workspace.
+func TestDesktopKeysKeepFreeDigits(t *testing.T) {
+	t.Parallel()
+	got := desktopKeys(t, "[keys]\nprefix = \"ctrl+t\"\nnew_tab = \"cmd+3\"\n")
+	keys := got["switch_workspace"]
+	if len(keys) != 8 || slices.Contains(keys, "cmd+3") || !slices.Contains(keys, "cmd+1") || !slices.Contains(keys, "cmd+9") {
+		t.Fatalf("switch_workspace = %v, want cmd+1..9 without cmd+3", keys)
 	}
 }

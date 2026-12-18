@@ -7,10 +7,11 @@ const OpenLinkMessage = "open_link"
 const CopyTextMessage = "copy_text"
 const CopySelectionMessage = "copy_selection"
 
-// ViewActionMessage runs a named key action on the sending display's screen
-// (the client resolved the key with its own config, so it works on any
-// machine): zoom_focus_cycle, the sidebar toggles, focus history, space
-// switching. See tui.ViewActionAllowed.
+// ViewActionMessage advertises that an "input" key may name the action
+// (view_action, action_index) the display client's own config gives it:
+// zoom_focus_cycle, the sidebar toggles, focus history, space switching.
+// The key keeps its order with every other key; the server runs the action
+// where its own binding would run (tui.Viewer.InputAction).
 const ViewActionMessage = "view_action"
 const MaxClipboardBytes = 1 << 20
 

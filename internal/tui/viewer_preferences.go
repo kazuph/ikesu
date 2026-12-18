@@ -77,6 +77,16 @@ func (a *App) saveViewPreferences() {
 	if p.SidebarWidth <= 0 {
 		p.SidebarWidth = a.st.ExpandedSidebarWidth()
 	}
+	if f := a.focusMode; f != nil {
+		// What the focus mode hid is not the user's choice: a side they
+		// have not touched since is saved as it was before.
+		if !f.leftTouched {
+			p.SidebarCollapsed, p.SidebarHidden = !f.sidebarVisible, f.sidebarHidden
+		}
+		if !f.rightTouched {
+			p.RightSidebarMode = f.rightMode
+		}
+	}
 	if err := a.preferenceSave(p); err != nil {
 		a.worktreeError(err)
 	}

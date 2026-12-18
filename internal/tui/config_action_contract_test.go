@@ -206,6 +206,8 @@ func prepareRemapAction(t *testing.T, a *App, name string) func() bool {
 	case "toggle_sidebar":
 		visible := a.st.SidebarVisible
 		return func() bool { return a.st.SidebarVisible != visible }
+	case "toggle_sidebar_visible":
+		return func() bool { return a.st.SidebarArea().W == 0 }
 	case "copy_mode":
 		return func() bool { return a.cm != nil }
 	case "edit_scrollback":
