@@ -486,3 +486,52 @@ func TestPlusOnVanishedPluginGoesOn(t *testing.T) {
 		}
 	}
 }
+
+// With several machines, a plugin focus the server set (prefix+j, or ⌘J
+// passed on while input receipts are pending) is shown, and the next cycle
+// key goes to the server that owns it rather than starting a second focus.
+func TestServerPluginFocusShownAndOwnedInComposedView(t *testing.T) {
+	t.Parallel()
+	m := pluginFixture(t)
+	local := m.endpoints["local"]
+	local.snapshot.PanelKeyFocus = "local-usage.5m.sh"
+	if err := m.paint(); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.koiInput.PanelKeyFocus; got != "local-usage.5m.sh" {
+		t.Fatalf("painted plugin focus = %q, want the server's", got)
+	}
+	if m.workspaceCycleInput(cycleKey('j')) || m.headingFocus != nil {
+		t.Fatalf("the client took the cycle from the server's plugin focus: %+v", m.headingFocus)
+	}
+	// Once the client holds a heading, its own focus is the one shown.
+	section := render.SidebarStop{Kind: render.StopSection, Machine: "local", Section: model.SectionNone}
+	m.headingFocus = &section
+	if err := m.paint(); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.koiInput.PanelKeyFocus; got != "" {
+		t.Fatalf("two selections: client on a section, plugin focus %q painted", got)
+	}
+}
+
+// Waiting for a space on the same machine does not hide that machine's
+// plugins: ⌘J pressed again before the answer still reaches them.
+func TestPluginStopsDuringSameMachineSelect(t *testing.T) {
+	t.Parallel()
+	m := pluginFixture(t)
+	m.active = "mini"
+	mini := m.endpoints["mini"]
+	last := mini.snapshot.State.Workspaces[len(mini.snapshot.State.Workspaces)-1].ID
+	m.pending = &pendingMachine{id: "mini", workspace: last, deadline: time.Now().Add(time.Minute)}
+	want := render.SidebarStop{Kind: render.StopPanel, Machine: "mini", Panel: "mini-usage.5m.sh"}
+	if !m.workspaceCycleInput(cycleKey('j')) || m.headingFocus == nil || *m.headingFocus != want {
+		t.Fatalf("cmd+j from the pending last space = %+v, want the plugin heading", m.headingFocus)
+	}
+	if err := m.input(headingKey(uv.KeyEnter)); err != nil {
+		t.Fatal(err)
+	}
+	if toggles := queued(mini, endpoint.SidebarPanelToggle); len(toggles) != 1 || *toggles[0].PanelKey != "mini-usage.5m.sh" {
+		t.Fatalf("Enter did not fold mini's plugin: %+v", toggles)
+	}
+}
