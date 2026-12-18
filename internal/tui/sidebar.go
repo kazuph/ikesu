@@ -445,7 +445,7 @@ func (a *App) nextSidebarStop(stops []sidebarStop, dir int) sidebarStop {
 // they move to. Nothing when no such key is a ⌘ key, or the sidebar is not
 // shown wide enough to hold them.
 func (a *App) commandHints() *render.CommandHints {
-	if !a.commandHeld || a.st.Mobile() {
+	if !a.commandHeld || a.st.Mobile() || a.keysTaken() {
 		return nil
 	}
 	keys := a.sidebarConfig.CommandHintKeys()
@@ -483,6 +483,14 @@ func (a *App) commandHints() *render.CommandHints {
 		}
 	}
 	return hints
+}
+
+// keysTaken reports something that takes the keys now (a waiting prefix,
+// a dialog, a menu, COPY, RESIZE, NAVIGATE, ...): the ⌘ keys do something
+// else then, so no hint is drawn.
+func (a *App) keysTaken() bool {
+	return a.prefix || a.dialog != nil || a.menu != nil || a.help != nil || a.navigator != nil || a.settings != nil ||
+		a.cm != nil || a.resizeMode || a.workspaceNavigate
 }
 
 // commandHintsTTL ends a hold whose end never arrives (a lost message, a
@@ -550,7 +558,9 @@ func (a *App) leaveSidebarHeading() {
 // Enter folds or opens it, + makes a space in it and Esc leaves it. Any other key leaves it and is
 // handled as usual. COPY, RESIZE and NAVIGATE keep their own Enter and Esc.
 func (a *App) headingFocusKey(k uv.Key) bool {
-	if a.sidebarCycleKey(k, false) {
+	if a.sidebarCycleKey(k, false) || k.Code >= uv.KeyLeftShift && k.Code <= uv.KeyIsoLevel5Shift {
+		// A modifier alone (a pane asking for every key) does not leave the
+		// heading: ⌘ of the next ⌘J comes first.
 		return false
 	}
 	modal := a.cm != nil || a.resizeMode || a.workspaceNavigate

@@ -277,6 +277,9 @@ final class KeyListSheetTests: XCTestCase {
         XCTAssertTrue(c.isSheetShown, "another key closed the list")
         XCTAssertNil(c.filter(key("\u{1b}", code: 53)), "Esc reached the terminal")
         XCTAssertFalse(c.isSheetShown)
+        // Its release (taken with it), then a new Esc with no list open.
+        _ = c.filter(NSEvent.keyEvent(with: .keyUp, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                      characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!)
         let esc = key("\u{1b}", code: 53)
         XCTAssertTrue(c.filter(esc) === esc, "Esc with no list open was taken")
     }
@@ -295,5 +298,78 @@ final class KeyListSheetTests: XCTestCase {
         XCTAssertEqual(sent, [CommandPressRelay.press])
         _ = c.filter(key("j", code: 38, mods: .command))
         XCTAssertEqual(sent, [CommandPressRelay.press, CommandPressRelay.release])
+    }
+}
+
+final class KeyListReviewTests: XCTestCase {
+    private func controller(rows: [CommandShortcut], item: NSMenuItem? = nil, sent: @escaping (String) -> Void = { _ in }) -> (CommandKeyOverlayController, NSWindow) {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let loader = IkesuKeysLoader { IkesuKeys(rows: rows, configError: nil, inlineHints: ["switch_workspace"]) }
+        let c = CommandKeyOverlayController(window: window, loader: loader, sendToTerminal: sent, monitorEvents: false, keyListItem: item)
+        c.requiresKeyWindow = false
+        return (c, window)
+    }
+
+    private func key(_ type: NSEvent.EventType, _ chars: String, code: UInt16, mods: NSEvent.ModifierFlags = [], repeated: Bool = false) -> NSEvent {
+        NSEvent.keyEvent(with: type, location: .zero, modifierFlags: mods, timestamp: 0, windowNumber: 0, context: nil,
+                         characters: chars, charactersIgnoringModifiers: chars, isARepeat: repeated, keyCode: code)!
+    }
+
+    private func settle() {
+        let done = expectation(description: "keys read")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { done.fulfill() }
+        wait(for: [done], timeout: 2)
+    }
+
+    final class Target: NSObject {
+        var opened = 0
+        @objc func toggle(_ sender: Any?) { opened += 1 }
+    }
+
+    /// ⌘/ opens the list through the menu only while ikesu has no ⌘/ of its
+    /// own; when the user gave ⌘/ to ikesu, ⌘/ goes there and the list stays
+    /// in the menu without the key.
+    func testCommandSlashYieldsToTheUsersKey() {
+        for (rows, opens) in [([CommandShortcut(keys: "⌘[", label: "back")], true), ([CommandShortcut(keys: "⌘/", label: "次のスペース")], false)] {
+            let target = Target()
+            let menu = NSMenu()
+            let item = NSMenuItem(title: "キーの一覧", action: #selector(Target.toggle(_:)), keyEquivalent: "/")
+            item.target = target
+            menu.addItem(item)
+            let (c, window) = controller(rows: rows, item: item)
+            settle()
+            XCTAssertEqual(menu.performKeyEquivalent(with: key(.keyDown, "/", code: 44, mods: .command)), opens, "rows \(rows)")
+            XCTAssertEqual(target.opened, opens ? 1 : 0)
+            XCTAssertEqual(item.keyEquivalent, opens ? "/" : "", "the item stays in the menu")
+            withExtendedLifetime(c) { window.close() }
+        }
+    }
+
+    /// The Esc that closes the list is taken whole: its repeats and its
+    /// release too. The next Esc goes to the terminal as usual.
+    func testClosingEscIsTakenUntilReleased() {
+        let (c, window) = controller(rows: [])
+        defer { window.close() }
+        c.toggleSheet()
+        XCTAssertNil(c.filter(key(.keyDown, "\u{1b}", code: 53)))
+        XCTAssertFalse(c.isSheetShown)
+        XCTAssertNil(c.filter(key(.keyDown, "\u{1b}", code: 53, repeated: true)), "a repeat reached the terminal")
+        XCTAssertNil(c.filter(key(.keyUp, "\u{1b}", code: 53)), "the release reached the terminal")
+        let next = key(.keyDown, "\u{1b}", code: 53)
+        XCTAssertTrue(c.filter(next) === next, "the next Esc was taken")
+        let up = key(.keyUp, "\u{1b}", code: 53)
+        XCTAssertTrue(c.filter(up) === up)
+    }
+
+    /// Releasing a key does not end a ⌘ hold (only pressing one does).
+    func testKeyUpDoesNotEndTheHold() {
+        var sent: [String] = []
+        let (c, window) = controller(rows: []) { sent.append($0) }
+        defer { window.close() }
+        settle()
+        c.beginHold()
+        _ = c.filter(key(.keyUp, "j", code: 38, mods: .command))
+        XCTAssertEqual(sent, [CommandPressRelay.press])
     }
 }

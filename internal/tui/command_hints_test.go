@@ -187,3 +187,39 @@ func TestViewerSetCommandHeld(t *testing.T) {
 		t.Fatal("SetCommandHeld(false) left the hints")
 	}
 }
+
+// No hint while a prefix waits or a dialog takes the keys: the keys do
+// something else then.
+func TestCommandHintsHiddenWhileKeysAreTaken(t *testing.T) {
+	teststate.Lock(t)
+	a := hintApp(t, cmdKeys, 2)
+	specFeed(a, hintsOn)
+	a.prefix = true
+	if h := a.commandHints(); h != nil {
+		t.Fatalf("hints while the prefix waits: %+v", h)
+	}
+	a.prefix = false
+	a.resizeMode = true
+	if h := a.commandHints(); h != nil {
+		t.Fatalf("hints in RESIZE: %+v", h)
+	}
+}
+
+// A physical ⌘ press and release (a pane asking for every key) do not
+// leave a heading ⌘J rests on.
+func TestPhysicalSuperKeepsTheHeading(t *testing.T) {
+	teststate.Lock(t)
+	a := hintApp(t, cmdKeys, 2)
+	specFeed(a, "\x1b[107;9u") // cmd+k: the spaces heading
+	focus := a.sidebarHeadingFocus
+	if focus == "" {
+		t.Fatal("precondition: cmd+k did not stop at the heading")
+	}
+	specFeed(a, physicalSuper)
+	specFeed(a, hintsOn)
+	specFeed(a, hintsOff)
+	specFeed(a, physicalSuperUp)
+	if a.sidebarHeadingFocus != focus {
+		t.Fatalf("a physical ⌘ left the heading: %q", a.sidebarHeadingFocus)
+	}
+}

@@ -306,3 +306,114 @@ func TestComposedCommandHintsExpire(t *testing.T) {
 		t.Fatal("hints outlived their time")
 	}
 }
+
+// cycleHints counts the ⌘J and ⌘K hints drawn.
+func cycleHints(m *machineClient) (j, k int) {
+	for _, label := range m.sidebar.CommandHints {
+		j += strings.Count(label, "⌘J")
+		k += strings.Count(label, "⌘K")
+	}
+	if in := m.koiInput.CommandHints; in != nil {
+		for _, label := range in.Panels {
+			j += strings.Count(label, "⌘J")
+			k += strings.Count(label, "⌘K")
+		}
+	}
+	return j, k
+}
+
+// ⌘J/⌘K hints show only when the client itself would move with the key:
+// not while the active machine cannot confirm input (no receipts, input not
+// yet processed), and no hint at all while a prefix waits on the active
+// machine or the space search takes the keys.
+func TestCommandHintsOnlyWhenTheClientCycles(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		set    func(m *machineClient)
+		cycle  bool
+		digits bool
+	}{
+		{"normal", func(*machineClient) {}, true, true},
+		{"no receipts", func(m *machineClient) {
+			mini := m.endpoints["mini"]
+			var methods []string
+			for _, method := range mini.connection.writer.methods {
+				if method != "input_receipt" {
+					methods = append(methods, method)
+				}
+			}
+			mini.connection.writer.methods = methods
+		}, false, true},
+		{"input pending", func(m *machineClient) {
+			m.endpoints["mini"].connection.sentInput = 3
+		}, false, true},
+		{"prefix", func(m *machineClient) { m.endpoints["mini"].snapshot.Prefix = true }, false, false},
+		{"search", func(m *machineClient) { m.search = &workspaceSearch{} }, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := pluginFixture(t)
+			hintKeys(t, m, clientCmdKeys)
+			m.active = "mini"
+			tc.set(m)
+			if err := m.input(hintsEvent(true)); err != nil {
+				t.Fatal(err)
+			}
+			j, k := cycleHints(m)
+			if (j+k > 0) != tc.cycle {
+				t.Fatalf("cycle hints ⌘J %d ⌘K %d, want shown=%v", j, k, tc.cycle)
+			}
+			digits := 0
+			for _, label := range m.sidebar.CommandHints {
+				digits += strings.Count(label, "⌘1")
+			}
+			if (digits > 0) != tc.digits {
+				t.Fatalf("digit hints %d, want shown=%v: %+v", digits, tc.digits, m.sidebar.CommandHints)
+			}
+		})
+	}
+}
+
+// Another machine's keys decide what it does with them: with mini active,
+// a ⌘J mini runs as its own command (or as its prefix) is not drawn as the
+// cycle, while ⌘K, which mini leaves alone, still is.
+func TestCommandHintsFollowTheActiveMachinesKeys(t *testing.T) {
+	t.Parallel()
+	for name, keys := range map[string]string{
+		"command": clientCmdKeys + "[[keys.command]]\nkey='cmd+j'\ntype='shell'\ncommand='true'\n",
+		"prefix":  "prefix='cmd+j'\n" + clientCmdKeys,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := pluginFixture(t)
+			hintKeys(t, m, clientCmdKeys)
+			machineKeys(t, m.endpoints["mini"], keys)
+			m.active = "mini"
+			if err := m.input(hintsEvent(true)); err != nil {
+				t.Fatal(err)
+			}
+			if j, k := cycleHints(m); j != 0 || k == 0 {
+				t.Fatalf("⌘J %d (want 0) ⌘K %d (want some)", j, k)
+			}
+		})
+	}
+}
+
+// A physical ⌘ (sent when a pane asks for every key) does not leave a
+// heading ⌘J rests on, so the next ⌘J still moves on from it.
+func TestPhysicalSuperKeepsTheHeading(t *testing.T) {
+	t.Parallel()
+	m := pluginFixture(t)
+	hintKeys(t, m, clientCmdKeys)
+	stops := m.sidebarStops()
+	m.headingFocus = &stops[0]
+	for _, ev := range []input.Event{physicalSuper(), {Kind: input.KindKeyRelease, Key: uv.Key{Code: uv.KeyLeftSuper, Mod: uv.ModSuper}, Raw: []byte("\x1b[57444;9:3u")}} {
+		if err := m.input(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if m.headingFocus == nil || *m.headingFocus != stops[0] {
+		t.Fatalf("a physical ⌘ left the heading: %+v", m.headingFocus)
+	}
+}
