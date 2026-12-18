@@ -61,6 +61,7 @@ type managedEndpoint struct {
 	upgradeRetryAt           time.Time
 	resumeInput              bool
 	restartInput             []byte
+	restartHeld              []clipboardItem
 }
 
 type endpointEvent struct {

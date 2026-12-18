@@ -53,6 +53,7 @@ enum CommandShortcutCatalog {
         "focus_pane_up": "上のペイン",
         "focus_pane_down": "下のペイン",
         "toggle_sidebar": "左サイドバーの開閉",
+        "toggle_sidebar_visible": "左サイドバーの開閉",
         "toggle_right_sidebar": "右サイドバーの表示を切り替え",
         "toggle_right_sidebar_visible": "右サイドバーの開閉",
         "zoom_focus_cycle": "ズーム→フォーカス→戻す",

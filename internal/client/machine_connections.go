@@ -444,9 +444,23 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 			e.resumeInput = false
 			pending := e.restartInput
 			e.restartInput = nil
+			held := e.restartHeld
+			e.restartHeld = nil
 			if len(pending) > 0 {
 				if err := m.sendInput(event.id, pending); err != nil {
 					m.fail(event.id, err)
+				}
+			}
+			for _, item := range held {
+				var err error
+				if item.action != "" {
+					err = m.sendKeyAction(event.id, item.data, item.action, item.actionIndex)
+				} else {
+					err = m.sendInput(event.id, item.data)
+				}
+				if err != nil {
+					m.fail(event.id, err)
+					break
 				}
 			}
 			if e.upgradePending && !e.upgradeRetryAt.IsZero() && e.connection != nil {

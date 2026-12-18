@@ -31,10 +31,17 @@ func (v *Viewer) applyInputAction(ui *App, event input.Event, action *viewKeyAct
 		v.awaitFocusFrame()
 	}
 	held := event.Kind == input.KindKey || event.Kind == input.KindPaste || event.Kind == input.KindKeyRelease && len(v.heldKeys) > 0
-	if time.Now().Before(v.focusUntil) && held {
-		// A release waits behind its held press so they stay in order.
-		v.heldKeys = append(v.heldKeys, pending)
-		return
+	if held {
+		if time.Now().Before(v.focusUntil) {
+			// A release waits behind its held press so they stay in order.
+			v.heldKeys = append(v.heldKeys, pending)
+			return
+		}
+		if len(v.heldKeys) > 0 {
+			// Focus render deadline expired: flush queued input in order
+			// before delivering the new event so it cannot overtake them.
+			v.releaseKeys(ui)
+		}
 	}
 	v.deliverInput(ui, pending)
 }

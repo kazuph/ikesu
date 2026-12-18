@@ -92,8 +92,11 @@ func (c Chord) matchCode(code rune, mod uv.KeyMod) bool {
 		mod |= uv.ModShift
 	}
 	if code == c.Key.Code && code > ' ' && code <= '~' && !(code >= 'a' && code <= 'z') && !(code >= '0' && code <= '9') {
-		// Terminals may retain Shift when reporting the resulting punctuation.
-		mod = (mod &^ uv.ModShift) | (c.Key.Mod & uv.ModShift)
+		// Terminals may retain Shift when reporting the resulting punctuation,
+		// but desktop ⌘ shortcuts distinguish shifted from unshifted (e.g. ⌘[ vs ⌘⇧[).
+		if !c.Key.Mod.Contains(uv.ModSuper) && !mod.Contains(uv.ModSuper) {
+			mod = (mod &^ uv.ModShift) | (c.Key.Mod & uv.ModShift)
+		}
 	}
 	return mod == c.Key.Mod && code == c.Key.Code
 }
@@ -123,13 +126,46 @@ var ActionDefaults = map[string]Bindings{
 }
 
 // WorkspaceSearchBindings are the keys that open the space search. A configured
-// key is added to the default prefix+/; an explicit empty value turns both off.
+// key is added to the default prefix+/ unless another action explicitly claimed
+// prefix+/; an explicit empty value turns both off.
 func (c Config) WorkspaceSearchBindings() Bindings {
 	bindings := c.ActionBindings("workspace_search")
 	if _, configured := c.Keys.Actions["workspace_search"]; configured && len(bindings) > 0 && bindings[0] != "" {
-		bindings = append(bindings[:len(bindings):len(bindings)], ActionDefaults["workspace_search"]...)
+		defaults := ActionDefaults["workspace_search"]
+		if !c.otherActionExplicitlyClaims(defaults) {
+			bindings = append(bindings[:len(bindings):len(bindings)], defaults...)
+		}
 	}
 	return bindings
+}
+
+func (c Config) otherActionExplicitlyClaims(specs Bindings) bool {
+	var targets []Chord
+	for _, s := range specs {
+		if ch, err := ParseChord(s); err == nil {
+			targets = append(targets, ch)
+		}
+	}
+	if len(targets) == 0 {
+		return false
+	}
+	for name, b := range c.Keys.Actions {
+		if name == "workspace_search" || !c.userSetAction(name) {
+			continue
+		}
+		for _, spec := range b {
+			ch, err := ParseChord(spec)
+			if err != nil {
+				continue
+			}
+			for _, t := range targets {
+				if chordsOverlap(ch, t) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func (c Config) ActionBindings(name string) Bindings {

@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+
+	uv "github.com/charmbracelet/ultraviolet"
 )
 
 func desktopKeys(t *testing.T, toml string) map[string][]string {
@@ -135,5 +137,32 @@ func TestDesktopKeysKeepFreeDigits(t *testing.T) {
 	keys := got["switch_workspace"]
 	if len(keys) != 8 || slices.Contains(keys, "cmd+3") || !slices.Contains(keys, "cmd+1") || !slices.Contains(keys, "cmd+9") {
 		t.Fatalf("switch_workspace = %v, want cmd+1..9 without cmd+3", keys)
+	}
+}
+
+func TestDesktopBracketShiftDistinctAndSearchRespectsClaimedPrefixSlash(t *testing.T) {
+	t.Parallel()
+	// Disabling cmd+[ must not let cmd+shift+[ match plain cmd+[.
+	ch, err := ParseChord("cmd+shift+[")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ch.Match(uv.Key{Code: '[', Mod: uv.ModSuper}, false) {
+		t.Fatal("cmd+shift+[ matched plain cmd+[")
+	}
+	if !ch.Match(uv.Key{Code: '[', Mod: uv.ModSuper | uv.ModShift}, false) {
+		t.Fatal("cmd+shift+[ did not match cmd+shift+[")
+	}
+
+	// Claiming prefix+/ for new_tab keeps prefix+/ on new_tab while workspace_search gets cmd+f.
+	got := desktopKeys(t, "[keys]\nnew_tab = \"prefix+/\"\n")
+	if !slices.Contains(got["new_tab"], "prefix+/") {
+		t.Fatalf("new_tab = %v, want prefix+/", got["new_tab"])
+	}
+	if slices.Contains(got["workspace_search"], "prefix+/") {
+		t.Fatalf("workspace_search reclaimed prefix+/: %v", got["workspace_search"])
+	}
+	if !slices.Contains(got["workspace_search"], "cmd+f") {
+		t.Fatalf("workspace_search = %v, want cmd+f", got["workspace_search"])
 	}
 }

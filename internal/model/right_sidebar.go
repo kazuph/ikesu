@@ -211,7 +211,7 @@ func (s *AppState) endStrayZooms() bool {
 	changed := false
 	for _, ws := range s.Workspaces {
 		for _, t := range ws.Tabs {
-			if t.Zoomed != 0 && t.Layout != nil && (!t.Layout.HasPane(t.Zoomed) || t.Layout.Focused() != t.Zoomed) {
+			if t.Zoomed != 0 && t.Layout != nil && (t.Layout.PaneCount() <= 1 || !t.Layout.HasPane(t.Zoomed) || t.Layout.Focused() != t.Zoomed) {
 				t.Zoomed = 0
 				changed = true
 			}
