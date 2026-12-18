@@ -224,6 +224,8 @@ func loopbackURL(s string) bool {
 	return err == nil && ip.IsLoopback() && ip.Zone() == "" && !ip.Is4In6()
 }
 
+const awsEmulatorRule = "aws-emulator"
+
 // awsAsk keeps profile-scoped approvals and checks destructive operations even
 // when the explicit endpoint is an emulator.
 func awsAsk(i Input) Verdict {
@@ -236,7 +238,9 @@ func awsAsk(i Input) Verdict {
 					return askAt("aws", reason, TierL3, DestEmulator)
 				}
 			}
-			return result("allow", "aws-emulator", "AWS の明示エンドポイントはプロキシを使わないループバックです。")
+			verdict := result("allow", awsEmulatorRule, "AWS の明示エンドポイントはプロキシを使わないループバックです。")
+			verdict.Dest = DestEmulator
+			return verdict
 		}
 		return askAt("aws", reason, TierL3, DestUnknown)
 	}

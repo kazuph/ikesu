@@ -2,6 +2,7 @@ package guard
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -36,6 +37,7 @@ func TestCloudTargetRequired(t *testing.T) {
 		"wrangler d1 execute db --remote --command 'SELECT 1'",
 		"wrangler d1 execute db --remote --local --command 'SELECT 1'",
 		"wrangler d1 execute db --command --local",
+		"wrangler d1 execute db --local=",
 		"wrangler deploy --local",
 		"wrangler deploy --env stage -e production",
 		"kubectl get pods",
@@ -115,7 +117,7 @@ func TestCloudTargetAuthorization(t *testing.T) {
 	i.Env["AI_GUARD_REQUEST_REASON"] = "対象確認のテスト"
 	i.Env["TF_WORKSPACE"] = "inherited"
 	await := func(api.DecisionCreateParams, time.Duration) (api.Decision, error) {
-		t.Fatal("target denial must not request approval")
+		t.Fatal("target denial and emulator allow must not request approval")
 		return api.Decision{}, nil
 	}
 	for _, line := range []string{"aws deploy list-applications", "terraform apply", "npx wrangler deploy"} {
@@ -129,4 +131,14 @@ func TestCloudTargetAuthorization(t *testing.T) {
 	if Authorize(Config{}, root, i, "shim", &out, await) || !strings.Contains(out.String(), "承認を出さずに止めます") {
 		t.Errorf("shim: %s", out.String())
 	}
+	out.Reset()
+	if !AuthorizeLine(Config{}, root, i, "aws --endpoint-url http://localhost:4566 s3 ls", &out, await) {
+		t.Fatalf("local emulator was stopped: %s", out.String())
+	}
+	log, err := os.ReadFile(filepath.Join(root, "guard", "decisions.jsonl"))
+	if err != nil || !bytes.Contains(log, []byte(`"rule":"aws-emulator"`)) {
+		t.Fatalf("local emulator decision missing from audit log: %v
+%s", err, log)
+	}
+
 }

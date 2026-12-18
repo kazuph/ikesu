@@ -346,7 +346,7 @@ func classifyRules(c Config, i Input) Verdict {
 
 	// deploy/publish の語があっても、下の規則（削除・外向き・SQL など）は必ず評価する。
 	rest := commandRules(c, i, cmd, a)
-	if blocksRun(rest.Decision) || rest.Rule == "aws-emulator" {
+	if blocksRun(rest.Decision) || rest.Rule == awsEmulatorRule {
 		return rest
 	}
 	if danger(c, i) {
