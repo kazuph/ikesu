@@ -2,6 +2,7 @@ package client
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
@@ -68,7 +69,51 @@ func (m *machineClient) sidebarStops() []render.SidebarStop {
 		}
 		stops = append(stops, stop)
 	}
+	// The active machine's plugin headings at the bottom (マシン, usage, ...) come last.
+	for _, key := range m.panelHeadingKeys() {
+		stops = append(stops, render.SidebarStop{Kind: render.StopPanel, Machine: m.active, Panel: key})
+	}
 	return stops
+}
+
+// panelHeadingKeys lists the plugin headings the active machine's panels
+// draw on this terminal, left panel first, while that machine can fold them
+// by key. The left panel needs the left sidebar's headings on screen; the
+// right one is drawn whenever the right sidebar is. While a switch to
+// another machine waits, the panels shown are about to be replaced, so none
+// is a stop. A heading past the terminal's edge (the frame not yet resized)
+// is not one either.
+func (m *machineClient) panelHeadingKeys() []string {
+	e := m.endpoints[m.active]
+	if m.pending != nil && m.pending.id != m.active || e == nil || e.connection == nil || e.snapshot == nil || e.snapshot.State == nil || e.snapshot.State.Mobile() ||
+		!endpoint.Allows(e.connection.writer.available, 1, e.connection.writer.methods, endpoint.SidebarPanelToggle) {
+		return nil
+	}
+	in := e.snapshot
+	var headings []render.SidebarPanelHeading
+	if in.State.SidebarVisible && in.State.SidebarArea().W >= model.SidebarMinDefault {
+		headings = render.SidebarPanelLayout(in.State, in.SidebarPanel)
+	}
+	if in.RightSidebarPanel != nil {
+		headings = append(headings, render.SidebarPanelHeadings(in.RightSidebarPanel, render.RightSidebarPanelRect(in.State, in.RightSidebarPanel))...)
+	}
+	var keys []string
+	for _, h := range headings {
+		r := h.Rect
+		if strings.TrimSpace(h.Key) == "" || r.W <= 0 || r.H <= 0 || r.X+r.W > m.size.Cols || r.Y+r.H > m.size.Rows {
+			continue
+		}
+		keys = append(keys, h.Key)
+	}
+	return keys
+}
+
+// panelKeyFocus is the active machine's plugin heading ⌘J/⌘K rests on.
+func (m *machineClient) panelKeyFocus() string {
+	if f := m.headingFocus; f != nil && f.Kind == render.StopPanel && f.Machine == m.active {
+		return f.Panel
+	}
+	return ""
 }
 
 // stopSidebar is the left sidebar as the next paint lays it out, without
@@ -127,6 +172,11 @@ func (m *machineClient) headingFocusInput(event input.Event) (bool, error) {
 		return false, nil
 	}
 	focus := *m.headingFocus
+	if focus.Kind == render.StopPanel && (focus.Machine != m.active || m.pending != nil && m.pending.id != m.active) {
+		// The plugin belongs to a machine no longer shown; the key goes on.
+		m.headingFocus = nil
+		return false, m.paint()
+	}
 	code := event.Key.Code
 	if event.Key.Mod.Contains(uv.ModShift) && event.Key.ShiftedCode != 0 {
 		code = event.Key.ShiftedCode
@@ -139,7 +189,7 @@ func (m *machineClient) headingFocusInput(event input.Event) (bool, error) {
 		m.headingFocus = nil
 		return false, m.paint()
 	}
-	if (code == '+' || code == 'm') && (!slices.Contains(m.sidebarStops(), focus) || !m.headingDrawn(focus)) {
+	if (code == '+' || code == 'm') && focus.Kind != render.StopPanel && (!slices.Contains(m.sidebarStops(), focus) || !m.headingDrawn(focus)) {
 		// The heading went away (a machine removed, a section emptied).
 		m.consumeWorkspaceKey(event.Key.Code)
 		m.headingFocus = nil
@@ -255,8 +305,12 @@ func (m *machineClient) headingDrawn(stop render.SidebarStop) bool {
 			if hit.Machine == stop.Machine && hit.Row.Kind == render.RowSection && hit.Row.Section == stop.Section {
 				return true
 			}
-		case render.StopWorkspace:
+		case render.StopWorkspace, render.StopPanel:
 		}
+	}
+	if stop.Kind == render.StopPanel {
+		// The panel is drawn from the active machine's own view.
+		return stop.Machine == m.active && (m.pending == nil || m.pending.id == m.active) && slices.Contains(m.panelHeadingKeys(), stop.Panel)
 	}
 	return false
 }
@@ -269,9 +323,22 @@ func (m *machineClient) toggleHeading(stop render.SidebarStop) error {
 		return m.toggleMachineHeading(stop.Machine, false, true)
 	case render.StopSection:
 		return m.toggleSectionHeading(stop.Machine, stop.Section)
+	case render.StopPanel:
+		return m.togglePanelHeading(stop.Machine, stop.Panel)
 	case render.StopWorkspace:
 	}
 	return nil
+}
+
+// togglePanelHeading asks the machine to fold or open a plugin section, as
+// clicking its heading does.
+func (m *machineClient) togglePanelHeading(id, key string) error {
+	e := m.endpoints[id]
+	if e == nil || e.connection == nil || !endpoint.Allows(e.connection.writer.available, 1, e.connection.writer.methods, endpoint.SidebarPanelToggle) {
+		m.notify("endpoint_action_unsupported: " + endpoint.SidebarPanelToggle)
+		return m.paint()
+	}
+	return e.connection.enqueue(msg{Type: endpoint.SidebarPanelToggle, PanelKey: &key})
 }
 
 func (m *machineClient) toggleOyagoiHeading() error {
@@ -362,6 +429,11 @@ func (m *machineClient) workspaceCycleInput(event input.Event) bool {
 		return false
 	}
 	if m.pending != nil && len(m.pending.keys) > 0 {
+		return false
+	}
+	if m.headingFocus == nil && view.PanelKeyFocus != "" {
+		// The server holds a plugin heading (it moved there itself); it
+		// moves on from it, so the sidebar never shows two selections.
 		return false
 	}
 	keys, _ := m.localKeys()
