@@ -245,9 +245,13 @@ final class GhosttyRuntime {
 
         case GHOSTTY_ACTION_OPEN_URL:
             let open = action.action.open_url
-            guard let ptr = open.url, open.len > 0 else { return false }
+            guard let ptr = open.url, open.len > 0 else {
+                LinkOpenLog.log("ghostty.open_url", ["result": .id("empty")])
+                return false
+            }
             let data = Data(bytes: ptr, count: Int(open.len))
             guard let raw = String(data: data, encoding: .utf8), !raw.isEmpty else {
+                LinkOpenLog.log("ghostty.open_url", ["result": .id("invalid_utf8"), "len": .int(data.count)])
                 return false
             }
             let view = surfaceView(from: target)
@@ -257,9 +261,9 @@ final class GhosttyRuntime {
                 let sourcePaneID = view?.clickedPaneID()
                 let openExternally = GhosttyRuntime.shared.lastMouseClickHadShift
                 LinkOpenLog.log("ghostty.open_url", [
-                    "raw": raw, "resolved": resolved, "pane": sourcePaneID,
-                    "external": openExternally, "view": view != nil,
-                    "handler": GhosttyRuntime.shared.onOpenURL != nil,
+                    "raw": .link(raw), "resolved": .link(resolved), "pane": .id(sourcePaneID),
+                    "external": .bool(openExternally), "view": .bool(view != nil),
+                    "handler": .bool(GhosttyRuntime.shared.onOpenURL != nil),
                 ])
                 if let handler = GhosttyRuntime.shared.onOpenURL {
                     handler(resolved, openExternally, sourcePaneID)

@@ -772,19 +772,34 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 if self.openURLHandledForCurrentClick {
-                    LinkOpenLog.log("cmd_click.fallback", ["result": "ghostty_handled"])
+                    LinkOpenLog.log("cmd_click.fallback", ["result": .id("ghostty_handled")])
                     return
                 }
-                let resolved = self.resolveWrappedLink(rawURL: nil)
-                let paneID = resolved == nil ? nil : self.clickedPaneID()
-                LinkOpenLog.log("cmd_click.fallback", [
-                    "result": resolved == nil ? "no_link" : "open",
-                    "resolved": resolved, "pane": paneID, "external": openExternally,
-                    "cell": self.lastMouseCell.map { "\($0.col),\($0.row)" },
-                ])
-                if let resolved {
+                if let resolved = self.resolveWrappedLink(rawURL: nil) {
                     self.openURLHandledForCurrentClick = true
-                    GhosttyRuntime.shared.onOpenURL?(resolved, openExternally, paneID)
+                    if let handler = GhosttyRuntime.shared.onOpenURL {
+                        let paneID = self.clickedPaneID()
+                        LinkOpenLog.log("cmd_click.fallback", [
+                            "result": .id("open"),
+                            "resolved": .link(resolved), "pane": .id(paneID),
+                            "external": .bool(openExternally),
+                            "col": .int(self.lastMouseCell?.col), "row": .int(self.lastMouseCell?.row),
+                        ])
+                        handler(resolved, openExternally, paneID)
+                    } else {
+                        LinkOpenLog.log("cmd_click.fallback", [
+                            "result": .id("no_handler"),
+                            "resolved": .link(resolved),
+                            "external": .bool(openExternally),
+                            "col": .int(self.lastMouseCell?.col), "row": .int(self.lastMouseCell?.row),
+                        ])
+                    }
+                } else {
+                    LinkOpenLog.log("cmd_click.fallback", [
+                        "result": .id("no_link"),
+                        "external": .bool(openExternally),
+                        "col": .int(self.lastMouseCell?.col), "row": .int(self.lastMouseCell?.row),
+                    ])
                 }
             }
         }
