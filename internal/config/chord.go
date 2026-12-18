@@ -92,8 +92,11 @@ func (c Chord) matchCode(code rune, mod uv.KeyMod) bool {
 		mod |= uv.ModShift
 	}
 	if code == c.Key.Code && code > ' ' && code <= '~' && !(code >= 'a' && code <= 'z') && !(code >= '0' && code <= '9') {
-		// Terminals may retain Shift when reporting the resulting punctuation.
-		mod = (mod &^ uv.ModShift) | (c.Key.Mod & uv.ModShift)
+		// Terminals may retain Shift when reporting shifted punctuation (e.g. cmd+!),
+		// but desktop ⌘[ vs ⌘⇧[ and ⌘] vs ⌘⇧] are distinct unshifted-key bindings.
+		if !((code == '[' || code == ']') && (c.Key.Mod.Contains(uv.ModSuper) || mod.Contains(uv.ModSuper))) {
+			mod = (mod &^ uv.ModShift) | (c.Key.Mod & uv.ModShift)
+		}
 	}
 	return mod == c.Key.Mod && code == c.Key.Code
 }
@@ -119,17 +122,50 @@ func (c Chord) IndexCode(k uv.Key) rune {
 var ActionDefaults = map[string]Bindings{
 	"open_guard_approval": {"prefix+a"},
 	"swap_pane_left":      {"prefix+shift+h"}, "swap_pane_down": {"prefix+shift+j"}, "swap_pane_up": {"prefix+shift+k"}, "swap_pane_right": {"prefix+shift+l"},
-	"help": {"prefix+?"}, "settings": {"prefix+s"}, "detach": {"prefix+q"}, "reload_config": {"prefix+shift+r"}, "open_notification_target": {"prefix+o"}, "workspace_picker": {"prefix+w"}, "main_menu": {"prefix+m"}, "goto": {"prefix+g"}, "new_workspace": {"prefix+shift+n"}, "new_worktree": {"prefix+shift+g"}, "open_worktree": {""}, "remove_worktree": {""}, "rename_workspace": {"prefix+shift+w"}, "close_workspace": {"prefix+shift+d"}, "previous_workspace": {""}, "next_workspace": {""}, "previous_agent": {""}, "next_agent": {""}, "focus_agent": {""}, "remote_image_paste": {"ctrl+v"}, "workspace_search": {"prefix+/"}, "new_tab": {"prefix+c"}, "rename_tab": {"prefix+shift+t"}, "previous_tab": {"prefix+p", "ctrl+shift+tab"}, "next_tab": {"prefix+n", "ctrl+tab"}, "switch_tab": {"prefix+1..9"}, "switch_workspace": {""}, "close_tab": {"prefix+shift+x"}, "rename_pane": {"prefix+shift+p"}, "edit_scrollback": {"prefix+e"}, "focus_pane_left": {"prefix+h"}, "focus_pane_down": {"prefix+j"}, "focus_pane_up": {"prefix+k"}, "focus_pane_right": {"prefix+l"}, "cycle_pane_next": {"prefix+tab"}, "cycle_pane_previous": {"prefix+shift+tab"}, "last_pane": {""}, "split_vertical": {"prefix+v"}, "split_horizontal": {"prefix+minus"}, "close_pane": {"prefix+x"}, "zoom": {"prefix+z"}, "fullscreen": {""}, "resize_mode": {"prefix+r"}, "toggle_sidebar": {"prefix+b"}, "toggle_right_sidebar": {"prefix+shift+b"}, "navigate_workspace_up": {"up"}, "navigate_workspace_down": {"down"}, "navigate_pane_left": {"h"}, "navigate_pane_down": {"j"}, "navigate_pane_up": {"k"}, "navigate_pane_right": {"l"}, "copy_mode": {"prefix+["}, "focus_history_back": {""}, "focus_history_forward": {""},
+	"help": {"prefix+?"}, "settings": {"prefix+s"}, "detach": {"prefix+q"}, "reload_config": {"prefix+shift+r"}, "open_notification_target": {"prefix+o"}, "workspace_picker": {"prefix+w"}, "main_menu": {"prefix+m"}, "goto": {"prefix+g"}, "new_workspace": {"prefix+shift+n"}, "new_worktree": {"prefix+shift+g"}, "open_worktree": {""}, "remove_worktree": {""}, "rename_workspace": {"prefix+shift+w"}, "close_workspace": {"prefix+shift+d"}, "previous_workspace": {""}, "next_workspace": {""}, "previous_agent": {""}, "next_agent": {""}, "focus_agent": {""}, "remote_image_paste": {"ctrl+v"}, "workspace_search": {"prefix+/"}, "new_tab": {"prefix+c"}, "rename_tab": {"prefix+shift+t"}, "previous_tab": {"prefix+p", "ctrl+shift+tab"}, "next_tab": {"prefix+n", "ctrl+tab"}, "switch_tab": {"prefix+1..9"}, "switch_workspace": {""}, "close_tab": {"prefix+shift+x"}, "rename_pane": {"prefix+shift+p"}, "edit_scrollback": {"prefix+e"}, "focus_pane_left": {"prefix+h"}, "focus_pane_down": {"prefix+j"}, "focus_pane_up": {"prefix+k"}, "focus_pane_right": {"prefix+l"}, "cycle_pane_next": {"prefix+tab"}, "cycle_pane_previous": {"prefix+shift+tab"}, "last_pane": {""}, "split_vertical": {"prefix+v"}, "split_horizontal": {"prefix+minus"}, "close_pane": {"prefix+x"}, "zoom": {"prefix+z"}, "fullscreen": {""}, "resize_mode": {"prefix+r"}, "toggle_sidebar": {"prefix+b"}, "toggle_right_sidebar": {"prefix+shift+b"}, "navigate_workspace_up": {"up"}, "navigate_workspace_down": {"down"}, "navigate_pane_left": {"h"}, "navigate_pane_down": {"j"}, "navigate_pane_up": {"k"}, "navigate_pane_right": {"l"}, "copy_mode": {"prefix+["}, "focus_history_back": {""}, "focus_history_forward": {""}, "zoom_focus_cycle": {""}, "toggle_right_sidebar_visible": {""}, "toggle_sidebar_visible": {""},
 }
 
 // WorkspaceSearchBindings are the keys that open the space search. A configured
-// key is added to the default prefix+/; an explicit empty value turns both off.
+// key is added to the default prefix+/ unless another action explicitly claimed
+// prefix+/; an explicit empty value turns both off.
 func (c Config) WorkspaceSearchBindings() Bindings {
 	bindings := c.ActionBindings("workspace_search")
 	if _, configured := c.Keys.Actions["workspace_search"]; configured && len(bindings) > 0 && bindings[0] != "" {
-		bindings = append(bindings[:len(bindings):len(bindings)], ActionDefaults["workspace_search"]...)
+		defaults := ActionDefaults["workspace_search"]
+		if !c.otherActionExplicitlyClaims(defaults) {
+			bindings = append(bindings[:len(bindings):len(bindings)], defaults...)
+		}
 	}
 	return bindings
+}
+
+func (c Config) otherActionExplicitlyClaims(specs Bindings) bool {
+	var targets []Chord
+	for _, s := range specs {
+		if ch, err := ParseChord(s); err == nil {
+			targets = append(targets, ch)
+		}
+	}
+	if len(targets) == 0 {
+		return false
+	}
+	for name, b := range c.Keys.Actions {
+		if name == "workspace_search" || !c.userSetAction(name) {
+			continue
+		}
+		for _, spec := range b {
+			ch, err := ParseChord(spec)
+			if err != nil {
+				continue
+			}
+			for _, t := range targets {
+				if chordsOverlap(ch, t) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func (c Config) ActionBindings(name string) Bindings {

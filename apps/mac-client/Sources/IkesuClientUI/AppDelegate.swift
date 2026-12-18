@@ -403,7 +403,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             self.terminalSurface.focus()
             self.bridge.start()
             let ikesuBin = self.bridge.ikesuBin
-            let environment = IkesuBridge.sanitizedChildEnvironmentDict()
+            // With the app's variable set, ikesu lists the ⌘ keys it gives
+            // actions inside Ikesu.app, as the client in the terminal uses them.
+            var environment = IkesuBridge.sanitizedChildEnvironmentDict()
+            environment["IKESU_DESKTOP_APP"] = "1"
             self.commandKeyOverlay = CommandKeyOverlayController(window: self.window, loader: IkesuKeysLoader {
                 IkesuKeysLoader.runIkesu(ikesuBin: ikesuBin, environment: environment)
             }, sendToTerminal: (self.terminalSurface as? GhosttyTerminalSurface).map { ghostty in

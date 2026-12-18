@@ -105,6 +105,8 @@ type msg struct {
 	MachineAction       string                    `json:"machine_action,omitempty"`
 	Section             *string                   `json:"section,omitempty"`
 	PanelKey            *string                   `json:"panel_key,omitempty"`
+	ViewAction          string                    `json:"view_action,omitempty"`
+	ActionIndex         int                       `json:"action_index,omitempty"`
 	CommandHeld         *bool                     `json:"command_held,omitempty"`
 }
 

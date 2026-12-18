@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
+	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/input"
 	"github.com/kazuph/ikesu/internal/kitty"
@@ -60,6 +61,7 @@ type managedEndpoint struct {
 	upgradeRetryAt           time.Time
 	resumeInput              bool
 	restartInput             []byte
+	restartHeld              []clipboardItem
 }
 
 type endpointEvent struct {
@@ -118,6 +120,11 @@ type machineClient struct {
 	sidebarStyleStartupChecked bool
 
 	workspaceKeyReleases map[rune]bool
+	// localKeys' result for one local snapshot (view_actions.go).
+	localKeysFrom    *render.Input
+	localKeysDesktop bool
+	localKeysConfig  config.Config
+	localKeysOwners  []keyOwner
 
 	clientVersion     string
 	failedUpgrades    map[upgradeIdentity]bool
