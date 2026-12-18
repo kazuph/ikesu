@@ -25273,14 +25273,6 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/guard",
-        "function": "targetArgs",
-        "fingerprint": "ff84cff68ce11177",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `targetRuleFor()` in position 0 - \u003c位置\u003e: result 0 of `targetRuleFor()` passed as arg `rule` to `targetArgs()` - \u003c位置\u003e: function parameter `rule` accessed field `short`",
-        "count": 3
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/guard",
         "function": "walkLogLines",
         "fingerprint": "e5b30fd791654b64",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `openDecisionLogFiles()` in position 0 - \u003c位置\u003e: result 0 of `openDecisionLogFiles()` passed as arg `files` to `walkLogLines()` via the assignment(s): - `openDecisionLogFiles(...)` to `files` at \u003c位置\u003e - \u003c位置\u003e: function parameter `files` sliced into",
@@ -31783,14 +31775,6 @@
         "fingerprint": "50cf7a33eca8bcfb",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` sliced into via the assignment(s): - `nil` to `lines` at \u003c位置\u003e",
         "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/guard",
-        "function": "targetArgs",
-        "fingerprint": "ff84cff68ce11177",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `targetRuleFor()` in position 0 - \u003c位置\u003e: result 0 of `targetRuleFor()` passed as arg `rule` to `targetArgs()` - \u003c位置\u003e: function parameter `rule` accessed field `short`",
-        "count": 3
       },
       {
         "analyzer": "nilaway",
