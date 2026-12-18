@@ -1,5 +1,6 @@
 import AppKit
 import IkesuClientCore
+import UniformTypeIdentifiers
 import WebKit
 
 private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
@@ -19,9 +20,16 @@ final class IkesuBrowserWebView: WKWebView {
 
     var hasSelectionProvider: (() -> Bool)?
     var onCommentSelection: (() -> Void)?
+    /// The file this page shows (image, video, audio or PDF), if any.
+    var shownFileProvider: (() -> URL?)?
+    var onCopyShownFile: (() -> Void)?
+    var onDownloadShownFile: (() -> Void)?
 
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
+        if shownFileProvider?() != nil {
+            BrowserFileActions.insertItems(into: menu, target: self, copy: #selector(handleCopyShownFile(_:)), download: #selector(handleDownloadShownFile(_:)))
+        }
         let menuHasCopy = menu.items.contains {
             $0.identifier?.rawValue == "WKMenuItemIdentifierCopy"
         }
@@ -39,6 +47,14 @@ final class IkesuBrowserWebView: WKWebView {
 
     @objc private func handleCommentSelectionMenuItem(_ sender: Any?) {
         onCommentSelection?()
+    }
+
+    @objc private func handleCopyShownFile(_ sender: Any?) {
+        onCopyShownFile?()
+    }
+
+    @objc private func handleDownloadShownFile(_ sender: Any?) {
+        onDownloadShownFile?()
     }
 }
 
@@ -164,6 +180,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         var markup: BrowserMarkupView?
         var original = false
         var mimeType = ""
+        /// The MIME type of each page this tab loaded, by URL. A page restored
+        /// from the back-forward cache gets no new response, so mimeType alone
+        /// can belong to the page before it.
+        var mimeTypeByURL: [URL: String] = [:]
         var navigationID = UUID()
 
         init(urlString: String = "", title: String = "新しいタブ", webView: WKWebView) {
@@ -229,6 +249,11 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     private var closedTabsByContext: [String: [ClosedBrowserTab]] = [:]
     private var faviconCache: [String: NSImage] = [:]
     private var activeDownloads: [ObjectIdentifier: URL] = [:]
+    /// Remote files being fetched for copy or download, by their folder.
+    private var shownFileFetches: [(folder: URL, fetch: BrowserShownFileFetch)] = []
+    private var copySequence = 0
+    /// The folder of the last remote file put on the pasteboard.
+    private var lastCopiedFetchFolder: URL?
 
     private(set) var webView: WKWebView!
     let commentTray: BrowserCommentTrayView
@@ -319,6 +344,18 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
         wv.onCommentSelection = { [weak self] in
             self?.openCommentDialogForSelectedTextFromContextMenu()
+        }
+        wv.shownFileProvider = { [weak self, weak wv] in
+            guard let self, let wv else { return nil }
+            return self.shownFileURL(in: wv)
+        }
+        wv.onCopyShownFile = { [weak self, weak wv] in
+            guard let self, let wv else { return }
+            self.copyShownFile(in: wv)
+        }
+        wv.onDownloadShownFile = { [weak self, weak wv] in
+            guard let self, let wv else { return }
+            self.downloadShownFile(in: wv)
         }
         wv.navigationDelegate = self
         wv.uiDelegate = self
@@ -1291,6 +1328,188 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
+    /// The file a tab shows and its MIME type.
+    struct ShownFile {
+        let url: URL
+        let mimeType: String
+    }
+
+    /// The file a tab shows: the original behind the video or audio viewer
+    /// while that viewer is still on screen, or the page itself when it is an
+    /// image, video, audio file or PDF. Any other page shows no file.
+    func shownFile(in webView: WKWebView) -> ShownFile? {
+        let wvID = ObjectIdentifier(webView)
+        guard let url = webView.url else { return nil }
+        if url.isFileURL {
+            let current = url.standardizedFileURL
+            if let original = videoViewerOriginalURLByWebView[wvID], videoViewerTempFiles[wvID]?.standardizedFileURL == current {
+                return ShownFile(url: original, mimeType: "video/*")
+            }
+            if let original = audioViewerOriginalURLByWebView[wvID], audioViewerTempFiles[wvID]?.standardizedFileURL == current {
+                return ShownFile(url: original, mimeType: "audio/*")
+            }
+        }
+        guard url.isFileURL || url.scheme == "http" || url.scheme == "https",
+              let mime = tab(for: webView)?.mimeTypeByURL[url], BrowserFileActions.isFileMIMEType(mime) else { return nil }
+        return ShownFile(url: url, mimeType: mime)
+    }
+
+    func shownFileURL(in webView: WKWebView) -> URL? {
+        shownFile(in: webView)?.url
+    }
+
+    private func menuWebView(_ sender: Any?) -> WKWebView? {
+        ((sender as? NSMenuItem)?.representedObject as? WKWebView) ?? activeTab()?.webView
+    }
+
+    @objc func copyActiveShownFile(_ sender: Any?) {
+        if let webView = menuWebView(sender) { copyShownFile(in: webView) }
+    }
+
+    @objc func downloadActiveShownFile(_ sender: Any?) {
+        if let webView = menuWebView(sender) { downloadShownFile(in: webView) }
+    }
+
+    /// A local file for the shown file, on the main thread. A remote file is
+    /// fetched into its own folder (returned for cleanup): an image or PDF
+    /// from the bytes WebKit showed, anything else with WebKit's own session,
+    /// refusing an error page or a different kind of file.
+    private func obtainShownFile(_ shown: ShownFile, in webView: WKWebView, completion: @escaping (Result<(file: URL, folder: URL?), Error>) -> Void) {
+        if shown.url.isFileURL {
+            completion(.success((shown.url, nil)))
+            return
+        }
+        let folder: URL
+        do {
+            folder = try BrowserFileActions.makeFetchFolder()
+        } catch {
+            completion(.failure(error))
+            return
+        }
+        let fail: (Error) -> Void = { error in
+            try? FileManager.default.removeItem(at: folder)
+            completion(.failure(error))
+        }
+        var name = shown.url.lastPathComponent.isEmpty || shown.url.lastPathComponent == "/" ? "download" : shown.url.lastPathComponent
+        if URL(fileURLWithPath: name).pathExtension.isEmpty, let ext = UTType(mimeType: shown.mimeType)?.preferredFilenameExtension {
+            name += "." + ext
+        }
+        let target = BrowserDownloadPolicy.uniqueDestinationURL(in: folder, suggestedFilename: name)
+        if shown.mimeType.hasPrefix("image/") || shown.mimeType == "application/pdf", webView.url == shown.url {
+            webView.createWebArchiveData { result in
+                guard let archive = try? result.get() else {
+                    fail(BrowserFileActions.Failure.badResponse("表示中のデータを取り出せませんでした"))
+                    return
+                }
+                // Parsing and writing a large PDF stays off the main thread.
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let written: Result<URL, Error> = Result {
+                        guard let plist = try PropertyListSerialization.propertyList(from: archive, format: nil) as? [String: Any],
+                              let resource = plist["WebMainResource"] as? [String: Any],
+                              let data = resource["WebResourceData"] as? Data, !data.isEmpty else {
+                            throw BrowserFileActions.Failure.badResponse("表示中のデータを取り出せませんでした")
+                        }
+                        try data.write(to: target)
+                        return target
+                    }
+                    DispatchQueue.main.async {
+                        switch written {
+                        case .success(let file): completion(.success((file, folder)))
+                        case .failure(let error): fail(error)
+                        }
+                    }
+                }
+            }
+            return
+        }
+        let fetch = BrowserShownFileFetch(folder: folder, expectedMIMEType: shown.mimeType) { [weak self] result in
+            DispatchQueue.main.async {
+                self?.shownFileFetches.removeAll { $0.folder == folder }
+                switch result {
+                case .success(let file): completion(.success((file, folder)))
+                case .failure(let error): fail(error)
+                }
+            }
+        }
+        shownFileFetches.append((folder, fetch))
+        webView.startDownload(using: URLRequest(url: shown.url)) { download in
+            download.delegate = fetch
+        }
+    }
+
+    func copyShownFile(in webView: WKWebView) {
+        guard let shown = shownFile(in: webView) else { return }
+        copySequence += 1
+        let sequence = copySequence
+        let changeCount = NSPasteboard.general.changeCount
+        obtainShownFile(shown, in: webView) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let error):
+                // A failure of an older copy says nothing over a newer one.
+                guard sequence == self.copySequence else { return }
+                self.commentTray.showStatus(success: false, message: "コピーできませんでした: \(error.localizedDescription)")
+            case .success(let got):
+                let isImage = shown.mimeType.hasPrefix("image/")
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let prepared = Result { try BrowserFileActions.prepareCopy(of: got.file, isImage: isImage) }
+                    DispatchQueue.main.async {
+                        // A later copy, here or in another app, wins.
+                        guard sequence == self.copySequence, NSPasteboard.general.changeCount == changeCount else {
+                            if let folder = got.folder { try? FileManager.default.removeItem(at: folder) }
+                            return
+                        }
+                        switch prepared {
+                        case .failure(let error):
+                            if let folder = got.folder { try? FileManager.default.removeItem(at: folder) }
+                            self.commentTray.showStatus(success: false, message: "コピーできませんでした: \(error.localizedDescription)")
+                        case .success(let copy):
+                            guard BrowserFileActions.write(copy) else {
+                                if let folder = got.folder { try? FileManager.default.removeItem(at: folder) }
+                                self.commentTray.showStatus(success: false, message: "コピーできませんでした")
+                                return
+                            }
+                            // The last remote copy stays for pasting; the one before it
+                            // goes, unless the file just copied lives in it.
+                            let keep = got.folder ?? BrowserFileActions.fetchFolder(containing: got.file)
+                            if let old = self.lastCopiedFetchFolder, old != keep { try? FileManager.default.removeItem(at: old) }
+                            self.lastCopiedFetchFolder = keep
+                            let name = got.file.lastPathComponent
+                            self.commentTray.showStatus(success: true, message: copy.pictureMissing ? "ファイルとしてコピーしました（絵にはできませんでした）: \(name)" : "コピーしました: \(name)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func downloadShownFile(in webView: WKWebView) {
+        guard let shown = shownFile(in: webView) else { return }
+        guard let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first else {
+            commentTray.showStatus(success: false, message: "ダウンロードフォルダが見つかりません")
+            return
+        }
+        obtainShownFile(shown, in: webView) { [weak self] result in
+            switch result {
+            case .failure(let error):
+                self?.commentTray.showStatus(success: false, message: "ダウンロードできませんでした: \(error.localizedDescription)")
+            case .success(let got):
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let saved = Result { try BrowserFileActions.saveCopy(of: got.file, into: downloads) }
+                    if let folder = got.folder { try? FileManager.default.removeItem(at: folder) }
+                    DispatchQueue.main.async {
+                        switch saved {
+                        case .success(let url):
+                            self?.commentTray.showStatus(success: true, message: "ダウンロードしました: \((url.path as NSString).abbreviatingWithTildeInPath)")
+                        case .failure(let error):
+                            self?.commentTray.showStatus(success: false, message: "ダウンロードできませんでした: \(error.localizedDescription)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     @objc private func openInExternalBrowser() {
         let wvID = ObjectIdentifier(webView)
         if let original = videoViewerOriginalURLByWebView[wvID] ?? audioViewerOriginalURLByWebView[wvID] ?? renderedDocOriginalURLByWebView[wvID] {
@@ -1409,6 +1628,13 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             viewer.trailingAnchor.constraint(equalTo: webViewContainer.trailingAnchor)
         ])
         viewer.onZoom = { [weak self] in self?.updateZoomBadge() }
+        viewer.fileMenu = { [weak self, weak tab] in
+            guard let self, let tab, self.shownFileURL(in: tab.webView) != nil else { return nil }
+            let menu = NSMenu()
+            BrowserFileActions.insertItems(into: menu, target: self, copy: #selector(self.copyActiveShownFile(_:)), download: #selector(self.downloadActiveShownFile(_:)), representedObject: tab.webView)
+            menu.removeItem(at: menu.numberOfItems - 1)
+            return menu
+        }
         syncCommentModeToWebView(tab.webView)
         if currentContextTabs().contains(where: { $0 === tab }) { viewer.canvas.setPins(pinnedComments) }
         viewer.canvas.onComment = { [weak self, weak viewer] page, location, rect in
@@ -2129,7 +2355,11 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             return
         }
         if navigationResponse.isForMainFrame {
-            tab(for: webView)?.mimeType = navigationResponse.response.mimeType?.lowercased() ?? ""
+            let mime = navigationResponse.response.mimeType?.lowercased() ?? ""
+            tab(for: webView)?.mimeType = mime
+            if let url = navigationResponse.response.url {
+                tab(for: webView)?.mimeTypeByURL[url] = mime
+            }
         }
         decisionHandler(.allow)
     }
