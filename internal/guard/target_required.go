@@ -146,7 +146,7 @@ func targetArgs(cmd string, rule *targetRule, args []string, visit func(name, va
 			}
 		}
 		if !joined && (has(rule.flags, name) || has(rule.short, name) || has(targetValueOptions[cmd], name)) {
-			if n+1 < len(args) {
+			if n+1 < len(args) && args[n+1] != "--" {
 				n++
 				value = args[n]
 			}

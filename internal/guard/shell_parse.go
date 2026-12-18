@@ -607,7 +607,7 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 			grants = append(grants, key)
 			asks = append(asks, makeSpaceAsk(command, v, key))
 		}
-		if blocksRun(v.Decision) && !blocksRun(best.Decision) || best.Decision == "allow" && (v.Decision == "ask" || v.Rule == "aws-emulator") {
+		if blocksRun(v.Decision) && !blocksRun(best.Decision) || best.Decision == "allow" && (v.Decision == "ask" || v.Rule == awsEmulatorRule) {
 			i, best = command, v
 		}
 		if blocksRun(best.Decision) {

@@ -414,7 +414,7 @@ func TestTierTableNpmPublishAbbreviations(t *testing.T) {
 var awsProfileConfig = Config{}
 
 // --profile でプロファイルをちょうど1つ指定した aws だけ L2（宛先 aws-profile）。どのプロファイルでもよい。
-// それ以外は今までどおり（ループバックの --endpoint-url は L1、ほかは L3）。
+// それ以外は今までどおり（ループバックの --endpoint-url は allow、ほかは L3）。
 func TestAWSSpaceProfileTier(t *testing.T) {
 	t.Parallel()
 	i, _, _ := tierPane(t, false)

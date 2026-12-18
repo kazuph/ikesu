@@ -31,6 +31,7 @@ var auditRuleKinds = map[string]string{
 	"http-write": KindOutward, "sql-write": KindOutward, "aws": KindOutward, "wrangler": KindOutward,
 	"gh-write": KindOutward, "git-main": KindOutward, "git-push-force": KindOutward,
 	"danger-word": KindOutward, "danger-word-line": KindOutward,
+	"target-required": KindOutward, "cloud-target": KindOutward,
 	"rm-paths": KindDelete, "mv-paths": KindDelete,
 	"shell-line": KindUnjudged, "shell-script": KindUnjudged,
 	"guard-boundary": KindBoundary, "ownership": KindBoundary,
