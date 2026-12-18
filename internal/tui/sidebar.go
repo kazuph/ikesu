@@ -5,11 +5,13 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/config"
+	"github.com/kazuph/ikesu/internal/input"
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/render"
 	"github.com/kazuph/ikesu/internal/sidebarplugin"
 	"slices"
 	"strings"
+	"time"
 )
 
 // SetGuardRoot は、このサーバーのペインの guard の作業フォルダを置く場所。セッションごとに分ける（Issue #67）。
@@ -408,17 +410,7 @@ func (a *App) cycleSidebarStop(dir int) {
 	if len(stops) == 0 {
 		return
 	}
-	at := -1
-	for i, stop := range stops {
-		if a.sidebarHeadingFocus != "" && stop.section == a.sidebarHeadingFocus || a.sidebarHeadingFocus == "" && stop.section == "" && stop.workspace == a.st.Active {
-			at = i
-			break
-		}
-	}
-	if at < 0 && dir < 0 {
-		at = 0
-	}
-	stop := stops[(at+dir+len(stops))%len(stops)]
+	stop := a.nextSidebarStop(stops, dir)
 	a.dirty = true
 	a.headingNavSeq++
 	if stop.section != "" {
@@ -430,6 +422,117 @@ func (a *App) cycleSidebarStop(dir int) {
 	}
 	a.sidebarHeadingFocus = ""
 	_ = a.exec(model.CmdSelectWorkspace{Index: stop.workspace})
+}
+
+// nextSidebarStop is the stop one press of next_workspace (dir 1) or
+// previous_workspace (dir -1) moves to from the current one.
+func (a *App) nextSidebarStop(stops []sidebarStop, dir int) sidebarStop {
+	at := -1
+	for i, stop := range stops {
+		if a.sidebarHeadingFocus != "" && stop.section == a.sidebarHeadingFocus || a.sidebarHeadingFocus == "" && stop.section == "" && stop.workspace == a.st.Active {
+			at = i
+			break
+		}
+	}
+	if at < 0 && dir < 0 {
+		at = 0
+	}
+	return stops[(at+dir+len(stops))%len(stops)]
+}
+
+// commandHints are the ⌘ keys to draw in place while ⌘ is held: ⌘1…⌘9 on
+// the spaces those keys jump to, and the next / previous keys on the stop
+// they move to. Nothing when no such key is a ⌘ key, or the sidebar is not
+// shown wide enough to hold them.
+func (a *App) commandHints() *render.CommandHints {
+	if !a.commandHeld || a.st.Mobile() || a.keysTaken() {
+		return nil
+	}
+	keys := a.sidebarConfig.CommandHintKeys()
+	if !keys.Any() {
+		return nil
+	}
+	// With the left sidebar closed or narrow only the right sidebar's plugin
+	// headings can carry a hint.
+	left := a.st.SidebarVisible && a.st.SidebarArea().W >= model.SidebarMinDefault
+	hints := &render.CommandHints{Workspaces: map[int]string{}, Sections: map[model.Section]string{}, Panels: map[string]string{}}
+	for i, ws := range a.visibleWorkspaceOrder() {
+		if !left || i >= len(keys.Digits) {
+			break
+		}
+		render.AddCommandHint(hints.Workspaces, ws, config.JoinHints(keys.Digits[i], nil))
+	}
+	if stops := a.sidebarStops(); len(stops) > 0 {
+		for _, move := range []struct {
+			dir   int
+			label string
+		}{{1, config.JoinHints(keys.Next, nil)}, {-1, config.JoinHints(keys.Previous, nil)}} {
+			if move.label == "" {
+				continue
+			}
+			stop := a.nextSidebarStop(stops, move.dir)
+			if key, panel := panelFocusKey(stop.section); panel {
+				render.AddCommandHint(hints.Panels, key, move.label)
+			} else if !left {
+				continue
+			} else if stop.section != "" {
+				render.AddCommandHint(hints.Sections, stop.section, move.label)
+			} else {
+				render.AddCommandHint(hints.Workspaces, stop.workspace, move.label)
+			}
+		}
+	}
+	return hints
+}
+
+// keysTaken reports something that takes the keys now (a waiting prefix,
+// a dialog, a menu, COPY, RESIZE, NAVIGATE, ...): the ⌘ keys do something
+// else then, so no hint is drawn.
+func (a *App) keysTaken() bool {
+	return a.prefix || a.dialog != nil || a.menu != nil || a.help != nil || a.navigator != nil || a.settings != nil ||
+		a.cm != nil || a.resizeMode || a.workspaceNavigate
+}
+
+// commandHintsTTL ends a hold whose end never arrives (a lost message, a
+// display that went away).
+const commandHintsTTL = 15 * time.Second
+
+// commandKeyEvent takes Ikesu.app's request (⌘ alone held a moment, and its
+// end): while it lasts the sidebar shows the ⌘ keys in place. Any other key,
+// a mouse event, paste or the window losing focus ends it. A physical ⌘ key
+// (which a pane asking for every key makes the terminal report) is not the
+// request and changes nothing.
+func (a *App) commandKeyEvent(ev input.Event) bool {
+	if held, ok := input.CommandHintsRequest(ev); ok {
+		a.setCommandHeld(held, time.Now())
+		return true
+	}
+	switch ev.Kind {
+	case input.KindKey, input.KindPaste, input.KindBlur, input.KindMouseClick, input.KindMouseRelease, input.KindMouseWheel, input.KindMouseMotion:
+		if ev.Key.Code == uv.KeyLeftSuper || ev.Key.Code == uv.KeyRightSuper {
+			return false
+		}
+		a.setCommandHeld(false, time.Now())
+	case input.KindFocus, input.KindUnknown, input.KindTerminalReport, input.KindKeyRelease:
+	}
+	return false
+}
+
+func (a *App) setCommandHeld(held bool, now time.Time) {
+	if held {
+		a.commandHeldAt = now
+	}
+	if a.commandHeld != held {
+		a.commandHeld = held
+		a.dirty = true
+	}
+}
+
+// expireCommandHints ends a hold older than commandHintsTTL.
+func (a *App) expireCommandHints(now time.Time) {
+	if a.commandHeld && now.Sub(a.commandHeldAt) > commandHintsTTL {
+		a.setCommandHeld(false, now)
+	}
 }
 
 // sidebarCycleKey reports whether k is bound to next_workspace or
@@ -456,7 +559,9 @@ func (a *App) leaveSidebarHeading() {
 // Enter folds or opens it, + makes a space in it and Esc leaves it. Any other key leaves it and is
 // handled as usual. COPY, RESIZE and NAVIGATE keep their own Enter and Esc.
 func (a *App) headingFocusKey(k uv.Key) bool {
-	if a.sidebarCycleKey(k, false) {
+	if a.sidebarCycleKey(k, false) || k.Code >= uv.KeyLeftShift && k.Code <= uv.KeyIsoLevel5Shift {
+		// A modifier alone (a pane asking for every key) does not leave the
+		// heading: ⌘ of the next ⌘J comes first.
 		return false
 	}
 	modal := a.cm != nil || a.resizeMode || a.workspaceNavigate

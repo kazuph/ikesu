@@ -8,8 +8,15 @@ struct CommandShortcut: Equatable {
 
 /// What `ikesu config keys --json` gave.
 struct IkesuKeys: Equatable {
+    /// The ⌘ rows of actions ikesu does not draw in place.
     let rows: [CommandShortcut]
     let configError: String?
+    /// Actions this ikesu draws in place while ⌘ is held (its sidebar shows
+    /// ⌘1…⌘9 and ⌘J/⌘K). Empty for an ikesu that does not.
+    var inlineHints: [String] = []
+    /// The ⌘ rows of those actions: shown in the sheet when they cannot be
+    /// shown in place.
+    var inlineRows: [CommandShortcut] = []
 }
 
 /// Builds the rows shown while ⌘ is held: the ⌘ keys ikesu itself handles
@@ -72,6 +79,8 @@ enum CommandShortcutCatalog {
         let actions: [Action]
         let commands: [Command]?
         let error: String?
+        // swiftlint:disable:next identifier_name
+        let inline_hints: [String]?
     }
 
     /// The ⌘ rows from `ikesu config keys --json`, or nil when the output is
@@ -79,7 +88,13 @@ enum CommandShortcutCatalog {
     /// config and listed its defaults, as the screen then uses them.
     static func ikesuKeys(json: Data) -> IkesuKeys? {
         guard let decoded = try? JSONDecoder().decode(KeysJSON.self, from: json) else { return nil }
-        return IkesuKeys(rows: rows(decoded), configError: decoded.error.flatMap { $0.isEmpty ? nil : $0 })
+        let inline = Set(decoded.inline_hints ?? [])
+        return IkesuKeys(
+            rows: rows(decoded) { !inline.contains($0) },
+            configError: decoded.error.flatMap { $0.isEmpty ? nil : $0 },
+            inlineHints: decoded.inline_hints ?? [],
+            inlineRows: rows(decoded, commands: false) { inline.contains($0) }
+        )
     }
 
     /// The ⌘ rows only (empty when the output is not that JSON).
@@ -89,20 +104,21 @@ enum CommandShortcutCatalog {
 
     /// Chords that start with the prefix are left out: they are typed after
     /// the prefix, not with ⌘ held.
-    private static func rows(_ decoded: KeysJSON) -> [CommandShortcut] {
+    /// The rows of the actions `include` accepts (and of the commands).
+    private static func rows(_ decoded: KeysJSON, commands: Bool = true, include: (String) -> Bool = { _ in true }) -> [CommandShortcut] {
         let rank = Dictionary(uniqueKeysWithValues: actionOrder.enumerated().map { ($1, $0) })
         let actions = decoded.actions.sorted {
             let l = rank[$0.action] ?? actionOrder.count, r = rank[$1.action] ?? actionOrder.count
             return l != r ? l < r : $0.action < $1.action
         }
         var rows: [CommandShortcut] = []
-        for action in actions {
+        for action in actions where include(action.action) {
             let label = actionLabels[action.action] ?? action.action.replacingOccurrences(of: "_", with: " ")
             for spec in action.keys {
                 if let keys = commandKeys(spec) { rows.append(CommandShortcut(keys: keys, label: label)) }
             }
         }
-        for command in decoded.commands ?? [] {
+        for command in commands ? decoded.commands ?? [] : [] {
             let description = (command.description ?? "").trimmingCharacters(in: .whitespaces)
             let label = description.isEmpty ? commandName(command.command ?? "") : description
             // A range that only partly applies comes as several keys.
@@ -133,6 +149,7 @@ enum CommandShortcutCatalog {
     private static func keyName(_ key: String) -> String {
         switch key {
         case "minus": return "-"
+        case "slash": return "/"
         case "plus": return "+"
         case "equal": return "="
         case "space": return "Space"
@@ -207,6 +224,47 @@ enum CommandShortcutCatalog {
 /// background, or the window stops being the key window, closes, shrinks to
 /// the Dock or changes full screen. It never takes focus or mouse events, so
 /// it cannot change where typed keys go.
+/// Tells ikesu that ⌘ alone is held, so it draws ⌘1…⌘9 and ⌘J/⌘K in place:
+/// kitty's LeftSuper press when the sheet shows, its release when the sheet
+/// goes. An ikesu that does not report inline_hints gets nothing.
+struct CommandPressRelay {
+    /// An APC string no keyboard sends, so a physical ⌘ (which a pane asking
+    /// for every key makes the terminal report) is never taken for it.
+    static let press = "\u{1b}_ikesu;command-hints=1\u{1b}\\"
+    static let release = "\u{1b}_ikesu;command-hints=0\u{1b}\\"
+    private(set) var sent = false
+
+    /// The press to send as ⌘ is held long enough, or nil.
+    mutating func held(_ state: CommandKeyOverlayController.State) -> String? {
+        guard !sent, case let .loaded(keys) = state, !keys.inlineHints.isEmpty else { return nil }
+        sent = true
+        return Self.press
+    }
+
+    /// The request to send when the keys arrive during a hold (sheetShown:
+    /// the hold has begun): only if ⌘ alone is still held, and once.
+    mutating func loaded(_ state: CommandKeyOverlayController.State, sheetShown: Bool, commandAlone: Bool) -> String? {
+        guard sheetShown, commandAlone else { return nil }
+        return held(state)
+    }
+
+    /// The release to send as the hold ends: only after a press was sent.
+    mutating func ended() -> String? {
+        guard sent else { return nil }
+        sent = false
+        return Self.release
+    }
+}
+
+/// Two things around ⌘:
+/// - ⌘ held alone for `holdDelay` tells ikesu (CommandPressRelay), which
+///   draws ⌘1…⌘9 and ⌘J/⌘K in place in its sidebar. Another key or
+///   modifier, a click, releasing ⌘, the app going to the background or a
+///   window change ends it. Nothing is drawn here for it.
+/// - The key list (⌘/, from the menu) is a sheet over the window with every
+///   ⌘ key of ikesu and of the app. ⌘/ again, Esc (which then does not reach
+///   the terminal) or a window change closes it. It takes no focus and no
+///   mouse events: other keys and clicks go where they always do.
 final class CommandKeyOverlayController {
     static let holdDelay: TimeInterval = 0.7
     /// Rows per column; the rest is summed up in one line.
@@ -223,23 +281,41 @@ final class CommandKeyOverlayController {
     private let loader: IkesuKeysLoader
     private(set) var state: State = .loading
     private var timer: Timer?
+    private var holding = false
     private var panel: NSPanel?
     private var monitor: Any?
     private var observers: [NSObjectProtocol] = []
+    private var relay = CommandPressRelay()
+    private let sendToTerminal: ((String) -> Void)?
+    private weak var keyListItem: NSMenuItem?
+    /// The Esc that closed the list: its repeats and release are taken too.
+    private var swallowingEsc = false
+    /// Tests drive it with a window that is neither key nor on screen (and
+    /// so put nothing on the screen).
+    var requiresKeyWindow = true
 
-    init(window: NSWindow, loader: IkesuKeysLoader) {
+    private func usable(_ window: NSWindow) -> Bool {
+        !requiresKeyWindow || window.isKeyWindow && window.isVisible && !window.isMiniaturized
+    }
+
+    var isSheetShown: Bool { panel != nil }
+
+    init(window: NSWindow, loader: IkesuKeysLoader, sendToTerminal: ((String) -> Void)? = nil, monitorEvents: Bool = true, keyListItem: NSMenuItem? = nil) {
+        self.keyListItem = keyListItem
         self.window = window
         self.loader = loader
+        self.sendToTerminal = sendToTerminal
         refresh()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel]) { [weak self] event in
-            self?.observe(event)
-            return event
+        if monitorEvents {
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .keyUp, .leftMouseDown, .rightMouseDown, .scrollWheel]) { [weak self] event in
+                self?.filter(event)
+            }
         }
         let center = NotificationCenter.default
-        observers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.cancel() })
+        observers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.endAll() })
         for name in [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification, NSWindow.willMiniaturizeNotification,
                      NSWindow.willEnterFullScreenNotification, NSWindow.willExitFullScreenNotification] {
-            observers.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in self?.cancel() })
+            observers.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in self?.endAll() })
         }
     }
 
@@ -252,41 +328,107 @@ final class CommandKeyOverlayController {
         flags.intersection([.command, .shift, .control, .option, .function, .capsLock]) == [.command]
     }
 
-    private func observe(_ event: NSEvent) {
-        guard event.type == .flagsChanged, Self.commandAlone(event.modifierFlags) else {
-            cancel()
-            return
+    /// Sees every key, modifier change and click before the app does. It
+    /// returns nil only for the Esc that closes the sheet.
+    func filter(_ event: NSEvent) -> NSEvent? {
+        if swallowingEsc, event.keyCode == 53, event.type == .keyDown || event.type == .keyUp {
+            // The rest of the Esc that closed the list.
+            if event.type == .keyUp {
+                swallowingEsc = false
+            }
+            return nil
         }
-        guard timer == nil, panel == nil else { return }
+        if event.type == .keyUp {
+            // A release ends nothing; only a press does.
+            return event
+        }
+        if event.type == .keyDown, panel != nil, event.keyCode == 53,
+           event.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty {
+            endHold()
+            closeSheet()
+            swallowingEsc = true
+            return nil
+        }
+        guard event.type == .flagsChanged, Self.commandAlone(event.modifierFlags) else {
+            endHold()
+            return event
+        }
+        guard timer == nil, !holding else { return event }
         timer = Timer.scheduledTimer(withTimeInterval: Self.holdDelay, repeats: false) { [weak self] _ in
             self?.timer = nil
             // ⌘ may have been released while no event reached the monitor.
             guard Self.commandAlone(NSEvent.modifierFlags) else { return }
-            self?.show()
+            self?.beginHold()
         }
+        return event
     }
 
-    private func cancel() {
+    /// ⌘ has been held alone long enough: ask ikesu for the in-place keys.
+    func beginHold() {
+        guard let window, usable(window) else { return }
+        holding = true
+        if let send = sendToTerminal, let press = relay.held(state) {
+            send(press)
+        }
+        // Pick up config edits and an ikesu updated meanwhile.
+        refresh()
+    }
+
+    private func endHold() {
         timer?.invalidate()
         timer = nil
-        if let panel {
-            panel.parent?.removeChildWindow(panel)
-            panel.orderOut(nil)
-            self.panel = nil
+        holding = false
+        if let release = relay.ended() {
+            sendToTerminal?(release)
         }
     }
 
-    /// Reads the keys again; a result arriving while the sheet is up redraws it.
+    private func endAll() {
+        endHold()
+        closeSheet()
+        swallowingEsc = false
+    }
+
+    /// The key of the menu's キーの一覧: ⌘/, unless ikesu uses ⌘/ itself (the
+    /// user's key wins; the list stays in the menu without a key).
+    static func keyListKeyEquivalent(_ state: State) -> String {
+        guard case let .loaded(keys) = state else { return "/" }
+        return (keys.rows + keys.inlineRows).contains { $0.keys == "⌘/" } ? "" : "/"
+    }
+
+    /// ⌘/ (the menu's キーの一覧): opens the key list, or closes it.
+    func toggleSheet() {
+        if panel != nil {
+            closeSheet()
+        } else {
+            openSheet()
+        }
+    }
+
+    private func closeSheet() {
+        guard let panel else { return }
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+        self.panel = nil
+    }
+
+    /// Reads the keys again; a result arriving while the sheet is up redraws
+    /// it, and one arriving during a hold sends the request then.
     private func refresh() {
         loader.load { [weak self] result in
             guard let self else { return }
             self.state = result.map { .loaded($0) } ?? .failed
+            self.keyListItem?.keyEquivalent = Self.keyListKeyEquivalent(self.state)
             if self.panel != nil { self.layOut() }
+            if let send = self.sendToTerminal,
+               let press = self.relay.loaded(self.state, sheetShown: self.holding, commandAlone: Self.commandAlone(NSEvent.modifierFlags)) {
+                send(press)
+            }
         }
     }
 
-    private func show() {
-        guard let window, window.isKeyWindow, window.isVisible, !window.isMiniaturized else { return }
+    private func openSheet() {
+        guard let window, usable(window) else { return }
         let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -294,8 +436,10 @@ final class CommandKeyOverlayController {
         panel.ignoresMouseEvents = true
         self.panel = panel
         layOut()
-        window.addChildWindow(panel, ordered: .above)
-        panel.orderFront(nil)
+        if window.isVisible {
+            window.addChildWindow(panel, ordered: .above)
+            panel.orderFront(nil)
+        }
         // Pick up config edits; the sheet redraws if they change it.
         refresh()
     }
@@ -315,7 +459,11 @@ final class CommandKeyOverlayController {
         panel.setFrame(NSRect(origin: origin, size: size), display: true)
     }
 
+    /// The ikesu rows: every ⌘ key, the in-place ones (⌘1…⌘9, ⌘J/⌘K) first.
     static func ikesuRows(_ state: State) -> [CommandShortcut] {
+        if case let .loaded(keys) = state, !keys.inlineRows.isEmpty {
+            return ikesuRows(.loaded(IkesuKeys(rows: keys.inlineRows + keys.rows, configError: keys.configError)))
+        }
         switch state {
         case .loading:
             return [CommandShortcut(keys: "", label: "読み込み中…")]
