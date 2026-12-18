@@ -126,7 +126,7 @@ func (a *App) configAction(name string, k uv.Key) bool {
 	case "previous_agent", "next_agent", "focus_agent":
 		a.configAgentFocus(name, k)
 	default:
-		codes := map[string]rune{"help": '?', "settings": 's', "detach": 'q', "reload_config": 'R', "workspace_picker": 'w', "goto": 'g', "new_workspace": 'N', "new_worktree": 'G', "rename_workspace": 'W', "close_workspace": 'D', "rename_tab": 'T', "previous_tab": 'p', "next_tab": 'n', "close_tab": 'X', "focus_pane_left": 'h', "focus_pane_down": 'j', "focus_pane_up": 'k', "focus_pane_right": 'l', "cycle_pane_next": uv.KeyTab, "cycle_pane_previous": uv.KeyTab, "close_pane": 'x', "zoom": 'z', "resize_mode": 'r', "toggle_sidebar": 'b'}
+		codes := map[string]rune{"help": '?', "settings": 's', "detach": 'q', "reload_config": 'R', "workspace_picker": 'w', "main_menu": 'm', "goto": 'g', "new_workspace": 'N', "new_worktree": 'G', "rename_workspace": 'W', "close_workspace": 'D', "rename_tab": 'T', "previous_tab": 'p', "next_tab": 'n', "close_tab": 'X', "focus_pane_left": 'h', "focus_pane_down": 'j', "focus_pane_up": 'k', "focus_pane_right": 'l', "cycle_pane_next": uv.KeyTab, "cycle_pane_previous": uv.KeyTab, "close_pane": 'x', "zoom": 'z', "resize_mode": 'r', "toggle_sidebar": 'b'}
 		code, ok := codes[name]
 		if !ok {
 			return false

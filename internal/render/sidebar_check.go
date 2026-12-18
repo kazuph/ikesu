@@ -7,6 +7,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/kazuph/ikesu/internal/layout"
+	"github.com/kazuph/ikesu/internal/model"
 )
 
 // SidebarCheck is the "↓ check ● ●" line at the edge of the space list: one
@@ -79,4 +80,13 @@ func drawSidebarCheck(f *Frame, c SidebarCheck, arrow string, bg color.Color) {
 	if rest := len(c.Glyphs) - shown; rest > 0 {
 		f.Text(x, y, plus+strconv.Itoa(rest), uv.Style{Fg: f.Palette.Dim, Bg: bg}, end)
 	}
+}
+
+// SpaceNeedsAttention reports whether the space at index ws asks for the
+// human, as the "↑ check" and "↓ check" lines count it.
+func SpaceNeedsAttention(s *model.AppState, ws int, panes map[int]*PaneSnap) bool {
+	if ws < 0 || ws >= len(s.Workspaces) {
+		return false
+	}
+	return spaceNeedsAttention(wsGlyph(s, ws, Input{Panes: panes}))
 }

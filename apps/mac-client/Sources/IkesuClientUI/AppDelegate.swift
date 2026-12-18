@@ -439,6 +439,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         let commentItem = NSMenuItem(title: "選択箇所にコメント", action: #selector(commentOnSelection(_:)), keyEquivalent: "m")
         commentItem.keyEquivalentModifierMask = [.command, .shift]
         viewMenu.addItem(commentItem)
+        // The title bar's bell, from the keyboard.
+        let decisionsItem = NSMenuItem(title: "判断待ちの一覧を開く", action: #selector(openDecisionList(_:)), keyEquivalent: "a")
+        decisionsItem.keyEquivalentModifierMask = [.command, .shift]
+        viewMenu.addItem(decisionsItem)
         let yunomiItem = NSMenuItem(
             title: "Markdown を yunomi で開く",
             action: #selector(toggleOpenMarkdownWithYunomi(_:)),
@@ -516,6 +520,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
 
     @objc private func reloadBrowser(_ sender: Any?) {
         splitVC.browserPane.reloadPage()
+    }
+
+    @objc private func openDecisionList(_ sender: Any?) {
+        handleBellButtonClick()
     }
 
     @objc private func commentOnSelection(_ sender: Any?) {
