@@ -128,9 +128,22 @@ func (m *machineClient) headingFocusInput(event input.Event) (bool, error) {
 	}
 	focus := *m.headingFocus
 	code := event.Key.Code
-	if event.Key.Text == "+" {
+	if event.Key.Mod.Contains(uv.ModShift) && event.Key.ShiftedCode != 0 {
+		code = event.Key.ShiftedCode
+	} else if r := []rune(event.Key.Text); len(r) == 1 {
 		// + is a shifted key on most layouts.
-		code = '+'
+		code = r[0]
+	}
+	if (code == '+' || code == 'm') && m.activeCommandBound(event.Key) {
+		// The user's own command on this key keeps it.
+		m.headingFocus = nil
+		return false, m.paint()
+	}
+	if (code == '+' || code == 'm') && (!slices.Contains(m.sidebarStops(), focus) || !m.headingDrawn(focus)) {
+		// The heading went away (a machine removed, a section emptied).
+		m.consumeWorkspaceKey(event.Key.Code)
+		m.headingFocus = nil
+		return true, m.paint()
 	}
 	if event.Key.Mod&^uv.ModShift == 0 {
 		switch code {
@@ -164,6 +177,13 @@ func (m *machineClient) headingFocusInput(event input.Event) (bool, error) {
 	}
 	m.headingFocus = nil
 	return false, m.paint()
+}
+
+// activeCommandBound reports a keys.command of the active machine on this
+// key, typed without the prefix.
+func (m *machineClient) activeCommandBound(key uv.Key) bool {
+	active := m.endpoints[m.active]
+	return active != nil && active.snapshot != nil && workspaceCycleCommand(active.snapshot.SidebarConfig, key)
 }
 
 // openMachineHeadingMenu opens what right-clicking the machine's heading

@@ -39,6 +39,13 @@ func (a *App) configuredKey(k uv.Key, prefix bool) bool {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	// A binding the user wrote wins over a default on the same chord (an
+	// explicit new_tab = "prefix+m" over main_menu's default).
+	sort.SliceStable(names, func(i, j int) bool {
+		_, iSet := a.sidebarConfig.Keys.Actions[names[i]]
+		_, jSet := a.sidebarConfig.Keys.Actions[names[j]]
+		return iSet && !jSet
+	})
 	for _, name := range names {
 		if strings.HasPrefix(name, "navigate_") || (name == "remote_image_paste" || name == "fullscreen" || name == "workspace_search") {
 			continue

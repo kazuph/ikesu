@@ -598,8 +598,14 @@ func (a *App) activateMenu(i int) {
 	case menuTab:
 		switch m.m.Items[i].Label {
 		case "Rename":
-			_ = a.exec(model.CmdSelectTab{Workspace: m.ws, Tab: m.tab})
-			a.openRenameTabDialog(m.ws, m.tab)
+			// Resolve the tab by id: another client may have reordered tabs.
+			wi, ti := a.tabIndexByID(m.tabID)
+			if wi < 0 {
+				a.ShowToast("rename failed", "the tab no longer exists", "error", a.focusedPane())
+				break
+			}
+			_ = a.exec(model.CmdSelectTab{Workspace: wi, Tab: ti})
+			a.openRenameTabDialog(wi, ti)
 		case "New tab":
 			_ = a.exec(model.CmdNewTab{Workspace: m.ws})
 		case menuMoveTabLeft, menuMoveTabRight, menuMoveTabToSpace:
@@ -622,7 +628,13 @@ func (a *App) activateMenu(i int) {
 				a.openTabSpaceMenu(m.m.X, m.m.Y, wi, ti)
 			}
 		case "Close tab":
-			a.closeTabAt(m.ws, m.tab)
+			// Resolve the tab by id: closing the wrong tab ends its panes.
+			wi, ti := a.tabIndexByID(m.tabID)
+			if wi < 0 {
+				a.ShowToast("close failed", "the tab no longer exists", "error", a.focusedPane())
+				break
+			}
+			a.closeTabAt(wi, ti)
 		}
 	case menuMove:
 		if i < len(m.actions) && m.actions[i] != nil {

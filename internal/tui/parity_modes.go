@@ -15,7 +15,7 @@ func (a *App) modeHint() string {
 		return " RESIZE   h/l width  j/k height  esc done"
 	}
 	if a.workspaceNavigate && (!a.serverUI || a.navigateHint) {
-		return " NAVIGATE  esc back  up / down ws  ⇥ pane  m menu  ⇧↑↓ move  + new  [ ] check  J jobs  L log  g navigator  c new tab  v split│  - split─  x close  z zoom  r resize  ? keybinds  s settings"
+		return " NAVIGATE  esc back  up / down ws  ⇥ pane  m menu  ⇧↑↓ move  + new  < > check  i jobs  I log  g navigator  c new tab  v split│  - split─  x close  z zoom  r resize  ? keybinds  s settings"
 	}
 	return ""
 }
