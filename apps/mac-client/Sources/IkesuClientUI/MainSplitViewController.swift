@@ -192,6 +192,11 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
     /// them on the window (a focused button or viewer in the browser went away).
     private var lastKeySide: PaneFocusSide = .none
     private var takeBackScheduled = false
+    /// One take-back per drop: set when it ran, cleared when a pane takes the
+    /// keys again. Keeps a refused take-back from retrying forever.
+    private var takeBackSpent = false
+    /// How many times the browser tried to take dropped keys back (for tests).
+    private(set) var takeBackAttempts = 0
 
     /// Puts the focus border on the side that takes the keys. Called whenever
     /// the first responder, the key window or the layout changes.
@@ -200,15 +205,20 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         let responder = responderSide
         if responder != .none {
             lastKeySide = responder
-        } else if lastKeySide == .browser, !isBrowserCollapsed, !takeBackScheduled,
+            takeBackSpent = false
+        } else if lastKeySide == .browser, !isBrowserCollapsed, !takeBackScheduled, !takeBackSpent,
                   let window = view.window, BrowserPaneViewController.keysDropped(in: window) {
             // Let the browser finish what it is showing, then take the keys back
-            // unless something else took them meanwhile.
+            // once, unless something else took them meanwhile.
             takeBackScheduled = true
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.takeBackScheduled = false
+                // Hold the reservation until the attempt is over: the attempt
+                // itself refreshes this border.
+                defer { self.takeBackScheduled = false }
                 guard !self.isBrowserCollapsed, self.lastKeySide == .browser else { return }
+                self.takeBackSpent = true
+                self.takeBackAttempts += 1
                 self.browserPane.takeBackDroppedKeys()
             }
         }

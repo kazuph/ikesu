@@ -712,6 +712,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     /// went away. Called by the window when the keys fell to the window itself.
     func takeBackDroppedKeys() {
         guard let window = view.window, Self.keysDropped(in: window) else { return }
+        // Only a page or viewer that is shown in this window can take them.
+        let target: NSView = visibleMarkup?.canvas ?? webView
+        guard target.window === window, !target.isHiddenOrHasHiddenAncestor else { return }
         focusBrowserContent()
     }
 
