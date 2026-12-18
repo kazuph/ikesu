@@ -27,7 +27,13 @@ func TestRepeatUsesPreviousMultibyteCharacter(t *testing.T) {
 	// character printed before it.
 	e := NewEmulator(20, 2)
 	_, _ = e.WriteString("A👍🏽\x1b[3b")
-	if got := strings.TrimRight(strings.SplitN(e.String(), "\n", 2)[0], " "); strings.Contains(got, "AA") {
-		t.Errorf("multi-rune cluster repeated the earlier character: %q", got)
+	if got := strings.TrimRight(strings.SplitN(e.String(), "\n", 2)[0], " "); got != "A👍🏽" || e.lastChar != 0 {
+		t.Errorf("multi-rune cluster: line %q lastChar %q, want %q and nothing to repeat", got, e.lastChar, "A👍🏽")
+	}
+	// A printed U+FFFD is a character like any other.
+	e = NewEmulator(20, 2)
+	_, _ = e.WriteString("A\uFFFD\x1b[2b")
+	if got := strings.TrimRight(strings.SplitN(e.String(), "\n", 2)[0], " "); got != "A\uFFFD\uFFFD\uFFFD" {
+		t.Errorf("U+FFFD: %q", got)
 	}
 }
