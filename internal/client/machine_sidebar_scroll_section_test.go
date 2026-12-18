@@ -133,6 +133,15 @@ func TestMachineSidebarWorkspaceKeysCrossSectionBoundary(t *testing.T) {
 		key   rune
 		index int
 	}{{'j', 1}, {'k', 0}} {
+		// Crossing into the other section stops at its heading first,
+		// leaving any earlier switch as it was.
+		before := m.pending
+		if err := m.input(cycleKey(step.key)); err != nil {
+			t.Fatal(err)
+		}
+		if m.pending != before || m.headingFocus == nil || m.headingFocus.Kind != render.StopSection || m.headingFocus.Section != model.SectionWork {
+			t.Fatalf("key %c did not stop at the work heading: %+v", step.key, m.headingFocus)
+		}
 		if err := m.input(cycleKey(step.key)); err != nil {
 			t.Fatal(err)
 		}

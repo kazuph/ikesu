@@ -180,11 +180,13 @@ type Input struct {
 	// first pane, shown as the full density card's third line.
 	WorkspacePreviews map[int]string
 	SelectedWorkspace *int
-	DropIndex         *int
-	DragSection       model.Section
-	DraggedWorkspace  int
-	Dragging          bool
-	DragFromGit       bool
+	// SectionKeyFocus is the section heading ⌘J/⌘K rests on.
+	SectionKeyFocus  model.Section
+	DropIndex        *int
+	DragSection      model.Section
+	DraggedWorkspace int
+	Dragging         bool
+	DragFromGit      bool
 
 	Navigator           *Navigator
 	Settings            *Settings

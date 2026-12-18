@@ -184,6 +184,9 @@ func hiddenSizeNavigation(t *testing.T, a *App, v *Viewer) {
 	if v.workspace != a.st.Workspaces[1].ID {
 		t.Fatal("workspace click did not select second workspace")
 	}
+	// Wrapping to the first space stops at the "spaces" heading first;
+	// neither press may change the recorded sizes.
+	navigate([]byte{2, 'o'})
 	navigate([]byte{2, 'o'})
 	if v.workspace != a.st.Workspaces[0].ID {
 		t.Fatal("workspace key did not return to first workspace")
