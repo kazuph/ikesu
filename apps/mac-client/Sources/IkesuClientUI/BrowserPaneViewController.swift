@@ -1397,18 +1397,27 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         let target = BrowserDownloadPolicy.uniqueDestinationURL(in: folder, suggestedFilename: name)
         if shown.mimeType.hasPrefix("image/") || shown.mimeType == "application/pdf", webView.url == shown.url {
             webView.createWebArchiveData { result in
-                guard let archive = try? result.get(),
-                      let plist = try? PropertyListSerialization.propertyList(from: archive, format: nil) as? [String: Any],
-                      let resource = plist["WebMainResource"] as? [String: Any],
-                      let data = resource["WebResourceData"] as? Data, !data.isEmpty else {
+                guard let archive = try? result.get() else {
                     fail(BrowserFileActions.Failure.badResponse("表示中のデータを取り出せませんでした"))
                     return
                 }
-                do {
-                    try data.write(to: target)
-                    completion(.success((target, folder)))
-                } catch {
-                    fail(error)
+                // Parsing and writing a large PDF stays off the main thread.
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let written: Result<URL, Error> = Result {
+                        guard let plist = try PropertyListSerialization.propertyList(from: archive, format: nil) as? [String: Any],
+                              let resource = plist["WebMainResource"] as? [String: Any],
+                              let data = resource["WebResourceData"] as? Data, !data.isEmpty else {
+                            throw BrowserFileActions.Failure.badResponse("表示中のデータを取り出せませんでした")
+                        }
+                        try data.write(to: target)
+                        return target
+                    }
+                    DispatchQueue.main.async {
+                        switch written {
+                        case .success(let file): completion(.success((file, folder)))
+                        case .failure(let error): fail(error)
+                        }
+                    }
                 }
             }
             return
@@ -1437,6 +1446,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             guard let self else { return }
             switch result {
             case .failure(let error):
+                // A failure of an older copy says nothing over a newer one.
+                guard sequence == self.copySequence else { return }
                 self.commentTray.showStatus(success: false, message: "コピーできませんでした: \(error.localizedDescription)")
             case .success(let got):
                 let isImage = shown.mimeType.hasPrefix("image/")
@@ -1458,9 +1469,11 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
                                 self.commentTray.showStatus(success: false, message: "コピーできませんでした")
                                 return
                             }
-                            // The last remote copy stays for pasting; the one before it goes.
-                            if let old = self.lastCopiedFetchFolder, old != got.folder { try? FileManager.default.removeItem(at: old) }
-                            self.lastCopiedFetchFolder = got.folder
+                            // The last remote copy stays for pasting; the one before it
+                            // goes, unless the file just copied lives in it.
+                            let keep = got.folder ?? BrowserFileActions.fetchFolder(containing: got.file)
+                            if let old = self.lastCopiedFetchFolder, old != keep { try? FileManager.default.removeItem(at: old) }
+                            self.lastCopiedFetchFolder = keep
                             let name = got.file.lastPathComponent
                             self.commentTray.showStatus(success: true, message: copy.pictureMissing ? "ファイルとしてコピーしました（絵にはできませんでした）: \(name)" : "コピーしました: \(name)")
                         }
