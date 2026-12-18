@@ -97,6 +97,8 @@ type MachineSidebar struct {
 	Collapsed map[string]bool
 	// RightCollapsed hides a machine's agent or job rows in the right list.
 	RightCollapsed map[string]bool
+	// KeyFocus is the heading ⌘J/⌘K stopped at; Enter folds it.
+	KeyFocus *SidebarStop
 }
 
 func (m *MachineSidebar) connectionDim() bool {
@@ -165,126 +167,7 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 	if bands && s.SidebarArea().W > model.SidebarMinDefault {
 		indent = machineGuideWidth
 	}
-	rows := []machineRow{}
-	if m.Oyagoi != nil {
-		rows = append(rows, machineRow{oyagoi: true})
-		if !bands {
-			rows = append(rows, machineRow{row: SidebarRow{Kind: RowRule}})
-		}
-		if m.Oyagoi.Machine != "" && !m.Oyagoi.Collapsed {
-			if m.Oyagoi.Offline {
-				label := m.Oyagoi.Machine
-				for _, group := range m.Groups {
-					if group.ID == m.Oyagoi.Machine {
-						label = group.Label
-						break
-					}
-				}
-				rows = append(rows, machineRow{offline: true, offlineLabel: fmt.Sprintf("s%d %s", m.Oyagoi.Workspace, label)})
-			} else {
-				for gi, group := range m.Groups {
-					if group.ID != m.Oyagoi.Machine || group.Input == nil {
-						continue
-					}
-					// The HQ card uses the endpoint's configured card density.
-					card := func(wi int) {
-						for _, row := range WorkspaceCardRows(group.Input.State, group.Input.SidebarConfig, wi) {
-							if bands && row.Kind == RowBlank {
-								continue
-							}
-							rows = append(rows, machineRow{group: gi, row: row, hqWorkspace: row.Kind != RowBlank})
-						}
-					}
-					if wi := m.Oyagoi.WorkspaceIndex; wi != nil && *wi >= 0 && *wi < len(group.Input.State.Workspaces) && group.Input.State.Workspaces[*wi].ID == m.Oyagoi.Workspace {
-						card(*wi)
-					} else if wi == nil {
-						for wi, ws := range group.Input.State.Workspaces {
-							if ws.ID == m.Oyagoi.Workspace {
-								card(wi)
-								break
-							}
-						}
-					}
-				}
-			}
-		}
-		if bands {
-			for range machineGapRows {
-				rows = append(rows, machineRow{gap: true})
-			}
-		} else if rows[len(rows)-1].row.Kind != RowRule {
-			rows = append(rows, machineRow{row: SidebarRow{Kind: RowRule}})
-		}
-	}
-	for gi, group := range m.Groups {
-		if bands {
-			if gi > 0 {
-				for range machineGapRows {
-					rows = append(rows, machineRow{gap: true})
-				}
-			}
-			rows = append(rows, machineRow{group: gi, header: true})
-		} else if gi > 0 {
-			rows = append(rows,
-				machineRow{group: gi, row: SidebarRow{Kind: RowRule}},
-				machineRow{group: gi, header: true},
-				machineRow{group: gi, row: SidebarRow{Kind: RowRule}},
-			)
-		}
-		for _, line := range stallLines[gi] {
-			rows = append(rows, machineRow{group: gi, statusLine: line})
-		}
-		if group.Input == nil || (bands || gi > 0) && group.isCollapsed(m.Collapsed) {
-			continue
-		}
-		in := group.Input
-		source := SidebarRows(in.State, in.Panes, in.SidebarConfig)
-		cardGaps := 0
-		skipRule := false
-		for _, row := range source[2:] {
-			if row.Kind == RowSep {
-				break
-			}
-			if m.Oyagoi != nil && m.Oyagoi.HideOriginal && group.ID == m.Oyagoi.Machine && row.isWorkspaceCard() && in.State.Workspaces[row.Ws].ID == m.Oyagoi.Workspace {
-				continue
-			}
-			if !bands && gi > 0 && row.Kind == RowSection && row.Section == model.SectionNone {
-				skipRule = true
-				continue
-			}
-			if skipRule && row.Kind == RowRule {
-				skipRule = false
-				continue
-			}
-			if bands {
-				switch row.Kind {
-				case RowRule:
-					continue
-				case RowSection:
-					cardGaps = 0
-					rows = append(rows, machineRow{group: gi, gap: true, indented: indent > 0})
-				case RowCardBlank:
-					// Preview updates must not move the following cards or their hit targets.
-					continue
-				case RowBlank:
-					// Keep configured spacing only between visible cards.
-					if rows[len(rows)-1].row.isWorkspaceCard() {
-						cardGaps = in.SidebarConfig.UI.Sidebar.Spaces.RowGap
-					}
-					continue
-				case RowWorkspace:
-					for range cardGaps {
-						rows = append(rows, machineRow{group: gi, row: SidebarRow{Kind: RowBlank}, indented: indent > 0})
-					}
-					cardGaps = 0
-				case RowAgent, RowSep, RowTitle, RowGit, RowJob, RowMobileSpaces,
-					RowMobileNewWorkspace, RowMobileTabs, RowMobileNewTab, RowMobileTab,
-					RowMobileMenu, RowMobileMenuItem, RowMobileOyagoi, RowMobileForeignOyagoi:
-				}
-			}
-			rows = append(rows, machineRow{group: gi, row: row, indented: indent > 0})
-		}
-	}
+	rows := m.buildRows(active, stallLines, bands, indent)
 	cards, lastCard, maxNumber := 0, 0, 0
 	rankGroup := -1
 	var ranks sidebarSpaceRanks
@@ -469,6 +352,11 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 				}
 			}
 		}
+		if m.KeyFocus != nil {
+			if stop, ok := entry.headingStop(m.Groups); ok && stop == *m.KeyFocus {
+				drawMachineSelection(f, area.X, y, area.W)
+			}
+		}
 		m.Hits = append(m.Hits, hit)
 		if entry.row.Kind == RowSection {
 			var targetSection model.Section
@@ -649,4 +537,258 @@ func machineRowBackground(f *Frame, x, y, width int) {
 			cell.Style.Bg = f.Palette.PopupBG
 		}
 	}
+}
+
+// buildRows lists the left sidebar entries in drawing order: the HQ
+// heading and card, then each machine's heading, section headings and
+// space cards. Both the drawing and the keyboard stops use it.
+func (m *MachineSidebar) buildRows(active Input, stallLines map[int][]string, bands bool, indent int) []machineRow {
+	rows := []machineRow{}
+	if m.Oyagoi != nil {
+		rows = append(rows, machineRow{oyagoi: true})
+		if !bands {
+			rows = append(rows, machineRow{row: SidebarRow{Kind: RowRule}})
+		}
+		if m.Oyagoi.Machine != "" && !m.Oyagoi.Collapsed {
+			if m.Oyagoi.Offline {
+				label := m.Oyagoi.Machine
+				for _, group := range m.Groups {
+					if group.ID == m.Oyagoi.Machine {
+						label = group.Label
+						break
+					}
+				}
+				rows = append(rows, machineRow{offline: true, offlineLabel: fmt.Sprintf("s%d %s", m.Oyagoi.Workspace, label)})
+			} else {
+				for gi, group := range m.Groups {
+					if group.ID != m.Oyagoi.Machine || group.Input == nil {
+						continue
+					}
+					// The HQ card uses the endpoint's configured card density.
+					card := func(wi int) {
+						for _, row := range WorkspaceCardRows(group.Input.State, group.Input.SidebarConfig, wi) {
+							if bands && row.Kind == RowBlank {
+								continue
+							}
+							rows = append(rows, machineRow{group: gi, row: row, hqWorkspace: row.Kind != RowBlank})
+						}
+					}
+					if wi := m.Oyagoi.WorkspaceIndex; wi != nil && *wi >= 0 && *wi < len(group.Input.State.Workspaces) && group.Input.State.Workspaces[*wi].ID == m.Oyagoi.Workspace {
+						card(*wi)
+					} else if wi == nil {
+						for wi, ws := range group.Input.State.Workspaces {
+							if ws.ID == m.Oyagoi.Workspace {
+								card(wi)
+								break
+							}
+						}
+					}
+				}
+			}
+		}
+		if bands {
+			for range machineGapRows {
+				rows = append(rows, machineRow{gap: true})
+			}
+		} else if rows[len(rows)-1].row.Kind != RowRule {
+			rows = append(rows, machineRow{row: SidebarRow{Kind: RowRule}})
+		}
+	}
+	for gi, group := range m.Groups {
+		if bands {
+			if gi > 0 {
+				for range machineGapRows {
+					rows = append(rows, machineRow{gap: true})
+				}
+			}
+			rows = append(rows, machineRow{group: gi, header: true})
+		} else if gi > 0 {
+			rows = append(rows,
+				machineRow{group: gi, row: SidebarRow{Kind: RowRule}},
+				machineRow{group: gi, header: true},
+				machineRow{group: gi, row: SidebarRow{Kind: RowRule}},
+			)
+		}
+		for _, line := range stallLines[gi] {
+			rows = append(rows, machineRow{group: gi, statusLine: line})
+		}
+		if group.Input == nil || (bands || gi > 0) && group.isCollapsed(m.Collapsed) {
+			continue
+		}
+		in := group.Input
+		source := SidebarRows(in.State, in.Panes, in.SidebarConfig)
+		cardGaps := 0
+		skipRule := false
+		for _, row := range source[2:] {
+			if row.Kind == RowSep {
+				break
+			}
+			if m.Oyagoi != nil && m.Oyagoi.HideOriginal && group.ID == m.Oyagoi.Machine && row.isWorkspaceCard() && in.State.Workspaces[row.Ws].ID == m.Oyagoi.Workspace {
+				continue
+			}
+			if !bands && gi > 0 && row.Kind == RowSection && row.Section == model.SectionNone {
+				skipRule = true
+				continue
+			}
+			if skipRule && row.Kind == RowRule {
+				skipRule = false
+				continue
+			}
+			if bands {
+				switch row.Kind {
+				case RowRule:
+					continue
+				case RowSection:
+					cardGaps = 0
+					rows = append(rows, machineRow{group: gi, gap: true, indented: indent > 0})
+				case RowCardBlank:
+					// Preview updates must not move the following cards or their hit targets.
+					continue
+				case RowBlank:
+					// Keep configured spacing only between visible cards.
+					if rows[len(rows)-1].row.isWorkspaceCard() {
+						cardGaps = in.SidebarConfig.UI.Sidebar.Spaces.RowGap
+					}
+					continue
+				case RowWorkspace:
+					for range cardGaps {
+						rows = append(rows, machineRow{group: gi, row: SidebarRow{Kind: RowBlank}, indented: indent > 0})
+					}
+					cardGaps = 0
+				case RowAgent, RowSep, RowTitle, RowGit, RowJob, RowMobileSpaces,
+					RowMobileNewWorkspace, RowMobileTabs, RowMobileNewTab, RowMobileTab,
+					RowMobileMenu, RowMobileMenuItem, RowMobileOyagoi, RowMobileForeignOyagoi:
+				}
+			}
+			rows = append(rows, machineRow{group: gi, row: row, indented: indent > 0})
+		}
+	}
+	return rows
+}
+
+// SidebarStopKind names what a keyboard stop in the left sidebar is.
+type SidebarStopKind int
+
+const (
+	// StopWorkspace is a space card. Moving onto it switches to the space.
+	StopWorkspace SidebarStopKind = iota
+	// StopOyagoi is the 🎏 HQ heading.
+	StopOyagoi
+	// StopMachine is a machine heading (local, mini, ...).
+	StopMachine
+	// StopSection is a section heading (⭐ favorites, 💼 work, ...).
+	StopSection
+)
+
+// SidebarStop is one place ⌘J/⌘K (next_workspace / previous_workspace)
+// stops at. Headings are stops so they can be folded with Enter.
+type SidebarStop struct {
+	Kind    SidebarStopKind
+	Machine string
+	Section model.Section
+	// Workspace is the space ID of a StopWorkspace.
+	Workspace int
+	// Oyagoi marks the HQ card of a StopWorkspace.
+	Oyagoi bool
+}
+
+// IsHeading reports whether the stop is a heading rather than a space.
+func (s SidebarStop) IsHeading() bool { return s.Kind != StopWorkspace }
+
+// KeyboardStops lists the left sidebar stops in drawing order. Folded
+// headings stay, and the spaces they hide are left out.
+func (m *MachineSidebar) KeyboardStops(active Input) []SidebarStop {
+	if len(m.Groups) == 0 || len(m.Groups) == 1 && m.Oyagoi == nil || active.State == nil {
+		return nil
+	}
+	s := active.State
+	indent := 0
+	bands := len(m.Groups) > 1 && active.SidebarConfig.MachineSidebarStyle() == config.MachineSidebarBands
+	if bands && s.SidebarArea().W > model.SidebarMinDefault {
+		indent = machineGuideWidth
+	}
+	var stops []SidebarStop
+	for _, entry := range m.buildRows(active, nil, bands, indent) {
+		if stop, ok := entry.headingStop(m.Groups); ok {
+			stops = append(stops, stop)
+			continue
+		}
+		switch {
+		case entry.offline, entry.gap, entry.statusLine != "", entry.header, entry.oyagoi:
+		case entry.row.Kind == RowWorkspace:
+			group := m.Groups[entry.group]
+			if group.Input == nil || group.Input.State == nil || entry.row.Ws < 0 || entry.row.Ws >= len(group.Input.State.Workspaces) {
+				continue
+			}
+			if entry.hqWorkspace && m.Oyagoi != nil && !m.Oyagoi.HideOriginal {
+				// The space also has its own row below; stop there only.
+				continue
+			}
+			stops = append(stops, SidebarStop{Kind: StopWorkspace, Machine: group.ID, Workspace: group.Input.State.Workspaces[entry.row.Ws].ID, Oyagoi: entry.hqWorkspace})
+		}
+	}
+	return stops
+}
+
+// headingStop is the keyboard stop of a heading row.
+func (r machineRow) headingStop(groups []MachineGroup) (SidebarStop, bool) {
+	switch {
+	case r.oyagoi:
+		return SidebarStop{Kind: StopOyagoi}, true
+	case r.offline, r.gap, r.statusLine != "":
+		return SidebarStop{}, false
+	case r.header:
+		return SidebarStop{Kind: StopMachine, Machine: groups[r.group].ID}, true
+	case r.row.Kind == RowSection:
+		return SidebarStop{Kind: StopSection, Machine: groups[r.group].ID, Section: r.row.Section}, true
+	}
+	return SidebarStop{}, false
+}
+
+// ScrollToShow returns a left list scroll that places the heading stop on
+// screen, changing the current scroll as little as possible. The two rows
+// the "check" lines may take are kept free.
+func (m *MachineSidebar) ScrollToShow(active Input, stop SidebarStop) int {
+	if active.State == nil || !stop.IsHeading() {
+		return m.Scroll
+	}
+	s := active.State
+	indent := 0
+	bands := len(m.Groups) > 1 && active.SidebarConfig.MachineSidebarStyle() == config.MachineSidebarBands
+	if bands && s.SidebarArea().W > model.SidebarMinDefault {
+		indent = machineGuideWidth
+	}
+	rows := m.buildRows(active, nil, bands, indent)
+	target, cards := -1, 0
+	for i, entry := range rows {
+		if got, ok := entry.headingStop(m.Groups); ok && got == stop {
+			target = i
+		}
+		if !entry.fixed() {
+			cards++
+		}
+	}
+	if target < 0 {
+		return m.Scroll
+	}
+	height := max(1, SidebarWorkspaceRect(s).H-2)
+	shown := func(scroll int) bool {
+		ys, _ := placeMachineRows(rows, scroll, 0, height, bands)
+		return ys[target] >= 0
+	}
+	current := max(0, min(m.Scroll, cards))
+	if shown(current) {
+		return m.Scroll
+	}
+	for scroll := current + 1; scroll <= cards; scroll++ {
+		if shown(scroll) {
+			return scroll
+		}
+	}
+	for scroll := current - 1; scroll >= 0; scroll-- {
+		if shown(scroll) {
+			return scroll
+		}
+	}
+	return m.Scroll
 }

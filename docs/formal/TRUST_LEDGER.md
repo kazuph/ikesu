@@ -672,9 +672,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 60 パッケージ（テスト構成を含む）、1897 ファイル。
+- linux/amd64 の解析対象は 60 パッケージ（テスト構成を含む）、1900 ファイル。
 
-- darwin/arm64 の解析対象は 60 パッケージ（テスト構成を含む）、1905 ファイル。
+- darwin/arm64 の解析対象は 60 パッケージ（テスト構成を含む）、1908 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -692,7 +692,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/childenv | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/claudeteam | 0 | 2 | 1 | 3 | 2 | 1 | 3 |
 | github.com/kazuph/ikesu/internal/cli | 32 | 48 | 7 | 7 | 48 | 7 | 7 |
-| github.com/kazuph/ikesu/internal/client | 61 | 43 | 332 | 350 | 44 | 332 | 350 |
+| github.com/kazuph/ikesu/internal/client | 64 | 43 | 343 | 360 | 44 | 343 | 360 |
 | github.com/kazuph/ikesu/internal/config | 0 | 5 | 4 | 5 | 5 | 4 | 5 |
 | github.com/kazuph/ikesu/internal/copybuf | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/detect | 1 | 3 | 3 | 3 | 3 | 3 | 3 |
@@ -711,7 +711,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/notify | 0 | 2 | 1 | 1 | 2 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/platform | 7 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/plugin | 5 | 5 | 2 | 3 | 5 | 2 | 3 |
-| github.com/kazuph/ikesu/internal/render | 4 | 32 | 81 | 112 | 32 | 81 | 112 |
+| github.com/kazuph/ikesu/internal/render | 4 | 32 | 82 | 113 | 32 | 82 | 113 |
 | github.com/kazuph/ikesu/internal/runtime | 38 | 41 | 43 | 75 | 42 | 43 | 75 |
 | github.com/kazuph/ikesu/internal/sandbox | 3 | 6 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 13 | 25 | 3 | 13 | 25 |
@@ -720,7 +720,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/sidebarplugin | 1 | 2 | 4 | 8 | 2 | 4 | 8 |
 | github.com/kazuph/ikesu/internal/snapshot | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/teststate | 1 | 0 | 2 | 2 | 0 | 2 | 2 |
-| github.com/kazuph/ikesu/internal/tui | 163 | 54 | 62 | 120 | 54 | 62 | 120 |
+| github.com/kazuph/ikesu/internal/tui | 164 | 54 | 62 | 120 | 54 | 62 | 120 |
 | github.com/kazuph/ikesu/internal/weblink | 1 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/worktree | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/tests/e2e | 59 | 81 | 2 | 2 | 92 | 2 | 2 |
@@ -730,7 +730,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 809 | 958 | 796 | 1124 | 972 | 796 | 1126 |
+| 合計 | 813 | 958 | 808 | 1135 | 972 | 808 | 1137 |
 
 ## 有界全数検査 (1 件)
 
@@ -740,9 +740,9 @@ Go 1.27.5、スキーマ 2
 
 - github.com/kazuph/ikesu/internal/layout（テスト 11 ファイル） `89c57e143b30aa24b24aa5a2bb9e9b7c870030c8a2fb521d8ff6e9cde83bd69b`
 
-- github.com/kazuph/ikesu/internal/render（テスト 148 ファイル） `4115e414797da5b402f837a6a4cb1705639da46b7271de5ae83083cc2e259855`
+- github.com/kazuph/ikesu/internal/render（テスト 149 ファイル） `de0c38622ba1925ffc8375a6207f5ed48b9ff5d030b1b78e92c975d111adfa57`
 
-- github.com/kazuph/ikesu/internal/tui（テスト 192 ファイル） `b9c53649489f80514345ce1b9b2f089080a052286797ba66c758fc83d922cd2a`
+- github.com/kazuph/ikesu/internal/tui（テスト 193 ファイル） `311ab822fbd15644baedc325ae877fd15c52673e4f2719b89033c2f47d850a97`
 
 ## Lean 4 の定理 (15 件)
 

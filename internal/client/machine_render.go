@@ -137,6 +137,7 @@ func (m *machineClient) paint() error {
 	} else if m.sidebar.PaneStatusInline {
 		m.sidebar.PaneStatus = []string{machineDisplayReason(e)}
 	}
+	m.sidebar.KeyFocus = m.headingFocus
 	m.sidebar.Groups = m.sidebar.Groups[:0]
 	m.sidebar.Active = m.active
 	m.sidebar.Oyagoi = nil
