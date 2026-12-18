@@ -404,6 +404,8 @@ func (a *App) headingFocusKey(k uv.Key) bool {
 				return true
 			}
 			a.toggleSection(section)
+			// Folding resets the list scroll; keep the heading in view.
+			a.revealSidebarHeading(section)
 			return true
 		case uv.KeyEscape:
 			a.sidebarHeadingFocus = ""

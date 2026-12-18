@@ -2,6 +2,7 @@ package client
 
 import (
 	"os"
+	"time"
 	"path/filepath"
 	"testing"
 
@@ -156,6 +157,9 @@ func TestHeadingFocusEnterFoldsHQ(t *testing.T) {
 		t.Fatalf("HQ heading is not the first stop: %+v", stops)
 	}
 	m.headingFocus = &render.SidebarStop{Kind: render.StopOyagoi}
+	if err := m.paint(); err != nil {
+		t.Fatal(err)
+	}
 	if err := m.input(headingKey(uv.KeyEnter)); err != nil {
 		t.Fatal(err)
 	}
@@ -180,14 +184,30 @@ func TestHeadingKeysDoNotHoldBackApproval(t *testing.T) {
 			t.Fatalf("%+v counted as typing", event.Key)
 		}
 	}
-	// One machine alone: the server keeps the heading, the client only sees it.
-	local.snapshot.SectionKeyFocus = model.SectionNone
-	if !m.sidebarNavigationKey(local, headingKey(uv.KeyEnter)) || m.sidebarNavigationKey(local, headingKey('a')) {
-		t.Fatal("server heading keys misclassified")
+	// A key the client does not take stays typing, even if the server may
+	// use it for a heading: the client cannot know that in time.
+	if err := m.input(headingKey('a')); err != nil {
+		t.Fatal(err)
 	}
-	local.snapshot.SectionKeyFocus = ""
-	if m.sidebarNavigationKey(local, headingKey(uv.KeyEnter)) {
-		t.Fatal("plain Enter treated as navigation")
+	if len(local.approvalInput) != 1 {
+		t.Fatal("a letter was not counted as typing")
+	}
+	before := local.approvalInput
+	stamp := map[string]time.Time{}
+	for k, v := range before {
+		stamp[k] = v
+	}
+	local.processedInput = local.connection.lastSentInput()
+	if err := m.input(cycleKey('j')); err != nil {
+		t.Fatal(err)
+	}
+	if m.headingFocus == nil && m.pending == nil {
+		t.Fatal("cycle key not handled")
+	}
+	for k, v := range stamp {
+		if !local.approvalInput[k].Equal(v) {
+			t.Fatal("a sidebar move replaced the last typing time")
+		}
 	}
 }
 
@@ -213,5 +233,21 @@ func TestStaleHeadingEnterDoesNothing(t *testing.T) {
 	}
 	if m.headingFocus != nil || len(queued(m.endpoints["local"], "section_toggle")) != 0 || len(queued(m.endpoints["local"], "input")) != 0 {
 		t.Fatal("stale heading folded or leaked Enter")
+	}
+}
+
+// With one machine the server keeps the heading. The client cannot know in
+// time whether the server used Enter, so Enter still counts as typing.
+func TestServerHeadingEnterStillCountsAsTyping(t *testing.T) {
+	t.Parallel()
+	m := headingFixture(t)
+	m.order = []string{"local"}
+	local := m.endpoints["local"]
+	local.snapshot.SectionKeyFocus = model.SectionNone
+	if err := m.input(headingKey(uv.KeyEnter)); err != nil {
+		t.Fatal(err)
+	}
+	if len(local.approvalInput) != 1 {
+		t.Fatal("Enter sent to the server was not counted as typing")
 	}
 }
