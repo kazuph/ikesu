@@ -164,3 +164,54 @@ func TestHeadingFocusEnterFoldsHQ(t *testing.T) {
 		t.Fatalf("Enter did not fold HQ: %+v %v", got, err)
 	}
 }
+
+// Moving along the headings and folding one is not typing in the pane, so
+// the approval popup is not held back; a letter still is typing.
+func TestHeadingKeysDoNotHoldBackApproval(t *testing.T) {
+	t.Parallel()
+	m := headingFixture(t)
+	local := m.endpoints["local"]
+	local.snapshot.State.Active = 1
+	for _, event := range []input.Event{cycleKey('j'), headingKey(uv.KeyEnter), headingKey(uv.KeyEscape)} {
+		if err := m.input(event); err != nil {
+			t.Fatal(err)
+		}
+		if len(local.approvalInput) != 0 || len(m.endpoints["mini"].approvalInput) != 0 {
+			t.Fatalf("%+v counted as typing", event.Key)
+		}
+	}
+	// One machine alone: the server keeps the heading, the client only sees it.
+	local.snapshot.SectionKeyFocus = model.SectionNone
+	if !m.sidebarNavigationKey(local, headingKey(uv.KeyEnter)) || m.sidebarNavigationKey(local, headingKey('a')) {
+		t.Fatal("server heading keys misclassified")
+	}
+	local.snapshot.SectionKeyFocus = ""
+	if m.sidebarNavigationKey(local, headingKey(uv.KeyEnter)) {
+		t.Fatal("plain Enter treated as navigation")
+	}
+}
+
+// A heading that is not drawn never takes Enter.
+func TestHiddenSidebarHasNoHeadingStops(t *testing.T) {
+	t.Parallel()
+	m := headingFixture(t)
+	m.endpoints["local"].snapshot.State.SidebarVisible = false
+	for _, stop := range m.sidebarStops() {
+		if stop.IsHeading() {
+			t.Fatalf("hidden sidebar stops at %+v", stop)
+		}
+	}
+}
+
+// When the heading went away, Enter only leaves it.
+func TestStaleHeadingEnterDoesNothing(t *testing.T) {
+	t.Parallel()
+	m := headingFixture(t)
+	m.headingFocus = &render.SidebarStop{Kind: render.StopSection, Machine: "local", Section: model.SectionWork}
+	if err := m.input(headingKey(uv.KeyEnter)); err != nil {
+		t.Fatal(err)
+	}
+	if m.headingFocus != nil || len(queued(m.endpoints["local"], "section_toggle")) != 0 || len(queued(m.endpoints["local"], "input")) != 0 {
+		t.Fatal("stale heading folded or leaked Enter")
+	}
+}

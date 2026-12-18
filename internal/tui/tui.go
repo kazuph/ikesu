@@ -230,26 +230,29 @@ type App struct {
 	// headingNavSeq counts moves and folds on the sidebar headings.
 	headingNavSeq uint64
 	// headingReleases are key releases whose press a heading took.
-	headingReleases   map[rune]bool
-	navigateHint      bool
-	navigateSelected  int
-	inputEOF          bool // input close means quit (local mode)
-	windowBlurred     bool
-	detacher          func(reason string) // server mode: detach the client
-	sinkOn            func() bool         // nil = always draw
-	quitHook          func()              // runs on the loop right before Run returns
-	availHook         func(pid int)       // pane status changed; server flushes mail
-	changeHook        func()              // persistent state changed; server coalesces saves
-	upgradeHook       func([]api.UpgradeMachine) error
-	restartHook       func() // main menu "Restart server…" (server mode only)
-	snapshotHook      func(int) (string, error)
-	standaloneRestart bool
-	sessionCwds       map[int]string // derived once from the pane snapshots of a session read
-	jobsPanel         bool
-	jobScroll         int
-	jobRows           []render.JobRow
-	mobileSwitcher    bool
-	mobileScroll      int
+	headingReleases map[rune]bool
+	// lastInputHeadingOnly marks an input that only moved along or folded a
+	// sidebar heading, without selecting a tab.
+	lastInputHeadingOnly bool
+	navigateHint         bool
+	navigateSelected     int
+	inputEOF             bool // input close means quit (local mode)
+	windowBlurred        bool
+	detacher             func(reason string) // server mode: detach the client
+	sinkOn               func() bool         // nil = always draw
+	quitHook             func()              // runs on the loop right before Run returns
+	availHook            func(pid int)       // pane status changed; server flushes mail
+	changeHook           func()              // persistent state changed; server coalesces saves
+	upgradeHook          func([]api.UpgradeMachine) error
+	restartHook          func() // main menu "Restart server…" (server mode only)
+	snapshotHook         func(int) (string, error)
+	standaloneRestart    bool
+	sessionCwds          map[int]string // derived once from the pane snapshots of a session read
+	jobsPanel            bool
+	jobScroll            int
+	jobRows              []render.JobRow
+	mobileSwitcher       bool
+	mobileScroll         int
 	// switcherGeometry holds while the narrow switcher's input runs in the
 	// sidebar geometry; switcherPreferences saves after it is put back.
 	switcherGeometry, switcherPreferences bool

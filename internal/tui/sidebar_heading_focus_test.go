@@ -52,3 +52,46 @@ func TestCmdJKStopsAtSectionHeadingsAndEnterFolds(t *testing.T) {
 		t.Fatal("Esc did not just leave the heading")
 	}
 }
+
+// Paste, a non-cycle prefix command and RESIZE mode leave the heading, so a
+// later Enter is not taken by it.
+func TestSidebarHeadingLeftByPastePrefixAndCopy(t *testing.T) {
+	teststate.Lock(t)
+	for _, name := range []string{"paste", "prefix", "resize"} {
+		t.Run(name, func(t *testing.T) {
+			a := specRuntimeApp(t)
+			cfg, err := config.Decode([]byte("[keys]\nprefix=\"ctrl+t\"\nnext_workspace=\"cmd+j\"\nprevious_workspace=\"cmd+k\"\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.SetSidebarConfig(cfg, false)
+			a.exec(model.CmdNewWorkspace{Name: "second", Cwd: a.cwd})
+			a.exec(model.CmdSelectWorkspace{Index: 0})
+			if name == "resize" {
+				// The heading is reached while RESIZE is on; Enter belongs to RESIZE.
+				specFeed(a, "\x14r")
+			}
+			specFeed(a, "\x1b[107;9u")
+			if a.sidebarHeadingFocus == "" {
+				t.Fatal("cmd+k did not stop at the heading")
+			}
+			switch name {
+			case "paste":
+				specFeed(a, "\x1b[200~x\x1b[201~")
+			case "prefix":
+				specFeed(a, "\x14z")
+			case "resize":
+				if !a.resizeMode {
+					t.Fatal("resize mode did not start")
+				}
+			}
+			specFeed(a, "\r")
+			if a.st.CollapsedSections[model.SectionNone] {
+				t.Fatal("Enter folded the heading after it was left")
+			}
+			if name == "resize" && a.resizeMode {
+				t.Fatal("Enter did not reach RESIZE")
+			}
+		})
+	}
+}

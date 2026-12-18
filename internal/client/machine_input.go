@@ -161,7 +161,7 @@ func (m *machineClient) input(event input.Event) error {
 	if handled, err := m.headingFocusInput(event); handled || err != nil {
 		return err
 	}
-	if e := m.endpoints[m.active]; e != nil && e.snapshot != nil && e.snapshot.State != nil && (event.Kind == input.KindKey || event.Kind == input.KindPaste) && !e.guardApproval.takesKeys() {
+	if e := m.endpoints[m.active]; e != nil && e.snapshot != nil && e.snapshot.State != nil && (event.Kind == input.KindKey || event.Kind == input.KindPaste) && !e.guardApproval.takesKeys() && !m.sidebarNavigationKey(e, event) {
 		if e.approvalInput == nil {
 			e.approvalInput = make(map[string]time.Time)
 		}

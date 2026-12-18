@@ -30,6 +30,7 @@ func (a *App) onInput(ev input.Event) (selected bool) {
 	defer func() {
 		// Moving along the sidebar headings is navigation too, not pane input.
 		selected = a.tabSelectionSeq != selectionSeq || a.headingNavSeq != headingSeq
+		a.lastInputHeadingOnly = a.tabSelectionSeq == selectionSeq && a.headingNavSeq != headingSeq
 		if a.worktreeScreenRequest == request && (a.dialog != dialog || a.menu != menu || a.settings != settings || a.help != help || a.navigator != navigator || a.cm != copyMode || a.sel != selection) {
 			a.worktreeScreenRequest++
 		}
@@ -55,6 +56,7 @@ func (a *App) onInput(ev input.Event) (selected bool) {
 	case input.KindKey:
 		a.handleKey(ev.Key, ev.Raw)
 	case input.KindPaste:
+		a.leaveSidebarHeading()
 		if a.prune != nil {
 			return
 		}
@@ -128,6 +130,7 @@ func (a *App) onInput(ev input.Event) (selected bool) {
 		}
 		a.detectAll()
 	case input.KindBlur:
+		a.leaveSidebarHeading()
 		a.koiLocalActive = false
 		a.windowBlurred = true
 		a.cancelActiveMouseDrags()

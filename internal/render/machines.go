@@ -744,3 +744,51 @@ func (r machineRow) headingStop(groups []MachineGroup) (SidebarStop, bool) {
 	}
 	return SidebarStop{}, false
 }
+
+// ScrollToShow returns a left list scroll that places the heading stop on
+// screen, changing the current scroll as little as possible. The two rows
+// the "check" lines may take are kept free.
+func (m *MachineSidebar) ScrollToShow(active Input, stop SidebarStop) int {
+	if active.State == nil || !stop.IsHeading() {
+		return m.Scroll
+	}
+	s := active.State
+	indent := 0
+	bands := len(m.Groups) > 1 && active.SidebarConfig.MachineSidebarStyle() == config.MachineSidebarBands
+	if bands && s.SidebarArea().W > model.SidebarMinDefault {
+		indent = machineGuideWidth
+	}
+	rows := m.buildRows(active, nil, bands, indent)
+	target, cards := -1, 0
+	for i, entry := range rows {
+		if got, ok := entry.headingStop(m.Groups); ok && got == stop {
+			target = i
+		}
+		if !entry.fixed() {
+			cards++
+		}
+	}
+	if target < 0 {
+		return m.Scroll
+	}
+	height := max(1, SidebarWorkspaceRect(s).H-2)
+	shown := func(scroll int) bool {
+		ys, _ := placeMachineRows(rows, scroll, 0, height, bands)
+		return ys[target] >= 0
+	}
+	current := max(0, min(m.Scroll, cards))
+	if shown(current) {
+		return m.Scroll
+	}
+	for scroll := current + 1; scroll <= cards; scroll++ {
+		if shown(scroll) {
+			return scroll
+		}
+	}
+	for scroll := current - 1; scroll >= 0; scroll-- {
+		if shown(scroll) {
+			return scroll
+		}
+	}
+	return m.Scroll
+}
