@@ -19,6 +19,7 @@ type MachineGroup struct {
 	ID, Label, Status, Reason string
 	Input                     *Input
 	InputStalled              bool
+	ConnectFailed             bool
 	// Input may still hold a snapshot from a previous connection.
 	AwaitingSnapshot bool
 	// DisconnectedKoiSpaces holds last-known working spaces for the left band.
@@ -139,11 +140,15 @@ func (m *MachineSidebar) leftStallLines(width int) map[int][]string {
 	var lines map[int][]string
 	if width > 0 {
 		for i, group := range m.Groups {
-			if group.InputStalled {
+			if group.InputStalled || (group.ConnectFailed && group.Reason != "") {
 				if lines == nil {
 					lines = make(map[int][]string)
 				}
-				lines[i] = strings.Split(ansi.Hardwrap(group.Reason, width, true), "\n")
+				wrapped := strings.Split(ansi.Hardwrap(group.Reason, width, true), "\n")
+				if group.ConnectFailed && !group.InputStalled && len(wrapped) > 2 {
+					wrapped = wrapped[:2]
+				}
+				lines[i] = wrapped
 			}
 		}
 	}
