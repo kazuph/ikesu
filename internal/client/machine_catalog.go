@@ -134,6 +134,8 @@ func (m *machineClient) retireEndpoint(id string, status, reason string) {
 	e.attempt++
 	e.connection = nil
 	e.retry = retryPolicy{}
+	e.recoverOnConnect = false
+	e.connectFailed = false
 	e.status, e.reason, e.approval = status, reason, ""
 	m.idleDisconnect(id, errors.New(reason))
 	m.runawayDisconnect(id)
