@@ -450,13 +450,20 @@ func (m *machineClient) input(event input.Event) error {
 				}
 				if (hit.Connect || hit.Disconnect) && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseLeft {
 					m.suppressRelease = true
-					profile := m.endpoints[hit.Machine].profile
+					endpoint := m.endpoints[hit.Machine]
+					profile := endpoint.profile
 					catalog := machine.Catalog{Path: m.catalogPath()}
 					action := "enable"
 					if hit.Disconnect {
 						action = "disable"
+						endpoint.recoverOnConnect = false
+						endpoint.connectFailed = false
+					} else {
+						endpoint.recoverOnConnect = true
+						endpoint.connectFailed = false
 					}
 					if _, err := catalog.Change(profile.ID, action, "", &profile); err != nil {
+						endpoint.recoverOnConnect = false
 						return err
 					}
 					return m.refreshMachineCatalog()

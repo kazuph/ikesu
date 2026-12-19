@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/signal"
@@ -55,6 +56,8 @@ type managedEndpoint struct {
 	hostKbdFlags             int
 	removed                  bool
 	autoDisconnected         bool
+	recoverOnConnect         bool
+	connectFailed            bool
 	paste                    *clipboardPaste
 	restarting               bool
 	upgradePending           bool
@@ -76,6 +79,7 @@ type endpointEvent struct {
 	formUpdate     func()
 	configRevision uint64
 	hidden         bool
+	connectFailed  bool
 	upgrade        *upgradeCheckResult
 }
 
@@ -147,6 +151,8 @@ type machineClient struct {
 	configRevision    uint64
 	settings          *localSettings
 	endpoints         map[string]*managedEndpoint
+	openRemote        func(machine.Profile, func(string)) (io.ReadWriteCloser, error)
+	recoverRemote     func(context.Context, machine.Profile, string) error
 	order             []string
 	active            string
 	pending           *pendingMachine
