@@ -215,7 +215,7 @@ func TestStandaloneKittyKoiAdvancesOnDirtyDeadlineAndKeepsJobsPoseBeforeIt(t *te
 	a.SetReported(a.focusedPane(), "codex", "working")
 	a.jobsPanel = true
 	start := time.Now()
-	jobStart := start.Add(-2*time.Second + 3*render.KoiRestInterval).UnixMilli()
+	jobStart := start.Add(-2*time.Second + 3*render.KoiInterval).UnixMilli()
 	a.jobRows = []render.JobRow{{ID: "j1", Label: "timer", Status: "running", AgeSinceMs: &jobStart,
 		Elapsed: formatJobAge(start.UnixMilli() - jobStart)}}
 
@@ -273,7 +273,7 @@ func TestStandaloneKittyKoiAdvancesOnDirtyDeadlineAndKeepsJobsPoseBeforeIt(t *te
 		a.drawAt(due)
 		wire := readFrame()
 		placed = placed || strings.Contains(wire, "\x1b_Ga=p,")
-		if len(a.koiScene.Fish) != 0 || a.koiScene.Mini[0].X >= previous || !a.koiNext.After(due) {
+		if len(a.koiScene.Fish) != 1 || a.koiScene.Mini[0].X >= previous || !a.koiNext.After(due) {
 			t.Fatal("dirty deadline did not advance the mini koi and reschedule")
 		}
 	}
