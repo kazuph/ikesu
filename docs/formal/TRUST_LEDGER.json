@@ -34843,6 +34843,7 @@
         "internal/client/approval_test.go",
         "internal/client/approval_units_test.go",
         "internal/client/attach_terminal.go",
+        "internal/client/browser_playback_test.go",
         "internal/client/client.go",
         "internal/client/client_view.go",
         "internal/client/client_view_test.go",
@@ -35535,6 +35536,7 @@
         "internal/render/background_status_review_test.go",
         "internal/render/background_surface_review_test.go",
         "internal/render/blocked_pane_border_test.go",
+        "internal/render/browser_playback_test.go",
         "internal/render/client_version.go",
         "internal/render/client_version_test.go",
         "internal/render/clipboard_parity_test.go",
@@ -36897,6 +36899,7 @@
         "internal/client/approval_test.go",
         "internal/client/approval_units_test.go",
         "internal/client/attach_terminal.go",
+        "internal/client/browser_playback_test.go",
         "internal/client/client.go",
         "internal/client/client_view.go",
         "internal/client/client_view_test.go",
@@ -37582,6 +37585,7 @@
         "internal/render/background_status_review_test.go",
         "internal/render/background_surface_review_test.go",
         "internal/render/blocked_pane_border_test.go",
+        "internal/render/browser_playback_test.go",
         "internal/render/client_version.go",
         "internal/render/client_version_test.go",
         "internal/render/clipboard_parity_test.go",
@@ -38944,7 +38948,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/render": {
-      "sha256": "f1142b4c889b5eb54644d4d3038851974011a6f09116bc24b5b33e064eaa61fc",
+      "sha256": "2a99aeba65c39d11e88f03df35fb847b61e326fd88634545df5b958ac23198ba",
       "files": [
         "internal/render/agent_priority_test.go",
         "internal/render/agent_ui_contract_test.go",
@@ -38957,6 +38961,7 @@
         "internal/render/background_status_review_test.go",
         "internal/render/background_surface_review_test.go",
         "internal/render/blocked_pane_border_test.go",
+        "internal/render/browser_playback_test.go",
         "internal/render/client_version_test.go",
         "internal/render/clipboard_parity_test.go",
         "internal/render/command_hints_test.go",
