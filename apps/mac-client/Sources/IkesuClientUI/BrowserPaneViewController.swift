@@ -316,7 +316,50 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         fatalError("init(coder:) has not been implemented")
     }
 
+    private var playbackTimer: Timer?
+    private var playbackFile: URL?
+    private var lastPlayback = Set<String>()
+    private var playbackEpoch = 0
+
+    // The terminal belongs to this window, not to every client of the session.
+    func trackPlayback(instance: String) {
+        playbackFile = FileManager.default.temporaryDirectory.appendingPathComponent("ikesu-playing-" + instance)
+        playbackTimer?.invalidate()
+        playbackTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.samplePlayback() }
+        }
+    }
+
+    private func samplePlayback() {
+        playbackEpoch += 1
+        let epoch = playbackEpoch
+        let group = DispatchGroup()
+        var playing = Set<String>()
+        for (key, tabs) in tabsByContext where key != "__default__" {
+            for tab in tabs where tab.markup == nil {
+                group.enter()
+                tab.webView.requestMediaPlaybackState { [weak self, weak tab] state in
+                    defer { group.leave() }
+                    guard state == .playing, let tab,
+                          self?.tabsByContext[key]?.contains(where: { $0 === tab }) == true else { return }
+                    playing.insert(key.components(separatedBy: "::")[0])
+                }
+            }
+        }
+        group.notify(queue: .main) { [weak self] in
+            guard let self, epoch == self.playbackEpoch, let file = self.playbackFile,
+                  playing != self.lastPlayback else { return }
+            do {
+                if playing.isEmpty { try FileManager.default.removeItem(at: file) }
+                else { try JSONEncoder().encode(playing.sorted()).write(to: file, options: .atomic) }
+                self.lastPlayback = playing
+            } catch { return } // Retry next sample.
+        }
+    }
+
     deinit {
+        playbackTimer?.invalidate()
+        if let playbackFile { try? FileManager.default.removeItem(at: playbackFile) }
         for tabs in tabsByContext.values {
             for tab in tabs {
                 tab.webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.selectionHandlerName)
@@ -327,6 +370,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     private func makeWebView() -> WKWebView {
         let config = WKWebViewConfiguration()
+        config.mediaTypesRequiringUserActionForPlayback = .all
         config.websiteDataStore = .default()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         // The video viewer puts the video and its scene strip in full screen together.

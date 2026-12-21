@@ -261,6 +261,13 @@ func drawConfiguredSpace(f *Frame, s *model.AppState, in Input, r SidebarRow, co
 			if v.text == "" || ws.CustomName {
 				v.text = WorkspaceDisplayName(ws, in.Panes)
 			}
+			if in.BrowserPlaying[ws.ID] && w >= 8 {
+				w = in.numberedSpaceWidth(x, w, number.width)
+				if w >= 8 {
+					w -= 2
+					f.Text(x+w, y, "🔊", base, x+w+2)
+				}
+			}
 			if number.value > 0 {
 				w = in.numberedSpaceWidth(x, w, number.width)
 				padding, digits := number.parts()

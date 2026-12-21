@@ -232,6 +232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         bridge.onActiveContextChanged = { [weak splitVC] context in
             splitVC?.switchBrowserContext(context)
         }
+        browserPane.trackPlayback(instance: bridge.desktopAppInstance)
         bridge.onActiveTabPanesChanged = { [weak browserPane] panes in
             browserPane?.updateActiveTabPanes(panes)
         }
