@@ -626,6 +626,10 @@ func drawSidebarRowContent(f *Frame, s *model.AppState, in Input, r SidebarRow, 
 		}
 		x += nameIndent
 		nameEnd := ix + in.numberedSpaceWidth(ix, iw-len(dots), number.width)
+		if in.BrowserPlaying[ws.ID] && nameEnd-x >= 3 {
+			nameEnd -= 2
+			f.Text(nameEnd, y, "🔊", sty, nameEnd+2)
+		}
 		f.Text(x, y, truncate(name, nameEnd-x), sty, nameEnd)
 		for i, d := range dots {
 			f.Set(ix+iw-len(dots)+i, y, "●", uv.Style{Fg: f.ThemeColor(d.Color), Bg: sty.Bg})

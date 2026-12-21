@@ -176,6 +176,7 @@ type Input struct {
 	JobScroll      int
 	Git            map[int]GitStatus
 	WorkspaceNames map[int]string
+	BrowserPlaying map[int]bool `json:"-"` // Window-local, keyed by workspace ID.
 	// WorkspacePreviews maps workspace ID → one line from its first tab's
 	// first pane, shown as the full density card's third line.
 	WorkspacePreviews map[int]string

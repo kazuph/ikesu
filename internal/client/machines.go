@@ -2,9 +2,11 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/signal"
@@ -98,6 +100,7 @@ type pendingMachine struct {
 }
 
 type machineClient struct {
+	playing            map[int]bool
 	runawayOpen        runawaySelection
 	runawayInspect     runawaySelection
 	runawayFocus       *runawayFocusRequest
@@ -344,6 +347,12 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 	winch := make(chan os.Signal, 4)
 	signal.Notify(winch, syscall.SIGWINCH)
 	defer signal.Stop(winch)
+	var playback <-chan time.Time
+	if desktopApp && desktopAppInstance != "" && filepath.Base(desktopAppInstance) == desktopAppInstance {
+		ticker := time.NewTicker(500 * time.Millisecond)
+		defer ticker.Stop()
+		playback = ticker.C
+	}
 	timer := time.NewTimer(initialRetryDelay)
 	if !timer.Stop() {
 		<-timer.C
@@ -427,6 +436,14 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 					return pumpDone
 				}
 			}
+		case <-playback:
+			nextPlaying := browserPlayback(filepath.Join(os.TempDir(), "ikesu-playing-"+desktopAppInstance))
+			if !maps.Equal(m.playing, nextPlaying) {
+				m.playing = nextPlaying
+				if err := m.paint(); err != nil {
+					return pumpDone
+				}
+			}
 		case <-alarm:
 			now := time.Now()
 			if m.koiVisible && !m.paintQueued && next.Equal(m.koiNext) {
@@ -449,6 +466,23 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 			}
 		}
 	}
+}
+
+// Ikesu.app atomically publishes local workspace IDs for this window only.
+func browserPlayback(path string) map[int]bool {
+	data, err := os.ReadFile(path)
+	var ids []string
+	if err != nil || json.Unmarshal(data, &ids) != nil {
+		return nil
+	}
+	playing := make(map[int]bool)
+	for _, key := range ids {
+		var id int
+		if _, err := fmt.Sscanf(key, "s%d", &id); err == nil && id > 0 && key == fmt.Sprintf("s%d", id) {
+			playing[id] = true
+		}
+	}
+	return playing
 }
 
 func (m *machineClient) handleResize(size tui.Winsize) error {

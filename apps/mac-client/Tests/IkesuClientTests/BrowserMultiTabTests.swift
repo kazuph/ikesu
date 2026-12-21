@@ -6,6 +6,56 @@ import XCTest
 
 final class BrowserMultiTabTests: XCTestCase {
     @MainActor
+    func testMediaRequiresUserAction() {
+        let browser = BrowserPaneViewController(urlStore: WorkspaceURLStore(), initialURLString: nil)
+        _ = browser.view
+        let policy = browser.webView.configuration.mediaTypesRequiringUserActionForPlayback
+        XCTAssertTrue(policy.contains(.video))
+        XCTAssertTrue(policy.contains(.audio))
+    }
+
+    @MainActor
+    func testPlaybackRequiresGestureAndReportsOrigin() async throws {
+        let instance = UUID().uuidString
+        let root = FileManager.default.temporaryDirectory
+        let file = root.appendingPathComponent("ikesu-playing-" + instance)
+        let browser = BrowserPaneViewController(urlStore: WorkspaceURLStore(fileURL: root.appendingPathComponent(instance)), initialURLString: nil)
+        _ = browser.view
+        let context = BrowserTabContext(workspaceID: "s42", workspaceLabel: "media", tabID: "s42:t1")
+        browser.activateContext(context, savedURL: nil, pageZoom: 1, isVisible: true)
+        browser.trackPlayback(instance: instance)
+        let view = try XCTUnwrap(browser.webView)
+        // One second of silent 8-bit mono PCM, looped without a network request.
+        view.loadHTMLString("""
+        <audio loop id="player"></audio><script>
+        const audio = document.getElementById('player');
+        audio.src = 'data:audio/wav;base64,' + btoa('RIFF' + String.fromCharCode(100,31,0,0) +
+          'WAVEfmt ' + String.fromCharCode(16,0,0,0,1,0,1,0,64,31,0,0,64,31,0,0,1,0,8,0) +
+          'data' + String.fromCharCode(64,31,0,0) + String.fromCharCode(128).repeat(8000));
+        audio.play().then(() => document.title = 'started', e => document.title = e.name);
+        </script>
+        """, baseURL: nil)
+        for _ in 0..<80 {
+            if view.title == "NotAllowedError" { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(view.title, "NotAllowedError")
+        // WebKit treats host evaluateJavaScript as a user gesture.
+        _ = try await view.evaluateJavaScript("void audio.play()")
+        for _ in 0..<80 {
+            if FileManager.default.fileExists(atPath: file.path) { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(try JSONDecoder().decode([String].self, from: Data(contentsOf: file)), ["s42"])
+        _ = try await view.evaluateJavaScript("audio.pause()")
+        for _ in 0..<80 {
+            if !FileManager.default.fileExists(atPath: file.path) { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @MainActor
     func testControlTabFollowsFirstResponderAcrossBrowserAndTerminal() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)

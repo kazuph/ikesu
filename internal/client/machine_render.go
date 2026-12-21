@@ -83,6 +83,9 @@ func (m *machineClient) paint() error {
 	}
 	in.KoiKitty = m.koiKitty
 	in.LocalFileLinks = m.active == "local"
+	if m.active == "local" {
+		in.BrowserPlaying = m.playing
+	}
 	m.mouse.Geometry(m.size)
 	in.KoiCellW, in.KoiCellH = m.mouse.cellW, m.mouse.cellH
 	if in.KoiCellW <= 0 || in.KoiCellH <= 0 {
@@ -156,7 +159,13 @@ func (m *machineClient) paint() error {
 		}
 	}
 	for _, id := range m.displayMachineOrder() {
-		m.sidebar.Groups = append(m.sidebar.Groups, m.endpoints[id].machineGroup(id))
+		group := m.endpoints[id].machineGroup(id)
+		if id == "local" && group.Input != nil && len(m.playing) > 0 {
+			local := *group.Input
+			local.BrowserPlaying = m.playing
+			group.Input = &local
+		}
+		m.sidebar.Groups = append(m.sidebar.Groups, group)
 	}
 	m.sidebar.ConnectionBlinkTime = time.Now()
 	m.koiClock.ApplyFrame(&in, m.koiInput, &m.sidebar, m.sidebar.ConnectionBlinkTime, tui.FossilExpiry())
