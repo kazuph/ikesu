@@ -8635,13 +8635,6 @@
       {
         "kind": "discarded-result",
         "path": "internal/client/koi_test.go",
-        "decl": "TestJobsSnapshotPaintDoesNotReplaceMiniKoi",
-        "ordinal": 2,
-        "text": "result 2 of strconv.Atoi(string(match[1]))"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/client/koi_test.go",
         "decl": "TestKoiCellSizeEventNotClobberedByPaddedWinsizeOrPixelSizeEvent",
         "ordinal": 1,
         "text": "result 2 of file.Seek(0, 1)"
@@ -15416,13 +15409,6 @@
         "decl": "TestIdleDraftSelectionFromRealPane",
         "ordinal": 2,
         "text": "result 2 of e.Write([]byte(\"\\x1b[H\\x1b[2J\" + tc.screen))"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/client/koi_test.go",
-        "decl": "TestJobsSnapshotPaintDoesNotReplaceMiniKoi",
-        "ordinal": 2,
-        "text": "result 2 of strconv.Atoi(string(match[1]))"
       },
       {
         "kind": "discarded-result",
@@ -25972,8 +25958,8 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/render",
-        "function": "TestJobsFramesKeepOnlyMiniKoi",
-        "fingerprint": "b30fe961b1e49277",
+        "function": "TestJobsFramesKeepAgentAndMiniKoi",
+        "fingerprint": "4a9a29ff2b5dfb88",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `Panes` lacking guarding; accessed field `Status` via the assignment(s): - `koiFixture(...)` to `in` at \u003c位置\u003e",
         "count": 1
       },
@@ -32774,8 +32760,8 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/render",
-        "function": "TestJobsFramesKeepOnlyMiniKoi",
-        "fingerprint": "b30fe961b1e49277",
+        "function": "TestJobsFramesKeepAgentAndMiniKoi",
+        "fingerprint": "4a9a29ff2b5dfb88",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `Panes` lacking guarding; accessed field `Status` via the assignment(s): - `koiFixture(...)` to `in` at \u003c位置\u003e",
         "count": 1
       },
@@ -35571,6 +35557,7 @@
         "internal/render/endpoint_tab_boundaries_test.go",
         "internal/render/features_blue_test.go",
         "internal/render/features_ime_test.go",
+        "internal/render/folded_dots_test.go",
         "internal/render/frame.go",
         "internal/render/frame_bounds_test.go",
         "internal/render/graphics.go",
@@ -37616,6 +37603,7 @@
         "internal/render/endpoint_tab_boundaries_test.go",
         "internal/render/features_blue_test.go",
         "internal/render/features_ime_test.go",
+        "internal/render/folded_dots_test.go",
         "internal/render/frame.go",
         "internal/render/frame_bounds_test.go",
         "internal/render/graphics.go",
@@ -38954,7 +38942,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/render": {
-      "sha256": "a8ee3844773020e555d2e6ff92ae4d91f807c9ba79bf3e95a83dee932e740c21",
+      "sha256": "f1142b4c889b5eb54644d4d3038851974011a6f09116bc24b5b33e064eaa61fc",
       "files": [
         "internal/render/agent_priority_test.go",
         "internal/render/agent_ui_contract_test.go",
@@ -38983,6 +38971,7 @@
         "internal/render/endpoint_tab_boundaries_test.go",
         "internal/render/features_blue_test.go",
         "internal/render/features_ime_test.go",
+        "internal/render/folded_dots_test.go",
         "internal/render/frame_bounds_test.go",
         "internal/render/graphics_clip_test.go",
         "internal/render/graphics_native_test.go",
@@ -39109,7 +39098,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/tui": {
-      "sha256": "10b68f436b6dbc69fd6120fce544315355b3a94e1adae690b966999ddcd2b4d1",
+      "sha256": "994a370c780751ad2345212c450a2e217763383b019da46db1992de62b02aabb",
       "files": [
         "internal/tui/agent_ui_dialog_test.go",
         "internal/tui/agent_ui_load_test.go",

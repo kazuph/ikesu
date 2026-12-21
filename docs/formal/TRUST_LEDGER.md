@@ -673,9 +673,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 60 パッケージ（テスト構成を含む）、1923 ファイル。
+- linux/amd64 の解析対象は 60 パッケージ（テスト構成を含む）、1924 ファイル。
 
-- darwin/arm64 の解析対象は 60 パッケージ（テスト構成を含む）、1931 ファイル。
+- darwin/arm64 の解析対象は 60 パッケージ（テスト構成を含む）、1932 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -693,7 +693,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/childenv | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/claudeteam | 0 | 2 | 1 | 3 | 2 | 1 | 3 |
 | github.com/kazuph/ikesu/internal/cli | 32 | 48 | 7 | 7 | 48 | 7 | 7 |
-| github.com/kazuph/ikesu/internal/client | 69 | 43 | 380 | 395 | 44 | 380 | 395 |
+| github.com/kazuph/ikesu/internal/client | 69 | 42 | 380 | 395 | 43 | 380 | 395 |
 | github.com/kazuph/ikesu/internal/config | 0 | 5 | 4 | 5 | 5 | 4 | 5 |
 | github.com/kazuph/ikesu/internal/copybuf | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/detect | 1 | 3 | 3 | 3 | 3 | 3 | 3 |
@@ -731,7 +731,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 826 | 959 | 850 | 1180 | 973 | 850 | 1182 |
+| 合計 | 826 | 958 | 850 | 1180 | 972 | 850 | 1182 |
 
 ## 有界全数検査 (1 件)
 
@@ -741,9 +741,9 @@ Go 1.27.5、スキーマ 2
 
 - github.com/kazuph/ikesu/internal/layout（テスト 11 ファイル） `89c57e143b30aa24b24aa5a2bb9e9b7c870030c8a2fb521d8ff6e9cde83bd69b`
 
-- github.com/kazuph/ikesu/internal/render（テスト 150 ファイル） `a8ee3844773020e555d2e6ff92ae4d91f807c9ba79bf3e95a83dee932e740c21`
+- github.com/kazuph/ikesu/internal/render（テスト 151 ファイル） `f1142b4c889b5eb54644d4d3038851974011a6f09116bc24b5b33e064eaa61fc`
 
-- github.com/kazuph/ikesu/internal/tui（テスト 196 ファイル） `10b68f436b6dbc69fd6120fce544315355b3a94e1adae690b966999ddcd2b4d1`
+- github.com/kazuph/ikesu/internal/tui（テスト 196 ファイル） `994a370c780751ad2345212c450a2e217763383b019da46db1992de62b02aabb`
 
 ## Lean 4 の定理 (15 件)
 
