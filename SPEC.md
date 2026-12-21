@@ -239,6 +239,7 @@ ssh -t mini ikesu guard approver remove ed25519:…
 
 ### Claude CodeのBashツールの内部入口
 
+- ガードが生成する Bash・zsh の起動関数は、エージェント識別表の CLI 名と別名を共通に使う。空白を含む表示名は除く。各 CLI に同じ `ZDOTDIR`・`BASH_ENV` を渡し、判定ルールと承認条件は変えない。対話 zsh で `$HOME/.local/bin/同名` を直接指す alias と、同名の zsh 起動スクリプトにも引き継ぐ。利用者の関数や複合 alias は書き換えない。
 - Claudeプロセスにだけ生成した `CLAUDE_CODE_SHELL_PREFIX` を渡す。元のprefixがある場合は保持し、生成ラッパーが受け取った1文字列だけを `ikesu guard claude-prefix` に渡し、入口は起動時に保持した既存prefixを実行先としても既存判定で確認する。普通の画面とCodexには生成prefixを設定しない。ユーザーのZDOTDIRと起動ファイルの読み込み順は変更しない。
 - 内部入口は実物で確認したスナップショットのsource（省略される起動列もある）・既知の設定調整・eval・作業場所の記録という起動列を構文木で照合する。一致するときだけevalのリテラル引数を既存の判定へ渡す。一致しなければ起動列全体を既存の判定に渡し、不確定なものはaskにする。許可された後に元の文字列を変更せず実行する。通常のguard lineでsource/evalを許可する例外は追加しない。専用入口の任意の前置きargvは受け取らず、外側からの専用入口呼び出しもaskとする。prefixの消去・空値化・差し替えは、後続の実行名に関係なく、env・前置き代入・unset/unsetenv・export/typeset/declare/readonly（引用符・連結・展開による代入を含む）をaskとする。
 - スナップショット自体はClaude設定ディレクトリのshell-snapshotsにあるユーザーの起動状態として扱う。そのファイルを書き換えられる同じユーザーからの隔離は提供しない（G12の柵と同じ位置付け）。

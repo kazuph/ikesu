@@ -1,6 +1,9 @@
 package detect
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func proc(pid int, name string, argv ...string) JobProcess {
 	cmdline := ""
@@ -11,6 +14,24 @@ func proc(pid int, name string, argv ...string) JobProcess {
 		cmdline += a
 	}
 	return JobProcess{PID: pid, Name: name, Argv: argv, Cmdline: cmdline}
+}
+
+func TestAgentCommandsCoverRecognizedCLIs(t *testing.T) {
+	seen := make(map[string]bool)
+	last := ""
+	for _, name := range AgentCommands() {
+		if name <= last || agentIDFor(name) == "" {
+			t.Fatalf("invalid command %q after %q", name, last)
+		}
+		last = name
+		seen[name] = true
+	}
+	for name, id := range agentNames {
+		display := strings.Contains(name, " ")
+		if seen[name] == display || !seen[id] {
+			t.Errorf("unexpected CLI coverage for %q (%s)", name, id)
+		}
+	}
 }
 
 func TestIdentifyJob(t *testing.T) {
