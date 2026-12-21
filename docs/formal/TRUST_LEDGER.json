@@ -35166,6 +35166,7 @@
         "internal/filewatch/watch_native_test.go"
       ],
       "github.com/kazuph/ikesu/internal/guard": [
+        "internal/guard/agent_startup_test.go",
         "internal/guard/ancestor_acl_darwin.go",
         "internal/guard/ancestor_acl_darwin_test.go",
         "internal/guard/approval.go",
@@ -37217,6 +37218,7 @@
         "internal/filewatch/watch_native_test.go"
       ],
       "github.com/kazuph/ikesu/internal/guard": [
+        "internal/guard/agent_startup_test.go",
         "internal/guard/ancestor_acl_linux.go",
         "internal/guard/ancestor_acl_linux_test.go",
         "internal/guard/approval.go",

@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -98,7 +99,8 @@ printf '%s:%s:%s\n' "${0##*/}" "$#" "$1"
 		cmd.Dir = d
 		out, err := cmd.Output()
 		if err != nil || string(out) != expected {
-			if e, ok := err.(*exec.ExitError); ok {
+			var e *exec.ExitError
+			if errors.As(err, &e) {
 				t.Log(string(e.Stderr))
 			}
 			t.Fatalf("%s: %v, output %q, want %q", shell, err, out, expected)
