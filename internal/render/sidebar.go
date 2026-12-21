@@ -7,6 +7,7 @@ import (
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/layout"
 	"github.com/kazuph/ikesu/internal/model"
+	"image/color"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -52,6 +53,45 @@ func foldGlyph(collapsed bool) string {
 		return "▸"
 	}
 	return "▾"
+}
+
+// foldedDots uses the same leftmost-tab status as the workspace card.
+// An empty section selects the entire machine.
+type foldedDots [3]int
+
+func collectFoldedDots(in *Input, section model.Section, collapsed bool) (counts foldedDots) {
+	if !collapsed || in == nil || in.State == nil {
+		return counts
+	}
+	for i, ws := range in.State.Workspaces {
+		if (section != "" && ws.SidebarSection() != section) || in.State.WorktreeHidden(i) {
+			continue
+		}
+		if rank := agentRank(wsGlyph(in.State, i, *in).Key); rank < len(counts) {
+			counts[rank]++
+		}
+	}
+	return counts
+}
+
+// Leave room for at least the most urgent dot without moving the button.
+func (counts foldedDots) label(label string, width int) string {
+	if counts != (foldedDots{}) && width >= 5 {
+		return truncate(label, width-2)
+	}
+	return label
+}
+
+func (counts foldedDots) draw(f *Frame, end, y, limit int, bg color.Color) int {
+	x := end + 1
+	for rank, fg := range [...]color.Color{f.Palette.Red, f.Palette.Yellow, f.Palette.Blue} {
+		for n := 0; n < counts[rank] && x < limit; n++ {
+			f.Set(x, y, "●", uv.Style{Fg: fg, Bg: bg})
+			x++
+			end = x
+		}
+	}
+	return end
 }
 
 func drawSectionHeading(f *Frame, x, y, width int, label string, collapsed, dragging, showNew bool) {
@@ -472,7 +512,11 @@ func drawSidebarRowContent(f *Frame, s *model.AppState, in Input, r SidebarRow, 
 			f.Set(x, y, "─", border)
 		}
 	case RowSection:
-		drawSectionHeading(f, ix, y, iw, r.Section.Label(), s.CollapsedSections[r.Section], in.DragSection == r.Section, true)
+		collapsed := s.CollapsedSections[r.Section]
+		dots := collectFoldedDots(&in, r.Section, collapsed)
+		label := dots.label(r.Section.Label(), iw-8)
+		drawSectionHeading(f, ix, y, iw, label, collapsed, in.DragSection == r.Section, true)
+		dots.draw(f, ix+2+ansi.StringWidth(label), y, ix+iw-6, nil)
 		if in.SectionKeyFocus != "" && in.SectionKeyFocus == r.Section {
 			drawMachineSelection(f, ix, y, iw)
 		}

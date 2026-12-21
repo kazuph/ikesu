@@ -178,10 +178,10 @@ func AnimateKoi(scene KoiScene, in Input) *Frame {
 }
 
 // Capacity controls admissions, so a zero capacity alone does not hide
-// residents already in motion. Jobs frames suppress the entire right pond.
+// residents already in motion, including across agents/jobs switches.
 func populateKoiPond(scene *KoiScene, in Input) {
 	scene.Fish, scene.Ripple = nil, nil
-	if in.JobsPanel || scene.Pond.W <= 1 || scene.Pond.H <= 0 {
+	if scene.Pond.W <= 1 || scene.Pond.H <= 0 {
 		return
 	}
 	scene.Ripple = in.KoiRipple
