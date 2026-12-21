@@ -177,6 +177,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         var favicon: NSImage?
         var faviconSourceURL: String = ""
         let webView: WKWebView
+        var mediaProgress: [String: ContinuousClock.Instant] = [:]
         var markup: BrowserMarkupView?
         var original = false
         var mimeType = ""
@@ -319,42 +320,75 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     private var playbackTimer: Timer?
     private var playbackFile: URL?
     private var lastPlayback = Set<String>()
-    private var playbackEpoch = 0
+    // A WebView may report .playing even without a running media element.
+    // Observe real media events in a private world, including embedded players.
+    private static let mediaHandler = "ikesuMediaProgress"
+    private static let mediaWorld = WKContentWorld.world(name: "IkesuMedia")
+    private static let mediaScript = """
+    (() => {
+      const elements = new WeakMap();
+      const frame = crypto.getRandomValues(new Uint32Array(4)).join('-');
+      let sequence = 0;
+      function observe(event) {
+        const media = event.target;
+        if (!event.isTrusted || !(media instanceof HTMLMediaElement)) return;
+        let item = elements.get(media);
+        const running = !media.paused && !media.ended && !media.seeking &&
+                        media.readyState >= 2 && media.playbackRate !== 0;
+        // Looping players seek to zero each lap. Reset the baseline without
+        // clearing the last confirmed progress on every loop boundary.
+        if (media.loop && !media.paused && (media.seeking || event.type === 'seeking')) {
+          if (item) item.time = media.currentTime;
+          return;
+        }
+        if (!running || !['playing', 'timeupdate'].includes(event.type)) {
+          if (item) {
+            elements.delete(media);
+            window.webkit.messageHandlers.ikesuMediaProgress.postMessage({id: item.id, active: false});
+          }
+          return;
+        }
+        if (!item) {
+          elements.set(media, {id: frame + ':' + (++sequence), time: media.currentTime});
+          return;
+        }
+        if (event.type === 'playing' || item.time === media.currentTime) return;
+        item.time = media.currentTime;
+        window.webkit.messageHandlers.ikesuMediaProgress.postMessage({id: item.id, active: true});
+      }
+      for (const name of ['playing', 'timeupdate', 'pause', 'ended', 'emptied', 'waiting', 'seeking', 'error'])
+        document.addEventListener(name, observe, true);
+    })();
+    """
 
     // The terminal belongs to this window, not to every client of the session.
     func trackPlayback(instance: String) {
         playbackFile = FileManager.default.temporaryDirectory.appendingPathComponent("ikesu-playing-" + instance)
         playbackTimer?.invalidate()
-        playbackTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        playbackTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.samplePlayback() }
         }
     }
 
     private func samplePlayback() {
-        playbackEpoch += 1
-        let epoch = playbackEpoch
-        let group = DispatchGroup()
+        guard let file = playbackFile else { return }
+        // A removed iframe or crashed renderer may never send a final pause.
+        let cutoff = ContinuousClock.now - .seconds(2)
         var playing = Set<String>()
         for (key, tabs) in tabsByContext where key != "__default__" {
-            for tab in tabs where tab.markup == nil {
-                group.enter()
-                tab.webView.requestMediaPlaybackState { [weak self, weak tab] state in
-                    defer { group.leave() }
-                    guard state == .playing, let tab,
-                          self?.tabsByContext[key]?.contains(where: { $0 === tab }) == true else { return }
+            for tab in tabs where !tab.mediaProgress.isEmpty {
+                tab.mediaProgress = tab.mediaProgress.filter { $0.value > cutoff }
+                if tab.markup == nil && !tab.mediaProgress.isEmpty {
                     playing.insert(key.components(separatedBy: "::")[0])
                 }
             }
         }
-        group.notify(queue: .main) { [weak self] in
-            guard let self, epoch == self.playbackEpoch, let file = self.playbackFile,
-                  playing != self.lastPlayback else { return }
-            do {
-                if playing.isEmpty { try FileManager.default.removeItem(at: file) }
-                else { try JSONEncoder().encode(playing.sorted()).write(to: file, options: .atomic) }
-                self.lastPlayback = playing
-            } catch { return } // Retry next sample.
-        }
+        guard playing != lastPlayback else { return }
+        do {
+            if playing.isEmpty { try FileManager.default.removeItem(at: file) }
+            else { try JSONEncoder().encode(playing.sorted()).write(to: file, options: .atomic) }
+            lastPlayback = playing
+        } catch { return } // Retry next sample.
     }
 
     deinit {
@@ -376,6 +410,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         // The video viewer puts the video and its scene strip in full screen together.
         config.preferences.isElementFullscreenEnabled = true
         let ucc = config.userContentController
+        ucc.add(WeakScriptMessageHandler(self), contentWorld: Self.mediaWorld, name: Self.mediaHandler)
+        ucc.addUserScript(WKUserScript(source: Self.mediaScript, injectionTime: .atDocumentStart,
+                                       forMainFrameOnly: false, in: Self.mediaWorld))
         ucc.add(WeakScriptMessageHandler(self), name: Self.selectionHandlerName)
         ucc.add(WeakScriptMessageHandler(self), name: AudioEditorBridge.handlerName)
         ucc.addUserScript(WKUserScript(
@@ -1675,6 +1712,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) {
         guard let tab = tab(for: view) else { return }
         tab.navigationID = UUID()
+        if !tab.mediaProgress.isEmpty {
+            tab.mediaProgress.removeAll()
+            samplePlayback()
+        }
         // Reloading an image/PDF drops its viewer: hand the keys to the page
         // that loads the new one, and refreshMarkup moves them into it later.
         let hadKeys = markupHasKeys(tab)
@@ -2237,6 +2278,16 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     // MARK: - WKScriptMessageHandler
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == Self.mediaHandler {
+            guard let view = message.webView, let tab = tab(for: view),
+                  let body = message.body as? [String: Any], let id = body["id"] as? String,
+                  let active = body["active"] as? Bool else { return }
+            let wasPlaying = !tab.mediaProgress.isEmpty
+            tab.mediaProgress[id] = active ? .now : nil
+            let isPlaying = !tab.mediaProgress.isEmpty
+            if wasPlaying != isPlaying { samplePlayback() }
+            return
+        }
         if message.name == AudioEditorBridge.handlerName {
             // Only the audio editor this pane opened in that tab is answered.
             if let sender = message.webView, let bridge = audioBridgesByWebView[ObjectIdentifier(sender)] {
