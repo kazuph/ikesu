@@ -60,15 +60,29 @@ final class IkesuBrowserWebView: WKWebView {
 
 final class BrowserPaneRootView: NSView {
     var onZoomAction: ((BrowserZoomAction) -> Void)?
+    var onFind: (() -> Void)?
+    var ownsFirstResponder: (() -> Bool)?
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard event.type == .keyDown,
-              let responderView = window?.firstResponder as? NSView,
+        guard event.type == .keyDown else {
+            return super.performKeyEquivalent(with: event)
+        }
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let browserFocused = ownsFirstResponder?() ?? {
+            guard let responder = window?.firstResponder as? NSView else { return false }
+            return responder === self || responder.isDescendant(of: self)
+        }()
+        if browserFocused,
+           mods.contains(.command), !mods.contains(.control), !mods.contains(.option), !mods.contains(.shift),
+           event.charactersIgnoringModifiers?.lowercased() == "f" {
+            onFind?()
+            return true
+        }
+        guard let responderView = window?.firstResponder as? NSView,
               responderView === self || responderView.isDescendant(of: self) else {
             return super.performKeyEquivalent(with: event)
         }
 
-        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if let action = BrowserZoomPolicy.action(
             characters: event.characters,
             charactersIgnoringModifiers: event.charactersIgnoringModifiers,
@@ -153,7 +167,7 @@ enum BrowserLinkNavigationPolicy {
     }
 }
 
-final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, NSTextFieldDelegate, NSPopoverDelegate {
+final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, NSSearchFieldDelegate, NSPopoverDelegate {
     private static let selectionHandlerName = "ikesuSelection"
 
     private let urlStore: WorkspaceURLStore
@@ -218,6 +232,12 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     private let originalButton = NSButton()
     var markup: BrowserMarkupView? { activeTab()?.markup }
     let urlField = NSTextField()
+    let findBar = NSView()
+    let findField = NSSearchField()
+    let findResultLabel = NSTextField(labelWithString: "")
+    let findPreviousButton = NSButton()
+    let findNextButton = NSButton()
+    let findCloseButton = NSButton()
     let zoomResetButton = NSButton(title: "100%", target: nil, action: nil)
     let openExternalButton = NSButton()
     let selectionCommentButton = NSButton(title: "💬 コメント", target: nil, action: nil)
@@ -244,6 +264,11 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     let tabBarStack = NSStackView()
     private let newTabButton = NSButton(title: "+", target: nil, action: nil)
     private let webViewContainer = NSView()
+    private var findBarHeightConstraint: NSLayoutConstraint!
+    private var findBarTopConstraint: NSLayoutConstraint!
+    private var findRequestID = 0
+
+    var isFindBarVisible: Bool { !findBar.isHidden }
 
     private var tabsByContext: [String: [BrowserPageTab]] = [:]
     private var activeTabIndexByContext: [String: Int] = [:]
@@ -523,6 +548,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             syncPinnedCommentsToWebView(active.webView)
         }
         rebuildTabBar()
+        if isFindBarVisible && !findField.stringValue.isEmpty {
+            performFind(backwards: false)
+        }
     }
 
     private func tabDisplayTitle(for tab: BrowserPageTab) -> String {
@@ -758,11 +786,94 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         return true
     }
 
+    private var isBrowserFocused: Bool {
+        guard let window = view.window, let responder = window.firstResponder as? NSView else { return false }
+        return responder === view || responder.isDescendant(of: view)
+            || responder === urlField.currentEditor()
+            || responder === findField.currentEditor()
+    }
+
     private func focusBrowserContent() {
         if let viewer = visibleMarkup {
             view.window?.makeFirstResponder(viewer.canvas)
         } else {
             view.window?.makeFirstResponder(webView)
+        }
+    }
+
+    func showFindBar() {
+        let wasVisible = isFindBarVisible
+        if !wasVisible {
+            findBar.isHidden = false
+            findBarTopConstraint.constant = 4
+            findBarHeightConstraint.constant = 28
+            view.needsLayout = true
+            view.layoutSubtreeIfNeeded()
+        }
+        view.window?.makeFirstResponder(findField)
+        findField.selectText(nil)
+        if !wasVisible && !findField.stringValue.isEmpty {
+            performFind(backwards: false)
+        }
+    }
+
+    func closeFindBar() {
+        guard isFindBarVisible else { return }
+        findRequestID += 1
+        findBar.isHidden = true
+        findBarTopConstraint.constant = 0
+        findBarHeightConstraint.constant = 0
+        findResultLabel.stringValue = ""
+        clearFindHighlights()
+        view.needsLayout = true
+        view.layoutSubtreeIfNeeded()
+        focusBrowserContent()
+    }
+
+    @objc private func closeFindButtonTapped(_ sender: Any?) {
+        closeFindBar()
+    }
+
+    @objc private func findFieldChanged(_ sender: Any?) {
+        performFind(backwards: false)
+    }
+
+    @objc func findNext(_ sender: Any?) {
+        performFind(backwards: false)
+    }
+
+    @objc func findPrevious(_ sender: Any?) {
+        performFind(backwards: true)
+    }
+
+    func performFind(backwards: Bool) {
+        findRequestID += 1
+        let request = findRequestID
+        let query = findField.stringValue
+        guard !query.isEmpty else {
+            findResultLabel.stringValue = ""
+            clearFindHighlights()
+            return
+        }
+        guard let target = webView else { return }
+        let configuration = WKFindConfiguration()
+        configuration.backwards = backwards
+        configuration.wraps = true
+        configuration.caseSensitive = false
+        Task { @MainActor [weak self, weak target] in
+            guard let target else { return }
+            let result = try? await target.find(query, configuration: configuration)
+            guard let self, self.findRequestID == request,
+                  self.webView === target else { return }
+            self.findResultLabel.stringValue = (result?.matchFound ?? false) ? "" : "見つかりません"
+        }
+    }
+
+    private func clearFindHighlights() {
+        guard let target = webView else { return }
+        Task { @MainActor [weak target] in
+            guard let target else { return }
+            _ = try? await target.evaluateJavaScript("window.getSelection()?.removeAllRanges()")
         }
     }
 
@@ -1020,6 +1131,66 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         urlField.cell?.lineBreakMode = .byTruncatingTail
         urlField.delegate = self
 
+        findBar.translatesAutoresizingMaskIntoConstraints = false
+        findBar.isHidden = true
+        findField.placeholderString = "ページ内を検索"
+        findField.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        findField.drawsBackground = true
+        findField.backgroundColor = theme.surface.nsColor
+        findField.textColor = theme.text.nsColor
+        findField.isEditable = true
+        findField.isBezeled = true
+        findField.bezelStyle = .roundedBezel
+        findField.cell?.usesSingleLineMode = true
+        findField.cell?.isScrollable = true
+        findField.cell?.lineBreakMode = .byTruncatingTail
+        findField.sendsSearchStringImmediately = true
+        findField.sendsWholeSearchString = false
+        findField.target = self
+        findField.action = #selector(findFieldChanged(_:))
+        findField.delegate = self
+        findResultLabel.font = .systemFont(ofSize: 11)
+        findResultLabel.textColor = theme.subtle.nsColor
+        findResultLabel.alignment = .right
+        findResultLabel.setContentHuggingPriority(.required, for: .horizontal)
+        findResultLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        findPreviousButton.bezelStyle = .rounded
+        findPreviousButton.controlSize = .small
+        findPreviousButton.imagePosition = .imageOnly
+        findPreviousButton.image = NSImage(systemSymbolName: "chevron.up", accessibilityDescription: "前を検索")
+        findPreviousButton.toolTip = "前を検索 (⇧↩)"
+        findPreviousButton.target = self
+        findPreviousButton.action = #selector(findPrevious(_:))
+        findNextButton.bezelStyle = .rounded
+        findNextButton.controlSize = .small
+        findNextButton.imagePosition = .imageOnly
+        findNextButton.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "次を検索")
+        findNextButton.toolTip = "次を検索 (↩)"
+        findNextButton.target = self
+        findNextButton.action = #selector(findNext(_:))
+        findCloseButton.bezelStyle = .rounded
+        findCloseButton.controlSize = .small
+        findCloseButton.imagePosition = .imageOnly
+        findCloseButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "検索を閉じる")
+        findCloseButton.toolTip = "検索を閉じる (Esc)"
+        findCloseButton.target = self
+        findCloseButton.action = #selector(closeFindButtonTapped(_:))
+        for button in [findPreviousButton, findNextButton, findCloseButton] {
+            button.contentTintColor = theme.text.nsColor
+            button.setContentHuggingPriority(.required, for: .horizontal)
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        }
+        let findControls = NSStackView(views: [findResultLabel, findPreviousButton, findNextButton, findCloseButton])
+        findControls.orientation = .horizontal
+        findControls.alignment = .centerY
+        findControls.spacing = 4
+        findControls.translatesAutoresizingMaskIntoConstraints = false
+        findControls.setContentHuggingPriority(.required, for: .horizontal)
+        findControls.setContentCompressionResistancePriority(.required, for: .horizontal)
+        findField.translatesAutoresizingMaskIntoConstraints = false
+        findBar.addSubview(findField)
+        findBar.addSubview(findControls)
+
         zoomResetButton.bezelStyle = .rounded
         zoomResetButton.controlSize = .small
         zoomResetButton.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
@@ -1122,11 +1293,14 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
         root.addSubview(tabBarContainer)
         root.addSubview(toolbar)
+        root.addSubview(findBar)
         root.addSubview(separator)
         root.addSubview(webViewContainer)
         root.addSubview(selectionCommentButton)
         root.addSubview(commentTray)
 
+        findBarTopConstraint = findBar.topAnchor.constraint(equalTo: toolbar.bottomAnchor)
+        findBarHeightConstraint = findBar.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             tabBarContainer.topAnchor.constraint(equalTo: root.topAnchor, constant: 6),
             tabBarContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor),
@@ -1162,7 +1336,17 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             trailingControls.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor),
             trailingControls.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
 
-            separator.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 8),
+            findBarTopConstraint,
+            findBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            findBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            findBarHeightConstraint,
+            findField.leadingAnchor.constraint(equalTo: findBar.leadingAnchor, constant: 10),
+            findField.centerYAnchor.constraint(equalTo: findBar.centerYAnchor),
+            findField.trailingAnchor.constraint(equalTo: findControls.leadingAnchor, constant: -8),
+            findControls.trailingAnchor.constraint(equalTo: findBar.trailingAnchor, constant: -10),
+            findControls.centerYAnchor.constraint(equalTo: findBar.centerYAnchor),
+
+            separator.topAnchor.constraint(equalTo: findBar.bottomAnchor, constant: 8),
             separator.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             separator.heightAnchor.constraint(equalToConstant: 1),
@@ -1177,6 +1361,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             commentTray.bottomAnchor.constraint(equalTo: root.bottomAnchor)
         ])
 
+        root.onFind = { [weak self] in self?.showFindBar() }
+        root.ownsFirstResponder = { [weak self] in self?.isBrowserFocused ?? false }
         self.view = root
     }
 
@@ -2444,7 +2630,19 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     // MARK: - NSTextFieldDelegate & WKNavigationDelegate
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+        if control === findField {
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                let backwards = NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false
+                performFind(backwards: backwards)
+                return true
+            }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                closeFindBar()
+                return true
+            }
+            return false
+        }
+        if control === urlField, commandSelector == #selector(NSResponder.insertNewline(_:)) {
             loadURLString(urlField.stringValue)
             return true
         }
@@ -2499,6 +2697,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             loadMarkup(for: finishedTab)
         }
         guard webView === self.webView else { return }
+        if isFindBarVisible && !findField.stringValue.isEmpty {
+            performFind(backwards: false)
+        }
         backButton.isEnabled = webView.canGoBack
         forwardButton.isEnabled = webView.canGoForward
         hideSelectionButton()
