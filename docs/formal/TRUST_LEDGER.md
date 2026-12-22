@@ -673,9 +673,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 60 パッケージ（テスト構成を含む）、1929 ファイル。
+- linux/amd64 の解析対象は 60 パッケージ（テスト構成を含む）、1931 ファイル。
 
-- darwin/arm64 の解析対象は 60 パッケージ（テスト構成を含む）、1937 ファイル。
+- darwin/arm64 の解析対象は 60 パッケージ（テスト構成を含む）、1939 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -693,7 +693,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/childenv | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/claudeteam | 0 | 2 | 1 | 3 | 2 | 1 | 3 |
 | github.com/kazuph/ikesu/internal/cli | 32 | 48 | 7 | 7 | 48 | 7 | 7 |
-| github.com/kazuph/ikesu/internal/client | 69 | 42 | 380 | 395 | 43 | 380 | 395 |
+| github.com/kazuph/ikesu/internal/client | 69 | 42 | 382 | 397 | 43 | 382 | 397 |
 | github.com/kazuph/ikesu/internal/config | 0 | 5 | 4 | 5 | 5 | 4 | 5 |
 | github.com/kazuph/ikesu/internal/copybuf | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/detect | 1 | 3 | 3 | 3 | 3 | 3 | 3 |
@@ -712,7 +712,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/notify | 0 | 2 | 1 | 1 | 2 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/platform | 7 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/plugin | 5 | 5 | 2 | 3 | 5 | 2 | 3 |
-| github.com/kazuph/ikesu/internal/render | 4 | 32 | 83 | 114 | 32 | 83 | 114 |
+| github.com/kazuph/ikesu/internal/render | 4 | 32 | 84 | 115 | 32 | 84 | 115 |
 | github.com/kazuph/ikesu/internal/runtime | 38 | 41 | 43 | 75 | 42 | 43 | 75 |
 | github.com/kazuph/ikesu/internal/sandbox | 3 | 6 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 13 | 25 | 3 | 13 | 25 |
@@ -731,7 +731,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 826 | 957 | 850 | 1179 | 971 | 850 | 1181 |
+| 合計 | 826 | 957 | 853 | 1182 | 971 | 853 | 1184 |
 
 ## 有界全数検査 (1 件)
 
@@ -741,7 +741,7 @@ Go 1.27.5、スキーマ 2
 
 - github.com/kazuph/ikesu/internal/layout（テスト 11 ファイル） `89c57e143b30aa24b24aa5a2bb9e9b7c870030c8a2fb521d8ff6e9cde83bd69b`
 
-- github.com/kazuph/ikesu/internal/render（テスト 152 ファイル） `2a99aeba65c39d11e88f03df35fb847b61e326fd88634545df5b958ac23198ba`
+- github.com/kazuph/ikesu/internal/render（テスト 153 ファイル） `8756ea8fe5c44ae95c14ea43daacb6fff69436a87f9e226479c0d2a2a1fd6c4a`
 
 - github.com/kazuph/ikesu/internal/tui（テスト 196 ファイル） `27e3e92c8736ddd2a44e2f9c88097eadbe73bbe3955efa926b38076a696eb7a6`
 

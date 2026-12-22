@@ -100,10 +100,13 @@ func TestSelectionCopyNegotiation(t *testing.T) {
 			} {
 				sequence := uint64(i + 1)
 				send(gesture.input, sequence)
-				copied := false
+				copied, delivered := false, false
 				messages := c.readUntil(t, time.Second, func(m clientMsg) bool {
-					copied = m.ProcessedInput == sequence && c.lastInput.Copied == "Copied 1 line"
-					return copied
+					// The status of the previous gesture can still be shown when
+					// this one is acknowledged, so wait for the text as well.
+					copied = copied || m.ProcessedInput == sequence && c.lastInput.Copied == "Copied 1 line"
+					delivered = delivered || m.Type == endpoint.CopySelectionMessage || strings.Contains(outputs([]clientMsg{m}), "\x1b]52;c;")
+					return copied && delivered
 				})
 				if !copied {
 					t.Fatalf("%s did not show the copy status", gesture.name)

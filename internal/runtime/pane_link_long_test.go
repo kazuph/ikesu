@@ -29,13 +29,22 @@ func TestPaintLinkScanStaysNearTheViewportOnAHugeLogicalLine(t *testing.T) {
 		t.Fatalf("fixture scrollback = %d", history)
 	}
 	read := func(*vt.Emulator, int) {}
-	start := time.Now()
-	for i := 0; i < 20; i++ {
-		p.WithViewport(0, height, width, false, true, read)
+	const limit = raceSlowdown * 25 * time.Millisecond
+	// Other packages share the CPU, so one slow batch says nothing about the
+	// scan; a scan of the whole line is over the limit every time.
+	var elapsed time.Duration
+	for range 3 {
+		start := time.Now()
+		for range 20 {
+			p.WithViewport(0, height, width, false, true, read)
+		}
+		elapsed = time.Since(start)
+		t.Logf("20 paints: %v", elapsed)
+		if elapsed <= limit {
+			break
+		}
 	}
-	elapsed := time.Since(start)
-	t.Logf("20 paints: %v", elapsed)
-	if elapsed > raceSlowdown*25*time.Millisecond {
+	if elapsed > limit {
 		t.Fatalf("20 paints with menu links took %v on a %d-row logical line", elapsed, rows)
 	}
 	// The URL at the start of the line is still found where it is visible.

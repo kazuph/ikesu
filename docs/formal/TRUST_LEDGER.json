@@ -22544,6 +22544,22 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestMachineCycleKeepsSelectedSpaceShown",
+        "fingerprint": "67e5bb9e7170913d",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `m.endpoints[...]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestMachineCycleKeepsSelectedSpaceShown",
+        "fingerprint": "8263cd0a89ab4291",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `m.endpoints[...]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestMachineDisplayOrderAndDrag",
         "fingerprint": "25f12f69e970e225",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `cycleFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `mini` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -25851,6 +25867,14 @@
         "function": "MachineSidebar.drawExpanded",
         "fingerprint": "89d604a1cc5eab12",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `actual` used as receiver to call `drawExpanded()` - \u003c位置\u003e: read by method receiver `m` accessed field `Scroll`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/render",
+        "function": "MachineSidebar.drawExpanded",
+        "fingerprint": "d64e53aa2535dcc9",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `ys` sliced into",
         "count": 1
       },
       {
@@ -29338,6 +29362,22 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestMachineCycleKeepsSelectedSpaceShown",
+        "fingerprint": "67e5bb9e7170913d",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `m.endpoints[...]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestMachineCycleKeepsSelectedSpaceShown",
+        "fingerprint": "8263cd0a89ab4291",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `m.endpoints[...]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestMachineDisplayOrderAndDrag",
         "fingerprint": "25f12f69e970e225",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `cycleFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `mini` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -32658,6 +32698,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/render",
+        "function": "MachineSidebar.drawExpanded",
+        "fingerprint": "d64e53aa2535dcc9",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `ys` sliced into",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/render",
         "function": "MachineSidebar.leftStallLines",
         "fingerprint": "92553e537d778b48",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `actual` used as receiver to call `leftStallLines()` - \u003c位置\u003e: read by method receiver `m` accessed field `Groups`",
@@ -34901,6 +34949,7 @@
         "internal/client/machine_selection_test.go",
         "internal/client/machine_sidebar_api.go",
         "internal/client/machine_sidebar_check_test.go",
+        "internal/client/machine_sidebar_follow_pty_test.go",
         "internal/client/machine_sidebar_recover_test.go",
         "internal/client/machine_sidebar_scroll_section_test.go",
         "internal/client/machine_sidebar_style.go",
@@ -35677,6 +35726,7 @@
         "internal/render/sidebar_collapsed_test.go",
         "internal/render/sidebar_content_test.go",
         "internal/render/sidebar_continuous_test.go",
+        "internal/render/sidebar_follow_active_test.go",
         "internal/render/sidebar_git.go",
         "internal/render/sidebar_heading_focus_test.go",
         "internal/render/sidebar_legacy.go",
@@ -36959,6 +37009,7 @@
         "internal/client/machine_selection_test.go",
         "internal/client/machine_sidebar_api.go",
         "internal/client/machine_sidebar_check_test.go",
+        "internal/client/machine_sidebar_follow_pty_test.go",
         "internal/client/machine_sidebar_recover_test.go",
         "internal/client/machine_sidebar_scroll_section_test.go",
         "internal/client/machine_sidebar_style.go",
@@ -37728,6 +37779,7 @@
         "internal/render/sidebar_collapsed_test.go",
         "internal/render/sidebar_content_test.go",
         "internal/render/sidebar_continuous_test.go",
+        "internal/render/sidebar_follow_active_test.go",
         "internal/render/sidebar_git.go",
         "internal/render/sidebar_heading_focus_test.go",
         "internal/render/sidebar_legacy.go",
@@ -38938,7 +38990,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/render": {
-      "sha256": "2a99aeba65c39d11e88f03df35fb847b61e326fd88634545df5b958ac23198ba",
+      "sha256": "8756ea8fe5c44ae95c14ea43daacb6fff69436a87f9e226479c0d2a2a1fd6c4a",
       "files": [
         "internal/render/agent_priority_test.go",
         "internal/render/agent_ui_contract_test.go",
@@ -39050,6 +39102,7 @@
         "internal/render/sidebar_collapsed_test.go",
         "internal/render/sidebar_content_test.go",
         "internal/render/sidebar_continuous_test.go",
+        "internal/render/sidebar_follow_active_test.go",
         "internal/render/sidebar_heading_focus_test.go",
         "internal/render/sidebar_matrix_test.go",
         "internal/render/sidebar_narrow_test.go",

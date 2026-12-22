@@ -25,6 +25,8 @@ func TestMachineSidebarWheelIgnoresHorizontalAndClamps(t *testing.T) {
 	for i := 0; i < 30; i++ {
 		state.Apply(model.CmdNewWorkspace{Name: "ws", Section: model.SectionPersonal})
 	}
+	// The list opens at the active space; start from the top one.
+	state.Apply(model.CmdSelectWorkspace{Index: 1})
 	snapshot := &render.Input{State: state, Panes: map[int]*render.PaneSnap{}}
 	m := &machineClient{
 		active:   "local",

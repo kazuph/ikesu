@@ -102,6 +102,17 @@ type MachineSidebar struct {
 	KeyFocus *SidebarStop
 	// CommandHints are the ⌘ keys drawn on stops while ⌘ is held.
 	CommandHints map[SidebarStop]string
+	followed     sidebarFollow
+}
+
+// sidebarFollow is what the last draw showed of the active space. The list
+// keeps following that space until the person scrolls away from it.
+type sidebarFollow struct {
+	machine   string
+	workspace int
+	scroll    int
+	rows      int  // card rows to keep on screen
+	away      bool // the person scrolled the space off the list
 }
 
 func (m *MachineSidebar) connectionDim() bool {
@@ -207,30 +218,36 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 	// The check lines take the list's first or last row; reserving one only
 	// hides more spaces on either side, so the reservations settle quickly.
 	full := area
-	top, bottom := 0, 0
+	var top, bottom int
 	var ys []int
 	var above, below SidebarCheck
-	for pass := 0; ; pass++ {
-		area = layout.Rect{X: full.X, Y: full.Y + top, W: full.W, H: max(0, full.H-top-bottom)}
-		m.MaxScroll = min(max(0, len(rows)-area.H), max(0, cards-lastCard))
-		var scrolledAbove []bool
-		ys, scrolledAbove = placeMachineRows(rows, max(0, min(m.Scroll, m.MaxScroll)), area.Y, area.H, bands)
-		if full.H < sidebarCheckMinRows {
-			break
+	place := func() {
+		top, bottom = 0, 0
+		for pass := 0; ; pass++ {
+			area = layout.Rect{X: full.X, Y: full.Y + top, W: full.W, H: max(0, full.H-top-bottom)}
+			m.MaxScroll = min(max(0, len(rows)-area.H), max(0, cards-lastCard))
+			var scrolledAbove []bool
+			ys, scrolledAbove = placeMachineRows(rows, max(0, min(m.Scroll, m.MaxScroll)), area.Y, area.H, bands)
+			above, below = SidebarCheck{}, SidebarCheck{}
+			if full.H < sidebarCheckMinRows {
+				return
+			}
+			above, below = m.hiddenAttention(rows, ys, scrolledAbove)
+			nextTop, nextBottom := top, bottom
+			if len(above.Glyphs) > 0 {
+				nextTop = 1
+			}
+			if len(below.Glyphs) > 0 {
+				nextBottom = 1
+			}
+			if nextTop == top && nextBottom == bottom || pass >= 2 {
+				return
+			}
+			top, bottom = nextTop, nextBottom
 		}
-		above, below = m.hiddenAttention(rows, ys, scrolledAbove)
-		nextTop, nextBottom := top, bottom
-		if len(above.Glyphs) > 0 {
-			nextTop = 1
-		}
-		if len(below.Glyphs) > 0 {
-			nextBottom = 1
-		}
-		if nextTop == top && nextBottom == bottom || pass >= 2 {
-			break
-		}
-		top, bottom = nextTop, nextBottom
 	}
+	place()
+	m.followActive(rows, ys, full.H, func() []int { place(); return ys })
 	m.Scroll = max(0, min(m.Scroll, m.MaxScroll))
 	f.Fill(full.X, full.Y, full.W, full.H, " ", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG})
 	for _, check := range []struct {
@@ -429,6 +446,118 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 	if dropBoundary >= area.Y && dropBoundary <= area.Y+area.H {
 		drawMachineInsertion(f, area, dropX, dropBoundary, dropAtWorkspace)
 	}
+}
+
+// followActive scrolls the list as little as possible to show the active
+// space's whole card (its name alone when the card is taller than the list)
+// when another space becomes active, or when the list shrank or grew rows
+// and pushed the space it was showing out. place lays the list out at
+// m.Scroll, and ys is that layout now. A space the person scrolled away from
+// is left alone.
+func (m *MachineSidebar) followActive(rows []machineRow, ys []int, height int, place func() []int) {
+	first, end := m.activeCard(rows)
+	if first < 0 && !m.followed.away {
+		m.followed = sidebarFollow{} // folded away: show it when it opens again
+		return
+	}
+	if first < 0 || height < 2 {
+		// Go on from the last draw that had room for the card.
+		return
+	}
+	last := m.followed
+	group := m.Groups[rows[first].group]
+	now := sidebarFollow{machine: group.ID, workspace: group.Input.State.Workspaces[rows[first].row.Ws].ID}
+	// drawn counts the card's rows on screen; without its name row, none.
+	drawn := func(ys []int) int {
+		n := 0
+		for _, y := range ys[first:end] {
+			if y >= 0 {
+				n++
+			}
+		}
+		if ys[first] < 0 {
+			return 0
+		}
+		return n
+	}
+	moved := last.machine != now.machine || last.workspace != now.workspace
+	if !moved {
+		now.away = last.away
+		if m.Scroll != last.scroll {
+			now.away = drawn(ys) == 0
+		}
+	}
+	pushed := !now.away && m.Scroll == last.scroll && m.KeyFocus == nil && drawn(ys) < min(last.rows, end-first)
+	if moved && drawn(ys) < end-first || pushed {
+		before := 0 // rows the scroll counts before the card
+		for _, row := range rows[:first] {
+			if !row.fixed() {
+				before++
+			}
+		}
+		ys = m.scrollToCard(before, end-first, place, drawn)
+	}
+	now.scroll, now.rows = max(0, min(m.Scroll, m.MaxScroll)), drawn(ys)
+	if moved || pushed {
+		// Show the rest of the card once the list has room for it again.
+		now.rows = end - first
+	}
+	m.followed = now
+}
+
+// scrollToCard moves m.Scroll toward the card, which starts at scroll row at,
+// until all its rows are drawn. A card taller than the list stops where most
+// of it shows.
+func (m *MachineSidebar) scrollToCard(at, height int, place func() []int, drawn func([]int) int) []int {
+	start := max(0, min(m.Scroll, m.MaxScroll))
+	dir := 1
+	if at < start {
+		dir = -1
+	}
+	best, most := start, 0
+	// The list's end depends on the check lines, so it is read per layout.
+	for scroll := start; scroll >= 0; scroll += dir {
+		m.Scroll = scroll
+		ys := place()
+		n := drawn(ys)
+		if n == height {
+			return ys
+		}
+		if n > most {
+			best, most = scroll, n
+		}
+		if dir > 0 && scroll >= min(at, m.MaxScroll) || dir < 0 && scroll <= at {
+			break
+		}
+	}
+	m.Scroll = best
+	return place()
+}
+
+// activeCard is the range of rows of the active space's card. A space that
+// is also under HQ is followed at its own row, where ⌘J/⌘K stop.
+func (m *MachineSidebar) activeCard(rows []machineRow) (first, end int) {
+	first = -1
+	for i, entry := range rows {
+		if entry.row.Kind != RowWorkspace || entry.fixed() || entry.offline {
+			continue
+		}
+		group := m.Groups[entry.group]
+		if group.ID != m.Active || group.Input == nil || group.Input.State == nil || entry.row.Ws != group.Input.State.Active {
+			continue
+		}
+		if first < 0 || rows[first].hqWorkspace {
+			first = i
+		}
+	}
+	if first < 0 {
+		return -1, -1
+	}
+	end = first + 1
+	for end < len(rows) && !rows[end].fixed() && rows[end].group == rows[first].group && rows[end].row.isWorkspaceCard() && rows[end].row.Kind != RowWorkspace {
+		end++
+	}
+	return first, end
 }
 
 // placeMachineRows returns the row each entry is drawn on, or -1, and

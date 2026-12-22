@@ -112,12 +112,15 @@ func TestHandoffSnapshotCopyNegotiation(t *testing.T) {
 			}
 			release <- struct{}{}
 			var result clientMsg
+			written := false
 			messages := c.readUntil(t, time.Second, func(m clientMsg) bool {
 				if m.Type == endpoint.CopyTextMessage {
 					result = m
 					return true
 				}
-				return c.lastInput.Copied != ""
+				// The status can be drawn before the text itself arrives.
+				written = written || strings.Contains(outputs([]clientMsg{m}), osc)
+				return written && c.lastInput.Copied != ""
 			})
 			hasOSC := strings.Contains(outputs(messages), "\x1b]52;c;")
 			if modern {

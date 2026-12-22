@@ -25,6 +25,8 @@ func TestMachineSidebarCheckLineClickScrolls(t *testing.T) {
 	for i := 0; i < 12; i++ {
 		state.Apply(model.CmdNewWorkspace{Name: "ws", Section: model.SectionPersonal, NoFocus: true})
 	}
+	// The list opens at the active space; start from the top one.
+	state.Apply(model.CmdSelectWorkspace{Index: 1})
 	last := state.Workspaces[len(state.Workspaces)-1]
 	snapshot := &render.Input{State: state, Panes: map[int]*render.PaneSnap{
 		last.Tabs[0].Layout.Focused(): {Status: render.StatusGlyph{Key: "blocked", Rune: "●", Color: render.Red}},
