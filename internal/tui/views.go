@@ -102,6 +102,9 @@ func (a *App) drawAt(started time.Time) {
 		a.dirty = false
 		return
 	}
+	// A change another display or the API made may have ended the focus
+	// mode's zoom; its sidebars come back before this frame.
+	a.settleFocusMode()
 	panes := a.sharedPaneSnaps
 	if panes == nil {
 		panes = a.paneSnaps()
@@ -203,7 +206,7 @@ func (a *App) drawAt(started time.Time) {
 		ConfigWarningBanner: banner,
 		Settings:            a.settings,
 		MobileSwitcher:      a.mobileSwitcher, MobileScroll: a.mobileScroll, MobileOyagoi: a.oyagoiWorkspace, MobileOyagoiGeneration: a.oyagoiGeneration, MobileForeignOyagoi: a.oyagoiForeignName, MobileOyagoiCollapsed: a.oyagoiCollapsed,
-		SidebarConfig: a.sidebarConfig, WorkspaceTokens: tokens,
+		SidebarConfig: a.sidebarConfig, WorkspaceTokens: tokens, SectionKeyFocus: a.sectionKeyFocus(), PanelKeyFocus: a.panelKeyFocus(), CommandHints: a.commandHints(),
 		Panes:             panes,
 		Scroll:            a.scroll,
 		SidebarHover:      a.sidebarHover || a.sidebarGesture != nil && a.sidebarGesture.divider && !a.sidebarGesture.right,

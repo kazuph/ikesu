@@ -109,6 +109,11 @@ func Decode(data []byte) (Config, error) {
 			c.Keys.Actions["zoom"] = binding
 		}
 	}
+	// Here the actions present are the ones the file wrote.
+	c.Keys.Explicit = make(map[string]bool, len(c.Keys.Actions))
+	for name := range c.Keys.Actions {
+		c.Keys.Explicit[name] = true
+	}
 	c.validateValues()
 	c.validateCompat()
 	c.resolveKeyBindings()

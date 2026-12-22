@@ -176,15 +176,22 @@ type Input struct {
 	JobScroll      int
 	Git            map[int]GitStatus
 	WorkspaceNames map[int]string
+	BrowserPlaying map[int]bool `json:"-"` // Window-local, keyed by workspace ID.
 	// WorkspacePreviews maps workspace ID → one line from its first tab's
 	// first pane, shown as the full density card's third line.
 	WorkspacePreviews map[int]string
 	SelectedWorkspace *int
-	DropIndex         *int
-	DragSection       model.Section
-	DraggedWorkspace  int
-	Dragging          bool
-	DragFromGit       bool
+	// SectionKeyFocus is the section heading ⌘J/⌘K rests on.
+	SectionKeyFocus model.Section
+	// CommandHints are drawn over the left sidebar while ⌘ is held.
+	CommandHints *CommandHints
+	// PanelKeyFocus is the plugin heading (its Key) ⌘J/⌘K rests on.
+	PanelKeyFocus    string
+	DropIndex        *int
+	DragSection      model.Section
+	DraggedWorkspace int
+	Dragging         bool
+	DragFromGit      bool
 
 	Navigator           *Navigator
 	Settings            *Settings
@@ -356,7 +363,7 @@ func composeInto(in Input, machines *MachineSidebar, version string, notice bool
 	if machines != nil {
 		machines.draw(f, in)
 	}
-	drawSidebarPanelAt(f, in.RightSidebarPanel, RightSidebarPanelRect(s, in.RightSidebarPanel), in.bandedSidebars)
+	drawSidebarPanelAt(f, in.RightSidebarPanel, RightSidebarPanelRect(s, in.RightSidebarPanel), in.bandedSidebars, in.PanelKeyFocus, in.panelHints())
 	drawKoiDecoration(f, in, machines)
 	drawTabBar(f, s, in, out)
 	previewPalette := f.Palette
@@ -382,7 +389,7 @@ func composeInto(in Input, machines *MachineSidebar, version string, notice bool
 	drawActionBar(f, s, in, out)
 	drawClientVersion(f, in, version, notice, out)
 	if s.Mobile() {
-		drawMobile(f, in, out)
+		drawMobile(f, in, out, machines)
 	}
 	if in.ServerUI && in.Copy != nil {
 		x := 0

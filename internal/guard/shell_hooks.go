@@ -3,6 +3,8 @@ package guard
 import (
 	"fmt"
 	"strings"
+
+	"github.com/kazuph/ikesu/internal/detect"
 )
 
 // bashInternalCases skips the DEBUG events of the generated functions, only in
@@ -11,7 +13,8 @@ import (
 // that entered it, the line that sets its flag, or, with that flag set, a line
 // of the function's own text as declare -f prints it.
 func (a *Assets) bashInternalCases() string {
-	names := append(append([]string{}, a.Config.Commands()...), "command", "codex", "claude")
+	names := append(append([]string{}, a.Config.Commands()...), "command")
+	names = append(names, detect.AgentCommands()...)
 	for k, name := range names {
 		names[k] = quote(name)
 	}
@@ -153,7 +156,7 @@ _ikesu_guard_trap_check() {
  if [[ $2 == RETURN ]]; then
   case "${FUNCNAME[1]-}" in _ikesu_guard_*) return 1;; esac
   if [[ -n ${BASH_SOURCE[1]-} && ${BASH_SOURCE[1]} == "${_ikesu_guard_startup_file-}" ]]; then
-   case " source trap command codex claude ${_ikesu_guard_wrapper_names-} " in *" ${FUNCNAME[1]-} "*) return 1;; esac
+   case " source trap command %s ${_ikesu_guard_wrapper_names-} " in *" ${FUNCNAME[1]-} "*) return 1;; esac
   fi
   [[ ${FUNCNAME[1]-} == source && -n ${_ikesu_guard_startup_loader-} && ${BASH_SOURCE[1]-} == "$_ikesu_guard_startup_loader" ]] && return 1
  fi
@@ -175,7 +178,7 @@ _ikesu_guard_trap_return() { return "${1:-0}"; }
 readonly _ikesu_guard_texts
 readonly -f _ikesu_guard_debug _ikesu_guard_dispatch _ikesu_guard_needs_check _ikesu_guard_trap_check _ikesu_guard_trap_return _ikesu_guard_user_functions
 fi
-`, bashSimpleForms+a.bashPlainForms(), strings.Join(append(targets, quote("")), "|"), a.bashInternalCases(), a.bashWrapperCalls(), a.shellActive(), bashRequestReasonRestore, bashRequestReasonRestore, a.identity()+" builtin exec "+quote(a.RuntimePath()), bashTrapWrappers())
+`, bashSimpleForms+a.bashPlainForms(), strings.Join(append(targets, quote("")), "|"), a.bashInternalCases(), a.bashWrapperCalls(), a.shellActive(), bashRequestReasonRestore, bashRequestReasonRestore, a.identity()+" builtin exec "+quote(a.RuntimePath()), strings.Join(detect.AgentCommands(), " "), bashTrapWrappers())
 	}
 	return fmt.Sprintf(`if [[ ! -o interactive ]]; then
 %sif [[ %s ]] && [[ -n "${ZSH_EXECUTION_STRING:-}" ]]; then

@@ -32,9 +32,88 @@ func PortraitScreen(cols, rows, xpixel, ypixel int) bool {
 	return rows*2 > cols
 }
 
+// SetBrowserOpen replaces the spaces whose desktop browser is open and
+// reports whether anything changed.
+func (s *AppState) SetBrowserOpen(open map[WorkspaceID]bool) bool {
+	if len(open) == 0 {
+		open = nil
+	}
+	if len(open) == len(s.BrowserOpen) {
+		same := true
+		for id, on := range open {
+			if s.BrowserOpen[id] != on {
+				same = false
+				break
+			}
+		}
+		if same {
+			return false
+		}
+	}
+	s.BrowserOpen = open
+	s.BrowserGeneration++
+	return true
+}
+
+// BrowserShown reports whether this screen has the desktop browser of the
+// displayed space beside it.
+func (s *AppState) BrowserShown() bool {
+	ws := s.ActiveWorkspace()
+	return s.BrowserBeside && ws != nil && s.BrowserOpen[ws.ID]
+}
+
+// BrowserHidesRightSidebar is the default while the browser is shown: the
+// right sidebar gives its columns to the panes. The toggle shows it again
+// until the browser opens or closes somewhere.
+func (s *AppState) BrowserHidesRightSidebar() bool {
+	return s.BrowserShown() && s.RightSidebarMode != "hidden" &&
+		(s.RightSidebarBrowserShown == 0 || s.RightSidebarBrowserShown != s.BrowserGeneration)
+}
+
+// RightSidebarShown reports whether the right sidebar takes columns now.
+func (s *AppState) RightSidebarShown() bool {
+	return !s.Portrait && s.RightSidebarMode != "hidden" && !s.BrowserHidesRightSidebar()
+}
+
+// ToggleRightSidebarVisible closes a shown right sidebar, or opens a hidden
+// one in openMode ("" for the full width, "compact"). Unlike
+// ToggleRightSidebar it never stops at compact on the way.
+func (s *AppState) ToggleRightSidebarVisible(openMode string) {
+	if s.Portrait {
+		return
+	}
+	if s.RightSidebarShown() {
+		if s.BrowserShown() {
+			s.RightSidebarBrowserShown = s.BrowserGeneration
+		}
+		s.RightSidebarMode = "hidden"
+		return
+	}
+	if s.BrowserShown() {
+		s.RightSidebarBrowserShown = s.BrowserGeneration
+	}
+	if s.RightSidebarMode != "hidden" {
+		// Hidden by the browser: showing it keeps the mode the user chose.
+		return
+	}
+	if openMode != "compact" {
+		openMode = ""
+		s.RightSidebarSize = s.ExpandedRightSidebarWidth()
+	}
+	s.RightSidebarMode = openMode
+}
+
 func (s *AppState) ToggleRightSidebar() {
 	if s.Portrait {
 		return
+	}
+	if s.BrowserHidesRightSidebar() {
+		// The first press brings back the mode the user chose.
+		s.RightSidebarBrowserShown = s.BrowserGeneration
+		return
+	}
+	if s.BrowserShown() {
+		s.RightSidebarBrowserShown = s.BrowserGeneration
 	}
 	switch s.RightSidebarMode {
 	case "":
@@ -83,7 +162,7 @@ func (s *AppState) LandscapeRightSidebarWidth() int {
 }
 
 func (s *AppState) rightSidebarWidth() int {
-	if s.Mobile() || s.Portrait || s.RightSidebarMode == "hidden" {
+	if s.Mobile() || s.Portrait || s.RightSidebarMode == "hidden" || s.BrowserHidesRightSidebar() {
 		return 0
 	}
 	w := s.ExpandedRightSidebarWidth()
@@ -123,4 +202,35 @@ func (s *AppState) presetSidebarWidth(width int) int {
 		return width
 	}
 	return min(width, max(0, (s.Cols-MinimumPresetPaneAreaWidth)/2))
+}
+
+// endStrayZooms ends the zoom of a tab whose focus moved off the zoomed
+// pane (a split that takes focus, a focus move): a zoomed tab shows only
+// that pane, so keys must not go to another one. It reports a change.
+func (s *AppState) endStrayZooms() bool {
+	changed := false
+	for _, ws := range s.Workspaces {
+		for _, t := range ws.Tabs {
+			if t.Zoomed != 0 && t.Layout != nil && (t.Layout.PaneCount() <= 1 || !t.Layout.HasPane(t.Zoomed) || t.Layout.Focused() != t.Zoomed) {
+				t.Zoomed = 0
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
+// ToggleSidebarVisible opens or closes the left sidebar: shown at any
+// width it is hidden; hidden it opens expanded, or collapsed when
+// openCollapsed.
+func (s *AppState) ToggleSidebarVisible(openCollapsed bool) {
+	if s.SidebarArea().W > 0 {
+		s.SidebarVisible, s.SidebarHidden = false, true
+		return
+	}
+	s.SidebarHidden = false
+	s.SidebarVisible = !openCollapsed
+	if s.SidebarVisible {
+		s.SidebarSize = s.ExpandedSidebarWidth()
+	}
 }

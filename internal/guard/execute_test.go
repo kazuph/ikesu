@@ -278,7 +278,7 @@ func TestDangerWordLineTriggerUsesActualCLICommand(t *testing.T) {
 			if err := a.Sync("codex"); err != nil {
 				t.Fatal(err)
 			}
-			payload := "printf safe && npx wrangler deploy"
+			payload := "printf safe && npx wrangler deploy --env live"
 			launch := payload
 			i := Input{Cwd: root, Env: EnvMap(env)}
 			i.Env["AI_GUARD_REQUEST_REASON"] = "対象プロジェクト: ikesu。必要な理由: 表示を検証する。"
@@ -304,7 +304,7 @@ func TestDangerWordLineTriggerUsesActualCLICommand(t *testing.T) {
 			called := false
 			await := func(p api.DecisionCreateParams, timeout time.Duration) (api.Decision, error) {
 				called = true
-				if p.Body == nil || p.Origin.TargetCommand != "npx wrangler deploy" {
+				if p.Body == nil || p.Origin.TargetCommand != "npx wrangler deploy --env live" {
 					t.Errorf("body target incorrect: %v", p.Body)
 				}
 				if p.Origin.Command != payload {
@@ -320,7 +320,7 @@ func TestDangerWordLineTriggerUsesActualCLICommand(t *testing.T) {
 			if AuthorizeLine(Config{}, root, i, line, &out, await) || !called {
 				t.Fatalf("ask changed: %s", out.String())
 			}
-			if !strings.Contains(out.String(), "対象コマンド：npx wrangler deploy\n") {
+			if !strings.Contains(out.String(), "対象コマンド：npx wrangler deploy --env live\n") {
 				t.Errorf("stderr target incorrect: %s", out.String())
 			}
 		})

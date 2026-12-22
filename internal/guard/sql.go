@@ -2,48 +2,6 @@ package guard
 
 import "strings"
 
-func localWrangler(i Input) bool {
-	seen := false
-	for _, t := range append([]string{i.Command}, i.Args...) {
-		t = t[strings.LastIndex(t, "/")+1:]
-		if t == "wrangler" || strings.HasPrefix(t, "wrangler@") {
-			seen = true
-			continue
-		}
-		if seen && t == "--local" {
-			return true
-		}
-	}
-	return false
-}
-func d1(i Input) bool {
-	seen, next := false, false
-	for _, t := range append([]string{i.Command}, i.Args...) {
-		t = t[strings.LastIndex(t, "/")+1:]
-		if t == "wrangler" || strings.HasPrefix(t, "wrangler@") {
-			seen = true
-			next = false
-			continue
-		}
-		if !seen {
-			continue
-		}
-		if t == "d1" {
-			next = true
-			continue
-		}
-		if next && t == "execute" {
-			return true
-		}
-		if next {
-			next = false
-		}
-	}
-	return false
-}
-func exactD1Help(i Input) bool {
-	return i.Command == "wrangler" && strings.Join(i.Args, " ") == "d1 execute --help" || i.Command == "npx" && strings.Join(i.Args, " ") == "wrangler d1 execute --help"
-}
 func fileSQL(a []string) bool {
 	for _, v := range a {
 		if v == "--file" || strings.HasPrefix(v, "--file=") {

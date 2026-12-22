@@ -1,6 +1,8 @@
 package render
 
 import (
+	"image/color"
+
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/kazuph/ikesu/internal/model"
 )
@@ -95,6 +97,14 @@ func drawNarrowSidebar(f *Frame, s *model.AppState, in Input, right bool) {
 	}
 	copyNarrowSidebar(f, ref, in, reference, right, rows, nil)
 	if !right {
+		// The check lines sit on the same rows; redraw them for this width.
+		var bg color.Color
+		if in.ServerUI {
+			bg = f.Palette.PopupBG
+		}
+		view := SidebarViewForInput(in)
+		drawSidebarCheck(f, view.CheckAbove, "↑", bg)
+		drawSidebarCheck(f, view.CheckBelow, "↓", bg)
 		drawCollapsedExpandMark(f, s, in)
 	}
 	if !right && !in.ServerUI && s.SidebarVisible {
@@ -131,7 +141,7 @@ func (m *MachineSidebar) draw(f *Frame, in Input) {
 		}
 		rows := map[int]SidebarRow{}
 		for _, hit := range vm.Hits {
-			if hit.Right == right && !hit.Header && !hit.IsHeaderButton() && !hit.Rule {
+			if hit.Right == right && !hit.Header && !hit.IsHeaderButton() && !hit.Rule && !hit.Check {
 				rows[hit.Rect.Y] = hit.Row
 			}
 		}
@@ -140,7 +150,8 @@ func (m *MachineSidebar) draw(f *Frame, in Input) {
 			// Left machine and group buttons use the actual width. The
 			// right heading needs its actual width to fit the fold glyph
 			// and status icon when their usual padding would be clipped.
-			if hit.Right == right && (!right && (hit.Header || len(m.Groups) > 1 && hit.Row.Kind == RowSection) || right && hit.Fold && hit.Rect.W < 4) {
+			// The check lines are drawn for the actual width as well.
+			if hit.Right == right && (!right && (hit.Header || hit.Check || len(m.Groups) > 1 && hit.Row.Kind == RowSection) || right && hit.Fold && hit.Rect.W < 4) {
 				keepRows[hit.Rect.Y] = true
 			}
 		}

@@ -343,11 +343,13 @@ class ScreenActivity : Activity() {
         screenId = -1; supportsScreenReply = false; opening = false; openingFrom = null; sizes.clear(); paneLayout = null
     }
 
+    /** The menu under the PC's name: the PCs to switch to, then 設定 at the bottom (the header has no gear). */
     private fun choosePc() {
         val all = DecisionState.sources.values.toList()
-        if (all.size < 2) return
-        AlertDialog.Builder(this).setTitle("どの PC の画面を出すか")
-            .setItems(all.map { "${it.name}${if (it.connected) "" else "（未接続）"}" }.toTypedArray()) { _, i ->
+        val items = all.map { "${it.name}${if (it.connected) "" else "（未接続）"}" } + "設定"
+        AlertDialog.Builder(this).setTitle(if (all.size < 2) null else "どの PC の画面を出すか")
+            .setItems(items.toTypedArray()) { _, i ->
+                if (i == all.size) { openPanel("settings"); return@setItems }
                 if (all[i].id == source) return@setItems
                 // Close the old PC's screen, then switch before clearing: clearing reports a new size, and that
                 // opens the screen on whichever PC is chosen at that moment.
@@ -360,11 +362,14 @@ class ScreenActivity : Activity() {
     private fun markBell() {
         if (!::bell.isInitialized) return
         val waiting = DecisionState.decisions.length()
-        bell.text = if (waiting > 0) "🔔 $waiting" else "🔔"
-        bell.setTextColor(if (waiting > 0) Color.WHITE else GREEN)
+        // ベルは自前の線画（res/drawable/ic_bell.xml）。待ちがあれば数を横に出し、赤い下地で知らせる。枠は付けない。
+        val color = if (waiting > 0) Color.WHITE else GREEN
+        bell.text = if (waiting > 0) "$waiting" else ""
+        bell.setTextColor(color)
+        bell.compoundDrawableTintList = android.content.res.ColorStateList.valueOf(color)
         bell.background = if (waiting > 0) android.graphics.drawable.GradientDrawable().apply {
             setColor(RED); cornerRadius = 6 * resources.displayMetrics.density
-        } else keyBackground(false, resources.displayMetrics.density)
+        } else null
     }
     private var screenId = -1
     private var supportsScreenReply = false
@@ -378,6 +383,8 @@ class ScreenActivity : Activity() {
     private val voice by lazy { VoiceRecorder(this) }
     private var transcribing = false
     private var micView: TextView? = null
+    private var keyHandle: TextView? = null
+    private var keyRows: View? = null
     private var input: android.widget.EditText? = null
     /** The photo or file picker is in front: keep the PC's screen open, so the same space is still shown on return. */
     private var picking = false
@@ -418,14 +425,10 @@ class ScreenActivity : Activity() {
             onLongPress = { col, row -> longPressMenu(col, row) }, onWheel = { col, row, up, n -> send(ByteArray(0).let { var b = it; repeat(n) { b += KeyBytes.wheel(col, row, up) }; b }) },
             onTextSize = { sp -> getSharedPreferences("ui", MODE_PRIVATE).edit().putFloat("screenTextSp", sp).apply() })
         bell = TextView(this).apply {
-            textSize = 18f; gravity = Gravity.CENTER; setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), 0)
+            textSize = 18f; gravity = Gravity.CENTER; setPadding((10 * dp).toInt(), 0, (10 * dp).toInt(), 0)
+            setCompoundDrawablesRelativeWithIntrinsicBounds(kazuph.ikesu.R.drawable.ic_bell, 0, 0, 0); compoundDrawablePadding = (4 * dp).toInt()
             contentDescription = "判断待ち"
             setOnClickListener { openPanel("list") }
-        }
-        val gear = TextView(this).apply {
-            text = "⚙"; textSize = 20f; setTextColor(GREEN); gravity = Gravity.CENTER; setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), 0)
-            contentDescription = "設定"; background = keyBackground(false, dp)
-            setOnClickListener { openPanel("settings") }
         }
         markBell()
         status = TextView(this).apply { text = formatScreenHeaderLabel(name, DecisionState.sources.size); setOnClickListener { choosePc() }; setTextColor(GREEN); textSize = 18f; setPadding((12 * dp).toInt(), (6 * dp).toInt(), (20 * dp).toInt(), (6 * dp).toInt()) }
@@ -441,9 +444,8 @@ class ScreenActivity : Activity() {
         val rows = listOf(
             listOf(ExtraKey("⇧", ScreenKey.Modifier(KeyBytes.SHIFT)), ExtraKey("⌘", ScreenKey.Modifier(KeyBytes.SUPER)),
                 ExtraKey("^T", ScreenKey.Bytes(byteArrayOf(20))),
-                ExtraKey("貼付", ScreenKey.Action { pasteClipboard() }), ExtraKey("📎", ScreenKey.Action { pickFile() }),
-                ExtraKey("🎤", ScreenKey.Action { toggleVoice() })),
-            listOf(ExtraKey("ESC", ScreenKey.Code(KeyEvent.KEYCODE_ESCAPE), "exit", ScreenKey.Bytes("exit\r".toByteArray())), ExtraKey("|", ScreenKey.Text("|"), "PGUP", ScreenKey.Code(KeyEvent.KEYCODE_PAGE_UP)),
+                ExtraKey("貼付", ScreenKey.Action { pasteClipboard() }), ExtraKey("📎", ScreenKey.Action { pickFile() })),
+            listOf(ExtraKey("|", ScreenKey.Text("|"), "PGUP", ScreenKey.Code(KeyEvent.KEYCODE_PAGE_UP)),
                 ExtraKey("$", ScreenKey.Text("$"), "PGDN", ScreenKey.Code(KeyEvent.KEYCODE_PAGE_DOWN)), ExtraKey("/", ScreenKey.Text("/"), "clear", ScreenKey.Text("/clear")),
                 ExtraKey("#", ScreenKey.Text("#")), ExtraKey("↑", ScreenKey.Code(KeyEvent.KEYCODE_DPAD_UP), "new", ScreenKey.Bytes(byteArrayOf(20))),
                 ExtraKey("@", ScreenKey.Text("@")), ExtraKey("\\", ScreenKey.Text("\\")), ExtraKey("BKSP", ScreenKey.Code(KeyEvent.KEYCODE_DEL))),
@@ -460,9 +462,51 @@ class ScreenActivity : Activity() {
             for (key in row) line.addView(keyView(key, dp), LinearLayout.LayoutParams(0, (40 * dp).toInt(), 9f / row.size).apply { setMargins((1.5f * dp).toInt(), (1.5f * dp).toInt(), (1.5f * dp).toInt(), (1.5f * dp).toInt()) })
             keys.addView(line, LinearLayout.LayoutParams(-1, -2))
         }
+        // ふだんは1行（ESC・入力欄・🎤・⏎）だけ。その上の行の真ん中のなだらかな山形で、ほかのキー3行を入力欄の上に出す
+        // （下向きの山形でしまう）。押せるのは山形の行の幅いっぱい。枠は付けない。
+        keys.visibility = View.GONE
+        // 傘のようになだらかな山形を線で描く（閉じていると上向き、開いていると下向き）。待っている修飾キーは文字で右に出す。
+        keyHandle = object : TextView(this) {
+            private val line = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                // キーの枠と同じ色・太さにして、ほかの線から浮かないようにする。
+                color = DARK_GREEN; style = android.graphics.Paint.Style.STROKE; strokeWidth = (1.2f * dp).toInt().toFloat()
+                strokeCap = android.graphics.Paint.Cap.ROUND; strokeJoin = android.graphics.Paint.Join.ROUND
+            }
+            private val path = android.graphics.Path()
+            override fun onDraw(canvas: Canvas) {
+                super.onDraw(canvas)
+                val open = keyRows?.visibility == View.VISIBLE
+                val w = KeyPanel.CHEVRON_WIDTH_DP * dp; val h = KeyPanel.CHEVRON_HEIGHT_DP * dp
+                // 1行の TextView は右寄せの文字に合わせて横にスクロールしている（scrollX）。描く位置はその分ずらして、
+                // いつも見えている幅の真ん中に置く（ずらさないと山形が画面の外に描かれて消える）。
+                val cx = scrollX + width / 2f; val cy = scrollY + height / 2f
+                val tip = if (open) cy + h / 2 else cy - h / 2; val ends = if (open) cy - h / 2 else cy + h / 2
+                path.reset(); path.moveTo(cx - w / 2, ends); path.lineTo(cx, tip); path.lineTo(cx + w / 2, ends)
+                canvas.drawPath(path, line)
+            }
+        }.apply {
+            textSize = 13f; setTextColor(GREEN); gravity = Gravity.CENTER_VERTICAL or Gravity.END; isSingleLine = true
+            setBackgroundColor(Color.BLACK); includeFontPadding = false; setPadding(0, 0, (16 * dp).toInt(), 0)
+            setOnClickListener {
+                keys.visibility = if (keys.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                markModifiers()
+            }
+        }
+        keyRows = keys
+        val handleRow = keyHandle!!
+        val bottomRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(Color.BLACK)
+            fun key(k: ExtraKey, w: Int) = addView(keyView(k, dp), LinearLayout.LayoutParams((w * dp).toInt(), (40 * dp).toInt()).apply { setMargins((1.5f * dp).toInt(), (1.5f * dp).toInt(), (1.5f * dp).toInt(), (1.5f * dp).toInt()) })
+            key(ExtraKey("ESC", ScreenKey.Code(KeyEvent.KEYCODE_ESCAPE), "exit", ScreenKey.Bytes("exit\r".toByteArray())), 56)
+            addView(inputLine(dp), LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins((4 * dp).toInt(), 0, (4 * dp).toInt(), 0) })
+            // 話した後にすぐ送れるよう、⏎ を右端に置き、🎤 はその左。📎 は山形で開く行にある。
+            key(ExtraKey("🎤", ScreenKey.Action { toggleVoice() }), 46)
+            key(ExtraKey("⏎", ScreenKey.Action { submitInput() }), 46)
+        }
+        markModifiers()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK)
-            // With a space name the PC's name takes its own width, but never the room ≡, 🔔 and ⚙ need: it may use
+            // With a space name the PC's name takes its own width, but never the room ≡ and the bell need: it may use
             // all the row they leave, as before, so a name that does not fit on one line wraps (and the header
             // grows) exactly as it did without a space name, and the space name then gets no room.
             addView(object : LinearLayout(this@ScreenActivity) {
@@ -495,13 +539,12 @@ class ScreenActivity : Activity() {
                 // The PC's ikesu hides its spaces list on the phone (the PC side sets this up); ≡ shows and hides it (F12).
                 addView(TextView(this@ScreenActivity).apply {
                     text = "≡"; textSize = 22f; setTextColor(GREEN); gravity = Gravity.CENTER
-                    contentDescription = "スペース一覧"; background = keyBackground(false, dp)
+                    contentDescription = "スペース一覧"
                     setOnClickListener { send(SIDEBAR_KEY) }
                 }, LinearLayout.LayoutParams((48 * dp).toInt(), (40 * dp).toInt()).apply { setMargins((8 * dp).toInt(), (2 * dp).toInt(), 0, (2 * dp).toInt()) })
                 addView(status, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(spaceLabel, LinearLayout.LayoutParams(0, (40 * dp).toInt(), 1f).apply { setMargins(0, (2 * dp).toInt(), 0, (2 * dp).toInt()) })
-                addView(bell, LinearLayout.LayoutParams(-2, (40 * dp).toInt()).apply { setMargins(0, (2 * dp).toInt(), (6 * dp).toInt(), (2 * dp).toInt()) })
-                addView(gear, LinearLayout.LayoutParams(-2, (40 * dp).toInt()).apply { setMargins(0, (2 * dp).toInt(), (8 * dp).toInt(), (2 * dp).toInt()) })
+                addView(bell, LinearLayout.LayoutParams(-2, (40 * dp).toInt()).apply { setMargins(0, (2 * dp).toInt(), (8 * dp).toInt(), (2 * dp).toInt()) })
             }, LinearLayout.LayoutParams(-1, -2))
             offlineBanner = LinearLayout(this@ScreenActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -538,8 +581,9 @@ class ScreenActivity : Activity() {
                 }
                 addView(cover, FrameLayout.LayoutParams(-1, -1))
             }, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(inputLine(dp), LinearLayout.LayoutParams(-1, -2).apply { setMargins((4 * dp).toInt(), (2 * dp).toInt(), (4 * dp).toInt(), (2 * dp).toInt()) })
             addView(keys, LinearLayout.LayoutParams(-1, -2))
+            addView(handleRow, LinearLayout.LayoutParams(-1, (26 * dp).toInt()))
+            addView(bottomRow, LinearLayout.LayoutParams(-1, -2).apply { setMargins((2 * dp).toInt(), 0, (2 * dp).toInt(), (2 * dp).toInt()) })
         }
         // targetSdk 35 draws under the status bar, navigation bar and keyboard: keep the screen inside them.
         root.setOnApplyWindowInsetsListener { v, insets ->
@@ -714,6 +758,19 @@ class ScreenActivity : Activity() {
         }
     }
 
+    /** Enter on the input line, from the keyboard or the ⏎ key beside 🎤: what was typed is sent (without Enter);
+     *  with nothing typed, Enter itself is sent (so after speaking, ⏎ presses Enter). */
+    private fun submitInput() {
+        val field = input
+        val typed = field?.text?.toString().orEmpty()
+        if (typed.isEmpty()) {
+            val enter = KeyBytes.code(KeyEvent.KEYCODE_ENTER, mods, false) ?: return
+            if (send(enter, userInitiated = true) && mods != 0) takeMods()
+        } else {
+            if (sendKeyBytes(typed.toByteArray(Charsets.UTF_8), userInitiated = true)) field?.setText("")
+        }
+    }
+
     /** One input line, as in Termux: Enter sends what was typed (without Enter); Enter on an empty line sends Enter.
      *  The phone's own keyboard works here, Japanese conversion included. */
     private fun inputLine(dp: Float): android.widget.EditText = android.widget.EditText(this).apply {
@@ -722,18 +779,9 @@ class ScreenActivity : Activity() {
         inputType = InputType.TYPE_CLASS_TEXT
         setPadding((10 * dp).toInt(), (8 * dp).toInt(), (10 * dp).toInt(), (8 * dp).toInt())
         background = android.graphics.drawable.GradientDrawable().apply { setColor(Color.BLACK); setStroke((1.5f * dp).toInt(), DARK_GREEN); cornerRadius = 6 * dp }
-        fun submit() {
-            val typed = text.toString()
-            if (typed.isEmpty()) {
-                val enter = KeyBytes.code(KeyEvent.KEYCODE_ENTER, mods, false) ?: return
-                if (send(enter, userInitiated = true) && mods != 0) takeMods()
-            } else {
-                if (sendKeyBytes(typed.toByteArray(Charsets.UTF_8), userInitiated = true)) setText("")
-            }
-        }
         setOnEditorActionListener { _, action, event ->
             if (action == EditorInfo.IME_ACTION_SEND || action == EditorInfo.IME_ACTION_DONE || event?.keyCode == KeyEvent.KEYCODE_ENTER) {
-                if (event == null || event.action == KeyEvent.ACTION_DOWN) submit()
+                if (event == null || event.action == KeyEvent.ACTION_DOWN) submitInput()
                 true
             } else false
         }
@@ -775,6 +823,14 @@ class ScreenActivity : Activity() {
     private fun markModifiers() {
         val dp = resources.displayMetrics.density
         for ((bit, v) in modifierViews) { val on = mods and bit != 0; v.background = keyBackground(on, dp); v.setTextColor(if (on) Color.BLACK else GREEN) }
+        // 閉じていても、待っている ⇧・CTRL などは右に文字で出す（次の1文字に付く）。
+        keyHandle?.apply {
+            val open = keyRows?.visibility == View.VISIBLE
+            text = KeyPanel.handleLabel(open, mods)
+            invalidate()
+            contentDescription = if (open) "キーを閉じる" else "キーを開く"
+            setTypeface(null, if (mods != 0 && !open) Typeface.BOLD else Typeface.NORMAL)
+        }
     }
 
     /** Bytes typed on the soft keyboard: one printable character takes the waiting modifiers. */

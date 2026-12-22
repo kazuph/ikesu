@@ -19,6 +19,7 @@ type MachineGroup struct {
 	ID, Label, Status, Reason string
 	Input                     *Input
 	InputStalled              bool
+	ConnectFailed             bool
 	// Input may still hold a snapshot from a previous connection.
 	AwaitingSnapshot bool
 	// DisconnectedKoiSpaces holds last-known working spaces for the left band.
@@ -64,6 +65,10 @@ type MachineHit struct {
 	Fold bool
 	// Rule marks a right-list spacer that swallows clicks.
 	Rule bool
+	// Check is a "↑ check" or "↓ check" line; a click sets the left list's
+	// scroll to Scroll.
+	Check  bool
+	Scroll int
 	// koiLane starts after the left heading text and extends to the right edge.
 	koiLane layout.Rect
 }
@@ -93,6 +98,10 @@ type MachineSidebar struct {
 	Collapsed map[string]bool
 	// RightCollapsed hides a machine's agent or job rows in the right list.
 	RightCollapsed map[string]bool
+	// KeyFocus is the heading ⌘J/⌘K stopped at; Enter folds it.
+	KeyFocus *SidebarStop
+	// CommandHints are the ⌘ keys drawn on stops while ⌘ is held.
+	CommandHints map[SidebarStop]string
 }
 
 func (m *MachineSidebar) connectionDim() bool {
@@ -131,11 +140,15 @@ func (m *MachineSidebar) leftStallLines(width int) map[int][]string {
 	var lines map[int][]string
 	if width > 0 {
 		for i, group := range m.Groups {
-			if group.InputStalled {
+			if group.InputStalled || (group.ConnectFailed && group.Reason != "") {
 				if lines == nil {
 					lines = make(map[int][]string)
 				}
-				lines[i] = strings.Split(ansi.Hardwrap(group.Reason, width, true), "\n")
+				wrapped := strings.Split(ansi.Hardwrap(group.Reason, width, true), "\n")
+				if group.ConnectFailed && !group.InputStalled && len(wrapped) > 2 {
+					wrapped = wrapped[:2]
+				}
+				lines[i] = wrapped
 			}
 		}
 	}
@@ -161,6 +174,393 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 	if bands && s.SidebarArea().W > model.SidebarMinDefault {
 		indent = machineGuideWidth
 	}
+	rows := m.buildRows(active, stallLines, bands, indent)
+	cards, lastCard, maxNumber := 0, 0, 0
+	rankGroup := -1
+	var ranks sidebarSpaceRanks
+	for i := range rows {
+		entry := &rows[i]
+		if entry.fixed() {
+			continue
+		}
+		if entry.row.isWorkspaceCard() {
+			group := m.Groups[entry.group]
+			if rankGroup != entry.group {
+				in := *group.Input
+				state := *in.State
+				if group.ID != m.Active {
+					state.Active = -1
+				}
+				in.State = &state
+				ranks, rankGroup = spaceRanks(in), entry.group
+			}
+			entry.spaceNumber = ranks.number(group.Input.State, entry.row)
+		}
+		if entry.row.Kind == RowWorkspace {
+			maxNumber = max(maxNumber, entry.spaceNumber)
+			lastCard = 0
+		}
+		cards++
+		lastCard++
+	}
+	numberWidth := len(strconv.Itoa(maxNumber))
+	// The check lines take the list's first or last row; reserving one only
+	// hides more spaces on either side, so the reservations settle quickly.
+	full := area
+	top, bottom := 0, 0
+	var ys []int
+	var above, below SidebarCheck
+	for pass := 0; ; pass++ {
+		area = layout.Rect{X: full.X, Y: full.Y + top, W: full.W, H: max(0, full.H-top-bottom)}
+		m.MaxScroll = min(max(0, len(rows)-area.H), max(0, cards-lastCard))
+		var scrolledAbove []bool
+		ys, scrolledAbove = placeMachineRows(rows, max(0, min(m.Scroll, m.MaxScroll)), area.Y, area.H, bands)
+		if full.H < sidebarCheckMinRows {
+			break
+		}
+		above, below = m.hiddenAttention(rows, ys, scrolledAbove)
+		nextTop, nextBottom := top, bottom
+		if len(above.Glyphs) > 0 {
+			nextTop = 1
+		}
+		if len(below.Glyphs) > 0 {
+			nextBottom = 1
+		}
+		if nextTop == top && nextBottom == bottom || pass >= 2 {
+			break
+		}
+		top, bottom = nextTop, nextBottom
+	}
+	m.Scroll = max(0, min(m.Scroll, m.MaxScroll))
+	f.Fill(full.X, full.Y, full.W, full.H, " ", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG})
+	for _, check := range []struct {
+		c     SidebarCheck
+		arrow string
+		y     int
+		on    bool
+	}{{above, "↑", full.Y, top > 0}, {below, "↓", area.Y + area.H, bottom > 0}} {
+		if !check.on || len(check.c.Glyphs) == 0 {
+			continue
+		}
+		check.c.Rect = layout.Rect{X: full.X, Y: check.y, W: full.W, H: 1}
+		check.c.Scroll = min(check.c.Scroll, m.MaxScroll)
+		drawSidebarCheck(f, check.c, check.arrow, nil)
+		machineRowBackground(f, full.X, check.y, full.W)
+		m.Hits = append(m.Hits, MachineHit{Rect: check.c.Rect, Check: true, Scroll: check.c.Scroll})
+	}
+	dropX, dropBoundary := area.X, -1
+	dropAtWorkspace := false
+	dropSectionX, dropSectionBoundary := area.X, -1
+	for i, entry := range rows {
+		y := ys[i]
+		if y < 0 {
+			continue
+		}
+		group := m.Groups[entry.group]
+		x, width := area.X, area.W
+		if entry.indented {
+			f.Set(x, y, "│", uv.Style{Fg: f.Palette.Dim, Bg: f.Palette.PopupBG})
+			x, width = x+indent, width-indent
+		}
+		if entry.gap {
+			continue
+		}
+		hit := MachineHit{Machine: group.ID, Row: entry.row, Rect: layout.Rect{X: x, Y: y, W: width, H: 1}, Header: entry.header, Oyagoi: entry.hqWorkspace}
+		// A ⌘ hint ends before a heading's button ([new], [connect], ...).
+		hintWidth := width
+		if entry.oyagoi {
+			hit.OyagoiHeading = true
+			hit.Row.Kind = RowMobileOyagoi
+			drawSectionHeading(f, area.X, y, width, "🎏 HQ", m.Oyagoi.Collapsed, false, false)
+			machineRowBackground(f, area.X, y, width)
+		} else if entry.offline {
+			hit.Machine, hit.Workspace, hit.Oyagoi, hit.OfflineOyagoi = m.Oyagoi.Machine, m.Oyagoi.Workspace, true, true
+			suffix := " (offline)"
+			label := truncate(entry.offlineLabel, max(0, width-ansi.StringWidth(suffix))) + suffix
+			f.Text(area.X, y, label, uv.Style{Fg: f.Palette.Dim}, area.X+width)
+			machineRowBackground(f, area.X, y, width)
+		} else if entry.statusLine != "" {
+			hit.Header = true
+			f.Text(area.X, y, entry.statusLine, uv.Style{Fg: f.Palette.Dim}, area.X+width)
+			machineRowBackground(f, area.X, y, width)
+		} else if entry.header {
+			var button string
+			buttonHit := MachineHit{Machine: group.ID}
+			switch {
+			case group.ID == "local":
+				button, buttonHit.New = "[new]", true
+			case group.Status == "disconnected":
+				button, buttonHit.Connect = "[connect]", true
+			case group.Status == "online" && group.Input != nil:
+				button, buttonHit.New = "[new]", true
+			default:
+				button, buttonHit.Disconnect = "[disconnect]", true
+			}
+			labelEnd := x + width
+			if width > len(button) {
+				labelEnd -= len(button)
+				buttonHit.Rect = layout.Rect{X: labelEnd, Y: y, W: len(button), H: 1}
+				if width >= model.SidebarMinDefault {
+					labelEnd--
+				}
+			}
+			style, contentEnd := drawMachineHeader(f, active, hit, labelEnd, group, group.isCollapsed(m.Collapsed), m.connectionDim())
+			if buttonHit.Rect.W > 0 {
+				hintWidth = beforeButton(buttonHit.Rect, x, width)
+				style.Underline = uv.UnderlineSingle
+				f.Text(buttonHit.Rect.X, y, button, style, x+width)
+				m.Hits = append(m.Hits, buttonHit)
+			}
+			koiStart := contentEnd + 1
+			hit.koiLane = layout.Rect{X: koiStart, Y: y, W: max(0, x+width-koiStart), H: 1}
+		} else if entry.row.Kind == RowRule {
+			drawSidebarRowContent(f, active.State, active, entry.row, x, y, width, false, sidebarSpaceNumber{})
+			machineRowBackground(f, x, y, width)
+		} else if group.Input != nil {
+			in := *group.Input
+			in.leftSidebarCrop = active.leftSidebarCrop
+			state := *in.State
+			in.State = &state
+			if group.ID != m.Active {
+				state.Active = -1
+				in.SelectedWorkspace = nil
+				in.Dragging = false
+				in.DragSection = ""
+			}
+			if group.ID == m.DropMachine && m.DropSection != "" {
+				in.DragSection = m.DropSection
+			}
+			row := entry.row
+			if bands && row.Kind == RowSection {
+				hit.SectionNew, hit.koiLane = drawMachineSection(f, in, row.Section, x, y, width, entry.indented)
+			} else {
+				number := sidebarSpaceNumber{value: entry.spaceNumber}
+				if grouped {
+					number.width = numberWidth
+				}
+				if entry.hqWorkspace && numberWidth > 1 {
+					// Match the guided cards' number column while keeping the HQ status column.
+					number.width += indent
+				}
+				drawSidebarRowContent(f, &state, in, row, x, y, width, entry.indented, number)
+				if row.Kind == RowSection {
+					hit.SectionNew = SectionNewRect(x, y, width)
+					start := x + 3 + ansi.StringWidth(row.Section.Label())
+					hit.koiLane = layout.Rect{X: start, Y: y, W: max(0, x+width-start), H: 1}
+				}
+			}
+			machineRowBackground(f, x, y, width)
+			if in.SidebarConfig.UI.TransparentSidebarCards {
+				clearSidebarCardBackground(f, &state, row, x, y, width)
+			}
+			if row.isWorkspaceCard() {
+				hit.Workspace = state.Workspaces[row.Ws].ID
+				selected := row.Ws == state.Active || in.SelectedWorkspace != nil && *in.SelectedWorkspace == row.Ws
+				dragged := in.Dragging && in.DraggedWorkspace == row.Ws
+				if bands && !entry.hqWorkspace && (selected || dragged) {
+					drawMachineSelection(f, x, y, width)
+				}
+			}
+		}
+		if m.KeyFocus != nil {
+			if stop, ok := entry.headingStop(m.Groups); ok && stop == *m.KeyFocus {
+				drawMachineSelection(f, area.X, y, area.W)
+			}
+		}
+		if len(m.CommandHints) > 0 {
+			if stop, ok := entry.hintStop(m.Groups); ok {
+				if stop.Kind == StopSection {
+					hintWidth = beforeButton(SectionNewRect(x, y, width), x, width)
+				}
+				drawCommandHint(f, x, y, hintWidth, m.CommandHints[stop])
+			}
+		}
+		m.Hits = append(m.Hits, hit)
+		if entry.row.Kind == RowSection {
+			var targetSection model.Section
+			if group.ID == m.DropMachine && m.DropSection != "" {
+				targetSection = m.DropSection
+			} else if m.DropMachine == "" && group.ID == m.Active && group.Input != nil && group.Input.Dragging && group.Input.DragSection != "" {
+				targetSection = group.Input.DragSection
+			}
+			if targetSection != "" && entry.row.Section == targetSection {
+				dropSectionX, dropSectionBoundary = x, y+1
+			}
+		}
+		var dropIndex *int
+		if group.ID == m.Active && group.Input != nil && group.Input.Dragging {
+			dropIndex = sectionDropIndex(*group.Input)
+		}
+		if group.ID == m.DropMachine {
+			dropIndex = m.DropIndex
+			if dropIndex == nil && m.DropSection != "" && group.Input != nil {
+				in := *group.Input
+				in.Dragging, in.DragSection = true, m.DropSection
+				dropIndex = sectionDropIndex(in)
+			}
+		}
+		if dropIndex != nil && hit.Workspace != 0 && !entry.offline && group.Input != nil && group.Input.State != nil {
+			drop := *dropIndex
+			groupState := group.Input.State
+			rowSection := groupState.Workspaces[entry.row.Ws].SidebarSection()
+			sectionAllowed := true
+			if group.ID == m.DropMachine && m.DropSection != "" {
+				sectionAllowed = rowSection == m.DropSection
+			} else if group.ID == m.DropMachine && m.DropSourceSection != "" {
+				sectionAllowed = rowSection == m.DropSourceSection
+			} else if group.ID == m.Active && group.Input.Dragging && group.Input.DragSection != "" {
+				sectionAllowed = rowSection == group.Input.DragSection
+			} else if group.ID == m.Active && group.Input.Dragging && group.Input.DraggedWorkspace >= 0 && group.Input.DraggedWorkspace < len(groupState.Workspaces) {
+				sectionAllowed = rowSection == groupState.Workspaces[group.Input.DraggedWorkspace].SidebarSection()
+			}
+			if sectionAllowed {
+				if entry.row.Kind == RowWorkspace && entry.row.Ws == drop {
+					dropX, dropBoundary = x, y
+					dropAtWorkspace = true
+				} else if !dropAtWorkspace && entry.row.isWorkspaceCard() && entry.row.Ws == drop-1 {
+					dropX, dropBoundary = x, y+1
+				}
+			}
+		}
+	}
+	if dropBoundary < 0 && dropSectionBoundary >= 0 {
+		dropX, dropBoundary, dropAtWorkspace = dropSectionX, dropSectionBoundary, false
+	}
+	if dropBoundary >= area.Y && dropBoundary <= area.Y+area.H {
+		drawMachineInsertion(f, area, dropX, dropBoundary, dropAtWorkspace)
+	}
+}
+
+// placeMachineRows returns the row each entry is drawn on, or -1, and
+// which entries the scroll skipped above the list. Headings stay; the last
+// row is left blank rather than holding a card row.
+func placeMachineRows(rows []machineRow, scroll, top, height int, bands bool) (ys []int, above []bool) {
+	ys, above = make([]int, len(rows)), make([]bool, len(rows))
+	for i := range ys {
+		ys[i] = -1
+	}
+	skip, y, end := scroll, top, top+height
+	for i, entry := range rows {
+		if y >= end {
+			break
+		}
+		fixed := entry.fixed()
+		if !fixed && skip > 0 {
+			skip--
+			above[i] = true
+			continue
+		}
+		if !bands && entry.row.Kind == RowRule && i+1 < len(rows) && rows[i+1].header && y+3 > end {
+			break
+		}
+		if !fixed && y == end-1 {
+			y++
+			continue
+		}
+		ys[i] = y
+		y++
+	}
+	return ys, above
+}
+
+// hiddenAttention collects the spaces that wait for the human but have no
+// drawn name row, split by the side they are hidden on, in list order. A
+// space shown twice (its HQ card and its own row) counts once.
+func (m *MachineSidebar) hiddenAttention(rows []machineRow, ys []int, scrolledAbove []bool) (above, below SidebarCheck) {
+	type key struct {
+		group, ws int
+	}
+	seen := map[key]bool{}
+	for i, entry := range rows {
+		if entry.row.Kind == RowWorkspace && !entry.fixed() && !entry.offline && ys[i] >= 0 {
+			seen[key{entry.group, entry.row.Ws}] = true
+		}
+	}
+	scrolled := 0 // card rows the scroll counts before this one
+	for i, entry := range rows {
+		at := scrolled
+		if !entry.fixed() {
+			scrolled++
+		}
+		if entry.row.Kind != RowWorkspace || entry.fixed() || entry.offline || ys[i] >= 0 {
+			continue
+		}
+		in := m.Groups[entry.group].Input
+		k := key{entry.group, entry.row.Ws}
+		if in == nil || in.State == nil || entry.row.Ws < 0 || entry.row.Ws >= len(in.State.Workspaces) || seen[k] {
+			continue
+		}
+		seen[k] = true
+		g := wsGlyph(in.State, entry.row.Ws, *in)
+		if !spaceNeedsAttention(g) {
+			continue
+		}
+		side := &below
+		if scrolledAbove[i] {
+			side = &above
+		}
+		if len(side.Glyphs) == 0 {
+			side.Scroll = at
+		}
+		side.Glyphs = append(side.Glyphs, g)
+	}
+	return above, below
+}
+
+func (r SidebarRow) isWorkspaceCard() bool {
+	return r.Kind == RowWorkspace || r.Kind == RowGit || r.Kind == RowCardBlank
+}
+
+func (m *MachineSidebar) drawPaneStatus(f *Frame, in Input, out *Output) {
+	if len(m.PaneStatus) == 0 {
+		return
+	}
+	area := in.State.PanesArea()
+	if m.PaneStatusInline {
+		if area.W > 0 && area.H > 0 {
+			y := area.Y + area.H - 1
+			style := uv.Style{Fg: f.Palette.Text, Attrs: uv.AttrBold}
+			f.Fill(area.X, y, area.W, 1, " ", style)
+			f.Text(area.X, y, m.PaneStatus[0], style, area.X+area.W)
+			if area.Contains(out.AnchorX, out.AnchorY) && out.AnchorY == y {
+				out.AnchorVisible = false
+			}
+		}
+		return
+	}
+	f.Fill(area.X, area.Y, area.W, area.H, " ", uv.Style{Fg: f.Palette.Text})
+	y := area.Y
+	for _, line := range m.PaneStatus {
+		x := area.X
+		for _, r := range line {
+			w := ansi.StringWidth(string(r))
+			if r == '\n' || x+w > area.X+area.W {
+				y++
+				x = area.X
+				if r == '\n' {
+					continue
+				}
+			}
+			f.Set(x, y, string(r), uv.Style{Fg: f.Palette.Text})
+			x += w
+		}
+		y++
+	}
+	out.AnchorVisible = false
+}
+
+func machineRowBackground(f *Frame, x, y, width int) {
+	for col := x; col < x+width; col++ {
+		if cell := f.Cell(col, y); cell != nil && cell.Style.Bg == nil {
+			cell.Style.Bg = f.Palette.PopupBG
+		}
+	}
+}
+
+// buildRows lists the left sidebar entries in drawing order: the HQ
+// heading and card, then each machine's heading, section headings and
+// space cards. Both the drawing and the keyboard stops use it.
+func (m *MachineSidebar) buildRows(active Input, stallLines map[int][]string, bands bool, indent int) []machineRow {
 	rows := []machineRow{}
 	if m.Oyagoi != nil {
 		rows = append(rows, machineRow{oyagoi: true})
@@ -281,265 +681,137 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 			rows = append(rows, machineRow{group: gi, row: row, indented: indent > 0})
 		}
 	}
-	cards, lastCard, maxNumber := 0, 0, 0
-	rankGroup := -1
-	var ranks sidebarSpaceRanks
-	for i := range rows {
-		entry := &rows[i]
-		if entry.fixed() {
+	return rows
+}
+
+// SidebarStopKind names what a keyboard stop in the left sidebar is.
+type SidebarStopKind int
+
+const (
+	// StopWorkspace is a space card. Moving onto it switches to the space.
+	StopWorkspace SidebarStopKind = iota
+	// StopOyagoi is the 🎏 HQ heading.
+	StopOyagoi
+	// StopMachine is a machine heading (local, mini, ...).
+	StopMachine
+	// StopSection is a section heading (⭐ favorites, 💼 work, ...).
+	StopSection
+	// StopPanel is a plugin heading at the bottom of a sidebar (マシン,
+	// usage, ...). Panel is its Key.
+	StopPanel
+)
+
+// SidebarStop is one place ⌘J/⌘K (next_workspace / previous_workspace)
+// stops at. Headings are stops so they can be folded with Enter.
+type SidebarStop struct {
+	Kind    SidebarStopKind
+	Machine string
+	Section model.Section
+	// Workspace is the space ID of a StopWorkspace.
+	Workspace int
+	// Oyagoi marks the HQ card of a StopWorkspace.
+	Oyagoi bool
+	// Panel is the plugin Key of a StopPanel.
+	Panel string
+}
+
+// IsHeading reports whether the stop is a heading rather than a space.
+func (s SidebarStop) IsHeading() bool { return s.Kind != StopWorkspace }
+
+// KeyboardStops lists the left sidebar stops in drawing order. Folded
+// headings stay, and the spaces they hide are left out.
+func (m *MachineSidebar) KeyboardStops(active Input) []SidebarStop {
+	if len(m.Groups) == 0 || len(m.Groups) == 1 && m.Oyagoi == nil || active.State == nil {
+		return nil
+	}
+	s := active.State
+	indent := 0
+	bands := len(m.Groups) > 1 && active.SidebarConfig.MachineSidebarStyle() == config.MachineSidebarBands
+	if bands && s.SidebarArea().W > model.SidebarMinDefault {
+		indent = machineGuideWidth
+	}
+	var stops []SidebarStop
+	for _, entry := range m.buildRows(active, nil, bands, indent) {
+		if stop, ok := entry.headingStop(m.Groups); ok {
+			stops = append(stops, stop)
 			continue
 		}
-		if entry.row.isWorkspaceCard() {
+		switch {
+		case entry.offline, entry.gap, entry.statusLine != "", entry.header, entry.oyagoi:
+		case entry.row.Kind == RowWorkspace:
 			group := m.Groups[entry.group]
-			if rankGroup != entry.group {
-				in := *group.Input
-				state := *in.State
-				if group.ID != m.Active {
-					state.Active = -1
-				}
-				in.State = &state
-				ranks, rankGroup = spaceRanks(in), entry.group
+			if group.Input == nil || group.Input.State == nil || entry.row.Ws < 0 || entry.row.Ws >= len(group.Input.State.Workspaces) {
+				continue
 			}
-			entry.spaceNumber = ranks.number(group.Input.State, entry.row)
+			if entry.hqWorkspace && m.Oyagoi != nil && !m.Oyagoi.HideOriginal {
+				// The space also has its own row below; stop there only.
+				continue
+			}
+			stops = append(stops, SidebarStop{Kind: StopWorkspace, Machine: group.ID, Workspace: group.Input.State.Workspaces[entry.row.Ws].ID, Oyagoi: entry.hqWorkspace})
 		}
-		if entry.row.Kind == RowWorkspace {
-			maxNumber = max(maxNumber, entry.spaceNumber)
-			lastCard = 0
-		}
-		cards++
-		lastCard++
 	}
-	numberWidth := len(strconv.Itoa(maxNumber))
-	m.MaxScroll = min(max(0, len(rows)-area.H), max(0, cards-lastCard))
-	m.Scroll = max(0, min(m.Scroll, m.MaxScroll))
-	f.Fill(area.X, area.Y, area.W, area.H, " ", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG})
-	dropX, dropBoundary := area.X, -1
-	dropAtWorkspace := false
-	dropSectionX, dropSectionBoundary := area.X, -1
-	skip, y := m.Scroll, area.Y
+	return stops
+}
+
+// headingStop is the keyboard stop of a heading row.
+func (r machineRow) headingStop(groups []MachineGroup) (SidebarStop, bool) {
+	switch {
+	case r.oyagoi:
+		return SidebarStop{Kind: StopOyagoi}, true
+	case r.offline, r.gap, r.statusLine != "":
+		return SidebarStop{}, false
+	case r.header:
+		return SidebarStop{Kind: StopMachine, Machine: groups[r.group].ID}, true
+	case r.row.Kind == RowSection:
+		return SidebarStop{Kind: StopSection, Machine: groups[r.group].ID, Section: r.row.Section}, true
+	}
+	return SidebarStop{}, false
+}
+
+// ScrollToShow returns a left list scroll that places the heading stop on
+// screen, changing the current scroll as little as possible. The two rows
+// the "check" lines may take are kept free.
+func (m *MachineSidebar) ScrollToShow(active Input, stop SidebarStop) int {
+	if active.State == nil || !stop.IsHeading() {
+		return m.Scroll
+	}
+	s := active.State
+	indent := 0
+	bands := len(m.Groups) > 1 && active.SidebarConfig.MachineSidebarStyle() == config.MachineSidebarBands
+	if bands && s.SidebarArea().W > model.SidebarMinDefault {
+		indent = machineGuideWidth
+	}
+	rows := m.buildRows(active, nil, bands, indent)
+	target, cards := -1, 0
 	for i, entry := range rows {
-		if y >= area.Y+area.H {
-			break
+		if got, ok := entry.headingStop(m.Groups); ok && got == stop {
+			target = i
 		}
-		fixed := entry.fixed()
-		if !fixed && skip > 0 {
-			skip--
-			continue
-		}
-		if !bands && entry.row.Kind == RowRule && i+1 < len(rows) && rows[i+1].header && y+3 > area.Y+area.H {
-			break
-		}
-		if !fixed && y == area.Y+area.H-1 {
-			y++
-			continue
-		}
-		group := m.Groups[entry.group]
-		x, width := area.X, area.W
-		if entry.indented {
-			f.Set(x, y, "│", uv.Style{Fg: f.Palette.Dim, Bg: f.Palette.PopupBG})
-			x, width = x+indent, width-indent
-		}
-		if entry.gap {
-			y++
-			continue
-		}
-		hit := MachineHit{Machine: group.ID, Row: entry.row, Rect: layout.Rect{X: x, Y: y, W: width, H: 1}, Header: entry.header, Oyagoi: entry.hqWorkspace}
-		if entry.oyagoi {
-			hit.OyagoiHeading = true
-			hit.Row.Kind = RowMobileOyagoi
-			drawSectionHeading(f, area.X, y, width, "🎏 HQ", m.Oyagoi.Collapsed, false, false)
-			machineRowBackground(f, area.X, y, width)
-		} else if entry.offline {
-			hit.Machine, hit.Workspace, hit.Oyagoi, hit.OfflineOyagoi = m.Oyagoi.Machine, m.Oyagoi.Workspace, true, true
-			suffix := " (offline)"
-			label := truncate(entry.offlineLabel, max(0, width-ansi.StringWidth(suffix))) + suffix
-			f.Text(area.X, y, label, uv.Style{Fg: f.Palette.Dim}, area.X+width)
-			machineRowBackground(f, area.X, y, width)
-		} else if entry.statusLine != "" {
-			hit.Header = true
-			f.Text(area.X, y, entry.statusLine, uv.Style{Fg: f.Palette.Dim}, area.X+width)
-			machineRowBackground(f, area.X, y, width)
-		} else if entry.header {
-			var button string
-			buttonHit := MachineHit{Machine: group.ID}
-			switch {
-			case group.ID == "local":
-				button, buttonHit.New = "[new]", true
-			case group.Status == "disconnected":
-				button, buttonHit.Connect = "[connect]", true
-			case group.Status == "online" && group.Input != nil:
-				button, buttonHit.New = "[new]", true
-			default:
-				button, buttonHit.Disconnect = "[disconnect]", true
-			}
-			labelEnd := x + width
-			if width > len(button) {
-				labelEnd -= len(button)
-				buttonHit.Rect = layout.Rect{X: labelEnd, Y: y, W: len(button), H: 1}
-				if width >= model.SidebarMinDefault {
-					labelEnd--
-				}
-			}
-			style, contentEnd := drawMachineHeader(f, active, hit, labelEnd, group, group.isCollapsed(m.Collapsed), m.connectionDim())
-			if buttonHit.Rect.W > 0 {
-				style.Underline = uv.UnderlineSingle
-				f.Text(buttonHit.Rect.X, y, button, style, x+width)
-				m.Hits = append(m.Hits, buttonHit)
-			}
-			koiStart := contentEnd + 1
-			hit.koiLane = layout.Rect{X: koiStart, Y: y, W: max(0, x+width-koiStart), H: 1}
-		} else if entry.row.Kind == RowRule {
-			drawSidebarRowContent(f, active.State, active, entry.row, x, y, width, false, sidebarSpaceNumber{})
-			machineRowBackground(f, x, y, width)
-		} else if group.Input != nil {
-			in := *group.Input
-			in.leftSidebarCrop = active.leftSidebarCrop
-			state := *in.State
-			in.State = &state
-			if group.ID != m.Active {
-				state.Active = -1
-				in.SelectedWorkspace = nil
-				in.Dragging = false
-				in.DragSection = ""
-			}
-			if group.ID == m.DropMachine && m.DropSection != "" {
-				in.DragSection = m.DropSection
-			}
-			row := entry.row
-			if bands && row.Kind == RowSection {
-				hit.SectionNew, hit.koiLane = drawMachineSection(f, in, row.Section, x, y, width, entry.indented)
-			} else {
-				number := sidebarSpaceNumber{value: entry.spaceNumber}
-				if grouped {
-					number.width = numberWidth
-				}
-				if entry.hqWorkspace && numberWidth > 1 {
-					// Match the guided cards' number column while keeping the HQ status column.
-					number.width += indent
-				}
-				drawSidebarRowContent(f, &state, in, row, x, y, width, entry.indented, number)
-				if row.Kind == RowSection {
-					hit.SectionNew = SectionNewRect(x, y, width)
-					start := x + 3 + ansi.StringWidth(row.Section.Label())
-					hit.koiLane = layout.Rect{X: start, Y: y, W: max(0, x+width-start), H: 1}
-				}
-			}
-			machineRowBackground(f, x, y, width)
-			if in.SidebarConfig.UI.TransparentSidebarCards {
-				clearSidebarCardBackground(f, &state, row, x, y, width)
-			}
-			if row.isWorkspaceCard() {
-				hit.Workspace = state.Workspaces[row.Ws].ID
-				selected := row.Ws == state.Active || in.SelectedWorkspace != nil && *in.SelectedWorkspace == row.Ws
-				dragged := in.Dragging && in.DraggedWorkspace == row.Ws
-				if bands && !entry.hqWorkspace && (selected || dragged) {
-					drawMachineSelection(f, x, y, width)
-				}
-			}
-		}
-		m.Hits = append(m.Hits, hit)
-		if entry.row.Kind == RowSection {
-			var targetSection model.Section
-			if group.ID == m.DropMachine && m.DropSection != "" {
-				targetSection = m.DropSection
-			} else if m.DropMachine == "" && group.ID == m.Active && group.Input != nil && group.Input.Dragging && group.Input.DragSection != "" {
-				targetSection = group.Input.DragSection
-			}
-			if targetSection != "" && entry.row.Section == targetSection {
-				dropSectionX, dropSectionBoundary = x, y+1
-			}
-		}
-		var dropIndex *int
-		if group.ID == m.Active && group.Input != nil && group.Input.Dragging {
-			dropIndex = sectionDropIndex(*group.Input)
-		}
-		if group.ID == m.DropMachine {
-			dropIndex = m.DropIndex
-			if dropIndex == nil && m.DropSection != "" && group.Input != nil {
-				in := *group.Input
-				in.Dragging, in.DragSection = true, m.DropSection
-				dropIndex = sectionDropIndex(in)
-			}
-		}
-		if dropIndex != nil && hit.Workspace != 0 && !entry.offline && group.Input != nil && group.Input.State != nil {
-			drop := *dropIndex
-			groupState := group.Input.State
-			rowSection := groupState.Workspaces[entry.row.Ws].SidebarSection()
-			sectionAllowed := true
-			if group.ID == m.DropMachine && m.DropSection != "" {
-				sectionAllowed = rowSection == m.DropSection
-			} else if group.ID == m.DropMachine && m.DropSourceSection != "" {
-				sectionAllowed = rowSection == m.DropSourceSection
-			} else if group.ID == m.Active && group.Input.Dragging && group.Input.DragSection != "" {
-				sectionAllowed = rowSection == group.Input.DragSection
-			} else if group.ID == m.Active && group.Input.Dragging && group.Input.DraggedWorkspace >= 0 && group.Input.DraggedWorkspace < len(groupState.Workspaces) {
-				sectionAllowed = rowSection == groupState.Workspaces[group.Input.DraggedWorkspace].SidebarSection()
-			}
-			if sectionAllowed {
-				if entry.row.Kind == RowWorkspace && entry.row.Ws == drop {
-					dropX, dropBoundary = x, y
-					dropAtWorkspace = true
-				} else if !dropAtWorkspace && entry.row.isWorkspaceCard() && entry.row.Ws == drop-1 {
-					dropX, dropBoundary = x, y+1
-				}
-			}
-		}
-		y++
-	}
-	if dropBoundary < 0 && dropSectionBoundary >= 0 {
-		dropX, dropBoundary, dropAtWorkspace = dropSectionX, dropSectionBoundary, false
-	}
-	if dropBoundary >= area.Y && dropBoundary <= area.Y+area.H {
-		drawMachineInsertion(f, area, dropX, dropBoundary, dropAtWorkspace)
-	}
-}
-
-func (r SidebarRow) isWorkspaceCard() bool {
-	return r.Kind == RowWorkspace || r.Kind == RowGit || r.Kind == RowCardBlank
-}
-
-func (m *MachineSidebar) drawPaneStatus(f *Frame, in Input, out *Output) {
-	if len(m.PaneStatus) == 0 {
-		return
-	}
-	area := in.State.PanesArea()
-	if m.PaneStatusInline {
-		if area.W > 0 && area.H > 0 {
-			y := area.Y + area.H - 1
-			style := uv.Style{Fg: f.Palette.Text, Attrs: uv.AttrBold}
-			f.Fill(area.X, y, area.W, 1, " ", style)
-			f.Text(area.X, y, m.PaneStatus[0], style, area.X+area.W)
-			if area.Contains(out.AnchorX, out.AnchorY) && out.AnchorY == y {
-				out.AnchorVisible = false
-			}
-		}
-		return
-	}
-	f.Fill(area.X, area.Y, area.W, area.H, " ", uv.Style{Fg: f.Palette.Text})
-	y := area.Y
-	for _, line := range m.PaneStatus {
-		x := area.X
-		for _, r := range line {
-			w := ansi.StringWidth(string(r))
-			if r == '\n' || x+w > area.X+area.W {
-				y++
-				x = area.X
-				if r == '\n' {
-					continue
-				}
-			}
-			f.Set(x, y, string(r), uv.Style{Fg: f.Palette.Text})
-			x += w
-		}
-		y++
-	}
-	out.AnchorVisible = false
-}
-
-func machineRowBackground(f *Frame, x, y, width int) {
-	for col := x; col < x+width; col++ {
-		if cell := f.Cell(col, y); cell != nil && cell.Style.Bg == nil {
-			cell.Style.Bg = f.Palette.PopupBG
+		if !entry.fixed() {
+			cards++
 		}
 	}
+	if target < 0 {
+		return m.Scroll
+	}
+	height := max(1, SidebarWorkspaceRect(s).H-2)
+	shown := func(scroll int) bool {
+		ys, _ := placeMachineRows(rows, scroll, 0, height, bands)
+		return ys[target] >= 0
+	}
+	current := max(0, min(m.Scroll, cards))
+	if shown(current) {
+		return m.Scroll
+	}
+	for scroll := current + 1; scroll <= cards; scroll++ {
+		if shown(scroll) {
+			return scroll
+		}
+	}
+	for scroll := current - 1; scroll >= 0; scroll-- {
+		if shown(scroll) {
+			return scroll
+		}
+	}
+	return m.Scroll
 }

@@ -17,6 +17,17 @@ import (
 // Recover is only run on explicit request. Ordinary SSH probes, retries and
 // catalog reloads must never start a remote server.
 func (c Catalog) Recover(parent context.Context, p Profile, binary string) error {
+	if err := c.EnsureRemoteServer(parent, p, binary); err != nil {
+		return err
+	}
+	_, err := c.Change(p.ID, "enable", "", &p)
+	return err
+}
+
+// EnsureRemoteServer checks whether the remote session server is running and,
+// if it reports server_not_running, starts it and waits for a pong response.
+// Unlike Recover, it does not rewrite the machine catalog.
+func (c Catalog) EnsureRemoteServer(parent context.Context, p Profile, binary string) error {
 	if err := ValidateAdd(nil, p.Target, p.Label, p.Session); err != nil {
 		return err
 	}
@@ -29,7 +40,7 @@ func (c Catalog) Recover(parent context.Context, p Profile, binary string) error
 		if err != nil {
 			return err
 		}
-		if current != p {
+		if current.Target != p.Target || current.Session != p.Session {
 			return fmt.Errorf("saved machine changed; reopen the machine list")
 		}
 		return nil
@@ -66,11 +77,7 @@ func (c Catalog) Recover(parent context.Context, p Profile, binary string) error
 		var pong struct{ Type string }
 		valid := json.Unmarshal(output, &resp) == nil && resp.ID == "cli:ping"
 		if err == nil && valid && resp.Err == nil && json.Unmarshal(resp.Result, &pong) == nil && pong.Type == "pong" {
-			if err := check(); err != nil {
-				return err
-			}
-			_, err = c.Change(p.ID, "enable", "", &p)
-			return err
+			return check()
 		}
 		var exit *exec.ExitError
 		if !valid || resp.Err == nil || resp.Err.Code != api.ErrServerNotRunning || !errors.As(err, &exit) || exit.ExitCode() != 1 {

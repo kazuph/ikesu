@@ -92,7 +92,9 @@ func TestWorkspaceStatusUsesFirstTabAcrossSurfaces(t *testing.T) {
 				}
 				s.Cols, s.MobileWidthThreshold = 60, 64
 				out := Compose(in)
-				if c := out.Frame.Cell(1, 0); c.Content != icon || !reflect.DeepEqual(c.Style.Fg, out.Frame.ThemeColor(first.Color)) {
+				// The header glyph follows the ≡ button at the left edge.
+				sw := MobileSwitchRect(s)
+				if c := out.Frame.Cell(sw.X+sw.W+1, 0); c.Content != icon || !reflect.DeepEqual(c.Style.Fg, out.Frame.ThemeColor(first.Color)) {
 					t.Fatalf("mobile header=%+v", c)
 				}
 				in.MobileSwitcher = true

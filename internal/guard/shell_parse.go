@@ -28,6 +28,8 @@ func lineCommands(i Input, line string) ([]Input, error) {
 	}
 	i.GuardRoot = guardDirectory(i)
 	i.lineAssigned, i.lineClobbered = lineAssignments(i, tree)
+	i.awsEnvUncertain = i.awsEnvUncertain || lineMayChangeEnv(i, tree, awsProfileEnvName)
+	i.proxyEnvUncertain = i.proxyEnvUncertain || lineMayChangeEnv(i, tree, proxyEnvName)
 	originalCwd := i.Cwd
 	cdCall := (*syntax.CallExpr)(nil)
 	if newCwd, call, ok := literalCdChain(i, tree); ok && !i.CwdUncertain {
@@ -126,12 +128,17 @@ func lineCommands(i Input, line string) ([]Input, error) {
 		stamp := func() {
 			for k := callStart; k < len(commands); k++ {
 				commands[k].callOffset = callOffset
+				if k != callStart || commands[k].RawLine != line {
+					commands[k].callEnd = 0
+				}
 			}
 		}
 		next.callOffset = callOffset
 		next.scriptLine = call.Pos().Line()
 		next.scriptKnownArgs = nil
 		next.Env = EnvMap(environment(i.Env))
+		next.targetAssignmentsKnown = true
+		next.workspaceAssignments = nil
 		next.RawLine = line
 		values := i.valuesAt(i.shellExpansionValues(), callOffset)
 		cfg := &expand.Config{NoUnset: true}
@@ -141,10 +148,20 @@ func lineCommands(i Input, line string) ([]Input, error) {
 				next.ClaudePrefixChanged = next.ClaudePrefixChanged || assignment.Name.Value == "CLAUDE_CODE_SHELL_PREFIX"
 			}
 			if assignment.Value == nil {
+				if assignment.Name.Value == "TF_WORKSPACE" {
+					next.workspaceAssignments = append(next.workspaceAssignments, "")
+				}
 				continue
 			}
 			cfg.Env = expand.ListEnviron(environment(values)...)
 			value, e := i.runtimeLiteral(cfg, assignment.Value)
+			if assignment.Name.Value == "TF_WORKSPACE" {
+				workspace := value
+				if e != nil || scriptWordUnknown(i, assignment.Value) || i.usesClobbered(assignment.Value) {
+					workspace = unresolvedPlaceholder
+				}
+				next.workspaceAssignments = append(next.workspaceAssignments, workspace)
+			}
 			if e != nil {
 				next.Unresolved = true
 				delete(next.Env, assignment.Name.Value)
@@ -260,6 +277,7 @@ func lineCommands(i Input, line string) ([]Input, error) {
 				return true
 			}
 		}
+		unwrapped.callEnd = int(call.End().Offset())
 		commands = append(commands, unwrapped)
 		if e != nil {
 			setError(e)
@@ -363,6 +381,7 @@ func unwrapCommand(i Input) (Input, error) {
 				}
 				if option == "-c" {
 					i.Env = map[string]string{}
+					i.workspaceAssignments = nil
 					i.ShellEnvChanged = true
 					i.ClaudePrefixChanged = true
 				}
@@ -424,6 +443,10 @@ func unwrapCommand(i Input) (Input, error) {
 			if !direnvEnvKnown(envDir) {
 				return i, prefixError("direnv exec")
 			}
+			// .envrc の変数は i.Env に入らない。aws のプロファイルを確かめられない。
+			i.awsEnvUncertain = true
+			i.proxyEnvUncertain = true
+			i.workspaceAssignments = nil
 			if info.IsDir() {
 				if len(args) < 3 {
 					return i, nil
@@ -494,7 +517,13 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 	commands, err := lineCommands(i, line)
 	j.commands = len(commands)
 	i.RawLine = line
-	best := Evaluate(c, Input{Cwd: i.Cwd, LaunchCwd: i.LaunchCwd, Env: i.Env, RawLine: line, runtimeLine: i.runtimeLine})
+	var emulatorCalls map[int]bool
+	var dangerLine string
+	if !i.runtimeLine && danger(c, i) {
+		dangerLine, emulatorCalls = maskEmulatorCalls(line, commands)
+		i.dangerLine = dangerLine
+	}
+	best := Evaluate(c, Input{Cwd: i.Cwd, LaunchCwd: i.LaunchCwd, Env: i.Env, RawLine: line, dangerLine: i.dangerLine, runtimeLine: i.runtimeLine})
 	if blocksRun(best.Decision) {
 		return i, best, nil
 	}
@@ -502,7 +531,10 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 	var maxTier tierInfo
 	if !i.runtimeLine && danger(c, i) {
 		dangerTier := tierInfo{}
-		for _, command := range commands {
+		for idx, command := range commands {
+			if emulatorCalls[idx] {
+				continue
+			}
 			command.RawLine = ""
 			if danger(c, command) {
 				tier, dest := destinationTier(command)
@@ -532,6 +564,9 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 	}
 	askedIdx := map[int]bool{}
 	for idx, command := range commands {
+		if command.RawLine == line {
+			command.dangerLine = dangerLine
+		}
 		command.spaceMultiCommand = len(commands) != 1
 		v := result("allow", "default", "")
 		if !(i.runtimeLine && has([]string{"eval", "source", "."}, filepath.Base(command.Command))) {
@@ -588,7 +623,7 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 			grants = append(grants, key)
 			asks = append(asks, makeSpaceAsk(command, v, key))
 		}
-		if blocksRun(v.Decision) && !blocksRun(best.Decision) || v.Decision == "ask" && best.Decision == "allow" {
+		if blocksRun(v.Decision) && !blocksRun(best.Decision) || best.Decision == "allow" && (v.Decision == "ask" || v.Rule == awsEmulatorRule) {
 			i, best = command, v
 		}
 		if blocksRun(best.Decision) {
@@ -624,6 +659,9 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 		var dangerous []Input
 		var reasonHolders []Input
 		for idx, command := range commands {
+			if emulatorCalls[idx] {
+				continue
+			}
 			command.RawLine = ""
 			isDanger := danger(c, command)
 			if isDanger {
@@ -639,13 +677,39 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 		}
 		i = withDangerRequestReason(i, reasonHolders)
 	}
-	if best.Decision == "allow" && best.Rule == "default" && len(undetermined) > 0 {
-		best.Reason = undeterminedPrefix + strings.Join(undetermined, " / ")
+	if best.Decision == "allow" && len(undetermined) > 0 {
+		best = result("allow", "default", undeterminedPrefix+strings.Join(undetermined, " / "))
 	}
 	best = best.withTier(maxTier)
 	best.GrantKeys = grants
 	best.spaceAsks = asks
 	return i, best, nil
+}
+
+// maskEmulatorCalls removes only the source ranges of confirmed loopback
+// commands. Comments, redirections, and other commands keep their own checks.
+func maskEmulatorCalls(line string, commands []Input) (string, map[int]bool) {
+	var masked []byte
+	var local map[int]bool
+	for idx, command := range commands {
+		if command.RawLine != line || command.callEnd <= command.callOffset ||
+			command.callEnd > len(line) || filepath.Base(command.Command) != "aws" ||
+			awsAsk(command).Rule != awsEmulatorRule {
+			continue
+		}
+		if _, denied := targetRequired(command); denied {
+			continue
+		}
+		if local == nil {
+			masked = []byte(line)
+			local = map[int]bool{}
+		}
+		local[idx] = true
+		for offset := command.callOffset; offset < command.callEnd; offset++ {
+			masked[offset] = ' '
+		}
+	}
+	return string(masked), local
 }
 
 // withDangerRequestReason hands the line's approval the request reason

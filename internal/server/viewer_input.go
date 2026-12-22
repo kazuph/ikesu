@@ -29,6 +29,8 @@ func (s *Server) viewerInput(c *clientConn, m clientMsg) {
 			s.mu.Unlock()
 			if m.Type == "paste" {
 				c.viewer.Paste(s.app, string(data))
+			} else if m.ViewAction != "" {
+				c.viewer.InputAction(s.app, data, m.SidebarJobs, m.ViewAction, m.ActionIndex)
 			} else {
 				c.viewer.InputWithSidebarPanel(s.app, data, m.SidebarJobs)
 			}

@@ -252,6 +252,43 @@ func TestDisplayedByFocusedClient(t *testing.T) {
 	if !DisplayedByFocusedClient(d, "local", cv, views) {
 		t.Fatal("expected DisplayedByFocusedClient true")
 	}
+
+	// A command approval is answered in its pane's approval view: no dialog
+	// while that pane is on screen in a focused client.
+	views[0].PaneIDs = []string{"p30"}
+	guardAsk := api.Decision{Kind: "command_guard", Origin: &api.DecisionOrigin{PaneID: "p30"}}
+	if !DisplayedByFocusedClient(guardAsk, "local", cv, views) {
+		t.Fatal("command approval of a visible pane in a focused client should not raise a dialog")
+	}
+	// The pane is in the space but not on screen (another tab): show it.
+	hidden := guardAsk
+	hidden.Origin = &api.DecisionOrigin{PaneID: "p31"}
+	if DisplayedByFocusedClient(hidden, "local", cv, views) {
+		t.Fatal("command approval of a pane not on screen should raise a dialog")
+	}
+	outside := guardAsk
+	outside.Origin = &api.DecisionOrigin{PaneID: "p30", OutsidePane: true}
+	if DisplayedByFocusedClient(outside, "local", cv, views) {
+		t.Fatal("command approval from outside panes should raise a dialog")
+	}
+	// A client that reports its focused pane: the approval view opens only
+	// there, so a command approval of another on-screen pane raises a dialog.
+	views[0].PaneIDs = []string{"p30", "p32"}
+	views[0].FocusedPaneID = "p30"
+	if !DisplayedByFocusedClient(guardAsk, "local", cv, views) {
+		t.Fatal("command approval of the focused pane should not raise a dialog")
+	}
+	side := guardAsk
+	side.Origin = &api.DecisionOrigin{PaneID: "p32"}
+	if DisplayedByFocusedClient(side, "local", cv, views) {
+		t.Fatal("command approval of an on-screen pane that is not focused should raise a dialog")
+	}
+	views[0].FocusedPaneID = ""
+	unfocused := false
+	views[0].Focused = &unfocused
+	if DisplayedByFocusedClient(guardAsk, "local", cv, views) {
+		t.Fatal("command approval should raise a dialog when no client is focused")
+	}
 }
 
 func TestExtractPageMetadataAndNamedLock(t *testing.T) {

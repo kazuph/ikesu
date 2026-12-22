@@ -172,7 +172,8 @@ func drawMachineHeader(f *Frame, in Input, hit MachineHit, labelEnd int, group M
 		label += ": " + group.Status
 		statusText = ""
 	}
-	label = truncate(label, labelEnd-labelX)
+	dots := collectFoldedDots(group.Input, "", collapsed && !hit.Right && (group.ID == "local" || group.Status == "online" && !group.AwaitingSnapshot))
+	label = truncate(dots.label(label, labelEnd-labelX), labelEnd-labelX)
 	contentEnd := x
 	x = f.Text(labelX, rect.Y, label, style, labelEnd)
 	if label != "" {
@@ -184,6 +185,7 @@ func drawMachineHeader(f *Frame, in Input, hit MachineHit, labelEnd int, group M
 		}
 		contentEnd = f.Text(x+1, rect.Y, truncate(statusText, labelEnd-x-1), uv.Style{Fg: muted, Bg: style.Bg}, labelEnd)
 	}
+	contentEnd = dots.draw(f, contentEnd, rect.Y, labelEnd, style.Bg)
 	return style, contentEnd
 }
 
@@ -206,9 +208,11 @@ func drawMachineSection(f *Frame, in Input, section model.Section, x, y, width i
 		style.Attrs = uv.AttrBold
 	}
 	contentEnd := f.Text(foldX, y, foldGlyph(in.State.CollapsedSections[section]), style, end)
-	if label = truncate(label, end-labelX); label != "" {
+	dots := collectFoldedDots(&in, section, in.State.CollapsedSections[section])
+	if label = truncate(dots.label(label, end-labelX), end-labelX); label != "" {
 		contentEnd = f.Text(labelX, y, label, style, end)
 	}
+	contentEnd = dots.draw(f, contentEnd, y, end, style.Bg)
 	start := contentEnd + 1
 	return button, layout.Rect{X: start, Y: y, W: max(0, x+width-start), H: 1}
 }

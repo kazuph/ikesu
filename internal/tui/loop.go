@@ -23,23 +23,33 @@ import (
 
 // onInput reports whether this event selected a tab or workspace, including a reselect.
 func (a *App) onInput(ev input.Event) (selected bool) {
-	selectionSeq := a.tabSelectionSeq
+	selectionSeq, headingSeq := a.tabSelectionSeq, a.headingNavSeq
 	request := a.worktreeScreenRequest
 	dialog, menu, settings, help := a.dialog, a.menu, a.settings, a.help
 	navigator, copyMode, selection := a.navigator, a.cm, a.sel
 	defer func() {
-		selected = a.tabSelectionSeq != selectionSeq
+		// Moving along the sidebar headings is navigation too, not pane input.
+		selected = a.tabSelectionSeq != selectionSeq || a.headingNavSeq != headingSeq
+		a.lastInputHeadingOnly = a.tabSelectionSeq == selectionSeq && a.headingNavSeq != headingSeq
 		if a.worktreeScreenRequest == request && (a.dialog != dialog || a.menu != menu || a.settings != settings || a.help != help || a.navigator != navigator || a.cm != copyMode || a.sel != selection) {
 			a.worktreeScreenRequest++
 		}
 	}()
 	defer benchstage.Span("ui.input")()
+	if a.commandKeyEvent(ev) {
+		return
+	}
 	switch ev.Kind {
 	case input.KindTerminalReport:
 		a.hostMouseReport(ev.Report)
 		a.hostThemeReport(ev.Report)
 	case input.KindKeyRelease:
 		if a.prune != nil {
+			return
+		}
+		if a.headingReleases[ev.Key.Code] {
+			// The press folded a sidebar heading; the pane never saw it.
+			delete(a.headingReleases, ev.Key.Code)
 			return
 		}
 		if a.modalTextInput() && ev.Key.Code == 'v' && (ev.Key.Mod == uv.ModCtrl || ev.Key.Mod == uv.ModSuper) {
@@ -49,6 +59,7 @@ func (a *App) onInput(ev input.Event) (selected bool) {
 	case input.KindKey:
 		a.handleKey(ev.Key, ev.Raw)
 	case input.KindPaste:
+		a.leaveSidebarHeading()
 		if a.prune != nil {
 			return
 		}
@@ -122,6 +133,7 @@ func (a *App) onInput(ev input.Event) (selected bool) {
 		}
 		a.detectAll()
 	case input.KindBlur:
+		a.leaveSidebarHeading()
 		a.koiLocalActive = false
 		a.windowBlurred = true
 		a.cancelActiveMouseDrags()
@@ -477,6 +489,7 @@ func (a *App) onTick() {
 	a.refreshPaneMetadata()
 	a.refreshWorkspaceGit(now)
 	a.expireToast()
+	a.expireCommandHints(time.Now())
 	a.expireCopied(now)
 	select {
 	case a.processPollRequests <- a.sidebarConfig.ClaudeTeamsEnabled():
@@ -605,11 +618,18 @@ func (a *App) exec(cmd model.Command) error {
 	if metadataOrder != nil {
 		a.reindexWorkspaceMetadata(metadataOrder)
 	}
+	a.settleFocusMode()
 	switch cmd.(type) {
-	case model.CmdToggleSidebar:
+	case model.CmdToggleSidebar, model.CmdToggleSidebarVisible:
+		if a.focusMode != nil {
+			a.focusMode.leftTouched = true
+		}
 		a.saveViewPreferences()
-	case model.CmdToggleRightSidebar:
+	case model.CmdToggleRightSidebar, model.CmdToggleRightSidebarVisible:
 		if !a.st.Portrait { // a portrait screen ignores the key
+			if a.focusMode != nil {
+				a.focusMode.rightTouched = true
+			}
 			a.saveViewPreferences()
 		}
 	}

@@ -51,6 +51,7 @@ func (e *managedEndpoint) machineGroup(id string) render.MachineGroup {
 	return render.MachineGroup{
 		ID: id, Label: e.profile.Label, Status: e.status, Reason: machineDisplayReason(e), Input: input,
 		InputStalled:          e.connection != nil && e.connection.inputStalled(),
+		ConnectFailed:         e.connectFailed,
 		AwaitingSnapshot:      e.snapshotAttempt != e.attempt,
 		DisconnectedKoiSpaces: e.disconnectedKoiSpaces,
 	}
@@ -82,6 +83,9 @@ func (m *machineClient) paint() error {
 	}
 	in.KoiKitty = m.koiKitty
 	in.LocalFileLinks = m.active == "local"
+	if m.active == "local" {
+		in.BrowserPlaying = m.playing
+	}
 	m.mouse.Geometry(m.size)
 	in.KoiCellW, in.KoiCellH = m.mouse.cellW, m.mouse.cellH
 	if in.KoiCellW <= 0 || in.KoiCellH <= 0 {
@@ -117,9 +121,13 @@ func (m *machineClient) paint() error {
 		in.Toast = m.machineToast
 	}
 	if m.approvalCanOpen(e) {
-		e.guardApproval.focus(fmt.Sprintf("p%d", e.snapshot.State.FocusedPane()))
+		focused := fmt.Sprintf("p%d", e.snapshot.State.FocusedPane())
+		e.guardApproval.focus(focused)
+		e.guardApproval.autoOpen(focused, time.Now(), e.approvalInput[focused])
 	} else {
-		e.guardApproval.dismiss()
+		// Not the user's choice: the view opens again when the terminal is
+		// focused and nothing covers it.
+		e.guardApproval.hide()
 		if e.snapshot.State != nil {
 			e.guardApproval.pane = fmt.Sprintf("p%d", e.snapshot.State.FocusedPane())
 		}
@@ -133,6 +141,9 @@ func (m *machineClient) paint() error {
 	} else if m.sidebar.PaneStatusInline {
 		m.sidebar.PaneStatus = []string{machineDisplayReason(e)}
 	}
+	m.sidebar.KeyFocus = m.headingFocus
+	var panelHints map[string]string
+	m.sidebar.CommandHints, panelHints = m.commandHints()
 	m.sidebar.Groups = m.sidebar.Groups[:0]
 	m.sidebar.Active = m.active
 	m.sidebar.Oyagoi = nil
@@ -148,7 +159,13 @@ func (m *machineClient) paint() error {
 		}
 	}
 	for _, id := range m.displayMachineOrder() {
-		m.sidebar.Groups = append(m.sidebar.Groups, m.endpoints[id].machineGroup(id))
+		group := m.endpoints[id].machineGroup(id)
+		if id == "local" && group.Input != nil && len(m.playing) > 0 {
+			local := *group.Input
+			local.BrowserPlaying = m.playing
+			group.Input = &local
+		}
+		m.sidebar.Groups = append(m.sidebar.Groups, group)
 	}
 	m.sidebar.ConnectionBlinkTime = time.Now()
 	m.koiClock.ApplyFrame(&in, m.koiInput, &m.sidebar, m.sidebar.ConnectionBlinkTime, tui.FossilExpiry())
@@ -158,6 +175,18 @@ func (m *machineClient) paint() error {
 		composed = m.composer.ComposeClient(in, nil, m.clientVersion, m.notice != "")
 		m.sidebar.Hits = m.sidebar.Hits[:0]
 	} else {
+		// The client draws the sidebars. A heading the client holds is the
+		// one shown; with none, a plugin focus the server set (prefix+j, or
+		// ⌘J passed on while receipts are pending) stays, as the server
+		// takes the next Enter. One machine without HQ keeps it too.
+		if m.headingFocus != nil {
+			in.PanelKeyFocus = m.panelKeyFocus()
+		}
+		// The client draws the ⌘ hints of the composed sidebar.
+		in.CommandHints = nil
+		if panelHints != nil {
+			in.CommandHints = &render.CommandHints{Panels: panelHints}
+		}
 		composed = m.composer.ComposeClient(in, &m.sidebar, m.clientVersion, m.notice != "")
 	}
 	m.koiInput, m.koiScene = in, composed.Frame.KoiScene

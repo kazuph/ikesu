@@ -22,13 +22,16 @@ type displayState struct {
 	phoneTabs                                                bool
 	portrait                                                 bool // this screen's orientation, never saved
 	panelRows                                                int  // rows the sidebar plugins took when this viewer last drew
+	browserBeside                                            bool // Ikesu.app's terminal: the browser takes columns beside it
+	rightBrowserShown                                        uint64
 }
 
 func captureDisplay(s *model.AppState) displayState {
 	return displayState{s.SidebarVisible, s.SidebarCollapsedHidden, s.SidebarManual,
 		s.ShowTabBar, s.HideTabBarWhenSingleTab, s.PaneBorders, s.PaneGaps,
 		s.SidebarSize, s.SidebarMin, s.SidebarMax, s.SidebarDefault, s.MobileWidthThreshold,
-		s.RightSidebarMode, s.RightSidebarSize, s.SidebarHidden, s.SidebarSectionSplit, s.WorkspaceDensity, s.AgentScope, s.RightSidebarManual, s.SidebarPresetActive, s.PhoneTabRows, s.Portrait, s.SidebarPanelRows}
+		s.RightSidebarMode, s.RightSidebarSize, s.SidebarHidden, s.SidebarSectionSplit, s.WorkspaceDensity, s.AgentScope, s.RightSidebarManual, s.SidebarPresetActive, s.PhoneTabRows, s.Portrait, s.SidebarPanelRows,
+		s.BrowserBeside, s.RightSidebarBrowserShown}
 }
 
 func (d displayState) apply(s *model.AppState) {
@@ -42,6 +45,7 @@ func (d displayState) apply(s *model.AppState) {
 	s.PhoneTabRows = d.phoneTabs
 	s.Portrait = d.portrait
 	s.SidebarPanelRows = d.panelRows
+	s.BrowserBeside, s.RightSidebarBrowserShown = d.browserBeside, d.rightBrowserShown
 	s.RightSidebarMode, s.RightSidebarSize, s.SidebarHidden = d.rightMode, d.rightSize, d.explicitHidden
 }
 
@@ -63,10 +67,25 @@ func (a *App) saveViewPreferences() {
 	if a.preferenceSave == nil {
 		return
 	}
+	if a.switcherGeometry {
+		// The switcher's borrowed geometry is not the user's preference.
+		a.switcherPreferences = true
+		return
+	}
 	p := endpoint.ViewPreferences{SidebarPresetActive: a.st.SidebarPresetActive, SidebarWidth: a.st.SidebarSize, SidebarManual: a.st.SidebarManual,
 		SidebarCollapsed: !a.st.SidebarVisible, SidebarHidden: a.st.SidebarHidden, RightSidebarMode: a.st.RightSidebarMode, RightSidebarWidth: a.st.RightSidebarSize, RightSidebarManual: a.st.RightSidebarManual}
 	if p.SidebarWidth <= 0 {
 		p.SidebarWidth = a.st.ExpandedSidebarWidth()
+	}
+	if f := a.focusMode; f != nil {
+		// What the focus mode hid is not the user's choice: a side they
+		// have not touched since is saved as it was before.
+		if !f.leftTouched {
+			p.SidebarCollapsed, p.SidebarHidden = !f.sidebarVisible, f.sidebarHidden
+		}
+		if !f.rightTouched {
+			p.RightSidebarMode = f.rightMode
+		}
 	}
 	if err := a.preferenceSave(p); err != nil {
 		a.worktreeError(err)
@@ -101,6 +120,12 @@ func (a *App) applyViewPreferences(p *endpoint.ViewPreferences) {
 	a.st.RightSidebarManual = p.RightSidebarManual
 	if p.RightSidebarWidth > 0 {
 		a.st.RightSidebarSize = max(model.SidebarCollapsedWidth, min(hi, p.RightSidebarWidth))
+	}
+	if f := a.focusMode; f != nil {
+		// Keep focus-mode restore targets aligned with newly applied preferences.
+		f.sidebarVisible = !p.SidebarCollapsed
+		f.sidebarHidden = p.SidebarHidden
+		f.rightMode = p.RightSidebarMode
 	}
 }
 

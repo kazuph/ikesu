@@ -28,6 +28,7 @@ type Viewer struct {
 	legacySidebarRows   bool
 	rightSidebarPlugins bool
 	panelRules          bool
+	panelKeys           bool
 	copyText            func(string, error)
 	copySelection       func(string)
 }
@@ -38,6 +39,19 @@ func (v *Viewer) SetContinuousSidebarRows(supported bool) {
 
 func (v *Viewer) SetRightSidebarPlugins(supported bool) {
 	v.rightSidebarPlugins = supported
+}
+
+// SetBrowserBeside marks the screen of Ikesu.app, which shows the browser
+// beside the terminal: while the browser is open for the displayed space,
+// the right sidebar is hidden by default.
+func (v *Viewer) SetBrowserBeside(beside bool) {
+	v.display.browserBeside = beside
+}
+
+// SetSidebarPanelKeys records that the display shows the plugin heading
+// ⌘J/⌘K rests on; a display that cannot gets no plugin stops.
+func (v *Viewer) SetSidebarPanelKeys(supported bool) {
+	v.panelKeys = supported
 }
 
 // SetSidebarPanelRules picks the plugin layout both ends draw and hit-test.
@@ -233,7 +247,12 @@ func (v *Viewer) Begin(a *App, xp, yp int) {
 
 func (v *Viewer) Tick(a *App) {
 	v.with(a, func(ui *App) { ui.expirePaneScrollbars(time.Now()) })
-	v.with(a, func(ui *App) { ui.expireToast(); ui.expireCopied(time.Now()); ui.flushSidebarDividerClicks(time.Now()) })
+	v.with(a, func(ui *App) {
+		ui.expireToast()
+		ui.expireCopied(time.Now())
+		ui.flushSidebarDividerClicks(time.Now())
+		ui.expireCommandHints(time.Now())
+	})
 	if v.app.sel != nil && v.app.sel.autoDir != 0 {
 		v.with(a, func(ui *App) { ui.selectionAutoScroll(time.Now()) })
 	}

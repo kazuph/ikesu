@@ -2,8 +2,11 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"net"
 	"os"
 	"os/signal"
@@ -13,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
+	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/input"
 	"github.com/kazuph/ikesu/internal/kitty"
@@ -54,12 +58,15 @@ type managedEndpoint struct {
 	hostKbdFlags             int
 	removed                  bool
 	autoDisconnected         bool
+	recoverOnConnect         bool
+	connectFailed            bool
 	paste                    *clipboardPaste
 	restarting               bool
 	upgradePending           bool
 	upgradeRetryAt           time.Time
 	resumeInput              bool
 	restartInput             []byte
+	restartHeld              []clipboardItem
 }
 
 type endpointEvent struct {
@@ -74,6 +81,7 @@ type endpointEvent struct {
 	formUpdate     func()
 	configRevision uint64
 	hidden         bool
+	connectFailed  bool
 	upgrade        *upgradeCheckResult
 }
 
@@ -92,6 +100,7 @@ type pendingMachine struct {
 }
 
 type machineClient struct {
+	playing            map[int]bool
 	runawayOpen        runawaySelection
 	runawayInspect     runawaySelection
 	runawayFocus       *runawayFocusRequest
@@ -118,6 +127,11 @@ type machineClient struct {
 	sidebarStyleStartupChecked bool
 
 	workspaceKeyReleases map[rune]bool
+	// localKeys' result for one local snapshot (view_actions.go).
+	localKeysFrom    *render.Input
+	localKeysDesktop bool
+	localKeysConfig  config.Config
+	localKeysOwners  []keyOwner
 
 	clientVersion     string
 	failedUpgrades    map[upgradeIdentity]bool
@@ -140,6 +154,8 @@ type machineClient struct {
 	configRevision    uint64
 	settings          *localSettings
 	endpoints         map[string]*managedEndpoint
+	openRemote        func(machine.Profile, func(string)) (io.ReadWriteCloser, error)
+	recoverRemote     func(context.Context, machine.Profile, string) error
 	order             []string
 	active            string
 	pending           *pendingMachine
@@ -151,29 +167,38 @@ type machineClient struct {
 	ctx               context.Context
 	workers           sync.WaitGroup
 	sidebar           render.MachineSidebar
-	frames            render.Encoder
-	nativeMenu        render.NativeMenuSignal
-	nativePanes       render.NativePaneSignal
-	composer          render.Composer
-	outputFence       render.OutputFence
-	paintQueued       bool
-	inputBatch        bool
-	title             windowTitleState
-	regions           *render.Output
-	tabFeedback       *tabFeedback
-	held              []input.Event
-	suppressRelease   bool
-	blurred           bool
-	notice            string
-	noticeUntil       time.Time
-	machineToast      *render.Toast
-	forms             *tui.MachineForms
-	idle              *idleDialog
-	prune             *machinePrune
-	pruneRequest      uint64
-	idleRequest       uint64
-	idleToast         string
-	readClipboard     func(context.Context) (clipboardContent, error)
+	// headingFocus is the sidebar heading ⌘J/⌘K rests on.
+	headingFocus *render.SidebarStop
+	// commandHeld is set while Ikesu.app says ⌘ alone is held, until the
+	// end of the hold, any other input or commandHintsTTL.
+	commandHeld   bool
+	commandHeldAt time.Time
+	// commandSentTo is the machine told of the hold (its server draws the
+	// sidebar); the end goes there whatever the layout is then.
+	commandSentTo   string
+	frames          render.Encoder
+	nativeMenu      render.NativeMenuSignal
+	nativePanes     render.NativePaneSignal
+	composer        render.Composer
+	outputFence     render.OutputFence
+	paintQueued     bool
+	inputBatch      bool
+	title           windowTitleState
+	regions         *render.Output
+	tabFeedback     *tabFeedback
+	held            []input.Event
+	suppressRelease bool
+	blurred         bool
+	notice          string
+	noticeUntil     time.Time
+	machineToast    *render.Toast
+	forms           *tui.MachineForms
+	idle            *idleDialog
+	prune           *machinePrune
+	pruneRequest    uint64
+	idleRequest     uint64
+	idleToast       string
+	readClipboard   func(context.Context) (clipboardContent, error)
 
 	focusKnown           bool
 	lastClientView       *api.ClientView
@@ -322,6 +347,12 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 	winch := make(chan os.Signal, 4)
 	signal.Notify(winch, syscall.SIGWINCH)
 	defer signal.Stop(winch)
+	var playback <-chan time.Time
+	if desktopApp && desktopAppInstance != "" && filepath.Base(desktopAppInstance) == desktopAppInstance {
+		ticker := time.NewTicker(500 * time.Millisecond)
+		defer ticker.Stop()
+		playback = ticker.C
+	}
 	timer := time.NewTimer(initialRetryDelay)
 	if !timer.Stop() {
 		<-timer.C
@@ -405,6 +436,14 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 					return pumpDone
 				}
 			}
+		case <-playback:
+			nextPlaying := browserPlayback(filepath.Join(os.TempDir(), "ikesu-playing-"+desktopAppInstance))
+			if !maps.Equal(m.playing, nextPlaying) {
+				m.playing = nextPlaying
+				if err := m.paint(); err != nil {
+					return pumpDone
+				}
+			}
 		case <-alarm:
 			now := time.Now()
 			if m.koiVisible && !m.paintQueued && next.Equal(m.koiNext) {
@@ -427,6 +466,23 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 			}
 		}
 	}
+}
+
+// Ikesu.app atomically publishes local workspace IDs for this window only.
+func browserPlayback(path string) map[int]bool {
+	data, err := os.ReadFile(path)
+	var ids []string
+	if err != nil || json.Unmarshal(data, &ids) != nil {
+		return nil
+	}
+	playing := make(map[int]bool)
+	for _, key := range ids {
+		var id int
+		if _, err := fmt.Sscanf(key, "s%d", &id); err == nil && id > 0 && key == fmt.Sprintf("s%d", id) {
+			playing[id] = true
+		}
+	}
+	return playing
 }
 
 func (m *machineClient) handleResize(size tui.Winsize) error {
@@ -461,6 +517,7 @@ func (m *machineClient) nextDeadline() time.Time {
 		}
 	}
 	include(m.noticeUntil)
+	include(m.commandHintsDeadline())
 	include(m.machineConnectionBlinkDeadline())
 	if !m.paintQueued {
 		include(m.koiNext)
@@ -472,6 +529,12 @@ func (m *machineClient) nextDeadline() time.Time {
 		include(m.pending.deadline)
 		if len(m.pending.keys) > 0 {
 			include(m.pending.inputDeadline())
+		}
+	}
+	if e := m.endpoints[m.active]; e != nil && e.snapshot != nil && e.snapshot.State != nil {
+		focused := fmt.Sprintf("p%d", e.snapshot.State.FocusedPane())
+		if at := e.guardApproval.openDeadline(focused, e.approvalInput[focused]); at.After(time.Now()) && m.approvalCanOpen(e) {
+			include(at)
 		}
 	}
 	autoDisconnectAfter := m.autoDisconnectAfter()
@@ -519,6 +582,7 @@ func (m *machineClient) advance(now time.Time) {
 		}
 	}
 	m.traceProbeTimeout(now)
+	m.expireCommandHints(now)
 	if !m.noticeUntil.IsZero() && !now.Before(m.noticeUntil) {
 		m.notice = ""
 		m.machineToast = nil

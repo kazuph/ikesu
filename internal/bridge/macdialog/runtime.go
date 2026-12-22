@@ -23,6 +23,9 @@ func randomUUIDv4() (string, error) {
 	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
 }
 
+// hostIdleRetire is how long the panel process stays without a window.
+const hostIdleRetire = 5 * time.Second
+
 // Run starts the long-running macOS dialog bridge daemon until ctx is cancelled or fatal error.
 func Run(ctx context.Context, cfg Config, logFn func(string)) error {
 	if runtime.GOOS != "darwin" {
@@ -105,6 +108,11 @@ func Run(ctx context.Context, cfg Config, logFn func(string)) error {
 	var host *NativeDialogHost
 	if len(cfg.HelperCmd) == 0 {
 		host = NewNativeDialogHost(nativeBin, specDir, logFn)
+		host.IdleRetire = hostIdleRetire
+		host.Resolve = func() (string, error) {
+			binary, _, _, err := ResolveNativeDialog(ctx, cfg, logFn)
+			return binary, err
+		}
 	}
 
 	rich := core.NewRichService(cfg.PluginID, cfg.IkesuBin, cfg.StateDir, logFn)
@@ -127,6 +135,9 @@ func Run(ctx context.Context, cfg Config, logFn func(string)) error {
 			}
 			return SpawnHelperDialog(cfg.HelperCmd, specPath, logFn), nil
 		},
+		ReplaceUnregistered: func(reason string) bool {
+			return requestReplacement(cfg.IkesuBin, cfg.StateDir, reason, logFn)
+		},
 		OnFatal: func(err error) {
 			select {
 			case fatalCh <- err:
@@ -145,6 +156,18 @@ func Run(ctx context.Context, cfg Config, logFn func(string)) error {
 		return err
 	}
 	logFn("watch 開始 (ikesu decision watch --all-machines)")
+	// A bridge the server did not start cannot send approvals; have it
+	// replaced before the person answers anything.
+	go func() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
+		if registered, ok := bridgeRegistered(ctx, os.Getenv("IKESU_SOCKET_PATH"), os.Getpid()); ok && !registered {
+			requestReplacement(cfg.IkesuBin, cfg.StateDir, "このブリッジはサーバーが起動したものでないため、承認を送れません", logFn)
+		}
+	}()
 
 	var runErr error
 	select {

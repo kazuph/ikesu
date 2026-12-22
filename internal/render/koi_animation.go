@@ -57,10 +57,6 @@ func (a *KoiAnimation) Apply(in *Input, machines *MachineSidebar, now time.Time,
 	}
 	in.KoiMotion = a.motion
 	in.KoiRipple = nil
-	if in.JobsPanel {
-		a.ripple = nil
-		a.freshRipple = false
-	}
 	if a.ripple != nil {
 		if a.freshRipple {
 			a.ripple.Start = in.KoiTime

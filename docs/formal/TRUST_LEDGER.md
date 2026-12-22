@@ -18,7 +18,7 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `a0b97e15aad7f49b93b34b5e640cf09145f135ae905e6b0738da5cd42e9549d9`。仮定の SHA-256 は `fd38c2b653cf46918bdef0652aabde4706bc420dadd96c5e0808bf93ebda7f0c`。
+基盤全体の SHA-256 は `5983f1a06d4f2fa052b6b8ced1a69c32a67557042cb84bee23f4281648e55fbf`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
 
 - .github/workflows/ci.yml `03735dc9553e44955fb44d30ac9ac0587d34efeafd15b702d7d01d7fd279eb97`
 - .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
@@ -400,6 +400,7 @@ Go 1.27.5、スキーマ 2
 - third_party/vt/reflow_stream_reference_test.go
 - third_party/vt/reflow_stream_test.go
 - third_party/vt/repeat_bound_test.go
+- third_party/vt/repeat_multibyte_test.go
 - third_party/vt/runtime_ascii.go
 - third_party/vt/runtime_ascii_alias_legacy_test.go
 - third_party/vt/runtime_ascii_flat.go
@@ -460,6 +461,12 @@ Go 1.27.5、スキーマ 2
 - tools/assure/cmd/ikesu-ledger/config_test.go
 - tools/assure/cmd/ikesu-ledger/delta.go
 - tools/assure/cmd/ikesu-ledger/delta_test.go
+- tools/assure/cmd/ikesu-ledger/delta_weakening_test.go
+- tools/assure/cmd/ikesu-ledger/fixture_test.go
+- tools/assure/cmd/ikesu-ledger/gates.go
+- tools/assure/cmd/ikesu-ledger/gates_test.go
+- tools/assure/cmd/ikesu-ledger/lint.go
+- tools/assure/cmd/ikesu-ledger/lint_test.go
 - tools/assure/cmd/ikesu-ledger/main.go
 - tools/assure/cmd/ikesu-vet/main.go
 - tools/assure/go.mod
@@ -468,9 +475,12 @@ Go 1.27.5、スキーマ 2
 - tools/assure/internal/coverage/coverage.go
 - tools/assure/internal/coverage/coverage_test.go
 - tools/assure/internal/ledger/delta.go
+- tools/assure/internal/ledger/delta_test.go
 - tools/assure/internal/ledger/hashes.go
 - tools/assure/internal/ledger/lean.go
 - tools/assure/internal/ledger/lean_test.go
+- tools/assure/internal/ledger/leanspec.go
+- tools/assure/internal/ledger/leanspec_test.go
 - tools/assure/internal/ledger/ledger.go
 - tools/assure/internal/ledger/ledger_test.go
 - tools/assure/internal/ledger/markdown.go
@@ -663,9 +673,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 60 パッケージ（テスト構成を含む）、1882 ファイル。
+- linux/amd64 の解析対象は 60 パッケージ（テスト構成を含む）、1927 ファイル。
 
-- darwin/arm64 の解析対象は 60 パッケージ（テスト構成を含む）、1890 ファイル。
+- darwin/arm64 の解析対象は 60 パッケージ（テスト構成を含む）、1935 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -673,17 +683,17 @@ Go 1.27.5、スキーマ 2
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | github.com/kazuph/ikesu/cmd/ikesu | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/agentview | 0 | 4 | 0 | 0 | 4 | 0 | 0 |
-| github.com/kazuph/ikesu/internal/api | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
+| github.com/kazuph/ikesu/internal/api | 0 | 2 | 1 | 1 | 2 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/approver | 1 | 6 | 0 | 0 | 10 | 1 | 5 |
 | github.com/kazuph/ikesu/internal/assure/guarded | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/bridge/android | 45 | 60 | 22 | 83 | 60 | 22 | 83 |
 | github.com/kazuph/ikesu/internal/bridge/core | 34 | 8 | 2 | 9 | 8 | 2 | 9 |
-| github.com/kazuph/ikesu/internal/bridge/macdialog | 11 | 3 | 16 | 27 | 3 | 16 | 27 |
+| github.com/kazuph/ikesu/internal/bridge/macdialog | 15 | 5 | 17 | 28 | 5 | 17 | 28 |
 | github.com/kazuph/ikesu/internal/bridge/slack | 36 | 17 | 14 | 27 | 17 | 14 | 27 |
 | github.com/kazuph/ikesu/internal/childenv | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/claudeteam | 0 | 2 | 1 | 3 | 2 | 1 | 3 |
 | github.com/kazuph/ikesu/internal/cli | 32 | 48 | 7 | 7 | 48 | 7 | 7 |
-| github.com/kazuph/ikesu/internal/client | 61 | 43 | 330 | 348 | 44 | 330 | 348 |
+| github.com/kazuph/ikesu/internal/client | 69 | 42 | 380 | 395 | 43 | 380 | 395 |
 | github.com/kazuph/ikesu/internal/config | 0 | 5 | 4 | 5 | 5 | 4 | 5 |
 | github.com/kazuph/ikesu/internal/copybuf | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/detect | 1 | 3 | 3 | 3 | 3 | 3 | 3 |
@@ -691,7 +701,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/distribution | 0 | 16 | 2 | 2 | 16 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/endpoint | 0 | 0 | 29 | 30 | 0 | 29 | 30 |
 | github.com/kazuph/ikesu/internal/filewatch | 0 | 0 | 3 | 4 | 0 | 3 | 4 |
-| github.com/kazuph/ikesu/internal/guard | 38 | 171 | 28 | 34 | 171 | 27 | 31 |
+| github.com/kazuph/ikesu/internal/guard | 38 | 173 | 30 | 37 | 173 | 29 | 34 |
 | github.com/kazuph/ikesu/internal/herdrimport | 0 | 6 | 0 | 0 | 6 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/input | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/kitty | 1 | 2 | 0 | 0 | 2 | 0 | 0 |
@@ -702,16 +712,16 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/notify | 0 | 2 | 1 | 1 | 2 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/platform | 7 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/plugin | 5 | 5 | 2 | 3 | 5 | 2 | 3 |
-| github.com/kazuph/ikesu/internal/render | 4 | 32 | 78 | 109 | 32 | 78 | 109 |
-| github.com/kazuph/ikesu/internal/runtime | 38 | 41 | 43 | 74 | 42 | 43 | 74 |
+| github.com/kazuph/ikesu/internal/render | 4 | 32 | 83 | 114 | 32 | 83 | 114 |
+| github.com/kazuph/ikesu/internal/runtime | 38 | 41 | 43 | 75 | 42 | 43 | 75 |
 | github.com/kazuph/ikesu/internal/sandbox | 3 | 6 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 13 | 25 | 3 | 13 | 25 |
-| github.com/kazuph/ikesu/internal/server | 208 | 253 | 80 | 145 | 254 | 80 | 145 |
+| github.com/kazuph/ikesu/internal/server | 209 | 253 | 80 | 145 | 254 | 80 | 145 |
 | github.com/kazuph/ikesu/internal/session | 1 | 15 | 5 | 5 | 15 | 5 | 5 |
 | github.com/kazuph/ikesu/internal/sidebarplugin | 1 | 2 | 4 | 8 | 2 | 4 | 8 |
 | github.com/kazuph/ikesu/internal/snapshot | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/teststate | 1 | 0 | 2 | 2 | 0 | 2 | 2 |
-| github.com/kazuph/ikesu/internal/tui | 164 | 54 | 63 | 121 | 54 | 63 | 121 |
+| github.com/kazuph/ikesu/internal/tui | 171 | 54 | 64 | 126 | 54 | 64 | 126 |
 | github.com/kazuph/ikesu/internal/weblink | 1 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/worktree | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/tests/e2e | 59 | 81 | 2 | 2 | 92 | 2 | 2 |
@@ -721,19 +731,19 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 806 | 955 | 790 | 1117 | 969 | 790 | 1119 |
+| 合計 | 826 | 958 | 850 | 1180 | 972 | 850 | 1182 |
 
 ## 有界全数検査 (1 件)
 
 - lean-layout-operations (internal/layout/lean_diff_spec_test.go) Go and Lean agree after each reachable bounded transition。深さ 4、遷移 2846、除外 0、定義域 map[initial:New(1) operations:one concrete input per admissible operation per state]、有効遷移 map[0:178 1:178 10:178 11:178 12:176 13:178 14:178 15:178 2:178 3:178 4:178 5:178 6:178 7:178 8:178 9:178]。
 
-- github.com/kazuph/ikesu/internal/cli（テスト 40 ファイル） `4a0a72c7e6a7b97ecd12dbea87a41b4bb276e48e017de2fec34e5aee2d0fe693`
+- github.com/kazuph/ikesu/internal/cli（テスト 40 ファイル） `6b60724bb374e295fcd60dac1ab98687089203666e803173c9181edbe8450284`
 
 - github.com/kazuph/ikesu/internal/layout（テスト 11 ファイル） `89c57e143b30aa24b24aa5a2bb9e9b7c870030c8a2fb521d8ff6e9cde83bd69b`
 
-- github.com/kazuph/ikesu/internal/render（テスト 146 ファイル） `8e40ef5e2664bfb623b05c130bee254d4e1810d9be5c54c2c8b16f093afb73a8`
+- github.com/kazuph/ikesu/internal/render（テスト 152 ファイル） `2a99aeba65c39d11e88f03df35fb847b61e326fd88634545df5b958ac23198ba`
 
-- github.com/kazuph/ikesu/internal/tui（テスト 190 ファイル） `7b734928c31bda307fc9784c8fab75b238354b13840d0963ac93d78e034e73aa`
+- github.com/kazuph/ikesu/internal/tui（テスト 196 ファイル） `994a370c780751ad2345212c450a2e217763383b019da46db1992de62b02aabb`
 
 ## Lean 4 の定理 (15 件)
 

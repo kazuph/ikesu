@@ -167,12 +167,12 @@ func (s *Scan) scanLean() error {
 		return err
 	}
 	for _, claim := range leanClaims {
-		// Hash the exact source of the named proposition, including indented
-		// continuation lines. The full spec/model digest covers its dependencies.
-		pattern := regexp.MustCompile(`(?m)^def ` + claim.statement + ` : Prop := [^\n]*(?:\n[ \t]+[^\n]+)*`)
-		statements := pattern.FindAll(spec, -1)
-		if len(statements) != 1 {
-			return fmt.Errorf("%s: expected one declaration for %s", leanSpecFile, claim.statement)
+		// Hash the whole declaration of the named proposition, up to the next
+		// top-level command, blank lines included. Delta compares every
+		// declaration it depends on (LeanSpecChanges).
+		statement, err := leanStatement(spec, claim.statement)
+		if err != nil {
+			return err
 		}
 		proof, err := fs.ReadFile(s.fsys, leanRoot+"IkesuLayout/Proofs/"+claim.module+".lean")
 		if err != nil {
@@ -180,7 +180,7 @@ func (s *Scan) scanLean() error {
 		}
 		s.Ledger.Lean = append(s.Ledger.Lean, LeanProof{
 			Theorem: leanNamespace + claim.theorem, Axioms: []string{}, Toolchain: strings.TrimSpace(string(toolchain)),
-			FileSHA256: sha(proof), StatementSHA256: sha(statements[0]),
+			FileSHA256: sha(proof), StatementSHA256: sha([]byte(statement)),
 		})
 	}
 	return s.scanLeanDifferential()

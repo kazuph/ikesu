@@ -1,12 +1,18 @@
 package guard
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/netip"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"github.com/kazuph/ikesu/internal/api"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // 確認（ask）のティア。L1 は手元だけで済む・判定できないだけのもの、L2 は宛先が
@@ -26,6 +32,8 @@ const (
 	DestGitHub   = "github"
 	DestHTTP     = "http"
 	DestUnknown  = "unknown"
+	// DestAWSProfile は、--profile でプロファイルを1つに決めた aws（L2）。
+	DestAWSProfile = "aws-profile"
 )
 
 // ask の判定へティア・宛先・ティアを決めた規則名を付ける。
@@ -205,7 +213,7 @@ func destinationAsk(i Input, rule, reason string) Verdict {
 // loopbackURL は localhost・127.0.0.0/8・::1 だけを指す http(s) の URL かどうか。
 func loopbackURL(s string) bool {
 	u, err := url.Parse(s)
-	if err != nil || u.Scheme != "http" && u.Scheme != "https" {
+	if err != nil || u.User != nil || u.Scheme != "http" && u.Scheme != "https" {
 		return false
 	}
 	host := u.Hostname()
@@ -213,42 +221,254 @@ func loopbackURL(s string) bool {
 		return true
 	}
 	ip, err := netip.ParseAddr(host)
-	return err == nil && ip.IsLoopback() && !ip.Is4In6()
+	return err == nil && ip.IsLoopback() && ip.Zone() == "" && !ip.Is4In6()
 }
 
-// awsAsk は aws の確認。エミュレーター（L1）と見なすのは、そのコマンドの引数に正確に
-// --endpoint-url があり、値が全部ループバックの http(s) URL で、省略形（--endpoint など）が
-// 無いときだけ。環境変数 AWS_ENDPOINT_URL は見ない（サービス別の AWS_ENDPOINT_URL_<サービス> が
-// 優先され、AWS_IGNORE_CONFIGURED_ENDPOINT_URLS で無視もでき、行の中の unset・export も追えないため）。
+const awsEmulatorRule = "aws-emulator"
+
+// awsAsk keeps profile-scoped approvals. A loopback endpoint does not
+// remove approval for operations that can also modify local state.
 func awsAsk(i Input) Verdict {
 	const reason = "AWSコマンドには承認が必要です。"
+	if awsLoopback(i) {
+		ops, _ := targetArgs("aws", targetRuleFor("aws"), i.Args, func(string, string, bool) {})
+		if awsEmulatorRead(arg(ops, 0), arg(ops, 1)) {
+			for _, word := range i.Args {
+				if awsIrreversible(word) || word == "--cli-auto-prompt" {
+					return askAt("aws", reason, TierL3, DestEmulator)
+				}
+			}
+			verdict := result("allow", awsEmulatorRule, "AWS の明示エンドポイントはプロキシを使わないループバックです。")
+			verdict.Dest = DestEmulator
+			return verdict
+		}
+		return askAt("aws", reason, TierL3, DestEmulator)
+	}
+	if profile, ok := awsSpaceProfile(i); ok {
+		profileReason := reason + "プロファイル " + profile + " を指定しているため、このプロファイルに限って任せる（1・3・6・12・24時間から選ぶ）を選べます。"
+		return askAt("aws", profileReason, TierL2, DestAWSProfile).withGrantClass(awsProfileClass(profile))
+	}
+	return askAt("aws", reason, TierL3, DestUnknown)
+}
+
+// These reads report to stdout. Operations with output files (for example
+// s3api get-object) and operations that change credentials still need approval.
+var awsEmulatorReadOperations = map[string][]string{
+	"dynamodb": {"get-item", "batch-get-item", "query", "scan"},
+	"s3":       {"ls"},
+	"s3api":    {"head-object", "head-bucket"},
+	"sqs":      {"get-queue-url", "get-queue-attributes"},
+	"sts":      {"get-caller-identity"},
+}
+
+func awsEmulatorRead(service, operation string) bool {
+	if has([]string{"configure", "sso", "login", "logout"}, service) {
+		return false
+	}
+	return strings.HasPrefix(operation, "list-") || strings.HasPrefix(operation, "describe-") ||
+		has(awsEmulatorReadOperations[service], operation)
+}
+
+func awsLoopback(i Input) bool {
+	if i.Unresolved || i.UnresolvedArg || i.proxyEnvUncertain || hasProxy(i.Env) {
+		return false
+	}
 	const flag = "--endpoint-url"
 	var endpoints []string
+	abbreviated := false
+	targetArgs("aws", targetRuleFor("aws"), i.Args, func(name, value string, _ bool) {
+		switch {
+		case name == flag:
+			endpoints = append(endpoints, value)
+		case strings.HasPrefix(name, "--e") && strings.HasPrefix(flag, name):
+			abbreviated = true
+		}
+	})
+	return !abbreviated && len(endpoints) == 1 && !i.unknownValue(endpoints[0]) && loopbackURL(endpoints[0])
+}
+
+// スペース許可の class は、プロファイルごとに分ける（あるプロファイルの許可で、別のプロファイルを通さない）。
+const awsProfileClassPrefix = "aws-profile."
+
+// awsProfileHashedClassPrefix は、そのままでは class に使えない名前（大文字・記号・長い名前）の
+// class の前置き。awsProfileClassPrefix と1文字目から違うので、そのまま使う名前と重ならない。
+const awsProfileHashedClassPrefix = "aws-profile-h."
+
+// awsProfileClass は、プロファイルのスペース許可の class。名前がそのまま class に使えればそれを、
+// 使えなければ名前の SHA-256 の先頭16バイト（16進32文字）を使う。大文字小文字は区別する
+// （aws もプロファイル名の大文字小文字を区別する）。
+func awsProfileClass(profile string) string {
+	if class := awsProfileClassPrefix + profile; api.GuardGrantClass(class) {
+		return class
+	}
+	sum := sha256.Sum256([]byte(profile))
+	return awsProfileHashedClassPrefix + hex.EncodeToString(sum[:16])
+}
+
+// awsProfileEnv は、プロファイルの定義の場所・使うプロファイル・使う鍵・宛先を変える環境変数。
+// どれかが空でない値で入っていれば、--profile の名前だけでは使う権限が決まらない（L3 のまま）。
+// HOME は ~/.aws/config・~/.aws/credentials の場所を決める。AWS_ENDPOINT_URL_<サービス> も見る。
+var awsProfileEnv = []string{
+	"AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE", "AWS_PROFILE", "AWS_DEFAULT_PROFILE",
+	"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_ENDPOINT_URL",
+}
+
+func awsProfileEnvName(name string) bool {
+	return slices.Contains(awsProfileEnv, name) || strings.HasPrefix(name, "AWS_ENDPOINT_URL_") || name == "HOME"
+}
+
+// awsSpaceProfile は、aws のコマンドが使うプロファイルが1つに決まると確かめられたとき、
+// その名前を返す。次を全部満たすときだけ。決められないときは false（L3 のまま）。
+//   - そのコマンド自身の引数に --profile NAME か --profile=NAME がちょうど1つある。--profile の
+//     省略形（--prof など。aws は argparse の前置きの省略を受け付ける）は1つも無い。値は確定している。
+//   - --endpoint-url もその省略形も無い。サブコマンド configure（プロファイルを書き換えられる）でない。
+//   - 消す・止める操作（awsIrreversible）でない。戻せない操作は、任せたプロファイルでも毎回聞く。
+//   - 引数・前置きの代入に未確定のものが無い。
+//   - プロファイルの定義の場所・使うプロファイル・鍵を変える環境変数（awsProfileEnv・HOME）が、
+//     コマンドの環境に空でない値で入っていない。行の中でそれを変えうる形（代入・export・source・eval・
+//     関数・cd など）も無い（awsEnvUncertain）。
+func awsSpaceProfile(i Input) (string, bool) {
+	if i.Unresolved || i.UnresolvedArg || i.awsEnvUncertain {
+		return "", false
+	}
+	const flag = "--profile"
+	const endpoint = "--endpoint-url"
+	profile, found := "", false
 	args := i.Args
 	for n := 0; n < len(args); n++ {
 		name, value, joined := strings.Cut(args[n], "=")
-		if len(name) >= 3 && name != flag && strings.HasPrefix(flag, name) && strings.HasPrefix(name, "--e") {
-			return askAt("aws", reason, TierL3, DestUnknown)
+		if i.unknownValue(args[n]) || strings.EqualFold(args[n], "configure") {
+			return "", false
+		}
+		if strings.HasPrefix(name, "--") && (name != flag && strings.HasPrefix(flag, name) || strings.HasPrefix(endpoint, name)) {
+			return "", false
 		}
 		if name != flag {
+			if awsIrreversible(args[n]) {
+				return "", false
+			}
 			continue
+		}
+		if found {
+			return "", false
 		}
 		if !joined {
 			if n+1 >= len(args) {
-				return askAt("aws", reason, TierL3, DestUnknown)
+				return "", false
 			}
-			value = args[n+1]
 			n++
+			value = args[n]
 		}
-		endpoints = append(endpoints, value)
+		if i.unknownValue(value) {
+			return "", false
+		}
+		profile, found = value, true
 	}
-	if len(endpoints) == 0 {
-		return askAt("aws", reason, TierL3, DestUnknown)
+	if !found || profile == "" {
+		return "", false
 	}
-	for _, e := range endpoints {
-		if i.unknownValue(e) || !loopbackURL(e) {
-			return askAt("aws", reason, TierL3, DestUnknown)
+	for name, value := range i.Env {
+		if value != "" && awsProfileEnvName(name) && name != "HOME" {
+			return "", false
 		}
 	}
-	return askAt("aws", reason, TierL1, DestEmulator)
+	return profile, true
+}
+
+// awsIrreversibleOps は、戻せない aws の操作名の前置き（delete-table・terminate-instances など）。
+var awsIrreversibleOps = []string{"delete", "terminate", "remove", "purge", "deregister", "destroy"}
+
+// awsIrreversible は、aws の引数が戻せない操作に見えるか。操作名の前置き（awsIrreversibleOps）・
+// s3 の rm・rb・mv（mv は元を消す）・sync などの --delete。値の中の語（テーブル名 delete-me など）
+// でも当たるが、そのときは毎回聞く側に倒す。
+func awsIrreversible(arg string) bool {
+	lower := strings.ToLower(arg)
+	if lower == "rm" || lower == "rb" || lower == "mv" || lower == "--delete" {
+		return true
+	}
+	if strings.HasPrefix(lower, "-") {
+		return false
+	}
+	for _, op := range awsIrreversibleOps {
+		if strings.HasPrefix(lower, op) {
+			return true
+		}
+	}
+	return false
+}
+
+// awsEnvChangingCommands は、今のシェルの変数・環境を変えうる組み込みと、中身を読まずに
+// コードを走らせる組み込み。cd・pushd・popd は zsh の chpwd などのフック（direnv など）で
+// 環境を変えうる。
+var awsEnvChangingCommands = map[string]bool{
+	"eval": true, "source": true, ".": true, "export": true, "declare": true, "typeset": true,
+	"local": true, "readonly": true, "integer": true, "float": true, "unset": true, "setenv": true,
+	"unsetenv": true, "read": true, "readarray": true, "mapfile": true, "vared": true, "getopts": true,
+	"printf": true, "print": true, "let": true, "zparseopts": true, "alias": true, "unalias": true,
+	"functions": true, "unfunction": true, "autoload": true, "enable": true, "emulate": true,
+	"trap": true, "cd": true, "pushd": true, "popd": true, "chdir": true,
+}
+
+// lineMayChangeEnv は、行（またはスクリプト）の中に、aws が使うプロファイルの定義の場所・
+// 使うプロファイル・鍵（awsProfileEnvName）を変えうる形があるか。前置きの代入
+// （AWS_PROFILE=x aws ...）・文としての代入・export などの宣言・${X:=...}・算術・関数の定義と
+// 呼び出し・eval・source・cd などを、分からなければ変えうると見なす（fail closed）。
+// 指定された名前や、環境を間接的に変える構文を調べる。
+func lineMayChangeEnv(i Input, tree *syntax.File, nameMatches func(string) bool) bool {
+	found := false
+	syntax.Walk(tree, func(node syntax.Node) bool {
+		if found {
+			return false
+		}
+		switch n := node.(type) {
+		case *syntax.Assign:
+			if n.Name != nil && nameMatches(n.Name.Value) {
+				found = true
+			}
+		case *syntax.DeclClause:
+			for _, a := range n.Args {
+				if a.Name == nil && a.Value != nil {
+					// export "$X"=... のような、名前を実行時に決める形。オプションだけは見逃す。
+					if word, ok := claudeLiteral(a.Value); !ok || !strings.HasPrefix(word, "-") {
+						found = true
+					}
+				}
+			}
+		case *syntax.ParamExp:
+			if n.Exp != nil && n.Param != nil && (n.Exp.Op == syntax.AssignUnset || n.Exp.Op == syntax.AssignUnsetOrNull) && nameMatches(n.Param.Value) {
+				found = true
+			}
+		case *syntax.ArithmExp, *syntax.ArithmCmd, *syntax.LetClause, *syntax.FuncDecl, *syntax.CoprocClause:
+			found = true
+		case *syntax.CallExpr:
+			found = callMayChangeEnv(i, n)
+		}
+		return !found
+	})
+	return found
+}
+
+func callMayChangeEnv(i Input, call *syntax.CallExpr) bool {
+	words := call.Args
+	for len(words) > 0 {
+		name, ok := claudeLiteral(words[0])
+		if !ok {
+			return true
+		}
+		if name == "builtin" || name == "command" {
+			words = words[1:]
+			continue
+		}
+		if i.shellFunctions[name] {
+			return true
+		}
+		if name == "printf" && len(words) > 1 {
+			// A plain format rules out both printf -v and a %n assignment.
+			if format, ok := claudeLiteral(words[1]); ok && !strings.HasPrefix(format, "-") && !strings.ContainsAny(format, "%\\") {
+				return false
+			}
+		}
+		return awsEnvChangingCommands[name]
+	}
+	return false
 }

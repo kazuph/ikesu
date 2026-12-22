@@ -5,12 +5,30 @@ import "time"
 const (
 	MethodGuardGrants   = "guard.grants"
 	GuardGrantsFilename = "guard-space-grants.json"
+	GuardSpace1h        = "space_1h"
+	GuardSpace3h        = "space_3h"
+	GuardSpace6h        = "space_6h"
 	GuardSpace12h       = "space_12h"
 	GuardSpace24h       = "space_24h"
+	// GuardSpaceGroup is the DecisionOption.Group shared by the space-grant
+	// durations: answering UIs show them as one 任せる button with an hours
+	// pulldown.
+	GuardSpaceGroup = "space"
 )
+
+// GuardSpaceOptions lists the space-grant option IDs in the order the guard
+// offers them. The first is the default choice of the hours pulldown.
+// space_12h and space_24h keep their IDs so answers from older UIs still work.
+var GuardSpaceOptions = []string{GuardSpace1h, GuardSpace3h, GuardSpace6h, GuardSpace12h, GuardSpace24h}
 
 func GuardSpaceDuration(option string) time.Duration {
 	switch option {
+	case GuardSpace1h:
+		return time.Hour
+	case GuardSpace3h:
+		return 3 * time.Hour
+	case GuardSpace6h:
+		return 6 * time.Hour
 	case GuardSpace12h:
 		return 12 * time.Hour
 	case GuardSpace24h:

@@ -156,3 +156,72 @@ func TestConfigMigratePreserveValidatesDryRunAndWriteEqually(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigKeysJSON(t *testing.T) {
+	teststate.Lock(t)
+	p := filepath.Join(t.TempDir(), "config.toml")
+	teststate.Setenv(t, config.EnvVar, p)
+	teststate.Setenv(t, config.DesktopAppEnv, "")
+	content := "[keys]\nprefix=\"ctrl+t\"\nswitch_workspace=\"cmd+1..9\"\nfocus_history_back=\"cmd+[\"\nworkspace_search=\"cmd+f\"\n[[keys.command]]\nkey=\"prefix+t\"\ntype=\"popup\"\ndescription=\"open scratch terminal\"\ncommand=\"sh\"\n"
+	if err := os.WriteFile(p, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	if code := Run([]string{"config", "keys", "--json"}, Options{Stdout: &out, Stderr: &stderr}); code != 0 || stderr.Len() != 0 {
+		t.Fatal(code, out.String(), stderr.String())
+	}
+	for _, want := range []string{
+		`"prefix":"ctrl+t"`,
+		`{"action":"switch_workspace","keys":["cmd+1..9"]}`,
+		`{"action":"focus_history_back","keys":["cmd+["]}`,
+		// A configured search key is added to the default prefix+/.
+		`{"action":"workspace_search","keys":["cmd+f","prefix+/"]}`,
+		`{"action":"new_tab","keys":["prefix+c"]}`,
+		`"commands":[{"key":"prefix+t","type":"popup","description":"open scratch terminal","command":"sh"}]`,
+		`"inline_hints":["switch_workspace","next_workspace","previous_workspace"]`,
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %s in %s", want, out.String())
+		}
+	}
+	// An unset action is left out rather than listed with no keys.
+	if strings.Contains(out.String(), `"action":"last_pane"`) {
+		t.Errorf("unset action listed: %s", out.String())
+	}
+	// A config that does not parse still lists the default keys the screen uses.
+	if err := os.WriteFile(p, []byte("[keys\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if code := Run([]string{"config", "keys", "--json"}, Options{Stdout: &out, Stderr: &stderr}); code != 0 || !strings.Contains(out.String(), `"error":`) || !strings.Contains(out.String(), `{"action":"new_tab","keys":["prefix+c"]}`) {
+		t.Fatal(code, out.String())
+	}
+}
+
+// Asked from Ikesu.app (its variable set), the ⌘ defaults the app adds are
+// listed as the keys in effect; the user's keys still win.
+func TestConfigKeysJSONInsideApp(t *testing.T) {
+	teststate.Lock(t)
+	p := filepath.Join(t.TempDir(), "config.toml")
+	teststate.Setenv(t, config.EnvVar, p)
+	teststate.Setenv(t, config.DesktopAppEnv, "1")
+	if err := os.WriteFile(p, []byte("[keys]\nprefix=\"ctrl+t\"\nnew_tab=\"cmd+z\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	if code := Run([]string{"config", "keys", "--json"}, Options{Stdout: &out, Stderr: &stderr}); code != 0 {
+		t.Fatal(code, stderr.String())
+	}
+	for _, want := range []string{
+		`{"action":"next_workspace","keys":["cmd+j"]}`,
+		`{"action":"toggle_right_sidebar_visible","keys":["shift+cmd+]"]}`,
+		`{"action":"new_tab","keys":["cmd+z"]}`,
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %s in %s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), `"action":"zoom_focus_cycle"`) {
+		t.Errorf("zoom_focus_cycle took the user's cmd+z: %s", out.String())
+	}
+}

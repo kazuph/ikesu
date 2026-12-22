@@ -6,6 +6,13 @@ import "fmt"
 const OpenLinkMessage = "open_link"
 const CopyTextMessage = "copy_text"
 const CopySelectionMessage = "copy_selection"
+
+// ViewActionMessage advertises that an "input" key may name the action
+// (view_action, action_index) the display client's own config gives it:
+// zoom_focus_cycle, the sidebar toggles, focus history, space switching.
+// The key keeps its order with every other key; the server runs the action
+// where its own binding would run (tui.Viewer.InputAction).
+const ViewActionMessage = "view_action"
 const MaxClipboardBytes = 1 << 20
 
 // InputOrderMethod advertises client-wide input sequence numbers: the
@@ -51,13 +58,21 @@ const SidebarMenuLeft = "sidebar_menu_left"
 // RightSidebarPlugins advertises that the display reserves rows for right plugins.
 const RightSidebarPlugins = "right_sidebar_plugins"
 
+// CommandHints starts or ends the ⌘ hints of a display whose sidebar the
+// server draws (Ikesu.app told the client ⌘ alone is held).
+const CommandHints = "command_hints"
+
+// SidebarPanelToggle folds or opens a plugin section by its key (⌘J/⌘K
+// rests on its heading and Enter is pressed on the display).
+const SidebarPanelToggle = "sidebar_panel_toggle"
+
 // SidebarPanelRules advertises that the display draws a plugin heading
 // between two rules, so a click lands on the same row on both ends.
 const SidebarPanelRules = "sidebar_panel_rules"
 
 func Current() Peer {
 	peer := Peer{Protocol: ProtocolVersion, Generation: Generation, MinGeneration: MinGeneration,
-		Methods: []string{"client_view", "input", "paste", "resize", "rendered", "preferences_error", "config_result", "visibility", "workspace_select", "workspace_select_generation", "workspace_menu", "workspace_new", "section_toggle", SidebarMenuLeft, "oyagoi_view", "oyagoi_check", "view_config", "machine_menu", "decision_answer", "sidebar_panel", "sidebar_continuous", RightSidebarPlugins, SidebarPanelRules, "input_receipt", InputOrderMethod, "idle_panes", "idle_delete", PruneScan, PruneExec, PruneScanCancel, OpenLinkMessage, CopyTextMessage, CopySelectionMessage, Runaway}}
+		Methods: []string{"client_view", "input", "paste", "resize", "rendered", "preferences_error", "config_result", "visibility", "workspace_select", "workspace_select_generation", "workspace_menu", "workspace_new", "section_toggle", SidebarMenuLeft, "oyagoi_view", "oyagoi_check", "view_config", "machine_menu", "decision_answer", "sidebar_panel", "sidebar_continuous", RightSidebarPlugins, SidebarPanelRules, SidebarPanelToggle, CommandHints, "input_receipt", InputOrderMethod, "idle_panes", "idle_delete", PruneScan, PruneExec, PruneScanCancel, OpenLinkMessage, CopyTextMessage, CopySelectionMessage, Runaway, ViewActionMessage}}
 	if ExperimentalFlatDiff {
 		peer.SurfaceCodecs = []string{FlatDiffCodec}
 	}

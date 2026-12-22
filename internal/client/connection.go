@@ -124,7 +124,12 @@ func connectEndpoint(stream io.ReadWriteCloser, remote bool, size tui.Winsize, s
 	}
 	c := &endpointConnection{stream: stream, writer: &writer{conn: stream}, wake: make(chan struct{}, 1)}
 	c.reader = bufio.NewReader(progressReader{Reader: stream, lastReadAt: &c.lastReadAt})
-	hello := msg{Terminal: endpoint.LocalTerminal(), Peer: peer, Type: "hello", Cols: size.Cols, Rows: size.Rows, Xpixel: size.Xpixel, Ypixel: size.Ypixel, Visible: visible,
+	terminal := endpoint.LocalTerminal()
+	if remote {
+		// Ikesu.app's browser follows the local session only.
+		terminal.DesktopApp = false
+	}
+	hello := msg{Terminal: terminal, Peer: peer, Type: "hello", Cols: size.Cols, Rows: size.Rows, Xpixel: size.Xpixel, Ypixel: size.Ypixel, Visible: visible,
 		GraphicsFileTransport: fileTransport,
 		Config:                settings.config, ConfigWarning: settings.warning, Preferences: settings.preferences}
 	hello.Selection = selection

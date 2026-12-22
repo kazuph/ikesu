@@ -66,7 +66,7 @@ func TestRightSidebarPluginReservesRowsForAgentsJobsAndKoi(t *testing.T) {
 			if scene.Pond.Y+scene.Pond.H != reserved.Y || scene.ClickPond.Y+scene.ClickPond.H > reserved.Y {
 				t.Fatalf("koi overlaps plugin: pond=%+v click=%+v", scene.Pond, scene.ClickPond)
 			}
-			if !jobs && len(scene.Fish) == 0 {
+			if len(scene.Fish) == 0 {
 				t.Fatal("fixture must have fish in the agents panel")
 			}
 			if sidebar != nil {
@@ -80,7 +80,7 @@ func TestRightSidebarPluginReservesRowsForAgentsJobsAndKoi(t *testing.T) {
 	}
 }
 
-func TestJobsFramesKeepOnlyMiniKoi(t *testing.T) {
+func TestJobsFramesKeepAgentAndMiniKoi(t *testing.T) {
 	for _, retained := range []bool{false, true} {
 		in := koiFixture(t, 1)
 		in.SidebarConfig.UI.MachineSidebarStyle = "bands"
@@ -115,18 +115,23 @@ func TestJobsFramesKeepOnlyMiniKoi(t *testing.T) {
 		in.JobsPanel = true
 		clock.ApplyFrame(&in, before, nil, now.Add(time.Second), time.Minute)
 		f := Compose(in).Frame
+		if !reflect.DeepEqual(f.KoiScene.Fish, agents.KoiScene.Fish) {
+			t.Fatal("switching tabs changed the agent koi pose")
+		}
 		if retained {
 			f = f.Viewport(f.W-1, f.H)
 			f.RetainGraphics = true
 		}
 		data := enc.Frame(f, 0, 0, false)
-		if bytes.Count(data, []byte("a=d,")) != 2 || bytes.Contains(data, []byte("a=p,")) {
-			t.Fatal("switch to Jobs must delete only pond fish and ripple")
+		if bytes.Contains(data, []byte("a=d,")) || bytes.Contains(data, []byte("a=p,")) {
+			t.Fatal("switch to Jobs replaced existing koi graphics")
 		}
+		kept := map[int]bool{}
 		for _, placement := range enc.koi.placements {
-			if placement.Pane != koiMiniPane {
-				t.Fatalf("right placement survived Jobs, pane=%d", placement.Pane)
-			}
+			kept[placement.Pane] = true
+		}
+		if !reflect.DeepEqual(kept, seen) {
+			t.Fatalf("Jobs lost the agents pose or placements: %v", kept)
 		}
 		if retained {
 			continue
@@ -144,8 +149,8 @@ func TestJobsFramesKeepOnlyMiniKoi(t *testing.T) {
 		}
 		clock.Apply(&in, nil, now.Add(2*time.Second+KoiInterval), time.Minute)
 		animated := AnimateKoi(next.KoiScene, in)
-		if len(animated.KoiScene.Fish) != 0 || animated.KoiScene.Ripple != nil || len(animated.KoiScene.Mini) == 0 {
-			t.Fatal("animation did not preserve the Jobs-only koi policy")
+		if len(animated.KoiScene.Fish) != 1 || animated.KoiScene.Fish[0].Agent.ID != agents.KoiScene.Fish[0].Agent.ID || len(animated.KoiScene.Mini) == 0 {
+			t.Fatal("Jobs animation lost the agent or mini koi")
 		}
 	}
 }

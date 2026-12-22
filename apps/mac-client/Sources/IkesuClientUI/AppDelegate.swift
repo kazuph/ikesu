@@ -77,7 +77,7 @@ extension NSEvent {
     }
 }
 
-final class IkesuWindow: NSWindow {
+class IkesuWindow: NSWindow {
     // AppKit can dispatch Ctrl+Tab either as a key equivalent or directly as
     // keyDown. Route it before WebKit or the window's key-view loop consumes it.
     private func routeControlTab(_ event: NSEvent) -> Bool {
@@ -100,6 +100,37 @@ final class IkesuWindow: NSWindow {
         routeControlTab(event) || super.performKeyEquivalent(with: event)
     }
 
+    // Keep the focus border on the side that takes the keys. AppKit also moves
+    // the first responder without makeFirstResponder (a hidden view), so watch it too.
+    private var responderObservation: NSKeyValueObservation?
+
+    override init(contentRect: NSRect, styleMask style: NSWindow.StyleMask, backing backingStoreType: NSWindow.BackingStoreType, defer flag: Bool) {
+        super.init(contentRect: contentRect, styleMask: style, backing: backingStoreType, defer: flag)
+        responderObservation = observe(\.firstResponder) { window, _ in
+            window.refreshFocusHighlight()
+        }
+    }
+
+    private func refreshFocusHighlight() {
+        (contentViewController as? MainSplitViewController)?.refreshFocusHighlight()
+    }
+
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let result = super.makeFirstResponder(responder)
+        refreshFocusHighlight()
+        return result
+    }
+
+    override func becomeKey() {
+        super.becomeKey()
+        refreshFocusHighlight()
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        refreshFocusHighlight()
+    }
+
     override func sendEvent(_ event: NSEvent) {
         if !routeControlTab(event) { super.sendEvent(event) }
     }
@@ -119,6 +150,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     private var checkUpdatesMenuItem: NSMenuItem?
     private var yunomiMarkdownMenuItem: NSMenuItem?
     private let yunomiManager = YunomiSessionManager()
+    private var commandKeyOverlay: CommandKeyOverlayController?
+    private var keyListMenuItem: NSMenuItem?
 
     init(options: LaunchOptions) {
         self.options = options
@@ -180,6 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             splitVC?.swapPanes()
         }
         titlebarControls.onToggleBrowser = { [weak splitVC] in
+            LinkOpenLog.log("user.toggle_browser", ["source": .id("titlebar")])
             splitVC?.toggleBrowserPane()
         }
         splitVC.onLayoutStateChanged = { [weak titlebarControls] isBrowserOnLeft, isBrowserCollapsed in
@@ -198,6 +232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         bridge.onActiveContextChanged = { [weak splitVC] context in
             splitVC?.switchBrowserContext(context)
         }
+        browserPane.trackPlayback(instance: bridge.desktopAppInstance)
         bridge.onActiveTabPanesChanged = { [weak browserPane] panes in
             browserPane?.updateActiveTabPanes(panes)
         }
@@ -226,16 +261,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
                 openMarkdownWithYunomi: preferences?.openMarkdownWithYunomi ?? false,
                 openFileLinksExternally: preferences?.openFileLinksExternally ?? false,
                 fileExists: FileManager.default.fileExists(atPath:)
-            ) else { return }
+            ) else {
+                LinkOpenLog.log("app.open_url", ["branch": .id("invalid_url"), "url": .link(rawURL), "pane": .id(sourcePaneID)])
+                return
+            }
 
             switch destination {
             case .external(let url):
+                LinkOpenLog.log("app.open_url", ["branch": .id(openExternally ? "external" : "external_file"), "url": .link(rawURL), "pane": .id(sourcePaneID)])
                 NSWorkspace.shared.open(url)
             case .yunomi(let path):
                 guard let self else { return }
                 let targetPaneID = sourcePaneID ?? self.bridge?.activeFocusedPaneID
                 let ikesuBin = self.bridge?.ikesuBin ?? self.options.ikesuBin ?? "ikesu"
                 let sessionName = self.bridge?.sessionName ?? self.options.sessionName
+                LinkOpenLog.log("app.open_url", ["branch": .id("yunomi_markdown"), "url": .link(rawURL), "path": .link(path), "pane": .id(sourcePaneID), "target_pane": .id(targetPaneID)])
                 NSApp.activate(ignoringOtherApps: true)
                 self.window?.makeKeyAndOrderFront(nil)
                 self.yunomiManager.openMarkdown(
@@ -244,9 +284,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
                     ikesuBin: ikesuBin,
                     sessionName: sessionName
                 ) { [weak splitVC] yunomiURL in
+                    LinkOpenLog.log("app.yunomi_result", ["yunomi_url": .link(yunomiURL), "fallback": .bool(yunomiURL == nil), "split": .bool(splitVC != nil)])
                     splitVC?.openURLInBrowser(yunomiURL ?? rawURL, inNewTab: true)
                 }
             case .browser(let url):
+                LinkOpenLog.log("app.open_url", ["branch": .id("browser"), "url": .link(rawURL), "pane": .id(sourcePaneID), "split": .bool(splitVC != nil)])
                 splitVC?.openURLInBrowser(url, inNewTab: true)
                 NSApp.activate(ignoringOtherApps: true)
                 self?.window?.makeKeyAndOrderFront(nil)
@@ -349,7 +391,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             }
         }
 
-        let childEnv = IkesuBridge.sanitizedChildEnvironmentArray() + ["IKESU_DESKTOP_APP=1"]
+        let childEnv = IkesuBridge.sanitizedChildEnvironmentArray() + ["IKESU_DESKTOP_APP=1", "IKESU_DESKTOP_APP_INSTANCE=\(bridge.desktopAppInstance)"]
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.window.layoutIfNeeded()
@@ -362,6 +404,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             )
             self.terminalSurface.focus()
             self.bridge.start()
+            let ikesuBin = self.bridge.ikesuBin
+            // With the app's variable set, ikesu lists the ⌘ keys it gives
+            // actions inside Ikesu.app, as the client in the terminal uses them.
+            var environment = IkesuBridge.sanitizedChildEnvironmentDict()
+            environment["IKESU_DESKTOP_APP"] = "1"
+            self.commandKeyOverlay = CommandKeyOverlayController(window: self.window, loader: IkesuKeysLoader {
+                IkesuKeysLoader.runIkesu(ikesuBin: ikesuBin, environment: environment)
+            }, sendToTerminal: (self.terminalSurface as? GhosttyTerminalSurface).map { ghostty in
+                // Only Ghostty can pass the raw APC escape sequence verbatim;
+                // with SwiftTerm the sheet keeps every ⌘ key.
+                { [weak ghostty] text in ghostty?.sendEscapeSequence(text) }
+            }, keyListItem: self.keyListMenuItem)
             self.appUpdater.onUpdateAvailable = { [weak self] release in
                 self?.checkUpdatesMenuItem?.title = "v\(release.version) にアップデート…"
             }
@@ -437,6 +491,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         let commentItem = NSMenuItem(title: "選択箇所にコメント", action: #selector(commentOnSelection(_:)), keyEquivalent: "m")
         commentItem.keyEquivalentModifierMask = [.command, .shift]
         viewMenu.addItem(commentItem)
+        // The title bar's bell, from the keyboard.
+        let decisionsItem = NSMenuItem(title: "判断待ちの一覧を開く", action: #selector(openDecisionList(_:)), keyEquivalent: "a")
+        decisionsItem.keyEquivalentModifierMask = [.command, .shift]
+        viewMenu.addItem(decisionsItem)
+        let keyListItem = NSMenuItem(title: "キーの一覧", action: #selector(toggleKeyList(_:)), keyEquivalent: "/")
+        viewMenu.addItem(keyListItem)
+        self.keyListMenuItem = keyListItem
         let yunomiItem = NSMenuItem(
             title: "Markdown を yunomi で開く",
             action: #selector(toggleOpenMarkdownWithYunomi(_:)),
@@ -500,10 +561,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             keyWindow.performClose(sender)
             return
         }
+        LinkOpenLog.log("user.close_tab_or_collapse", ["source": .id("menu_cmd_w")])
         splitVC.closeActiveBrowserTabOrCollapse()
     }
 
     @objc private func toggleBrowser(_ sender: Any?) {
+        LinkOpenLog.log("user.toggle_browser", ["source": .id("menu")])
         splitVC.toggleBrowserPane()
     }
 
@@ -521,6 +584,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
 
     @objc private func reloadBrowser(_ sender: Any?) {
         splitVC.browserPane.reloadPage()
+    }
+
+    /// ⌘/: the list of every ⌘ key of ikesu and of the app, over the window.
+    @objc private func toggleKeyList(_ sender: Any?) {
+        commandKeyOverlay?.toggleSheet()
+    }
+
+    @objc private func openDecisionList(_ sender: Any?) {
+        handleBellButtonClick()
     }
 
     @objc private func commentOnSelection(_ sender: Any?) {

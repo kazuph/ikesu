@@ -31,6 +31,10 @@ func (v *Viewer) RestoreSelection(a *App, selection *endpoint.ViewSelection) {
 			pane = ids[0]
 		}
 		tab.Layout.Focus(pane)
+		if tab.Zoomed != 0 && tab.Zoomed != tab.Layout.Focused() {
+			tab.Zoomed = 0
+			ui.syncLayout()
+		}
 		ui.dirty = true
 	})
 }

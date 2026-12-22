@@ -11,17 +11,25 @@ package kazuph.ikesu.decisions
  *   (the program wrapped there). A blank row, a list item and a deeper or shallower indent
  *   keep their line break.
  * - Rows joined between Latin words get a space back; rows joined inside Japanese do not.
+ * - A file path cut by the width joins without a space: after a '/' (Codex breaks long paths there), or when the row
+ *   was filled to the last column and the path does not yet end with a file extension.
  */
 object CopyText {
     private val listItem = Regex("^(?:[-*+>•・▼▶■□◆●○✓✔☐☒⏺⎿]|\\d+[.)]|[A-Za-z][.)])(?:\\s|$)")
     /** Rows of a table, a box or a code fence keep every line break. */
     private val structured = Regex("[|│┃┆┊─━┌┐└┘├┤┬┴┼]|^\\s*```")
     private val urlTail = Regex("[a-z][a-z0-9+.-]*://\\S*$", RegexOption.IGNORE_CASE)
+    private val pathTail = Regex("(?:^|\\s)~?/\\S*$")
+    private val extensionTail = Regex("\\.[A-Za-z0-9]{1,5}$")
 
-    /** Rows joined inside a URL get no space: the URL was cut by the width, not by a space. */
-    private fun joinSpace(prev: String, body: String): Boolean {
-        val last = prev.trimEnd().lastOrNull() ?: return false
-        return needsSpace(last, body.first()) && !urlTail.containsMatchIn(prev.trimEnd())
+    /** Rows joined inside a URL or a file path get no space: it was cut by the width, not by a space.
+     *  [rowFull]: the row before the join reached the last column. */
+    private fun joinSpace(prev: String, body: String, rowFull: Boolean = false): Boolean {
+        val tail = prev.trimEnd()
+        val last = tail.lastOrNull() ?: return false
+        if (!needsSpace(last, body.first()) || urlTail.containsMatchIn(tail)) return false
+        if (pathTail.containsMatchIn(tail) && (last == '/' || (rowFull && !extensionTail.containsMatchIn(tail)))) return false
+        return true
     }
 
     fun unwrap(rows: List<String>, width: Int): String {
@@ -39,7 +47,7 @@ object CopyText {
                 val body = line.trimStart()
                 // The line built so far, not just the last row, says whether a URL is still going on.
                 val built = out.substring(out.lastIndexOf('\n') + 1)
-                if (built.isNotEmpty() && joinSpace(built, body)) out.append(' ')
+                if (built.isNotEmpty() && joinSpace(built, body, displayWidth(prev) >= width)) out.append(' ')
                 out.append(body)
             } else {
                 if (prev != null) out.append('\n')

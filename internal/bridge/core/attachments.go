@@ -723,6 +723,15 @@ func (r *RichService) cacheEmptyFile(ext string) (string, error) {
 
 // CacheVideo streams a remote SSH video (or HTTP/local video) into rich-cache and returns the temp file path.
 func (r *RichService) CacheVideo(ctx context.Context, machineID, source string, maxBytes int64) (string, error) {
+	return r.cacheMedia(ctx, machineID, source, maxBytes, "動画")
+}
+
+// CacheAudio brings an audio file into rich-cache the same way as a video.
+func (r *RichService) CacheAudio(ctx context.Context, machineID, source string, maxBytes int64) (string, error) {
+	return r.cacheMedia(ctx, machineID, source, maxBytes, "音声")
+}
+
+func (r *RichService) cacheMedia(ctx context.Context, machineID, source string, maxBytes int64, noun string) (string, error) {
 	ext := filepath.Ext(source)
 	if u, err := url.Parse(source); err == nil && u.Scheme != "" {
 		ext = filepath.Ext(u.Path)
@@ -758,10 +767,10 @@ func (r *RichService) CacheVideo(ctx context.Context, machineID, source string, 
 		defer srcFile.Close()
 		st, err := srcFile.Stat()
 		if err != nil || !st.Mode().IsRegular() {
-			return "", errors.New("通常ファイルの動画だけを表示できます")
+			return "", errors.New("通常ファイルの" + noun + "だけを表示できます")
 		}
 		if maxBytes > 0 && st.Size() > maxBytes {
-			return "", errors.New("動画サイズが上限を超えています")
+			return "", errors.New(noun + "サイズが上限を超えています")
 		}
 		dstFile, err := os.OpenFile(cacheFile, os.O_WRONLY|os.O_TRUNC, 0600)
 		if err != nil {
@@ -1011,7 +1020,7 @@ func (r *RichService) Load(ctx context.Context, spec DialogSpec, machineID strin
 	found := DiscoverRichContent(spec.Title, spec.Body, opts)
 	linkCards := make([]string, 0, len(found.Links))
 	for _, u := range found.Links {
-		if !IsVideoPath(u) && !IsImagePath(u) {
+		if !IsVideoPath(u) && !IsImagePath(u) && !IsAudioPath(u) {
 			linkCards = append(linkCards, u)
 		}
 	}
@@ -1095,6 +1104,37 @@ func (r *RichService) Load(ctx context.Context, spec DialogSpec, machineID strin
 			addCached(file)
 			safePublish(map[string]any{
 				"status": "rich_video",
+				"index":  i,
+				"path":   file,
+				"source": src,
+			})
+		}()
+	}
+
+	// Audio comes the same way as video, with the same limit, and goes to the
+	// panel as rich_audio (an older panel ignores a status it does not know).
+	for i, src := range found.Audios {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			limit := int64(0)
+			if strings.HasPrefix(src, "http://") || strings.HasPrefix(src, "https://") {
+				limit = 100 * 1024 * 1024
+			}
+			file, err := r.CacheAudio(ctx, machineID, src, limit)
+			if err != nil {
+				if ctx.Err() == nil {
+					safePublish(map[string]any{
+						"status":  "rich_error",
+						"source":  src,
+						"message": fmt.Sprintf("音声を表示できません: %v", err),
+					})
+				}
+				return
+			}
+			addCached(file)
+			safePublish(map[string]any{
+				"status": "rich_audio",
 				"index":  i,
 				"path":   file,
 				"source": src,

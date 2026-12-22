@@ -299,10 +299,21 @@ func (c *ClientViews) query(ctx context.Context) ([]api.ClientView, error) {
 	return resp.Result.Views, nil
 }
 
-// DisplayedByFocusedClient reports whether the user currently focuses the space owning this screen_prompt decision.
+// DisplayedByFocusedClient reports whether the user already sees, in a focused
+// ikesu client, the pane that can answer this decision, so a bridge need not
+// raise a dialog or notification for it.
+//   - A screen_prompt decision is answered in the agent's own screen: any pane
+//     of the focused space counts.
+//   - A command_guard decision from a pane is answered in that pane's approval
+//     view, which opens when the pane is focused: the pane must be visible on
+//     screen (not only somewhere in the space).
 func DisplayedByFocusedClient(decision api.Decision, machineID string, cv *ClientViews, views []api.ClientView) bool {
-	if (decision.Kind != "agent_prompt" && decision.Kind != "tool_permission") ||
-		decision.Origin == nil || decision.Origin.Reason != "screen_prompt" {
+	if decision.Origin == nil {
+		return false
+	}
+	guard := decision.Kind == "command_guard" && !decision.Origin.OutsidePane
+	screen := (decision.Kind == "agent_prompt" || decision.Kind == "tool_permission") && decision.Origin.Reason == "screen_prompt"
+	if !guard && !screen {
 		return false
 	}
 	pane := decision.Origin.PaneID
@@ -318,8 +329,15 @@ func DisplayedByFocusedClient(decision api.Decision, machineID string, cv *Clien
 			continue
 		}
 		panes := view.WorkspacePaneIDs
-		if len(panes) == 0 {
+		if guard || len(panes) == 0 {
 			panes = view.PaneIDs
+		}
+		// A command approval opens its view only in the focused pane. In a
+		// pane that is on screen but not focused it shows just the Answer
+		// badge, so the dialog still appears. Older clients do not report the
+		// focused pane: they keep the on-screen rule.
+		if guard && view.FocusedPaneID != "" && view.FocusedPaneID != pane {
+			continue
 		}
 		if slices.Contains(panes, pane) {
 			return true

@@ -138,14 +138,15 @@ func TestCustomPanelBackgroundControlsMobileHeaderAndSwitcherGround(t *testing.T
 		for _, switcher := range []bool{false, true} {
 			in.MobileSwitcher = switcher
 			f := Compose(in).Frame
+			sw := MobileSwitchRect(s)
 			for y := 0; y < 2; y++ {
-				for x := 0; x < MobileSwitchRect(s).X; x++ {
+				for x := sw.X + sw.W; x < s.Cols; x++ {
 					if f.Cell(x, y).Style.Bg != nil {
 						t.Fatalf("mobile header painted at %d,%d (cards=%v switcher=%v)", x, y, transparentCards, switcher)
 					}
 				}
 			}
-			if f.Cell(s.Cols-1, 1).Style.Bg != (color.RGBA{36, 40, 60, 255}) {
+			if f.Cell(sw.X+1, 1).Style.Bg != (color.RGBA{36, 40, 60, 255}) {
 				t.Fatal("switch button must keep surface0 background")
 			}
 			if switcher && f.Cell(s.Cols-1, s.Rows-1).Style.Bg != nil {

@@ -228,7 +228,7 @@ func TestKoiRev3EmptyClicksNeverStartAnimation(t *testing.T) {
 			koi := condition != "off"
 			cfg.UI.Koi = &koi
 			snapshot := render.Input{State: state, Panes: map[int]*render.PaneSnap{}, SidebarConfig: cfg}
-			if condition != "empty" {
+			if condition != "empty" && condition != "jobs" {
 				snapshot.Panes[1] = &render.PaneSnap{Agent: "codex", Status: render.StatusGlyph{Key: "idle"}}
 			}
 			if condition == "capacity" {
@@ -346,8 +346,8 @@ func TestJobsSnapshotPaintDoesNotReplaceMiniKoi(t *testing.T) {
 			}
 			at := offset()
 			updatedSnapshot("local", "1s", true)
-			if data := since(at); !bytes.Contains(data, []byte("a=d,")) || bytes.Contains(data, []byte("a=p,")) {
-				t.Fatal("opening Jobs did not delete just the right koi")
+			if data := since(at); bytes.Contains(data, []byte("a=d,")) || bytes.Contains(data, []byte("a=p,")) {
+				t.Fatal("opening Jobs replaced existing koi")
 			}
 			at = offset()
 			updatedSnapshot("local", "2s", true)
@@ -364,18 +364,15 @@ func TestJobsSnapshotPaintDoesNotReplaceMiniKoi(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if !m.koiInput.JobsPanel || len(m.koiScene.Fish) != 0 {
-				t.Fatal("Jobs view has a right koi after repaint")
+			if !m.koiInput.JobsPanel || len(m.koiScene.Fish) == 0 {
+				t.Fatal("Jobs view lost the right koi after repaint")
 			}
 			at = offset()
 			if err := m.paintKoi(now.Add(5 * render.KoiInterval)); err != nil {
 				t.Fatal(err)
 			}
-			for _, match := range regexp.MustCompile("\x1b\\[[0-9]+;([0-9]+)H\x1b_Ga=p,").FindAllSubmatch(since(at), -1) {
-				x, _ := strconv.Atoi(string(match[1]))
-				if x > m.koiScene.Pond.X {
-					t.Fatal("decoration tick restored a right koi in Jobs")
-				}
+			if len(m.koiScene.Fish) == 0 || len(m.koiScene.Mini) == 0 || !bytes.Contains(since(at), []byte("a=p,")) {
+				t.Fatal("Jobs animation did not advance with both kinds of koi")
 			}
 		})
 	}

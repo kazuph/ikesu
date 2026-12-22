@@ -2,6 +2,7 @@ package detect
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -77,6 +78,21 @@ var agentNames = map[string]string{
 	"letta":           "letta",
 	"letta-code":      "letta",
 	"letta code":      "letta",
+}
+
+// AgentCommands returns the single-word CLI spellings in stable order for
+// generated shell functions. Display names are not shell commands.
+func AgentCommands() []string {
+	var names []string
+	for name := range agentNames {
+		if name != "" && strings.IndexFunc(name, func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_')
+		}) < 0 {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // agentIDFor looks a name up in the agent table (case-insensitive,

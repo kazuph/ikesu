@@ -12,13 +12,16 @@ func startupVariable(name string) bool {
 // Prefix options change the child environment, not the environment used by
 // the caller shell to expand its already parsed words.
 func envArguments(i *Input, args []string) ([]string, error) {
-	for len(args) > 0 {
+	for len(args) > 0 && args[0] != "--" {
 		option := args[0]
+		if !strings.HasPrefix(option, "-") {
+			break
+		}
 		switch {
-		case option == "--":
-			return args[1:], nil
 		case option == "-i" || option == "--ignore-environment" || option == "-":
 			i.Env = map[string]string{}
+			i.workspaceAssignments = nil
+			i.awsEnvUncertain = true
 			i.ShellEnvChanged = true
 			i.ClaudePrefixChanged = true
 			args = args[1:]
@@ -28,6 +31,10 @@ func envArguments(i *Input, args []string) ([]string, error) {
 			}
 			key := args[1]
 			delete(i.Env, key)
+			if key == "TF_WORKSPACE" {
+				i.workspaceAssignments = nil
+			}
+			i.awsEnvUncertain = i.awsEnvUncertain || awsProfileEnvName(key)
 			i.ShellEnvChanged = true
 			i.ClaudePrefixChanged = i.ClaudePrefixChanged || key == "CLAUDE_CODE_SHELL_PREFIX"
 			args = args[2:]
@@ -37,6 +44,10 @@ func envArguments(i *Input, args []string) ([]string, error) {
 				key = option[2:]
 			}
 			delete(i.Env, key)
+			if key == "TF_WORKSPACE" {
+				i.workspaceAssignments = nil
+			}
+			i.awsEnvUncertain = i.awsEnvUncertain || awsProfileEnvName(key)
 			i.ShellEnvChanged = true
 			i.ClaudePrefixChanged = i.ClaudePrefixChanged || key == "CLAUDE_CODE_SHELL_PREFIX"
 			args = args[1:]
@@ -62,17 +73,27 @@ func envArguments(i *Input, args []string) ([]string, error) {
 				return nil, e
 			}
 			args = append(words, args...)
-		case strings.Contains(option, "=") && !strings.HasPrefix(option, "-"):
-			key, value, _ := strings.Cut(option, "=")
-			i.Env[key] = value
-			i.ShellEnvChanged = i.ShellEnvChanged || startupVariable(key) || key == "PATH"
-			i.ClaudePrefixChanged = i.ClaudePrefixChanged || key == "CLAUDE_CODE_SHELL_PREFIX"
-			args = args[1:]
-		case strings.HasPrefix(option, "-"):
-			return nil, prefixError("env")
+
 		default:
-			return args, nil
+			return nil, prefixError("env")
 		}
+	}
+	if arg(args, 0) == "--" {
+		args = args[1:]
+	}
+	for len(args) > 0 {
+		key, value, ok := strings.Cut(args[0], "=")
+		if !ok || strings.HasPrefix(key, "-") {
+			break
+		}
+		i.Env[key] = value
+		if key == "TF_WORKSPACE" {
+			i.workspaceAssignments = nil
+		}
+		i.awsEnvUncertain = i.awsEnvUncertain || awsProfileEnvName(key)
+		i.ShellEnvChanged = i.ShellEnvChanged || startupVariable(key) || key == "PATH"
+		i.ClaudePrefixChanged = i.ClaudePrefixChanged || key == "CLAUDE_CODE_SHELL_PREFIX"
+		args = args[1:]
 	}
 	return args, nil
 }

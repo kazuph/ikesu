@@ -169,8 +169,68 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
             }
         }
         browserPane.onAllTabsClosed = { [weak self] in
+            LinkOpenLog.log("browser.all_tabs_closed", ["ws": .id(self?.currentBrowserContext?.workspaceID)])
             self?.collapseBrowserPane()
         }
+        refreshFocusHighlight()
+    }
+
+    // MARK: - Focus border
+
+    private let terminalFocusBorder = PaneFocusBorderView()
+    private let browserFocusBorder = PaneFocusBorderView()
+
+    /// The side the window's keys go to now (nil-safe for tests without a window).
+    var responderSide: PaneFocusSide {
+        guard let responder = view.window?.firstResponder as? NSView else { return .none }
+        if responder.isDescendant(of: browserPane.view) { return .browser }
+        if responder.isDescendant(of: terminalContainerVC.view) { return .terminal }
+        return .none
+    }
+
+    private(set) var highlightedSide: PaneFocusSide = .none
+    /// The last pane that held the keys, to give them back when AppKit drops
+    /// them on the window (a focused button or viewer in the browser went away).
+    private var lastKeySide: PaneFocusSide = .none
+    private var takeBackScheduled = false
+    /// One take-back per drop: set when it ran, cleared when a pane takes the
+    /// keys again. Keeps a refused take-back from retrying forever.
+    private var takeBackSpent = false
+    /// How many times the browser tried to take dropped keys back (for tests).
+    private(set) var takeBackAttempts = 0
+
+    /// Puts the focus border on the side that takes the keys. Called whenever
+    /// the first responder, the key window or the layout changes.
+    func refreshFocusHighlight() {
+        guard isViewLoaded, terminalContainerVC != nil else { return }
+        let responder = responderSide
+        if responder != .none {
+            lastKeySide = responder
+            takeBackSpent = false
+        } else if lastKeySide == .browser, !isBrowserCollapsed, !takeBackScheduled, !takeBackSpent,
+                  let window = view.window, BrowserPaneViewController.keysDropped(in: window) {
+            // Let the browser finish what it is showing, then take the keys back
+            // once, unless something else took them meanwhile.
+            takeBackScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                // Hold the reservation until the attempt is over: the attempt
+                // itself refreshes this border.
+                defer { self.takeBackScheduled = false }
+                guard !self.isBrowserCollapsed, self.lastKeySide == .browser else { return }
+                self.takeBackSpent = true
+                self.takeBackAttempts += 1
+                self.browserPane.takeBackDroppedKeys()
+            }
+        }
+        let side = PaneFocusHighlightPolicy.highlighted(
+            responderSide: responder,
+            browserVisible: !isBrowserCollapsed,
+            windowIsKey: view.window?.isKeyWindow ?? false
+        )
+        highlightedSide = side
+        terminalFocusBorder.show(side == .terminal, on: terminalContainerVC.view)
+        browserFocusBorder.show(side == .browser, on: browserPane.view)
     }
 
     override func viewDidLayout() {
@@ -197,6 +257,7 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
     }
 
     func applyFrames() {
+        defer { refreshFocusHighlight() }
         let terminalView = terminalContainerVC.view
         let browserView = browserPane.view
 
@@ -328,6 +389,9 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
     }
 
     func switchBrowserContext(_ context: BrowserTabContext) {
+        let previousWorkspace = currentBrowserContext?.workspaceID
+        let previousKey = currentBrowserContext?.key
+        let wasCollapsed = isBrowserCollapsed
         currentBrowserContext = context
         let pending = pendingWorkspaceBrowserUpdates.removeValue(forKey: context.workspaceID)
         if let pending {
@@ -350,6 +414,18 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         let targetCollapsed = !state.open
         let targetLeft = state.browserOnLeft
         let layoutChanged = (isBrowserCollapsed != targetCollapsed) || (isBrowserOnLeft != targetLeft)
+
+        if previousWorkspace != context.workspaceID || pending != nil || wasCollapsed != targetCollapsed {
+            LinkOpenLog.log("split.switch_context", [
+                "from_ws": .id(previousWorkspace), "to_ws": .id(context.workspaceID),
+                "from_key": .id(previousKey), "to_key": .id(context.key),
+                "was_collapsed": .bool(wasCollapsed), "collapsed": .bool(targetCollapsed),
+                "restored_open": .bool(state.open),
+                "reason": .id(pending != nil ? "pending" : (wasCollapsed != targetCollapsed ? "tab_state" : "workspace_change")),
+                "pending_open": .bool(pending?.open), "pending_action": .id(pending?.action),
+                "pending_url": .link(pending?.url),
+            ])
+        }
 
         isBrowserCollapsed = targetCollapsed
         isBrowserOnLeft = targetLeft
@@ -442,13 +518,28 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
     func applyBrowserEvent(_ event: BrowserWatchEvent) {
         let state = event.browser
         if event.event == "snapshot" {
+            LinkOpenLog.log("server.browser_event", [
+                "event": .id("snapshot"), "ws": .id(state.workspaceID), "open": .bool(state.open),
+                "rev": .int(state.revision), "applied_rev": .int(lastAppliedBrowserRevision),
+                "current_ws": .id(currentBrowserContext?.workspaceID),
+            ])
             lastAppliedBrowserRevision = max(lastAppliedBrowserRevision, state.revision)
             lastAppliedReloadSeq = max(lastAppliedReloadSeq, state.reloadSeq)
             return
         }
         if state.revision > 0 && state.revision < lastAppliedBrowserRevision {
+            LinkOpenLog.log("server.browser_event.skip", [
+                "reason": .id("stale_revision"), "rev": .int(state.revision),
+                "applied_rev": .int(lastAppliedBrowserRevision), "ws": .id(state.workspaceID),
+            ])
             return
         }
+        LinkOpenLog.log("server.browser_event", [
+            "event": .id(event.event), "action": .id(event.action), "ws": .id(state.workspaceID),
+            "open": .bool(state.open), "rev": .int(state.revision),
+            "applied_rev": .int(lastAppliedBrowserRevision),
+            "current_ws": .id(currentBrowserContext?.workspaceID),
+        ])
         if state.revision > 0 {
             lastAppliedBrowserRevision = state.revision
         }
@@ -486,12 +577,19 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
                 merged.revision = max(merged.revision, state.revision)
                 pendingWorkspaceBrowserUpdates[targetWS] = merged
                 if !currentWS.isEmpty {
+                    LinkOpenLog.log("server.browser_event.pending", ["ws": .id(targetWS), "current_ws": .id(currentWS), "open": .bool(merged.open), "url": .link(merged.url)])
                     return
                 }
             }
         }
 
         let wasCollapsed = isBrowserCollapsed
+        let logURL: String? = (action == "open" || action == "url") ? effectiveURL : nil
+        LinkOpenLog.log("server.browser_event.apply", [
+            "ws": .id(currentBrowserContext?.workspaceID), "open": .bool(state.open),
+            "was_collapsed": .bool(wasCollapsed), "collapsed": .bool(!state.open),
+            "action": .id(action), "url": .link(logURL),
+        ])
         setBrowserLayout(open: state.open, browserOnLeft: targetLeft)
 
         mutateCurrentTabState { tab in
@@ -536,6 +634,7 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
     }
 
     func toggleBrowserPane() {
+        LinkOpenLog.log("split.toggle", ["ws": .id(currentBrowserContext?.workspaceID), "collapse": .bool(!isBrowserCollapsed)])
         isBrowserCollapsed.toggle()
         mutateCurrentTabState { tab in
             tab.open = !isBrowserCollapsed
@@ -552,8 +651,15 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
     }
 
     func openURLInBrowser(_ rawURL: String, inNewTab: Bool = true) {
-        guard let normalized = URLNormalizer.normalize(rawURL) else { return }
+        guard let normalized = URLNormalizer.normalize(rawURL) else {
+            LinkOpenLog.log("split.open_url", ["result": .id("normalize_failed"), "raw": .link(rawURL)])
+            return
+        }
         let wasCollapsed = isBrowserCollapsed
+        LinkOpenLog.log("split.open_url", [
+            "url": .link(normalized), "was_collapsed": .bool(wasCollapsed), "ws": .id(currentBrowserContext?.workspaceID),
+            "key": .id(currentBrowserContext?.key), "new_tab": .bool(inNewTab),
+        ])
         isBrowserCollapsed = false
         mutateCurrentTabState { tab in
             tab.open = true
@@ -570,6 +676,7 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
 
     func collapseBrowserPane() {
         guard !isBrowserCollapsed else { return }
+        LinkOpenLog.log("split.collapse", ["ws": .id(currentBrowserContext?.workspaceID)])
         isBrowserCollapsed = true
         mutateCurrentTabState { tab in
             tab.open = false
@@ -685,5 +792,41 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         if let ghostty = terminalSurface as? GhosttyTerminalSurface {
             ghostty.performFontZoomAction(action)
         }
+    }
+}
+
+/// A thin accent frame over a pane that never takes clicks.
+final class PaneFocusBorderView: NSView {
+    static let width: CGFloat = 2
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.borderWidth = Self.width
+        isHidden = true
+        autoresizingMask = [.width, .height]
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        layer?.borderColor = NSColor.controlAccentColor.cgColor
+    }
+
+    func show(_ visible: Bool, on pane: NSView) {
+        if visible {
+            // Stay above pages and viewers the pane adds later.
+            if superview !== pane || pane.subviews.last !== self {
+                pane.addSubview(self, positioned: .above, relativeTo: nil)
+            }
+            frame = pane.bounds
+            needsDisplay = true
+        }
+        isHidden = !visible
     }
 }

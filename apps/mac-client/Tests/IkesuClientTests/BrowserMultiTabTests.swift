@@ -6,6 +6,84 @@ import XCTest
 
 final class BrowserMultiTabTests: XCTestCase {
     @MainActor
+    func testMediaRequiresUserAction() {
+        let browser = BrowserPaneViewController(urlStore: WorkspaceURLStore(), initialURLString: nil)
+        _ = browser.view
+        let policy = browser.webView.configuration.mediaTypesRequiringUserActionForPlayback
+        XCTAssertTrue(policy.contains(.video))
+        XCTAssertTrue(policy.contains(.audio))
+    }
+
+    @MainActor
+    func testPlaybackRequiresGestureAndReportsOrigin() async throws {
+        let instance = UUID().uuidString
+        let root = FileManager.default.temporaryDirectory
+        let file = root.appendingPathComponent("ikesu-playing-" + instance)
+        let browser = BrowserPaneViewController(urlStore: WorkspaceURLStore(fileURL: root.appendingPathComponent(instance)), initialURLString: nil)
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 800, height: 600),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentViewController = browser
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        // Other spaces have media loaded but neither is playing. A live Web
+        // Audio context alone is not evidence of video/audio element playback.
+        for id in ["s182", "s209"] {
+            let other = BrowserTabContext(workspaceID: id, workspaceLabel: id, tabID: id + ":t1")
+            browser.activateContext(other, savedURL: nil, pageZoom: 1, isVisible: true)
+            let idle = try XCTUnwrap(browser.webView)
+            idle.loadHTMLString("<video controls></video><audio controls></audio><title>idle</title>", baseURL: nil)
+            for _ in 0..<80 {
+                if idle.title == "idle" { break }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            XCTAssertEqual(idle.title, "idle")
+            _ = try await idle.evaluateJavaScript("window.ctx = new AudioContext(); void ctx.resume()")
+        }
+        let context = BrowserTabContext(workspaceID: "s42", workspaceLabel: "media", tabID: "s42:t1")
+        browser.activateContext(context, savedURL: nil, pageZoom: 1, isVisible: true)
+        browser.trackPlayback(instance: instance)
+        let view = try XCTUnwrap(browser.webView)
+        // One second of silent 8-bit mono PCM, looped without a network request.
+        view.loadHTMLString("""
+        <audio loop id="player"></audio><script>
+        const audio = document.getElementById('player');
+        audio.src = 'data:audio/wav;base64,' + btoa('RIFF' + String.fromCharCode(100,31,0,0) +
+          'WAVEfmt ' + String.fromCharCode(16,0,0,0,1,0,1,0,64,31,0,0,64,31,0,0,1,0,8,0) +
+          'data' + String.fromCharCode(64,31,0,0) + String.fromCharCode(128).repeat(8000));
+        audio.play().then(() => document.title = 'started', e => document.title = e.name);
+        </script>
+        """, baseURL: nil)
+        for _ in 0..<80 {
+            if view.title == "NotAllowedError" { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(view.title, "NotAllowedError")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        // WebKit treats host evaluateJavaScript as a user gesture.
+        _ = try await view.evaluateJavaScript("void audio.play()")
+        var advancing = false
+        for _ in 0..<80 {
+            advancing = try await view.evaluateJavaScript("audio.currentTime > 0") as? Bool == true
+            if advancing { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(advancing, "The fixture must actually play, not just wait for data")
+        browser.activateContext(BrowserTabContext(workspaceID: "s182", workspaceLabel: "s182", tabID: "s182:t1"),
+                                savedURL: nil, pageZoom: 1, isVisible: true)
+        for _ in 0..<80 {
+            if FileManager.default.fileExists(atPath: file.path) { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(try JSONDecoder().decode([String].self, from: Data(contentsOf: file)), ["s42"])
+        _ = try await view.evaluateJavaScript("audio.pause()")
+        for _ in 0..<80 {
+            if !FileManager.default.fileExists(atPath: file.path) { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @MainActor
     func testControlTabFollowsFirstResponderAcrossBrowserAndTerminal() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)

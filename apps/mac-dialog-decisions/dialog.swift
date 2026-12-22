@@ -17,6 +17,27 @@ struct DialogOption: Decodable {
   let description: String?
   let preview: String?
   let preview_unavailable: Bool?
+  // Options sharing a group are alternatives of one choice (the hours of
+  // 任せる): one card with a pulldown of choice_label and group_label as its title.
+  let group: String?
+  let group_label: String?
+  let choice_label: String?
+}
+
+// The cards a spec shows: each slot is one card. Options sharing a non-empty
+// group form one slot at the place of the first of them, in their order (the
+// first is the pulldown's default); every other option is a slot of its own.
+func optionSlots(_ options: [DialogOption]) -> [[DialogOption]] {
+  var slots: [[DialogOption]] = []
+  var at: [String: Int] = [:]
+  for option in options {
+    if let group = option.group, !group.isEmpty {
+      if let slot = at[group] { slots[slot].append(option); continue }
+      at[group] = slots.count
+    }
+    slots.append([option])
+  }
+  return slots
 }
 
 struct DialogDetail: Decodable {
@@ -255,9 +276,24 @@ let pageSelectionScript = #"""
 
 func videoWindowWidth(video: CGFloat) -> CGFloat { max(Look.width, VideoLook.text + video + VideoLook.gutter) }
 
-// WebM/OGG play in WebKit. Sound is on; nothing plays until asked.
+// WebM/OGG play in WebKit. Sound is on; nothing plays until asked. The page
+// reports where playback is and its speed, so the scene strip can follow.
 func webVideoDocument(_ url: URL) -> String {
-  "<html><head><meta name=\"viewport\" content=\"width=device-width\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; media-src file:;\"></head><body style=\"margin:0;background:black\"><video controls playsinline preload=\"metadata\" style=\"width:100%;height:100%\" src=\"" + url.absoluteString + "\"></video></body></html>"
+  "<html><head><meta name=\"viewport\" content=\"width=device-width\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src file:;\"></head><body style=\"margin:0;background:black\"><video controls playsinline preload=\"metadata\" style=\"width:100%;height:100%\" src=\"" + url.absoluteString + "\"></video>"
+    + "<script>(function(){var v=document.querySelector('video');if(!v)return;function send(){try{window.webkit.messageHandlers.\(WebVideoTimeHandler.name).postMessage({t:v.currentTime||0,rate:v.playbackRate})}catch(e){}}"
+    + "['timeupdate','seeked','ratechange'].forEach(function(n){v.addEventListener(n,send)});})();</script></body></html>"
+}
+
+// Where a WebM/OGG video is playing, from its page.
+final class WebVideoTimeHandler: NSObject, WKScriptMessageHandler {
+  static let name = "ikesuVideoTime"
+  var receive: ((Double, Double?) -> Void)?
+  func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any],
+          let time = (body["t"] as? NSNumber)?.doubleValue, time.isFinite else { return }
+    let rate = (body["rate"] as? NSNumber)?.doubleValue
+    receive?(time, rate.flatMap { $0.isFinite ? $0 : nil })
+  }
 }
 
 // Match the guard's field-boundary formatting when comparing the original
@@ -408,23 +444,53 @@ final class ChoiceScrollView: NSScrollView {
   }
 }
 
+final class FirstClickPopUpButton: NSPopUpButton {
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override var needsPanelToBecomeKey: Bool { true }
+}
+
 // One option: number, label, description and preview in a clickable card.
+// A grouped slot (several choices) is one card: its group_label and a
+// pulldown of the choices; the card answers with the chosen one.
 final class OptionCard: NSView {
-  let option: DialogOption
+  let choices: [DialogOption]
   let index: Int
   let multi: Bool
   var checked = false { didSet { refresh() } }
   var onClick: ((OptionCard) -> Void)?
+  var onChoiceChange: ((OptionCard) -> Void)?
+  private(set) var choicePopup: FirstClickPopUpButton?
   private var hovering = false { didSet { refresh() } }
   private var descriptionField: RichTextLabel?
   private let mark = NSTextField(labelWithString: "")
   private let box = FirstClickImageView()
 
-  init(option: DialogOption, index: Int, multi: Bool) {
-    self.option = option
+  /// The option this card answers with: the pulldown's choice for a group.
+  var option: DialogOption {
+    let at = choicePopup?.indexOfSelectedItem ?? 0
+    return choices[at >= 0 && at < choices.count ? at : 0]
+  }
+
+  /// Shows the choice with this id (a grouped card); false when the card has none.
+  @discardableResult
+  func choose(id: String) -> Bool {
+    guard let at = choices.firstIndex(where: { $0.id == id }) else { return false }
+    choicePopup?.selectItem(at: at)
+    return true
+  }
+
+  convenience init(option: DialogOption, index: Int, multi: Bool) {
+    self.init(choices: [option], index: index, multi: multi)
+  }
+
+  init(choices: [DialogOption], index: Int, multi: Bool) {
+    precondition(!choices.isEmpty)
+    self.choices = choices
     self.index = index
     self.multi = multi
     super.init(frame: .zero)
+    let option = choices[0]
+    let grouped = choices.count > 1
     translatesAutoresizingMaskIntoConstraints = false
     wantsLayer = true
     layer?.cornerRadius = 8
@@ -440,18 +506,36 @@ final class OptionCard: NSView {
     stack.spacing = 4
     stack.translatesAutoresizingMaskIntoConstraints = false
     let shortcut = index < 9 ? "  ⌘\(index + 1)" : ""
-    let title = label(option.label + shortcut, size: Look.base + 1, weight: .semibold, selectable: false)
+    let heading = grouped ? (option.group_label.flatMap { $0.isEmpty ? nil : $0 } ?? "選ぶ") : option.label
+    let title = label(heading + shortcut, size: Look.base + 1, weight: .semibold, selectable: false)
     stack.addArrangedSubview(title)
-    if let d = option.description, !d.isEmpty {
+    if grouped {
+      // One pulldown for the choices (the hours), first = default; picking one selects the card.
+      let popup = FirstClickPopUpButton(frame: .zero, pullsDown: false)
+      popup.translatesAutoresizingMaskIntoConstraints = false
+      popup.font = NSFont.systemFont(ofSize: Look.base)
+      for choice in choices {
+        popup.addItem(withTitle: choice.choice_label.flatMap { $0.isEmpty ? nil : $0 } ?? choice.label)
+        popup.lastItem?.representedObject = choice.id
+      }
+      popup.selectItem(at: 0)
+      popup.target = self
+      popup.action = #selector(choiceChanged(_:))
+      popup.setAccessibilityLabel(heading)
+      popup.toolTip = "選んでから「回答する」で送ります"
+      choicePopup = popup
+      stack.addArrangedSubview(popup)
+    }
+    if !grouped, let d = option.description, !d.isEmpty {
       let field = richLabel(d, size: Look.small + 1, color: .secondaryLabelColor, selectable: false)
       descriptionField = field
       stack.addArrangedSubview(field)
     }
-    if let p = option.preview, !p.isEmpty {
+    if !grouped, let p = option.preview, !p.isEmpty {
       let box = previewScroll(p)
       stack.addArrangedSubview(box)
       box.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-    } else if option.preview_unavailable == true {
+    } else if !grouped, option.preview_unavailable == true {
       stack.addArrangedSubview(label("プレビューあり（エージェントの画面で確認）", size: Look.small, color: .tertiaryLabelColor, selectable: false))
     }
     addSubview(mark)
@@ -481,6 +565,8 @@ final class OptionCard: NSView {
   }
 
   required init?(coder: NSCoder) { fatalError() }
+
+  @objc private func choiceChanged(_ sender: NSPopUpButton) { onChoiceChange?(self) }
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override var needsPanelToBecomeKey: Bool { true }
@@ -571,7 +657,27 @@ final class DialogController: NSObject, NSWindowDelegate {
   var videoCommentPopoverOpen = false
   var sceneProcesses: [Process] = []
   weak var lastVideo: NSView?
+  // Puts a video's full-screen window on screen (a test keeps it off screen).
+  var presentFullscreen: (NSWindow) -> Void = { window in
+    NSApp.activate(ignoringOtherApps: true)
+    window.makeKeyAndOrderFront(nil)
+  }
+  // Playback speed and the scene strip following the playback position, as
+  // in the browser's video viewer.
+  var playersByVideo: [ObjectIdentifier: AVPlayer] = [:]
+  var videoRates: [String: Double] = [:]
+  var videoSpeedControls: [String: [MediaSpeedControl]] = [:]
+  var playerTimeObservers: [(player: AVPlayer, token: Any)] = []
+  var webVideoTimeHandlers: [(web: WKWebView, handler: WebVideoTimeHandler)] = []
+  var videoTimelineHosts: [String: NSStackView] = [:]
+  // Audio: each file gets a waveform editor page in its tab.
+  var audioViewsBySource: [String: WKWebView] = [:]
+  var audioBridges: [String: AudioEditorBridge] = [:]
+  var audioDocuments: [URL] = []
+  var audioOrder: [String] = []
+  var audioSaved: [String: String] = [:]     // by source, the last edited file written
   var hasVideo: Bool { (spec.media_sources ?? []).contains(where: isVideoSource) }
+  var hasAudio: Bool { (spec.media_sources ?? []).contains(where: isAudioSource) }
   var hasPage: Bool { (spec.media_sources ?? []).contains(where: isPageSource) }
   var hasImage: Bool { (spec.media_sources ?? []).contains(where: isImageSource) }
   var imageViewsBySource: [String: ZoomImageView] = [:]
@@ -671,8 +777,18 @@ final class DialogController: NSObject, NSWindowDelegate {
     let all = videoOrder.flatMap { videoComments[$0] ?? [] }
     return VideoSceneCommentFormatter.format(comments: all)
   }
+  // One line per audio file edited and saved here, so the answer says where it is.
+  func audioEditText() -> String {
+    audioOrder.compactMap { audioSaved[$0].map { "編集した音声: " + $0 } }.joined(separator: "\n")
+  }
   func answerText() -> String {
-    [currentText(), pageCommentText(), videoCommentText(), pageChoiceText()].filter { !$0.isEmpty }.joined(separator: "\n\n")
+    [currentText(), pageCommentText(), videoCommentText(), audioEditText(), pageChoiceText()].filter { !$0.isEmpty }.joined(separator: "\n\n")
+  }
+  func receiveAudioSaved(_ source: String, _ path: String) {
+    guard !closed, !answerPending else { return }
+    audioSaved[source] = path
+    if !audioOrder.contains(source) { audioOrder.append(source) }
+    refreshSubmit()
   }
   func receiveVideoComments(_ source: String, _ items: [VideoSceneComment]) {
     guard !closed, !answerPending else { return }
@@ -779,9 +895,15 @@ final class DialogController: NSObject, NSWindowDelegate {
     imageWork.cancelAllOperations()
     for proc in sceneProcesses where proc.isRunning { proc.terminate() }
     sceneProcesses.removeAll()
+    for (player, token) in playerTimeObservers { player.removeTimeObserver(token) }
+    playerTimeObservers.removeAll()
+    for (web, _) in webVideoTimeHandlers { web.configuration.userContentController.removeScriptMessageHandler(forName: WebVideoTimeHandler.name) }
+    webVideoTimeHandlers.removeAll()
     for player in players { player.pause(); player.replaceCurrentItem(with: nil) }
-    for video in webVideos + pageViews { video.stopLoading(); video.loadHTMLString("", baseURL: nil) }
-    for document in videoDocuments { try? FileManager.default.removeItem(at: document) }
+    for bridge in audioBridges.values { bridge.stop() }
+    for web in audioViewsBySource.values { web.configuration.userContentController.removeScriptMessageHandler(forName: AudioEditorBridge.handlerName) }
+    for video in webVideos + pageViews + Array(audioViewsBySource.values) { video.stopLoading(); video.loadHTMLString("", baseURL: nil) }
+    for document in videoDocuments + audioDocuments { try? FileManager.default.removeItem(at: document) }
     saveDraft()
     if !embeddedInHost {
       panel.orderOut(nil)
@@ -973,6 +1095,14 @@ final class DialogController: NSObject, NSWindowDelegate {
     saveDraft()
   }
 
+  // Picking a choice in a grouped card's pulldown (the hours) also selects
+  // that card; it never sends.
+  func cardChoiceChanged(_ card: OptionCard) {
+    if !card.checked { cardClicked(card); return }
+    refreshSubmit()
+    saveDraft()
+  }
+
   func refreshSubmit() {
     let ready = !checkedIds().isEmpty || !answerText().isEmpty || !attachments.isEmpty
     submitButton.isEnabled = ready && !answerPending && attachmentLoading == 0
@@ -1023,6 +1153,26 @@ final class DialogController: NSObject, NSWindowDelegate {
       }
       if mods.isEmpty, event.keyCode == 123 || event.keyCode == 124, stepImage(event.keyCode == 124 ? 1 : -1) { return nil }
     }
+    // An audio tab: Space plays, ← → move 5 seconds, < > change the speed and
+    // ⌘Z undoes the last edit. Once the page itself has the keyboard, it
+    // takes them.
+    if let current = currentTab, let audio = audioViewsBySource[current], let command = audioCommand(event, audio) {
+      if !(command == "toggle" && event.isARepeat) {
+        audio.evaluateJavaScript("window.__ikesuAudioCommand && window.__ikesuAudioCommand('\(command)')", completionHandler: nil)
+      }
+      return nil
+    }
+    // < > step the video's speed and F opens it in full screen, as in the
+    // browser's viewer, unless text is being typed.
+    if !videoViews.isEmpty, videoInView, !arrowBelongsToTextFocus(),
+      event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+      let typed = event.charactersIgnoringModifiers {
+      if typed == "<" || typed == ">" { stepVideoRate(typed == ">" ? 1 : -1); return nil }
+      if typed.lowercased() == "f", !event.isARepeat, let video = lastVideo ?? videoViews.first,
+        let source = videoSource(of: video) {
+        openVideoFullscreen(source: source); return nil
+      }
+    }
     // Space plays or pauses the video, unless it belongs to what has the
     // keyboard: text being typed, or a focused button.
     if event.keyCode == 49, event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
@@ -1044,6 +1194,28 @@ final class DialogController: NSObject, NSWindowDelegate {
       if NSApp.sendAction(action, to: window.firstResponder, from: window) { return nil }
     }
     return event
+  }
+
+  // What a key asks of the audio page in view, or nil when the key belongs to
+  // something else: the page itself once it has the keyboard, text being
+  // typed, or (for Space) a focused button.
+  func audioCommand(_ event: NSEvent, _ audio: WKWebView) -> String? {
+    let focus = activeWindow?.firstResponder as? NSView
+    if let focus, focus.isDescendant(of: audio) { return nil }
+    if arrowBelongsToTextFocus() { return nil }
+    let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+    let typed = event.charactersIgnoringModifiers ?? ""
+    if mods == [.command], typed.lowercased() == "z" { return "undo" }
+    if !mods.intersection([.command, .control, .option]).isEmpty { return nil }
+    if typed == "<" { return "slower" }
+    if typed == ">" { return "faster" }
+    guard mods.isEmpty else { return nil }
+    switch event.keyCode {
+    case 49: return focus is NSControl ? nil : "toggle"
+    case 123: return "back"
+    case 124: return "forward"
+    default: return nil
+    }
   }
 
   // Video keys act only while a video is what the column shows (or when
@@ -1070,6 +1242,39 @@ final class DialogController: NSObject, NSWindowDelegate {
   func pauseVideos() {
     for player in players { player.pause() }
     for web in webVideos { web.evaluateJavaScript("(function(){var v=document.querySelector('video');if(v)v.pause()})()", completionHandler: nil) }
+    for web in audioViewsBySource.values { web.evaluateJavaScript("window.__ikesuAudioCommand && window.__ikesuAudioCommand('pause')", completionHandler: nil) }
+  }
+
+  func videoSource(of video: NSView) -> String? { videoViewsBySource.first(where: { $0.value === video })?.key }
+
+  // Sets one video's speed: the player, a later play, and the buttons.
+  func setVideoRate(_ source: String, _ rate: Double) {
+    videoRates[source] = rate
+    if let video = videoViewsBySource[source] {
+      if let player = playersByVideo[ObjectIdentifier(video)] {
+        player.defaultRate = Float(rate)
+        if player.rate != 0 { player.rate = Float(rate) }
+      } else if let web = video as? WKWebView {
+        web.evaluateJavaScript("(function(){var v=document.querySelector('video');if(v){v.defaultPlaybackRate=\(rate);v.playbackRate=\(rate)}})()", completionHandler: nil)
+      }
+    }
+    for control in videoSpeedControls[source] ?? [] { control.show(rate) }
+  }
+
+  func stepVideoRate(_ direction: Int, source: String? = nil) {
+    guard let source = source ?? (lastVideo ?? videoViews.first).flatMap(videoSource) else { return }
+    setVideoRate(source, MediaPlayback.step(from: videoRates[source] ?? MediaPlayback.defaultSpeed, direction))
+  }
+
+  // The playback position of a video moved: its scene strip follows, and a
+  // speed set from the player's own controls shows on the buttons.
+  func videoTimeChanged(_ source: String, time: Double, rate: Double?) {
+    guard !closed, let video = videoViewsBySource[source] else { return }
+    videoTimelines[ObjectIdentifier(video)]?.follow(time: time)
+    if let rate, rate > 0, abs(rate - (videoRates[source] ?? MediaPlayback.defaultSpeed)) > 0.001 {
+      videoRates[source] = rate
+      for control in videoSpeedControls[source] ?? [] { control.show(rate) }
+    }
   }
 
   // The video last clicked or toggled; the first one until then.
@@ -1089,7 +1294,7 @@ final class DialogController: NSObject, NSWindowDelegate {
 
   func seekVideo(_ video: NSView, to seconds: Double) {
     lastVideo = video
-    if let player = (video as? AVPlayerView)?.player {
+    if let player = playersByVideo[ObjectIdentifier(video)] {
       let target = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
       player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
     } else if let web = video as? WKWebView {
@@ -1108,7 +1313,7 @@ final class DialogController: NSObject, NSWindowDelegate {
   func toggleVideo() {
     guard let video = lastVideo ?? videoViews.first else { return }
     lastVideo = video
-    if let player = (video as? AVPlayerView)?.player {
+    if let player = playersByVideo[ObjectIdentifier(video)] {
       if player.timeControlStatus == .paused {
         if let item = player.currentItem, item.duration.isNumeric, item.currentTime() >= item.duration { player.seek(to: .zero) }
         player.play()
@@ -1389,7 +1594,8 @@ final class DialogController: NSObject, NSWindowDelegate {
     // Up to four options share one row. More wrap into rows of four inside a
     // scroll area whose height is capped when sizing the window, so many
     // options never push the window (and its buttons) below the screen.
-    let wrapChoices = spec.options.count > ChoiceLook.perRow
+    let slots = optionSlots(spec.options)
+    let wrapChoices = slots.count > ChoiceLook.perRow
     var choiceRows: [NSStackView] = []
     func choiceRow() -> NSStackView {
       let row = NSStackView()
@@ -1404,14 +1610,15 @@ final class DialogController: NSObject, NSWindowDelegate {
     let fixedChoices = choiceRow()
     if !spec.options.isEmpty {
       let hint = spec.kind == "command_guard"
-        ? "⌘1〜⌘\(min(spec.options.count, 9)) で選んで ⌘↩ で送信。選んだだけでは送りません。"
+        ? "⌘1〜⌘\(min(slots.count, 9)) で選んで ⌘↩ で送信。選んだだけでは送りません。"
         : spec.multi_select
-        ? "当てはまるものを選んで（複数可・⌘1〜⌘\(min(spec.options.count, 9)) でも可）、右下の「回答する」か ⌘↩ で送ります。"
-        : "1つ選んで（⌘1〜⌘\(min(spec.options.count, 9)) でも可）、右下の「回答する」か ⌘↩ で送ります。選んだだけでは送りません。もう一度押すと選択を外せます。"
+        ? "当てはまるものを選んで（複数可・⌘1〜⌘\(min(slots.count, 9)) でも可）、右下の「回答する」か ⌘↩ で送ります。"
+        : "1つ選んで（⌘1〜⌘\(min(slots.count, 9)) でも可）、右下の「回答する」か ⌘↩ で送ります。選んだだけでは送りません。もう一度押すと選択を外せます。"
       full(label(hint, size: Look.small, color: .secondaryLabelColor, selectable: false))
-      for (i, option) in spec.options.enumerated() {
-        let card = OptionCard(option: option, index: i, multi: spec.multi_select)
+      for (i, choices) in slots.enumerated() {
+        let card = OptionCard(choices: choices, index: i, multi: spec.multi_select)
         card.onClick = { [weak self] c in self?.cardClicked(c) }
+        card.onChoiceChange = { [weak self] c in self?.cardChoiceChanged(c) }
         cards.append(card)
         if wrapChoices && i > 0 && i % ChoiceLook.perRow == 0 { _ = choiceRow() }
         choiceRows[choiceRows.count - 1].addArrangedSubview(card)
@@ -1586,7 +1793,7 @@ final class DialogController: NSObject, NSWindowDelegate {
       mediaWidth = mediaPane.widthAnchor.constraint(equalTo: root.widthAnchor, multiplier: multiplier)
       mediaWidth?.isActive = true
     }
-    let wide = hasVideo || hasPage || hasImage
+    let wide = hasVideo || hasPage || hasImage || hasAudio
     var video = wide ? videoWidth(screen: screen.size) : 0
     var width = wide ? videoWindowWidth(video: video) : Look.width
     mediaColumn(wide ? (video + VideoLook.gutter) / width : 0.32)
@@ -1633,8 +1840,8 @@ final class DialogController: NSObject, NSWindowDelegate {
       bottomHeight = bottom.fittingSize.height
       let region = max(contentHeight, VideoLook.caption + (video * 9 / 16).rounded(.up) + VideoLook.tools)
       height = min(max(region + bottomHeight + 2, Look.width * 0.6), limit)
-    } else if hasPage || hasImage {
-      // A page or an image takes the room the screen has above the fixed bottom bar.
+    } else if hasPage || hasImage || hasAudio {
+      // A page, an image or an audio editor takes the room the screen has above the fixed bottom bar.
       let limit = screen.height - VideoLook.margin - chromeHeight
       pageBox = pageHeight(width: video, regionHeight: limit - bottomHeight - 2)
       let region = max(contentHeight, VideoLook.caption + PageLook.button + pageBox)
@@ -1664,7 +1871,11 @@ final class DialogController: NSObject, NSWindowDelegate {
       root.translatesAutoresizingMaskIntoConstraints = false
     }
     if let draft = spec.draft {
-      for card in cards { card.checked = draft.option_ids.contains(card.option.id) }
+      for card in cards {
+        let picked = card.choices.first { draft.option_ids.contains($0.id) }
+        if let picked { card.choose(id: picked.id) }
+        card.checked = picked != nil
+      }
       textView?.string = draft.text
       attachments = draft.attachments ?? []
       refreshAttachments()
@@ -2084,6 +2295,8 @@ final class VideoFullscreenWindow: NSWindow {
 final class VideoFullscreenSession {
   let source: String
   let window: VideoFullscreenWindow
+  var speedControl: MediaSpeedControl?
+  weak var timeline: VideoSceneTimelineView?
   weak var inlinePlayerView: AVPlayerView?
   let player: AVPlayer?
   let fsPlayerView: AVPlayerView?
@@ -2554,6 +2767,7 @@ extension DialogController {
     mediaCaptions[source] = caption
     mediaCards[source] = card
     if (isVideoSource(source) && source.hasPrefix("/")) || isPageSource(source) { fill(source, video: isVideoSource(source)) }
+    else if isAudioSource(source) && source.hasPrefix("/") { fill(source, video: false, audio: true) }
     else if isImageSource(source) { fill(source, video: false, image: true) }
     else { otherSources.append(source) }
     selectTab(nil)
@@ -2563,23 +2777,23 @@ extension DialogController {
   // A video or a page fills the column; what acts on it sits in a row fixed
   // under the column, like a toolbar. A source that only turns out to be one
   // when its content arrives is taken out of the list of images and links.
-  func fill(_ source: String, video: Bool, image: Bool = false) {
+  func fill(_ source: String, video: Bool, image: Bool = false, audio: Bool = false) {
     guard !fillSources.contains(source) else { return }
-    let page = !video && !image
+    let page = !video && !image && !audio
     otherSources.removeAll { $0 == source }
     fillSources.append(source)
     let tools = NSStackView()
     tools.orientation = .horizontal; tools.alignment = .centerY; tools.spacing = 8
     tools.distribution = .fill   // the note takes the slack, so what follows it sits at the right end
-    let button = SourceOpenButton(title: page ? "ブラウザで開く" : "", target: nil, action: nil)
-    if page {
+    let button = SourceOpenButton(title: page ? "ブラウザで開く" : audio ? "別のアプリで開く" : "", target: nil, action: nil)
+    if page || audio {
       button.bezelStyle = .rounded; button.controlSize = .small; button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
     } else {
       overlayIcon(button, "arrow.up.forward.app", "別のアプリで開く")
     }
     button.source = source.hasPrefix("/") ? URL(fileURLWithPath: source) : URL(string: source)
     // The panel's players stop first so the sound does not play twice.
-    button.open = { [weak self] in if video { self?.closeVideoFullscreen(); self?.pauseVideos() }; _ = self?.openLink($0) }
+    button.open = { [weak self] in if video || audio { self?.closeVideoFullscreen(); self?.pauseVideos() }; _ = self?.openLink($0) }
     button.target = button; button.action = #selector(SourceOpenButton.press)
     // A saved machine's file opens from the copy brought to this Mac, once it is here.
     if !(spec.machine ?? "").isEmpty && source.hasPrefix("/") { button.source = nil; button.isEnabled = false }
@@ -2588,7 +2802,15 @@ extension DialogController {
       : source.hasPrefix("/") ? "元のファイルを既定のアプリで開きます。" : "元の URL を既定のブラウザで開きます。"
     button.setContentHuggingPriority(.required, for: .horizontal)
     button.setContentCompressionResistancePriority(.required, for: .horizontal)
-    if page { tools.addArrangedSubview(button) }
+    if page || audio { tools.addArrangedSubview(button) }
+    if video {
+      // The browser viewer's speed buttons, at the start of the tools row.
+      let speed = MediaSpeedControl()
+      speed.onRate = { [weak self] in self?.setVideoRate(source, $0) }
+      speed.show(videoRates[source] ?? MediaPlayback.defaultSpeed)
+      videoSpeedControls[source, default: []].append(speed)
+      tools.addArrangedSubview(speed)
+    }
     if video || image {
       let fsButton = NSButton(title: "", target: self, action: video ? #selector(toggleVideoFullscreen(_:)) : #selector(toggleImageFullscreen(_:)))
       overlayIcon(fsButton, "arrow.down.left.and.arrow.up.right", "全画面")
@@ -2631,7 +2853,8 @@ extension DialogController {
       _ = tool("rectangle.arrowtriangle.2.inward", "全体", "全体を表示（⌘0）", #selector(zoomImageToFit(_:)))
       _ = tool("plus.magnifyingglass", "", "拡大（⌘+）", #selector(zoomImageIn(_:)))
     }
-    let noteText = video ? "space で再生・停止、← → で場面を移ります。"
+    let noteText = video ? "space で再生・停止、← → で場面、< > で速度、F で全画面。"
+      : audio ? "space で再生・停止、← → で 5 秒、< > で速度、⌘Z で元に戻す。保存すると保存先が回答に入ります。"
       : image ? "⌘+ ⌘- で拡大・縮小、⌘0 で全体、← → でほかの画像。画像内の秘密は伏せ字になりません。" : ""
     let note = label(noteText, size: NSFont.smallSystemFontSize, color: .secondaryLabelColor, selectable: false)
     note.lineBreakMode = .byTruncatingTail
@@ -2696,6 +2919,7 @@ extension DialogController {
     videoViewsBySource.removeValue(forKey: source)
     imageFullscreenButtons.removeValue(forKey: source)
     imageViewsBySource.removeValue(forKey: source)
+    videoSpeedControls.removeValue(forKey: source)
     mediaOverlays.removeValue(forKey: source)?.removeFromSuperview()
     pageChoiceLabels.removeValue(forKey: source)
     pageOrder.removeAll { $0 == source }
@@ -2760,6 +2984,38 @@ extension DialogController {
     container.layer?.backgroundColor = NSColor.black.cgColor
     fsWindow.contentView = container
 
+    // As in the browser's full screen, the speed buttons and the scene strip
+    // stay under the video.
+    let bar = NSStackView()
+    bar.orientation = .vertical; bar.alignment = .leading; bar.spacing = 6
+    bar.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 12, right: 14)
+    bar.appearance = NSAppearance(named: .darkAqua)
+    bar.wantsLayer = true
+    bar.layer?.backgroundColor = NSColor(calibratedWhite: 0.09, alpha: 1).cgColor
+    bar.translatesAutoresizingMaskIntoConstraints = false
+    let speed = MediaSpeedControl()
+    speed.onRate = { [weak self] in self?.setVideoRate(source, $0) }
+    speed.show(videoRates[source] ?? MediaPlayback.defaultSpeed)
+    let hint = NSTextField(labelWithString: "space で再生・停止　← → で場面　< > で速度　F・Esc で戻る")
+    hint.font = .systemFont(ofSize: 11)
+    hint.textColor = .secondaryLabelColor
+    let speedRow = NSStackView(views: [speed, hint])
+    speedRow.orientation = .horizontal; speedRow.alignment = .centerY; speedRow.spacing = 10
+    bar.addArrangedSubview(speedRow)
+    let timeline = videoTimelines[ObjectIdentifier(video)]
+    if let timeline {
+      if let host = timeline.superview as? NSStackView { host.removeArrangedSubview(timeline) }
+      timeline.removeFromSuperview()
+      bar.addArrangedSubview(timeline)
+      timeline.widthAnchor.constraint(equalTo: bar.widthAnchor, constant: -28).isActive = true
+    }
+    container.addSubview(bar)
+    NSLayoutConstraint.activate([
+      bar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+      bar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+      bar.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+    ])
+
     var session: VideoFullscreenSession?
     if let inlineAV = video as? AVPlayerView, let player = inlineAV.player {
       inlineAV.player = nil
@@ -2773,7 +3029,7 @@ extension DialogController {
         fsAV.leadingAnchor.constraint(equalTo: container.leadingAnchor),
         fsAV.trailingAnchor.constraint(equalTo: container.trailingAnchor),
         fsAV.topAnchor.constraint(equalTo: container.topAnchor),
-        fsAV.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        fsAV.bottomAnchor.constraint(equalTo: bar.topAnchor),
       ])
       session = VideoFullscreenSession(source: source, window: fsWindow, inlinePlayerView: inlineAV, player: player, fsPlayerView: fsAV)
     } else if let web = video as? WKWebView, let hostFrame = web.superview {
@@ -2783,11 +3039,17 @@ extension DialogController {
         web.leadingAnchor.constraint(equalTo: container.leadingAnchor),
         web.trailingAnchor.constraint(equalTo: container.trailingAnchor),
         web.topAnchor.constraint(equalTo: container.topAnchor),
-        web.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        web.bottomAnchor.constraint(equalTo: bar.topAnchor),
       ])
       session = VideoFullscreenSession(source: source, window: fsWindow, webVideo: web, webHostFrame: hostFrame)
     }
-    guard let activeSession = session else { return }
+    guard let activeSession = session else {
+      restoreTimeline(source, timeline)
+      return
+    }
+    activeSession.speedControl = speed
+    activeSession.timeline = timeline
+    videoSpeedControls[source, default: []].append(speed)
 
     let exitBtn = NSButton(title: "全画面を終了 (Esc)", target: self, action: #selector(exitVideoFullscreenAction))
     exitBtn.translatesAutoresizingMaskIntoConstraints = false
@@ -2836,7 +3098,16 @@ extension DialogController {
         }
         return true
       }
+      if mods.isEmpty || mods == [.shift], let typed = event.charactersIgnoringModifiers {
+        if typed == "<" || typed == ">" { self.stepVideoRate(typed == ">" ? 1 : -1, source: activeSession.source); return true }
+        if mods.isEmpty, typed.lowercased() == "f" { if !event.isARepeat { self.closeVideoFullscreen() }; return true }
+      }
       if (event.keyCode == 123 || event.keyCode == 124) && mods.isEmpty { // ← / →
+        // Scene to scene, as in the browser; 5 seconds when there are no scenes.
+        if let timeline = activeSession.timeline, !timeline.scenes.isEmpty {
+          timeline.step(event.keyCode == 124 ? 1 : -1)
+          return true
+        }
         let delta: Double = event.keyCode == 124 ? 5.0 : -5.0
         if let player = activeSession.player {
           let cur = player.currentTime().seconds
@@ -2851,17 +3122,27 @@ extension DialogController {
     }
 
     fullscreenVideoSession = activeSession
-    NSApp.activate(ignoringOtherApps: true)
-    fsWindow.makeKeyAndOrderFront(nil)
+    presentFullscreen(fsWindow)
   }
 
   @objc func exitVideoFullscreenAction() {
     closeVideoFullscreen()
   }
 
+  // Puts the scene strip back under the column, after the tools row.
+  func restoreTimeline(_ source: String, _ timeline: VideoSceneTimelineView?) {
+    guard let timeline, let host = videoTimelineHosts[source] else { return }
+    if let bar = timeline.superview as? NSStackView { bar.removeArrangedSubview(timeline) }
+    timeline.removeFromSuperview()
+    host.addArrangedSubview(timeline)
+    timeline.widthAnchor.constraint(equalTo: host.widthAnchor).isActive = true
+  }
+
   func closeVideoFullscreen() {
     guard let session = fullscreenVideoSession else { return }
     fullscreenVideoSession = nil
+    if let speed = session.speedControl { videoSpeedControls[session.source]?.removeAll { $0 === speed } }
+    restoreTimeline(session.source, session.timeline)
     if let inlineAV = session.inlinePlayerView, let player = session.player {
       session.fsPlayerView?.player = nil
       inlineAV.player = player
@@ -2896,7 +3177,7 @@ extension DialogController {
     }
     let source = message["source"] as? String ?? message["url"] as? String ?? ""
     let group = mediaCard(source)
-    if !(spec.machine ?? "").isEmpty, source.hasPrefix("/"), ["rich_image", "rich_video", "rich_page"].contains(status),
+    if !(spec.machine ?? "").isEmpty, source.hasPrefix("/"), ["rich_image", "rich_video", "rich_audio", "rich_page"].contains(status),
       let path = message["path"] as? String, !path.isEmpty, let button = openButtons[source] {
       button.source = URL(fileURLWithPath: path); button.isEnabled = true
     }
@@ -2916,7 +3197,11 @@ extension DialogController {
       if ["webm", "ogv", "ogg"].contains(url.pathExtension.lowercased()) {
         let configuration = WKWebViewConfiguration()
         configuration.mediaTypesRequiringUserActionForPlayback = []  // Space starts it from outside the page
+        let timeHandler = WebVideoTimeHandler()
+        timeHandler.receive = { [weak self] time, rate in self?.videoTimeChanged(source, time: time, rate: rate) }
+        configuration.userContentController.add(timeHandler, name: WebVideoTimeHandler.name)
         let web = WKWebView(frame: .zero, configuration: configuration)
+        webVideoTimeHandlers.append((web, timeHandler))
         let document = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".player.html")
         let html = webVideoDocument(url)
         do {
@@ -2934,9 +3219,16 @@ extension DialogController {
       } else {
         let player = AVPlayer(url: url)
         player.isMuted = false
+        if let rate = videoRates[source] { player.defaultRate = Float(rate) }
         let native = ScrollThroughPlayerView()
         native.player = player; native.controlsStyle = .inline
         players.append(player); video = native
+        playersByVideo[ObjectIdentifier(native)] = player
+        // Four times a second, and after each seek: the scene strip follows.
+        let token = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self, weak player] time in
+          self?.videoTimeChanged(source, time: time.seconds, rate: player.map { Double($0.rate) })
+        }
+        playerTimeObservers.append((player, token))
       }
       video.translatesAutoresizingMaskIntoConstraints = false
       videoViews.append(video)
@@ -2987,6 +3279,7 @@ extension DialogController {
       // whatever the video's size.
       let under: NSStackView = mediaFooters[source] ?? group
       under.addArrangedSubview(timeline)
+      videoTimelineHosts[source] = under
       // The comment button goes up into the tools row, at its right end, so
       // it is not squeezed between the status line and the scene strip.
       if let tools = mediaToolRows[source] {
@@ -2995,6 +3288,10 @@ extension DialogController {
       timeline.widthAnchor.constraint(equalTo: under.widthAnchor).isActive = true
       loadVideoScenes(url: url, into: timeline)
       selectTab(nil)
+    } else if status == "rich_audio", let path = message["path"] as? String {
+      fill(source, video: false, audio: true)
+      guard audioViewsBySource[source] == nil else { return }
+      loadAudioEditor(source: source, path: path, into: group)
     } else if status == "rich_page", let path = message["path"] as? String {
       // The private copy is one file: it can read itself and nothing else on
       // disk. Links to other places open in the browser.
@@ -3037,6 +3334,48 @@ extension DialogController {
       refreshPageStatusLabel(source)
     }
   }
+  // An audio file fills its tab with the waveform editor. What is played and
+  // exported is `path` (a private copy for a saved machine); the result is
+  // named after the source and goes beside it when it is this Mac's file.
+  func loadAudioEditor(source: String, path: String, into group: NSStackView) {
+    let url = URL(fileURLWithPath: path)
+    let localOriginal = (spec.machine ?? "").isEmpty && source.hasPrefix("/")
+    let name = source.hasPrefix("/") ? (source as NSString).lastPathComponent : (URL(string: source)?.lastPathComponent ?? url.lastPathComponent)
+    let bridge = AudioEditorBridge(playable: url, originalName: name,
+      originalFolder: localOriginal ? URL(fileURLWithPath: source).deletingLastPathComponent() : nil)
+    bridge.onSaved = { [weak self] in self?.receiveAudioSaved(source, $0) }
+    let configuration = WKWebViewConfiguration()
+    configuration.mediaTypesRequiringUserActionForPlayback = []  // Space starts it from outside the page
+    configuration.websiteDataStore = .nonPersistent()
+    configuration.userContentController.add(WeakAudioMessageHandler(bridge), name: AudioEditorBridge.handlerName)
+    let web = WKWebView(frame: .zero, configuration: configuration)
+    web.translatesAutoresizingMaskIntoConstraints = false
+    bridge.webView = web
+    // The page is written to a private temporary file; it may read the audio
+    // file and nothing else reaches it (no network in its policy).
+    let document = FileManager.default.temporaryDirectory.appendingPathComponent("ikesu-audio-\(UUID().uuidString).html")
+    do {
+      try audioEditorDocument(audioURL: url, title: name).write(to: document, atomically: true, encoding: .utf8)
+      try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: document.path)
+    } catch {
+      web.configuration.userContentController.removeScriptMessageHandler(forName: AudioEditorBridge.handlerName)
+      demoteFailedFill(source)
+      statusLabel.stringValue = "音声を表示できません: " + error.localizedDescription
+      return
+    }
+    web.loadFileURL(document, allowingReadAccessTo: URL(fileURLWithPath: "/"))
+    audioDocuments.append(document)
+    audioViewsBySource[source] = web
+    audioBridges[source] = bridge
+    if !audioOrder.contains(source) { audioOrder.append(source) }
+    group.addArrangedSubview(web)
+    let box = pageBox > 0 ? pageBox : PageLook.floor + 40
+    let tall = web.heightAnchor.constraint(equalToConstant: box)
+    NSLayoutConstraint.activate([web.widthAnchor.constraint(equalTo: group.widthAnchor), tall])
+    mediaFits[source] = MediaFit(view: web, height: tall, floor: 220)
+    selectTab(nil)
+  }
+
   // An image that fills its tab, at full size so it can be zoomed.
   func loadFillImage(_ path: String, source: String, into group: NSStackView) {
     imageWork.addOperation { [weak self, weak group] in
@@ -3351,6 +3690,14 @@ enum VideoSceneExtractor {
     return sampled
   }
 
+  /// The ffmpeg filter that picks scene changes and scales the picked frames
+  /// to thumbnails. Frames are compared as a small RGB copy: on YUV video the
+  /// scene score sees brightness only, so a cut between two colors of the
+  /// same brightness (red to green) scored 0 and the scene was lost.
+  static func sceneFilter(select: String, extra: String) -> String {
+    "scale=320:-1,format=rgb24,select='\(select)',\(extra),scale=200:-1"
+  }
+
   static func findFFmpegPath() -> String? {
     let candidates = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"]
     for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
@@ -3429,7 +3776,7 @@ enum VideoSceneExtractor {
       }
       let (_, errOut) = runFFmpeg(ffmpeg, args: [
         "-hide_banner", "-y", "-i", videoURL.path,
-        "-vf", "select='gt(scene,\(threshold))',showinfo,scale=200:-1",
+        "-vf", sceneFilter(select: "gt(scene,\(threshold))", extra: "showinfo"),
         "-fps_mode", "vfr", "-q:v", "5", pattern
       ], registerProcess: registerProcess)
       stderr = errOut
@@ -3963,13 +4310,29 @@ final class VideoSceneTimelineView: NSView, NSPopoverDelegate {
     for (i, btn) in buttons.enumerated() {
       btn.selected = (i == index)
     }
-    if buttons.indices.contains(index) {
-      buttons[index].scrollToVisible(buttons[index].bounds.insetBy(dx: -12, dy: 0))
-    }
+    if buttons.indices.contains(index) { reveal(buttons[index]) }
     refreshHeader()
     if notify {
       onSelectTime?(scenes[index].time)
     }
+  }
+
+  // Brings a thumbnail to the middle of the strip (as near as the ends
+  // allow), scrolling only the strip.
+  private func reveal(_ button: VideoSceneThumbButton) {
+    let width = scrollView.contentView.bounds.width
+    guard width > 1 else { button.scrollToVisible(button.bounds.insetBy(dx: -12, dy: 0)); return }
+    let extra = max(12, (width - button.bounds.width) / 2)
+    button.scrollToVisible(button.bounds.insetBy(dx: -extra, dy: 0))
+  }
+
+  // Playback moved: the scene playing now is selected and brought into view,
+  // without seeking (the browser viewer's followPlayback). A comment being
+  // written keeps its scene.
+  func follow(time: Double) {
+    guard commentPopover == nil, time.isFinite,
+          let index = MediaPlayback.sceneIndex(at: time, in: scenes.map(\.time)), index != selectedIndex else { return }
+    selectIndex(index, notify: false)
   }
 
   @discardableResult
@@ -4037,7 +4400,7 @@ final class VideoSceneTimelineView: NSView, NSPopoverDelegate {
   private func refreshHeader() {
     guard !scenes.isEmpty else { return }
     let commentPart = commentsByIndex.isEmpty ? "" : " · コメント \(commentsByIndex.count) 件"
-    statusLabel.stringValue = "シーン変化 \(scenes.count) 件\(commentPart)（←/→ で移動）"
+    statusLabel.stringValue = "シーン変化 \(scenes.count) 件\(commentPart)（←/→ で移動・再生に合わせて選ばれます）"
     if let idx = selectedIndex, scenes.indices.contains(idx) {
       let ts = VideoSceneExtractor.formatTimestamp(scenes[idx].time)
       if commentsByIndex[idx] != nil {
@@ -4552,4 +4915,922 @@ let pageCommentScript = #"""
     }
   };
 })();
+"""#
+
+// MARK: - Playback speed and scene following (the same rules as the browser's video viewer)
+
+enum MediaPlayback {
+  // The browser viewer's speed buttons, in its order, with 1× as the default.
+  static let speeds: [Double] = [0.5, 1, 1.25, 1.5, 2, 3]
+  static let defaultSpeed: Double = 1
+
+  static func label(_ rate: Double) -> String {
+    let text = rate == rate.rounded() ? String(Int(rate)) : String(rate)
+    return text + "×"
+  }
+
+  // < and > move one step through `speeds` from the current rate, as the
+  // browser does: a rate between two steps goes to the nearer side first.
+  static func step(from current: Double, _ direction: Int) -> Double {
+    var index = 0
+    for (i, speed) in speeds.enumerated() where speed <= current + 0.001 { index = i }
+    if direction < 0 && speeds[index] >= current - 0.001 { index -= 1 } else if direction > 0 { index += 1 }
+    return speeds[max(0, min(speeds.count - 1, index))]
+  }
+
+  // The scene playing now: the last one that starts at or before the
+  // playback position (the first when the position is before all of them).
+  static func sceneIndex(at time: Double, in starts: [Double]) -> Int? {
+    guard !starts.isEmpty else { return nil }
+    var index = -1
+    for (i, start) in starts.enumerated() {
+      if start <= time + 0.05 { index = i } else { break }
+    }
+    return max(0, index)
+  }
+}
+
+// A row of speed buttons; the pressed one is the rate in use.
+final class MediaSpeedControl: NSSegmentedControl {
+  var onRate: ((Double) -> Void)?
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    setUp()
+  }
+
+  required init?(coder: NSCoder) {
+    super.init(coder: coder)
+    setUp()
+  }
+
+  private func setUp() {
+    let small = true
+    segmentCount = MediaPlayback.speeds.count
+    for (index, speed) in MediaPlayback.speeds.enumerated() { setLabel(MediaPlayback.label(speed), forSegment: index) }
+    trackingMode = .selectOne
+    target = self
+    action = #selector(changed)
+    controlSize = small ? .small : .regular
+    font = .monospacedDigitSystemFont(ofSize: small ? NSFont.smallSystemFontSize : NSFont.systemFontSize, weight: .semibold)
+    segmentStyle = .rounded
+    toolTip = "再生速度（< で遅く、> で速く）"
+    setAccessibilityLabel("再生速度")
+    for (index, speed) in MediaPlayback.speeds.enumerated() { setToolTip("\(MediaPlayback.label(speed).dropLast()) 倍速", forSegment: index) }
+    setContentHuggingPriority(.required, for: .horizontal)
+    setContentCompressionResistancePriority(.required, for: .horizontal)
+    show(MediaPlayback.defaultSpeed)
+  }
+
+  var rate: Double? { selectedSegment >= 0 ? MediaPlayback.speeds[selectedSegment] : nil }
+
+  func show(_ rate: Double) {
+    if let index = MediaPlayback.speeds.firstIndex(where: { abs($0 - rate) < 0.001 }) {
+      selectedSegment = index
+    } else {
+      selectedSegment = -1
+    }
+  }
+
+  @objc private func changed() {
+    guard let rate else { return }
+    onRate?(rate)
+  }
+}
+
+// MARK: - Audio: waveform, edits kept as a list of sections, export to m4a
+
+let audioExtensions: Set<String> = ["mp3", "m4a", "aac", "wav", "aif", "aiff", "flac", "caf"]
+
+func isAudioSource(_ source: String) -> Bool {
+  let path = source.hasPrefix("/") ? source : URL(string: source)?.path ?? source
+  return audioExtensions.contains((path as NSString).pathExtension.lowercased())
+}
+
+struct AudioPeaks: Equatable {
+  let duration: Double
+  let peaks: [Float]
+}
+
+enum AudioEditError: LocalizedError {
+  case noAudioTrack
+  case unreadable(String)
+  case invalidSections
+  case destinationExists
+  case exportFailed(String)
+
+  var errorDescription: String? {
+    switch self {
+    case .noAudioTrack: return "音声のトラックがありません"
+    case .unreadable(let why): return "音声を読めません: \(why)"
+    case .invalidSections: return "残す区間がありません"
+    case .destinationExists: return "同じ名前のファイルがあるため保存しません"
+    case .exportFailed(let why): return "書き出しに失敗しました: \(why)"
+    }
+  }
+}
+
+enum AudioWaveform {
+  // Peaks are read from a mono copy at this rate: enough for a picture of
+  // the loudness, and quick for long recordings.
+  static let sampleRate: Double = 8000
+  static let blockSamples = 80          // one block = 10 ms
+
+  static func peaks(url: URL, buckets: Int = 1600) async throws -> AudioPeaks {
+    let asset = AVURLAsset(url: url)
+    guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw AudioEditError.noAudioTrack }
+    let reader = try AVAssetReader(asset: asset)
+    let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+      AVFormatIDKey: kAudioFormatLinearPCM,
+      AVLinearPCMBitDepthKey: 32,
+      AVLinearPCMIsFloatKey: true,
+      AVLinearPCMIsNonInterleaved: false,
+      AVLinearPCMIsBigEndianKey: false,
+      AVNumberOfChannelsKey: 1,
+      AVSampleRateKey: sampleRate,
+    ])
+    output.alwaysCopiesSampleData = false
+    guard reader.canAdd(output) else { throw AudioEditError.unreadable("形式を変換できません") }
+    reader.add(output)
+    guard reader.startReading() else { throw AudioEditError.unreadable(reader.error?.localizedDescription ?? "") }
+    var blocks: [Float] = []
+    var current: Float = 0
+    var filled = 0
+    var total = 0
+    var samples: [Float] = []
+    while let buffer = output.copyNextSampleBuffer() {
+      try Task.checkCancellation()
+      guard let data = CMSampleBufferGetDataBuffer(buffer) else { continue }
+      let length = CMBlockBufferGetDataLength(data)
+      let count = length / MemoryLayout<Float>.size
+      if count == 0 { continue }
+      if samples.count < count { samples = [Float](repeating: 0, count: count) }
+      let status = samples.withUnsafeMutableBytes { raw in
+        CMBlockBufferCopyDataBytes(data, atOffset: 0, dataLength: count * MemoryLayout<Float>.size, destination: raw.baseAddress!)
+      }
+      guard status == kCMBlockBufferNoErr else { continue }
+      for index in 0..<count {
+        let value = abs(samples[index])
+        if value > current { current = value }
+        filled += 1
+        if filled == blockSamples { blocks.append(current); current = 0; filled = 0 }
+      }
+      total += count
+    }
+    if reader.status != .completed { throw AudioEditError.unreadable(reader.error?.localizedDescription ?? "読み込みが途中で止まりました") }
+    if filled > 0 { blocks.append(current) }
+    guard total > 0 else { throw AudioEditError.unreadable("音がありません") }
+    // The file's own length; the count of resampled samples can fall a few
+    // short of it.
+    let length = (try? await asset.load(.duration)).map(\.seconds) ?? 0
+    let duration = length.isFinite && length > 0 ? length : Double(total) / sampleRate
+    return AudioPeaks(duration: duration, peaks: downsample(blocks, to: buckets))
+  }
+
+  // Each bucket keeps the loudest block it covers.
+  static func downsample(_ blocks: [Float], to buckets: Int) -> [Float] {
+    guard buckets > 0, blocks.count > buckets else { return blocks }
+    return (0..<buckets).map { bucket in
+      let lo = bucket * blocks.count / buckets
+      let hi = max(lo + 1, (bucket + 1) * blocks.count / buckets)
+      return blocks[lo..<min(hi, blocks.count)].max() ?? 0
+    }
+  }
+
+  static func payload(_ peaks: AudioPeaks) -> String {
+    let rounded = peaks.peaks.map { (Double($0) * 1000).rounded() / 1000 }
+    let object: [String: Any] = ["duration": peaks.duration, "peaks": rounded]
+    guard let data = try? JSONSerialization.data(withJSONObject: object) else { return "null" }
+    return String(decoding: data, as: UTF8.self)
+  }
+}
+
+enum AudioEdit {
+  static let minimumSection = 0.001
+  static let maxSections = 2000
+
+  // The sections a page asks to keep, checked as numbers: each a pair of
+  // finite numbers, held inside 0...duration, in order, overlaps merged.
+  // Anything else is refused (nil), as is a result with nothing left.
+  static func normalize(_ raw: Any?, duration: Double) -> [ClosedRange<Double>]? {
+    guard duration.isFinite, duration > 0, let list = raw as? [Any], !list.isEmpty, list.count <= maxSections else { return nil }
+    var sections: [ClosedRange<Double>] = []
+    for item in list {
+      guard let pair = item as? [Any], pair.count == 2,
+            let a = number(pair[0]), let b = number(pair[1]), a.isFinite, b.isFinite else { return nil }
+      let lo = max(0, min(duration, min(a, b)))
+      let hi = max(0, min(duration, max(a, b)))
+      if hi - lo >= minimumSection { sections.append(lo...hi) }
+    }
+    sections.sort { $0.lowerBound < $1.lowerBound }
+    var merged: [ClosedRange<Double>] = []
+    for section in sections {
+      if let last = merged.last, section.lowerBound <= last.upperBound + 1e-6 {
+        merged[merged.count - 1] = last.lowerBound...max(last.upperBound, section.upperBound)
+      } else {
+        merged.append(section)
+      }
+    }
+    return merged.isEmpty ? nil : merged
+  }
+
+  // A JSON number. (Not `is Bool`: an NSNumber holding 0 or 1 passes that.)
+  private static func number(_ value: Any) -> Double? {
+    if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() { return number.doubleValue }
+    return nil
+  }
+
+  static func length(_ sections: [ClosedRange<Double>]) -> Double {
+    sections.reduce(0) { $0 + ($1.upperBound - $1.lowerBound) }
+  }
+
+  static func downloadsFolder() -> URL {
+    FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+      ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
+  }
+
+  // `<name>-edit-YYYYMMDD-HHMMSS.m4a` beside the original when that folder
+  // can be written to, otherwise in Downloads. A name already taken gets a
+  // number, so nothing is ever written over.
+  static func destination(originalName: String, originalFolder: URL?, downloads: URL = downloadsFolder(), now: Date = Date()) -> URL {
+    var folder = downloads
+    if let originalFolder, FileManager.default.isWritableFile(atPath: originalFolder.path) { folder = originalFolder }
+    var stem = ((originalName as NSString).lastPathComponent as NSString).deletingPathExtension
+      .replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+    if stem.isEmpty || stem.hasPrefix(".") { stem = "audio" + stem }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "yyyyMMdd-HHmmss"
+    let base = "\(stem)-edit-\(formatter.string(from: now))"
+    var candidate = folder.appendingPathComponent(base + ".m4a")
+    var number = 2
+    while FileManager.default.fileExists(atPath: candidate.path) {
+      candidate = folder.appendingPathComponent("\(base)-\(number).m4a")
+      number += 1
+    }
+    return candidate
+  }
+
+  // Joins the kept sections of `source` and writes them to `destination` as
+  // AAC in m4a. The source is only read.
+  static func export(source: URL, sections: [ClosedRange<Double>], to destination: URL) async throws {
+    guard !sections.isEmpty else { throw AudioEditError.invalidSections }
+    guard destination.standardizedFileURL.path != source.standardizedFileURL.path,
+          !FileManager.default.fileExists(atPath: destination.path) else { throw AudioEditError.destinationExists }
+    let asset = AVURLAsset(url: source)
+    guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw AudioEditError.noAudioTrack }
+    let loadedScale: CMTimeScale? = try? await track.load(.naturalTimeScale)
+    let timeScale: CMTimeScale = (loadedScale ?? 0) > 0 ? loadedScale! : 44100
+    let trackRange = try await track.load(.timeRange)
+    let composition = AVMutableComposition()
+    guard let output = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+      throw AudioEditError.exportFailed("トラックを作れません")
+    }
+    var cursor = CMTime.zero
+    for section in sections {
+      let start = CMTime(seconds: section.lowerBound, preferredTimescale: timeScale)
+      let end = CMTimeMinimum(CMTime(seconds: section.upperBound, preferredTimescale: timeScale), trackRange.end)
+      guard CMTimeCompare(end, start) > 0 else { continue }
+      let range = CMTimeRange(start: start, end: end)
+      try output.insertTimeRange(range, of: track, at: cursor)
+      cursor = CMTimeAdd(cursor, range.duration)
+    }
+    guard CMTimeCompare(cursor, .zero) > 0 else { throw AudioEditError.invalidSections }
+    guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetAppleM4A) else {
+      throw AudioEditError.exportFailed("書き出しを始められません")
+    }
+    if #available(macOS 15, *) {
+      do {
+        try await session.export(to: destination, as: .m4a)
+      } catch {
+        try? FileManager.default.removeItem(at: destination)
+        throw AudioEditError.exportFailed(error.localizedDescription)
+      }
+    } else {
+      try await exportBefore15(session, to: destination)
+    }
+  }
+
+  @available(macOS, deprecated: 15)
+  private static func exportBefore15(_ session: AVAssetExportSession, to destination: URL) async throws {
+    session.outputURL = destination
+    session.outputFileType = .m4a
+    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+      session.exportAsynchronously { done.resume() }
+    }
+    guard session.status == .completed else {
+      try? FileManager.default.removeItem(at: destination)
+      throw AudioEditError.exportFailed(session.error?.localizedDescription ?? "状態 \(session.status.rawValue)")
+    }
+  }
+}
+
+// Lets a background task find its owner again on the main thread, if the
+// owner is still there.
+final class WeakReference<Value: AnyObject>: @unchecked Sendable {
+  weak var value: Value?
+  init(_ value: Value) { self.value = value }
+}
+
+// Weak hop between WebKit and the bridge, so the page's controller does not
+// keep the bridge (and what it points to) alive.
+final class WeakAudioMessageHandler: NSObject, WKScriptMessageHandler {
+  weak var target: WKScriptMessageHandler?
+  init(_ target: WKScriptMessageHandler) { self.target = target }
+  func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    target?.userContentController(controller, didReceive: message)
+  }
+}
+
+// Native side of one audio editor page: gives it the waveform, and saves the
+// sections it keeps. The page never names a file: what is read and where the
+// result goes are fixed here.
+final class AudioEditorBridge: NSObject, WKScriptMessageHandler {
+  static let handlerName = "ikesuAudio"
+
+  let playable: URL               // the file the page plays and the export reads
+  let originalName: String        // names the result
+  let originalFolder: URL?        // where the result goes when it can be written to
+  var downloads: URL = AudioEdit.downloadsFolder()
+  weak var webView: WKWebView?
+  var isCurrentPage: () -> Bool = { true }
+  var onSaved: ((String) -> Void)?
+  private(set) var duration: Double?
+  private(set) var saving = false
+  private var peaksTask: Task<Void, Never>?
+
+  init(playable: URL, originalName: String, originalFolder: URL?) {
+    self.playable = playable
+    self.originalName = originalName
+    self.originalFolder = originalFolder
+  }
+
+  deinit { peaksTask?.cancel() }
+
+  func stop() { peaksTask?.cancel(); peaksTask = nil }
+
+  func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    guard message.frameInfo.isMainFrame, let webView, message.webView === webView, isCurrentPage(),
+          let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
+    switch type {
+    case "ready": loadPeaks()
+    case "save": save(body["segments"]) { _ in }
+    default: break
+    }
+  }
+
+  func loadPeaks(completion: ((AudioPeaks?) -> Void)? = nil) {
+    peaksTask?.cancel()
+    let url = playable
+    let owner = WeakReference(self)
+    peaksTask = Task.detached(priority: .utility) {
+      let result = try? await AudioWaveform.peaks(url: url)
+      if Task.isCancelled { return }
+      await MainActor.run {
+        guard let self = owner.value else { return }
+        if let result { self.duration = result.duration }
+        let json = result.map(AudioWaveform.payload) ?? "null"
+        self.webView?.evaluateJavaScript("window.__ikesuSetAudioPeaks && window.__ikesuSetAudioPeaks(\(json))", completionHandler: nil)
+        completion?(result)
+      }
+    }
+  }
+
+  // Saves the kept sections; completion gets the written path or an error
+  // message, and the page is told either way.
+  func save(_ raw: Any?, completion: @escaping (Result<String, Error>) -> Void) {
+    guard !saving else { completion(.failure(AudioEditError.exportFailed("保存中です"))); return }
+    guard let duration else {
+      reply(.failure(AudioEditError.unreadable("波形を読み込む前です")), completion: completion); return
+    }
+    guard let sections = AudioEdit.normalize(raw, duration: duration) else {
+      reply(.failure(AudioEditError.invalidSections), completion: completion); return
+    }
+    let destination = AudioEdit.destination(originalName: originalName, originalFolder: originalFolder, downloads: downloads)
+    saving = true
+    let source = playable
+    let owner = WeakReference(self)
+    Task.detached(priority: .userInitiated) {
+      var outcome: Result<String, Error>
+      do {
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try await AudioEdit.export(source: source, sections: sections, to: destination)
+        outcome = .success(destination.path)
+      } catch {
+        outcome = .failure(error)
+      }
+      let result = outcome
+      await MainActor.run {
+        guard let self = owner.value else { completion(result); return }
+        self.saving = false
+        self.reply(result, completion: completion)
+      }
+    }
+  }
+
+  private func reply(_ result: Result<String, Error>, completion: (Result<String, Error>) -> Void) {
+    var object: [String: Any]
+    switch result {
+    case .success(let path): object = ["ok": true, "path": path]
+    case .failure(let error): object = ["ok": false, "message": error.localizedDescription]
+    }
+    if let data = try? JSONSerialization.data(withJSONObject: object) {
+      webView?.evaluateJavaScript("window.__ikesuAudioSaved && window.__ikesuAudioSaved(\(String(decoding: data, as: UTF8.self)))", completionHandler: nil)
+    }
+    if case .success(let path) = result { onSaved?(path) }
+    completion(result)
+  }
+}
+
+// The edit rules, apart from the page so they can be checked on their own.
+// An edit is the list of sections of the original kept, in order; the
+// waveform shows them joined. Selections are in that joined time.
+let audioEditLogicScript = #"""
+var IkesuAudioEdit = (function () {
+  var EPS = 1e-6, MIN = 0.05;
+  function length(segs) { var t = 0; for (var i = 0; i < segs.length; i++) t += segs[i][1] - segs[i][0]; return t; }
+  function tidy(segs) {
+    var out = [];
+    for (var i = 0; i < segs.length; i++) {
+      var s = segs[i];
+      if (s[1] - s[0] <= 0.0005) continue;
+      var last = out[out.length - 1];
+      if (last && Math.abs(last[1] - s[0]) <= EPS) last[1] = s[1]; else out.push([s[0], s[1]]);
+    }
+    return out;
+  }
+  // The original sections under [a, b] of the joined time.
+  function slice(segs, a, b) {
+    var out = [], off = 0;
+    for (var i = 0; i < segs.length; i++) {
+      var s = segs[i], len = s[1] - s[0];
+      var lo = Math.max(a, off), hi = Math.min(b, off + len);
+      if (hi - lo > EPS) out.push([s[0] + (lo - off), s[0] + (hi - off)]);
+      off += len;
+    }
+    return out;
+  }
+  function range(segs, a, b) {
+    var total = length(segs);
+    return [Math.max(0, Math.min(a, b)), Math.min(total, Math.max(a, b))];
+  }
+  // Keep only the selection. null when the selection is too short.
+  function trim(segs, a, b) {
+    var r = range(segs, a, b);
+    if (r[1] - r[0] < MIN) return null;
+    return tidy(slice(segs, r[0], r[1]));
+  }
+  // Take the selection out. null when it is too short or would leave nothing.
+  function cut(segs, a, b) {
+    var r = range(segs, a, b);
+    if (r[1] - r[0] < MIN) return null;
+    var out = tidy(slice(segs, 0, r[0]).concat(slice(segs, r[1], length(segs))));
+    return length(out) < MIN ? null : out;
+  }
+  function toOriginal(segs, t) {
+    var off = 0;
+    for (var i = 0; i < segs.length; i++) {
+      var s = segs[i], len = s[1] - s[0];
+      if (t <= off + len + EPS || i === segs.length - 1) return s[0] + Math.max(0, Math.min(len, t - off));
+      off += len;
+    }
+    return 0;
+  }
+  function toEdited(segs, o) {
+    var off = 0;
+    for (var i = 0; i < segs.length; i++) {
+      var s = segs[i];
+      if (o < s[0]) return off;
+      if (o <= s[1] + EPS) return off + Math.min(o, s[1]) - s[0];
+      off += s[1] - s[0];
+    }
+    return off;
+  }
+  // Where playback at original time o should be: o itself inside a kept
+  // section, the start of the next one in a gap, null past the last.
+  function playableFrom(segs, o) {
+    for (var i = 0; i < segs.length; i++) {
+      if (o < segs[i][1] - 0.01) return Math.max(o, segs[i][0]);
+    }
+    return null;
+  }
+  // Where the joins fall in the joined time.
+  function joins(segs) {
+    var out = [], off = 0;
+    for (var i = 0; i < segs.length - 1; i++) { off += segs[i][1] - segs[i][0]; out.push(off); }
+    return out;
+  }
+  return { MIN: MIN, length: length, slice: slice, trim: trim, cut: cut, toOriginal: toOriginal,
+           toEdited: toEdited, playableFrom: playableFrom, joins: joins };
+})();
+"""#
+
+func escapeAudioHTML(_ text: String) -> String {
+  text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+    .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+    .replacingOccurrences(of: "'", with: "&#39;")
+}
+
+// The audio editor page, the same in the decision panel and the browser.
+// It plays the file itself; the waveform arrives from the app
+// (__ikesuSetAudioPeaks) and saving goes back to it (ikesuAudio).
+func audioEditorDocument(audioURL: URL, title: String) -> String {
+  audioEditorTemplate
+    .replacingOccurrences(of: "__IKESU_EDIT_LOGIC__", with: audioEditLogicScript)
+    .replacingOccurrences(of: "__IKESU_SPEEDS__", with: "[" + MediaPlayback.speeds.map { String($0) }.joined(separator: ", ") + "]")
+    .replacingOccurrences(of: "__IKESU_TITLE__", with: escapeAudioHTML(title))
+    .replacingOccurrences(of: "__IKESU_SRC__", with: escapeAudioHTML(audioURL.absoluteString))
+}
+
+let audioEditorTemplate = #"""
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src file:;">
+<title>__IKESU_TITLE__</title>
+<style>
+:root { color-scheme: light dark; }
+html, body { height: 100%; }
+body {
+  margin: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px;
+  padding: 14px 16px 16px; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
+  background: #161821; color: #e6edf3; font-size: 13px;
+}
+.header { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-weight: 600; }
+.header .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.speed-group { flex: 0 0 auto; display: flex; gap: 2px; padding: 2px; border: 1px solid #2e3440; border-radius: 8px; background: #1e2230; }
+.speed-btn, .tool-btn {
+  height: 28px; border: 0; border-radius: 6px; background: transparent; color: #e6edf3; cursor: pointer;
+  font: 600 12px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; font-variant-numeric: tabular-nums;
+}
+.speed-btn { min-width: 38px; padding: 0 6px; }
+.speed-btn:hover, .tool-btn:hover:not(:disabled) { background: rgba(255,255,255,0.1); }
+.speed-btn.active { background: #3b82f6; color: #fff; }
+.wave-box {
+  position: relative; flex: 1 1 auto; min-height: 110px; max-height: 300px; border-radius: 10px;
+  background: #0f1117; border: 1px solid #2e3440; overflow: hidden; cursor: text; user-select: none;
+}
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.wave-status { position: absolute; left: 12px; top: 10px; font-size: 12px; color: #9aa5ce; display: flex; gap: 8px; align-items: center; pointer-events: none; }
+.spinner { width: 12px; height: 12px; border: 2px solid rgba(122,162,247,0.25); border-top-color: #7aa2f7; border-radius: 50%; animation: spin 0.75s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tool-btn { padding: 0 10px; border: 1px solid #2e3440; background: #1e2230; }
+.tool-btn.primary { background: #3b82f6; border-color: #3b82f6; color: #fff; }
+.tool-btn:disabled { opacity: 0.45; cursor: default; }
+.times { margin-left: auto; color: #9aa5ce; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.info { color: #9aa5ce; font-size: 12px; min-height: 16px; }
+.saved { font-size: 12px; min-height: 16px; word-break: break-all; }
+.saved.ok { color: #9ece6a; }
+.saved.error { color: #f7768e; }
+@media (prefers-color-scheme: light) {
+  body { background: #f8fafc; color: #1f2328; }
+  .speed-group, .tool-btn { background: #fff; border-color: #d0d7de; color: #1f2328; }
+  .speed-btn { color: #1f2328; }
+  .speed-btn:hover, .tool-btn:hover:not(:disabled) { background: #eef2f7; }
+  .speed-btn.active, .tool-btn.primary { background: #3b82f6; border-color: #3b82f6; color: #fff; }
+  .wave-box { background: #fff; border-color: #d0d7de; }
+  .times, .info, .wave-status { color: #57606a; }
+  .saved.ok { color: #1a7f37; }
+  .saved.error { color: #cf222e; }
+}
+</style>
+</head>
+<body>
+  <div class="header">
+    <span class="title">__IKESU_TITLE__</span>
+    <div class="speed-group" id="ikesu-speed" role="group" aria-label="再生速度（&lt; / &gt;）"></div>
+  </div>
+  <div class="wave-box" id="wave-box" title="クリックで移動、ドラッグで範囲を選ぶ">
+    <canvas id="wave"></canvas>
+    <div class="wave-status" id="wave-status"><span class="spinner"></span><span>波形を作成中…</span></div>
+  </div>
+  <div class="toolbar">
+    <button type="button" class="tool-btn primary" id="play" title="再生・停止（Space）">▶ 再生</button>
+    <button type="button" class="tool-btn" id="play-sel" title="選んだ範囲だけ再生">選択範囲を再生</button>
+    <button type="button" class="tool-btn" id="trim" title="選んだ範囲だけ残す">トリム（選択範囲を残す）</button>
+    <button type="button" class="tool-btn" id="cut" title="選んだ範囲を消す">カット（選択範囲を消す）</button>
+    <button type="button" class="tool-btn" id="undo" title="元に戻す（⌘Z）">元に戻す</button>
+    <button type="button" class="tool-btn" id="save" title="編集した音声を m4a で保存（元のファイルはそのまま）">保存（m4a）</button>
+    <span class="times" id="times">0:00.0 / 0:00.0</span>
+  </div>
+  <div class="info" id="info"></div>
+  <div class="saved" id="saved"></div>
+  <audio id="audio" preload="auto" src="__IKESU_SRC__"></audio>
+<script>
+__IKESU_EDIT_LOGIC__
+(function () {
+  var E = IkesuAudioEdit;
+  var audio = document.getElementById('audio');
+  var canvas = document.getElementById('wave');
+  var box = document.getElementById('wave-box');
+  var statusBox = document.getElementById('wave-status');
+  var timesEl = document.getElementById('times');
+  var infoEl = document.getElementById('info');
+  var savedEl = document.getElementById('saved');
+  var buttons = {
+    play: document.getElementById('play'), playSel: document.getElementById('play-sel'),
+    trim: document.getElementById('trim'), cut: document.getElementById('cut'),
+    undo: document.getElementById('undo'), save: document.getElementById('save')
+  };
+  var duration = 0, peaks = null, segs = [], history = [], sel = null, stopAt = null, saving = false, edited = false;
+
+  function post(message) {
+    try { window.webkit.messageHandlers.ikesuAudio.postMessage(message); } catch (e) {}
+  }
+  function fmt(t) {
+    t = Math.max(0, t || 0);
+    var m = Math.floor(t / 60), s = t - m * 60;
+    var text = s.toFixed(1);
+    if (s < 10) text = '0' + text;
+    if (m >= 60) return Math.floor(m / 60) + ':' + ('0' + (m % 60)).slice(-2) + ':' + text;
+    return m + ':' + text;
+  }
+  function total() { return E.length(segs); }
+  function position() { return segs.length ? E.toEdited(segs, audio.currentTime) : 0; }
+
+  function setDuration(d) {
+    if (!(d > 0)) return;
+    duration = d;
+    if (!segs.length) segs = [[0, d]];
+    refresh();
+  }
+
+  // --- speed
+  var speeds = __IKESU_SPEEDS__;
+  var speedGroup = document.getElementById('ikesu-speed');
+  speeds.forEach(function (rate) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'speed-btn'; b.dataset.rate = String(rate);
+    b.textContent = rate + '×'; b.title = rate + ' 倍速';
+    b.addEventListener('click', function () { setRate(rate); });
+    speedGroup.appendChild(b);
+  });
+  function syncRate() {
+    var current = audio.playbackRate;
+    speedGroup.querySelectorAll('.speed-btn').forEach(function (b) {
+      var on = Math.abs(parseFloat(b.dataset.rate) - current) < 0.001;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+  function setRate(rate) { audio.playbackRate = rate; audio.defaultPlaybackRate = rate; syncRate(); }
+  function stepRate(dir) {
+    var current = audio.playbackRate, idx = 0;
+    for (var i = 0; i < speeds.length; i++) if (speeds[i] <= current + 0.001) idx = i;
+    if (dir < 0 && speeds[idx] >= current - 0.001) idx -= 1; else if (dir > 0) idx += 1;
+    setRate(speeds[Math.max(0, Math.min(speeds.length - 1, idx))]);
+  }
+  audio.addEventListener('ratechange', syncRate);
+  syncRate();
+
+  // --- drawing
+  function css(name, fallback) {
+    var light = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+    var dark = { wave: '#7aa2f7', dim: 'rgba(122,162,247,0.35)', sel: 'rgba(59,130,246,0.28)', selEdge: '#60a5fa', head: '#f7768e', join: '#e0af68', mid: 'rgba(255,255,255,0.08)' };
+    var lite = { wave: '#2563eb', dim: 'rgba(37,99,235,0.35)', sel: 'rgba(59,130,246,0.22)', selEdge: '#2563eb', head: '#e11d48', join: '#b45309', mid: 'rgba(0,0,0,0.08)' };
+    return (light ? lite : dark)[name] || fallback;
+  }
+  function peakBetween(o0, o1) {
+    if (!peaks || !peaks.length || !(duration > 0)) return 0;
+    var n = peaks.length;
+    var i0 = Math.max(0, Math.min(n - 1, Math.floor(o0 / duration * n)));
+    var i1 = Math.max(i0, Math.min(n - 1, Math.floor(o1 / duration * n)));
+    var m = 0;
+    for (var i = i0; i <= i1; i++) if (peaks[i] > m) m = peaks[i];
+    return m;
+  }
+  function draw() {
+    var dpr = window.devicePixelRatio || 1;
+    var w = box.clientWidth, h = box.clientHeight;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+    }
+    var ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    var L = total(), mid = h / 2;
+    ctx.fillStyle = css('mid'); ctx.fillRect(0, mid - 0.5, w, 1);
+    if (!(L > 0)) return;
+    var x = function (t) { return t / L * w; };
+    if (sel) {
+      ctx.fillStyle = css('sel'); ctx.fillRect(x(sel[0]), 0, Math.max(1, x(sel[1]) - x(sel[0])), h);
+    }
+    var loud = 0;
+    if (peaks) for (var k = 0; k < peaks.length; k++) if (peaks[k] > loud) loud = peaks[k];
+    var scale = loud > 0 ? (mid - 6) / loud : 0;
+    for (var px = 0; px < w; px++) {
+      var t0 = px / w * L, t1 = (px + 1) / w * L;
+      var o0 = E.toOriginal(segs, t0), o1 = E.toOriginal(segs, t1);
+      if (o1 < o0 || o1 - o0 > (t1 - t0) + 1e-6) o1 = o0 + (t1 - t0);
+      var amp = Math.max(0.5, peakBetween(o0, o1) * scale);
+      var inSel = sel && t1 > sel[0] && t0 < sel[1];
+      ctx.fillStyle = sel && !inSel ? css('dim') : css('wave');
+      ctx.fillRect(px, mid - amp, 1, amp * 2);
+    }
+    ctx.strokeStyle = css('join'); ctx.setLineDash([4, 3]); ctx.lineWidth = 1;
+    E.joins(segs).forEach(function (j) { ctx.beginPath(); ctx.moveTo(Math.round(x(j)) + 0.5, 0); ctx.lineTo(Math.round(x(j)) + 0.5, h); ctx.stroke(); });
+    ctx.setLineDash([]);
+    if (sel) {
+      ctx.fillStyle = css('selEdge');
+      ctx.fillRect(x(sel[0]), 0, 1.5, h); ctx.fillRect(x(sel[1]) - 1.5, 0, 1.5, h);
+    }
+    ctx.fillStyle = css('head'); ctx.fillRect(Math.min(w - 2, x(position())), 0, 2, h);
+  }
+
+  function refresh() {
+    var L = total();
+    timesEl.textContent = fmt(position()) + ' / ' + fmt(L);
+    var ready = L > 0;
+    buttons.play.textContent = audio.paused ? '▶ 再生' : '❚❚ 停止';
+    buttons.play.disabled = !ready;
+    buttons.playSel.disabled = !sel;
+    buttons.trim.disabled = !sel;
+    buttons.cut.disabled = !sel;
+    buttons.undo.disabled = !history.length;
+    buttons.save.disabled = !ready || saving || !peaks;
+    var parts = [];
+    if (sel) parts.push('選択 ' + fmt(sel[0]) + '–' + fmt(sel[1]) + '（' + (sel[1] - sel[0]).toFixed(1) + ' 秒）');
+    if (history.length) parts.push('編集: ' + segs.length + ' 区間を残す（元 ' + fmt(duration) + ' → ' + fmt(L) + '）');
+    if (!parts.length) parts.push('クリックで移動、ドラッグで範囲を選んでトリム・カット（Space 再生・< > 速度・⌘Z 元に戻す）');
+    infoEl.textContent = parts.join('　');
+    draw();
+  }
+
+  // --- playback inside the kept sections
+  function seekEdited(t) {
+    var L = total();
+    t = Math.max(0, Math.min(L, t));
+    if (segs.length) audio.currentTime = E.toOriginal(segs, t);
+    refresh();
+  }
+  function keepInside() {
+    if (!segs.length) return;
+    var o = audio.currentTime;
+    var next = E.playableFrom(segs, o);
+    if (next === null) {
+      audio.pause();
+      audio.currentTime = segs[segs.length - 1][1];
+      stopAt = null;
+    } else if (next - o > 0.02) {
+      audio.currentTime = next;
+    }
+    if (stopAt !== null && E.toEdited(segs, audio.currentTime) >= stopAt - 0.005) {
+      audio.pause();
+      seekEdited(stopAt);
+      stopAt = null;
+    }
+  }
+  function tick() {
+    if (audio.paused) { refresh(); return; }
+    keepInside();
+    refresh();
+    window.requestAnimationFrame(tick);
+  }
+  function play(from, until) {
+    if (!(total() > 0)) return;
+    if (from !== undefined) seekEdited(from);
+    else if (position() >= total() - 0.02) seekEdited(0);
+    stopAt = until === undefined ? null : until;
+    keepInside();
+    var p = audio.play();
+    if (p && typeof p.catch === 'function') p.catch(function () {});
+  }
+  function toggle() { if (audio.paused) play(); else audio.pause(); }
+  audio.addEventListener('play', function () { window.requestAnimationFrame(tick); refresh(); });
+  audio.addEventListener('pause', refresh);
+  audio.addEventListener('seeked', refresh);
+  audio.addEventListener('ended', function () { stopAt = null; refresh(); });
+  audio.addEventListener('loadedmetadata', function () { if (!(duration > 0)) setDuration(audio.duration); });
+
+  // --- edits
+  function apply(next) {
+    if (!next) return false;
+    history.push(segs);
+    segs = next;
+    edited = true;
+    sel = null; stopAt = null;
+    seekEdited(0);
+    savedEl.textContent = ''; savedEl.className = 'saved';
+    return true;
+  }
+  function trim() { return sel ? apply(E.trim(segs, sel[0], sel[1])) : false; }
+  function cut() { return sel ? apply(E.cut(segs, sel[0], sel[1])) : false; }
+  function undo() {
+    if (!history.length) return false;
+    segs = history.pop();
+    sel = null; stopAt = null;
+    seekEdited(0);
+    return true;
+  }
+  function save() {
+    if (saving || !peaks || !segs.length) return;
+    saving = true;
+    savedEl.className = 'saved'; savedEl.textContent = '保存中…';
+    post({ type: 'save', segments: segs.map(function (s) { return [s[0], s[1]]; }) });
+    refresh();
+  }
+  buttons.play.addEventListener('click', toggle);
+  buttons.playSel.addEventListener('click', function () { if (sel) play(sel[0], sel[1]); });
+  buttons.trim.addEventListener('click', trim);
+  buttons.cut.addEventListener('click', cut);
+  buttons.undo.addEventListener('click', undo);
+  buttons.save.addEventListener('click', save);
+
+  // --- pointer: click seeks, drag selects
+  var drag = null;
+  function timeAt(clientX) {
+    var r = box.getBoundingClientRect();
+    return Math.max(0, Math.min(1, (clientX - r.left) / Math.max(1, r.width))) * total();
+  }
+  box.addEventListener('mousedown', function (ev) {
+    if (ev.button !== 0 || !(total() > 0)) return;
+    ev.preventDefault();
+    drag = { x: ev.clientX, t: timeAt(ev.clientX), moved: false };
+  });
+  document.addEventListener('mousemove', function (ev) {
+    if (!drag) return;
+    if (Math.abs(ev.clientX - drag.x) > 3) drag.moved = true;
+    if (drag.moved) {
+      var t = timeAt(ev.clientX);
+      sel = [Math.min(drag.t, t), Math.max(drag.t, t)];
+      refresh();
+    }
+  });
+  document.addEventListener('mouseup', function (ev) {
+    if (!drag) return;
+    var d = drag; drag = null;
+    if (!d.moved) { sel = null; stopAt = null; seekEdited(d.t); return; }
+    if (sel && sel[1] - sel[0] < E.MIN) sel = null;
+    if (sel) seekEdited(sel[0]);
+    refresh();
+  });
+  window.addEventListener('resize', draw);
+
+  function command(name) {
+    switch (name) {
+      case 'toggle': toggle(); return true;
+      case 'pause': audio.pause(); return true;
+      case 'faster': stepRate(1); return true;
+      case 'slower': stepRate(-1); return true;
+      case 'back': seekEdited(position() - 5); return true;
+      case 'forward': seekEdited(position() + 5); return true;
+      case 'undo': return undo();
+      case 'clear': sel = null; refresh(); return true;
+    }
+    return false;
+  }
+  document.addEventListener('keydown', function (ev) {
+    var tag = ev.target && ev.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || (ev.target && ev.target.isContentEditable)) return;
+    if (ev.metaKey && !ev.shiftKey && !ev.altKey && !ev.ctrlKey && (ev.key === 'z' || ev.key === 'Z')) { ev.preventDefault(); undo(); return; }
+    if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    var map = { ' ': 'toggle', '>': 'faster', '<': 'slower', 'ArrowLeft': 'back', 'ArrowRight': 'forward', 'Escape': 'clear' };
+    if (map[ev.key]) { ev.preventDefault(); command(map[ev.key]); }
+  });
+
+  // --- from the app
+  window.__ikesuAudioCommand = command;
+  window.__ikesuSetAudioPeaks = function (data) {
+    if (data && data.duration > 0 && Array.isArray(data.peaks)) {
+      peaks = data.peaks;
+      statusBox.style.display = 'none';
+      if (!edited) segs = [[0, data.duration]];
+      duration = data.duration;
+    } else {
+      statusBox.innerHTML = '';
+      var span = document.createElement('span');
+      span.textContent = '波形を作れませんでした（再生はできます。保存はできません）';
+      statusBox.appendChild(span);
+    }
+    refresh();
+  };
+  window.__ikesuAudioSaved = function (result) {
+    saving = false;
+    if (result && result.ok) {
+      savedEl.className = 'saved ok';
+      savedEl.textContent = '保存しました: ' + result.path;
+    } else {
+      savedEl.className = 'saved error';
+      savedEl.textContent = '保存できませんでした: ' + ((result && result.message) || '');
+    }
+    refresh();
+  };
+  // For tests and the app: what is chosen and kept now.
+  window.__ikesuAudioState = function () {
+    return { segments: segs, selection: sel, edited: total(), duration: duration, rate: audio.playbackRate,
+             history: history.length, saved: savedEl.textContent, peaks: peaks ? peaks.length : 0 };
+  };
+  window.__ikesuAudioSelect = function (a, b) { sel = [Math.min(a, b), Math.max(a, b)]; refresh(); return sel; };
+  window.__ikesuAudioEdit = function (name) { return name === 'trim' ? trim() : name === 'cut' ? cut() : name === 'undo' ? undo() : false; };
+  window.__ikesuAudioSave = save;
+
+  refresh();
+  post({ type: 'ready' });
+})();
+</script>
+</body>
+</html>
 """#
