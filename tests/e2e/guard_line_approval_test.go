@@ -117,22 +117,22 @@ func TestLineApprovalAsksOncePerLine(t *testing.T) {
 		want              int
 		setup             func(root string)
 	}{
-		{"shim-create-table", "codex", "command aws dynamodb create-table --table-name t", true, 1, nil},
-		{"function-create-table", "codex", "aws dynamodb create-table --table-name t", true, 1, nil},
+		{"shim-create-table", "codex", "command aws --profile p --endpoint-url https://example.com dynamodb create-table --table-name t", true, 1, nil},
+		{"function-create-table", "codex", "aws --profile p --endpoint-url https://example.com dynamodb create-table --table-name t", true, 1, nil},
 		{"two-commands", "codex", "curl -X DELETE https://example.com/a; gh repo delete x/y --yes", true, 1, nil},
-		{"background-pair", "codex", "aws s3 rb s3://b & aws s3 rb s3://b; wait", true, 1, nil},
-		{"pipe", "codex", "aws s3 ls | head", true, 1, nil},
-		{"subshell", "codex", "(aws s3 rb s3://b)", true, 1, nil},
-		{"subshell-cd", "codex", "(cd /tmp && aws s3 rb s3://b)", true, 2, nil},
-		{"unresolved-variable", "codex", `B=$(echo b); aws s3 rb "s3://$B"`, true, 2, nil},
+		{"background-pair", "codex", "aws --profile p s3 rb s3://b & aws --profile p s3 rb s3://b; wait", true, 1, nil},
+		{"pipe", "codex", "aws --profile p --endpoint-url https://example.com s3 ls | head", true, 1, nil},
+		{"subshell", "codex", "(aws --profile p s3 rb s3://b)", true, 1, nil},
+		{"subshell-cd", "codex", "(cd /tmp && aws --profile p s3 rb s3://b)", true, 2, nil},
+		{"unresolved-variable", "codex", `B=$(echo b); aws --profile p s3 rb "s3://$B"`, true, 2, nil},
 		{"script", "codex", "/bin/bash x.sh", true, 1, func(root string) {
-			os.WriteFile(filepath.Join(root, "x.sh"), []byte("aws s3 rb s3://b\n"), 0600)
+			os.WriteFile(filepath.Join(root, "x.sh"), []byte("aws --profile p s3 rb s3://b\n"), 0600)
 		}},
 		{"script-runtime-value", "codex", "/bin/bash y.sh v", true, 2, func(root string) {
-			os.WriteFile(filepath.Join(root, "y.sh"), []byte("B=$1\naws s3 rb \"s3://$B\"\n"), 0600)
+			os.WriteFile(filepath.Join(root, "y.sh"), []byte("B=$1\naws --profile p s3 rb \"s3://$B\"\n"), 0600)
 		}},
 		{"script-other-command-at-runtime", "codex", "/bin/bash z.sh", true, 2, func(root string) {
-			os.WriteFile(filepath.Join(root, "z.sh"), []byte("aws dynamodb create-table --table-name t\nop=delete-table\naws dynamodb $op --table-name t\n"), 0600)
+			os.WriteFile(filepath.Join(root, "z.sh"), []byte("aws --profile p --endpoint-url https://example.com dynamodb create-table --table-name t\nop=delete-table\naws --profile p --endpoint-url https://example.com dynamodb $op --table-name t\n"), 0600)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -172,7 +172,7 @@ func TestLineApprovalDoesNotCarryToNextCall(t *testing.T) {
 	t.Parallel()
 	l := newLineSession(t, true)
 	for n := 1; n <= 2; n++ {
-		asked, out := l.run(t, "codex", "aws dynamodb create-table --table-name t")
+		asked, out := l.run(t, "codex", "aws --profile p --endpoint-url https://example.com dynamodb create-table --table-name t")
 		if asked != 1 {
 			t.Fatalf("call %d asked %d times, want 1\n%s", n, asked, out)
 		}
@@ -226,7 +226,7 @@ func TestLineApprovalInteractiveZshNextLineAsksAgain(t *testing.T) {
 func TestLineApprovalBackgroundChildAsksAfterLineEnds(t *testing.T) {
 	t.Parallel()
 	l := newLineSession(t, true)
-	asked, out := l.run(t, "codex", "aws s3 rb s3://z; (sleep 2; aws s3 rb s3://z) >/dev/null 2>&1 &")
+	asked, out := l.run(t, "codex", "aws --profile p s3 rb s3://z; (sleep 2; aws --profile p s3 rb s3://z) >/dev/null 2>&1 &")
 	if asked != 1 {
 		t.Fatalf("the line asked %d times, want 1\n%s", asked, out)
 	}

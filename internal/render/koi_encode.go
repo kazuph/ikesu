@@ -228,17 +228,6 @@ func (e *Encoder) encodeKoiFrame(graphics []Graphic, force bool, evictions *byte
 	return b.Bytes(), true
 }
 
-// A Jobs frame takes ownership of the right sidebar even while the
-// endpoint is preparing a matching-size frame for the rest of the screen.
-func (e *Encoder) clearKoiPond(b *bytes.Buffer) {
-	for key, g := range e.koi.placements {
-		if g.Pane == koiPondPane || g.Pane == koiRipplePane {
-			fmt.Fprintf(b, "\x1b_Ga=d,d=i,i=%d,p=%d,q=2;\x1b\\", key.image, key.placement)
-			delete(e.koi.placements, key)
-		}
-	}
-}
-
 // KoiFrame advances only decorations. Cells, native images, hit regions and
 // server acknowledgements remain owned by the last ordinary composition.
 func (e *Encoder) KoiFrame(f *Frame, x, y int, visible bool) []byte {

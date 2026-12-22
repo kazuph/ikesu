@@ -16,7 +16,7 @@ func TestUnresolvedAloneDoesNotAsk(t *testing.T) {
 		}
 	}
 	write("x.sh", "printf ok\n")
-	write("deploy.sh", "wrangler deploy\n")
+	write("deploy.sh", "wrangler deploy --env live\n")
 	write("mid.sh", "read V\necho $V > \"$V/a.txt\"\n\"$V\" arg\n")
 	i := Input{Cwd: d, LaunchCwd: d, Env: map[string]string{"PATH": "/usr/bin:/bin", "HOME": d}}
 	for _, tc := range []struct{ line, want, rule string }{
@@ -26,7 +26,7 @@ func TestUnresolvedAloneDoesNotAsk(t *testing.T) {
 		{`$CMD args`, "allow", ""},
 		{`for f in a b; do rm -rf "$f"; done`, "ask", "rm-paths"},
 		{`rm -rf "$X"`, "ask", "rm-paths"},
-		{`W=wrangler; $W deploy`, "ask", "danger-word-line"},
+		{`W=wrangler; $W deploy --env live`, "ask", "danger-word-line"},
 		{`bash deploy.sh`, "ask", ""},
 		{`bash missing-unreadable.sh`, "allow", ""},
 	} {

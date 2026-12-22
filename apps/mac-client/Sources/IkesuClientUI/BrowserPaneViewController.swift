@@ -1,5 +1,6 @@
 import AppKit
 import IkesuClientCore
+import UniformTypeIdentifiers
 import WebKit
 
 private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
@@ -19,9 +20,16 @@ final class IkesuBrowserWebView: WKWebView {
 
     var hasSelectionProvider: (() -> Bool)?
     var onCommentSelection: (() -> Void)?
+    /// The file this page shows (image, video, audio or PDF), if any.
+    var shownFileProvider: (() -> URL?)?
+    var onCopyShownFile: (() -> Void)?
+    var onDownloadShownFile: (() -> Void)?
 
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
+        if shownFileProvider?() != nil {
+            BrowserFileActions.insertItems(into: menu, target: self, copy: #selector(handleCopyShownFile(_:)), download: #selector(handleDownloadShownFile(_:)))
+        }
         let menuHasCopy = menu.items.contains {
             $0.identifier?.rawValue == "WKMenuItemIdentifierCopy"
         }
@@ -40,19 +48,41 @@ final class IkesuBrowserWebView: WKWebView {
     @objc private func handleCommentSelectionMenuItem(_ sender: Any?) {
         onCommentSelection?()
     }
+
+    @objc private func handleCopyShownFile(_ sender: Any?) {
+        onCopyShownFile?()
+    }
+
+    @objc private func handleDownloadShownFile(_ sender: Any?) {
+        onDownloadShownFile?()
+    }
 }
 
 final class BrowserPaneRootView: NSView {
     var onZoomAction: ((BrowserZoomAction) -> Void)?
+    var onFind: (() -> Void)?
+    var ownsFirstResponder: (() -> Bool)?
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard event.type == .keyDown,
-              let responderView = window?.firstResponder as? NSView,
+        guard event.type == .keyDown else {
+            return super.performKeyEquivalent(with: event)
+        }
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let browserFocused = ownsFirstResponder?() ?? {
+            guard let responder = window?.firstResponder as? NSView else { return false }
+            return responder === self || responder.isDescendant(of: self)
+        }()
+        if browserFocused,
+           mods.contains(.command), !mods.contains(.control), !mods.contains(.option), !mods.contains(.shift),
+           event.charactersIgnoringModifiers?.lowercased() == "f" {
+            onFind?()
+            return true
+        }
+        guard let responderView = window?.firstResponder as? NSView,
               responderView === self || responderView.isDescendant(of: self) else {
             return super.performKeyEquivalent(with: event)
         }
 
-        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if let action = BrowserZoomPolicy.action(
             characters: event.characters,
             charactersIgnoringModifiers: event.charactersIgnoringModifiers,
@@ -137,7 +167,7 @@ enum BrowserLinkNavigationPolicy {
     }
 }
 
-final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, NSTextFieldDelegate, NSPopoverDelegate {
+final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, NSSearchFieldDelegate, NSPopoverDelegate {
     private static let selectionHandlerName = "ikesuSelection"
 
     private let urlStore: WorkspaceURLStore
@@ -161,9 +191,14 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         var favicon: NSImage?
         var faviconSourceURL: String = ""
         let webView: WKWebView
+        var mediaProgress: [String: ContinuousClock.Instant] = [:]
         var markup: BrowserMarkupView?
         var original = false
         var mimeType = ""
+        /// The MIME type of each page this tab loaded, by URL. A page restored
+        /// from the back-forward cache gets no new response, so mimeType alone
+        /// can belong to the page before it.
+        var mimeTypeByURL: [URL: String] = [:]
         var navigationID = UUID()
 
         init(urlString: String = "", title: String = "新しいタブ", webView: WKWebView) {
@@ -191,10 +226,18 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     let forwardButton = NSButton(title: "▶", target: nil, action: nil)
     let reloadButton = NSButton(title: "↻", target: nil, action: nil)
     let commentModeButton = NSButton()
+    /// Remaining comments on this page, overlaid on commentModeButton's top-right corner.
+    let commentCountBadge = CommentCountBadgeView()
     let pencilButton = NSButton()
     private let originalButton = NSButton()
     var markup: BrowserMarkupView? { activeTab()?.markup }
     let urlField = NSTextField()
+    let findBar = NSView()
+    let findField = NSSearchField()
+    let findResultLabel = NSTextField(labelWithString: "")
+    let findPreviousButton = NSButton()
+    let findNextButton = NSButton()
+    let findCloseButton = NSButton()
     let zoomResetButton = NSButton(title: "100%", target: nil, action: nil)
     let openExternalButton = NSButton()
     let selectionCommentButton = NSButton(title: "💬 コメント", target: nil, action: nil)
@@ -221,12 +264,24 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     let tabBarStack = NSStackView()
     private let newTabButton = NSButton(title: "+", target: nil, action: nil)
     private let webViewContainer = NSView()
+    private var findBarHeightConstraint: NSLayoutConstraint!
+    private var findBarTopConstraint: NSLayoutConstraint!
+    private var findRequestID = 0
+
+    var isFindBarVisible: Bool { !findBar.isHidden }
 
     private var tabsByContext: [String: [BrowserPageTab]] = [:]
     private var activeTabIndexByContext: [String: Int] = [:]
     private var closedTabsByContext: [String: [ClosedBrowserTab]] = [:]
     private var faviconCache: [String: NSImage] = [:]
     private var activeDownloads: [ObjectIdentifier: URL] = [:]
+    private var pendingNavigationContext: [ObjectIdentifier: String] = [:]
+    private var trackedNavigations: [ObjectIdentifier: String] = [:]
+    /// Remote files being fetched for copy or download, by their folder.
+    private var shownFileFetches: [(folder: URL, fetch: BrowserShownFileFetch)] = []
+    private var copySequence = 0
+    /// The folder of the last remote file put on the pasteboard.
+    private var lastCopiedFetchFolder: URL?
 
     private(set) var webView: WKWebView!
     let commentTray: BrowserCommentTrayView
@@ -259,6 +314,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     private var videoViewerTempFiles: [ObjectIdentifier: URL] = [:]
     private var renderedDocOriginalURLByWebView: [ObjectIdentifier: URL] = [:]
     private var renderedDocTempFiles: [ObjectIdentifier: URL] = [:]
+    // An audio file opens in the waveform editor shared with the decision panel.
+    private(set) var audioViewerOriginalURLByWebView: [ObjectIdentifier: URL] = [:]
+    private var audioViewerTempFiles: [ObjectIdentifier: URL] = [:]
+    private(set) var audioBridgesByWebView: [ObjectIdentifier: AudioEditorBridge] = [:]
     private weak var activePopoverVC: BrowserCommentPopoverViewController?
 
     var isCommentPopoverOpen: Bool {
@@ -283,22 +342,104 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         fatalError("init(coder:) has not been implemented")
     }
 
+    private var playbackTimer: Timer?
+    private var playbackFile: URL?
+    private var lastPlayback = Set<String>()
+    // A WebView may report .playing even without a running media element.
+    // Observe real media events in a private world, including embedded players.
+    private static let mediaHandler = "ikesuMediaProgress"
+    private static let mediaWorld = WKContentWorld.world(name: "IkesuMedia")
+    private static let mediaScript = """
+    (() => {
+      const elements = new WeakMap();
+      const frame = crypto.getRandomValues(new Uint32Array(4)).join('-');
+      let sequence = 0;
+      function observe(event) {
+        const media = event.target;
+        if (!event.isTrusted || !(media instanceof HTMLMediaElement)) return;
+        let item = elements.get(media);
+        const running = !media.paused && !media.ended && !media.seeking &&
+                        media.readyState >= 2 && media.playbackRate !== 0;
+        // Looping players seek to zero each lap. Reset the baseline without
+        // clearing the last confirmed progress on every loop boundary.
+        if (media.loop && !media.paused && (media.seeking || event.type === 'seeking')) {
+          if (item) item.time = media.currentTime;
+          return;
+        }
+        if (!running || !['playing', 'timeupdate'].includes(event.type)) {
+          if (item) {
+            elements.delete(media);
+            window.webkit.messageHandlers.ikesuMediaProgress.postMessage({id: item.id, active: false});
+          }
+          return;
+        }
+        if (!item) {
+          elements.set(media, {id: frame + ':' + (++sequence), time: media.currentTime});
+          return;
+        }
+        if (event.type === 'playing' || item.time === media.currentTime) return;
+        item.time = media.currentTime;
+        window.webkit.messageHandlers.ikesuMediaProgress.postMessage({id: item.id, active: true});
+      }
+      for (const name of ['playing', 'timeupdate', 'pause', 'ended', 'emptied', 'waiting', 'seeking', 'error'])
+        document.addEventListener(name, observe, true);
+    })();
+    """
+
+    // The terminal belongs to this window, not to every client of the session.
+    func trackPlayback(instance: String) {
+        playbackFile = FileManager.default.temporaryDirectory.appendingPathComponent("ikesu-playing-" + instance)
+        playbackTimer?.invalidate()
+        playbackTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.samplePlayback() }
+        }
+    }
+
+    private func samplePlayback() {
+        guard let file = playbackFile else { return }
+        // A removed iframe or crashed renderer may never send a final pause.
+        let cutoff = ContinuousClock.now - .seconds(2)
+        var playing = Set<String>()
+        for (key, tabs) in tabsByContext where key != "__default__" {
+            for tab in tabs where !tab.mediaProgress.isEmpty {
+                tab.mediaProgress = tab.mediaProgress.filter { $0.value > cutoff }
+                if tab.markup == nil && !tab.mediaProgress.isEmpty {
+                    playing.insert(key.components(separatedBy: "::")[0])
+                }
+            }
+        }
+        guard playing != lastPlayback else { return }
+        do {
+            if playing.isEmpty { try FileManager.default.removeItem(at: file) }
+            else { try JSONEncoder().encode(playing.sorted()).write(to: file, options: .atomic) }
+            lastPlayback = playing
+        } catch { return } // Retry next sample.
+    }
+
     deinit {
+        playbackTimer?.invalidate()
+        if let playbackFile { try? FileManager.default.removeItem(at: playbackFile) }
         for tabs in tabsByContext.values {
             for tab in tabs {
                 tab.webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.selectionHandlerName)
+                tab.webView.configuration.userContentController.removeScriptMessageHandler(forName: AudioEditorBridge.handlerName)
             }
         }
     }
 
     private func makeWebView() -> WKWebView {
         let config = WKWebViewConfiguration()
+        config.mediaTypesRequiringUserActionForPlayback = .all
         config.websiteDataStore = .default()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         // The video viewer puts the video and its scene strip in full screen together.
         config.preferences.isElementFullscreenEnabled = true
         let ucc = config.userContentController
+        ucc.add(WeakScriptMessageHandler(self), contentWorld: Self.mediaWorld, name: Self.mediaHandler)
+        ucc.addUserScript(WKUserScript(source: Self.mediaScript, injectionTime: .atDocumentStart,
+                                       forMainFrameOnly: false, in: Self.mediaWorld))
         ucc.add(WeakScriptMessageHandler(self), name: Self.selectionHandlerName)
+        ucc.add(WeakScriptMessageHandler(self), name: AudioEditorBridge.handlerName)
         ucc.addUserScript(WKUserScript(
             source: Self.selectionBridgeScript,
             injectionTime: .atDocumentEnd,
@@ -311,6 +452,18 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
         wv.onCommentSelection = { [weak self] in
             self?.openCommentDialogForSelectedTextFromContextMenu()
+        }
+        wv.shownFileProvider = { [weak self, weak wv] in
+            guard let self, let wv else { return nil }
+            return self.shownFileURL(in: wv)
+        }
+        wv.onCopyShownFile = { [weak self, weak wv] in
+            guard let self, let wv else { return }
+            self.copyShownFile(in: wv)
+        }
+        wv.onDownloadShownFile = { [weak self, weak wv] in
+            guard let self, let wv else { return }
+            self.downloadShownFile(in: wv)
         }
         wv.navigationDelegate = self
         wv.uiDelegate = self
@@ -373,6 +526,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     private func showActiveTab() {
+        let restoreFocus = keepPageFocus()
+        defer { restoreFocus() }
         let active = activeTab()
         for tabs in tabsByContext.values {
             for tab in tabs {
@@ -393,6 +548,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             syncPinnedCommentsToWebView(active.webView)
         }
         rebuildTabBar()
+        if isFindBarVisible && !findField.stringValue.isEmpty {
+            performFind(backwards: false)
+        }
     }
 
     private func tabDisplayTitle(for tab: BrowserPageTab) -> String {
@@ -628,12 +786,130 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         return true
     }
 
+    private var isBrowserFocused: Bool {
+        guard let window = view.window, let responder = window.firstResponder as? NSView else { return false }
+        return responder === view || responder.isDescendant(of: view)
+            || responder === urlField.currentEditor()
+            || responder === findField.currentEditor()
+    }
+
     private func focusBrowserContent() {
         if let viewer = visibleMarkup {
             view.window?.makeFirstResponder(viewer.canvas)
         } else {
             view.window?.makeFirstResponder(webView)
         }
+    }
+
+    func showFindBar() {
+        let wasVisible = isFindBarVisible
+        if !wasVisible {
+            findBar.isHidden = false
+            findBarTopConstraint.constant = 4
+            findBarHeightConstraint.constant = 28
+            view.needsLayout = true
+            view.layoutSubtreeIfNeeded()
+        }
+        view.window?.makeFirstResponder(findField)
+        findField.selectText(nil)
+        if !wasVisible && !findField.stringValue.isEmpty {
+            performFind(backwards: false)
+        }
+    }
+
+    func closeFindBar() {
+        guard isFindBarVisible else { return }
+        findRequestID += 1
+        findBar.isHidden = true
+        findBarTopConstraint.constant = 0
+        findBarHeightConstraint.constant = 0
+        findResultLabel.stringValue = ""
+        clearFindHighlights()
+        view.needsLayout = true
+        view.layoutSubtreeIfNeeded()
+        focusBrowserContent()
+    }
+
+    @objc private func closeFindButtonTapped(_ sender: Any?) {
+        closeFindBar()
+    }
+
+    @objc private func findFieldChanged(_ sender: Any?) {
+        performFind(backwards: false)
+    }
+
+    @objc func findNext(_ sender: Any?) {
+        performFind(backwards: false)
+    }
+
+    @objc func findPrevious(_ sender: Any?) {
+        performFind(backwards: true)
+    }
+
+    func performFind(backwards: Bool) {
+        findRequestID += 1
+        let request = findRequestID
+        let query = findField.stringValue
+        guard !query.isEmpty else {
+            findResultLabel.stringValue = ""
+            clearFindHighlights()
+            return
+        }
+        guard let target = webView else { return }
+        let configuration = WKFindConfiguration()
+        configuration.backwards = backwards
+        configuration.wraps = true
+        configuration.caseSensitive = false
+        Task { @MainActor [weak self, weak target] in
+            guard let target else { return }
+            let result = try? await target.find(query, configuration: configuration)
+            guard let self, self.findRequestID == request,
+                  self.webView === target else { return }
+            self.findResultLabel.stringValue = (result?.matchFound ?? false) ? "" : "見つかりません"
+        }
+    }
+
+    private func clearFindHighlights() {
+        guard let target = webView else { return }
+        Task { @MainActor [weak target] in
+            guard let target else { return }
+            _ = try? await target.evaluateJavaScript("window.getSelection()?.removeAllRanges()")
+        }
+    }
+
+    /// Hiding or removing the focused page makes AppKit hand the keys to the
+    /// window itself, so neither the browser nor the terminal gets Ctrl+Tab.
+    /// Call before changing the shown page; the returned closure gives the
+    /// keys back to the page now shown if the old page had them.
+    private func keepPageFocus() -> () -> Void {
+        guard let window = view.window,
+              (window.firstResponder as? NSView)?.isDescendant(of: webViewContainer) == true else { return {} }
+        return { [weak self, weak window] in
+            guard let self, let window, window === self.view.window, Self.keysDropped(in: window) else { return }
+            self.focusBrowserContent()
+        }
+    }
+
+    /// AppKit gave the keys to the window itself (the view holding them was
+    /// hidden or removed), so no pane takes them.
+    static func keysDropped(in window: NSWindow) -> Bool {
+        window.firstResponder == nil || window.firstResponder === window
+    }
+
+    /// Whether the image/PDF viewer of `tab` holds the keys.
+    private func markupHasKeys(_ tab: BrowserPageTab) -> Bool {
+        guard let markup = tab.markup else { return false }
+        return (view.window?.firstResponder as? NSView)?.isDescendant(of: markup) == true
+    }
+
+    /// Gives the keys back to the browser after something in it that held them
+    /// went away. Called by the window when the keys fell to the window itself.
+    func takeBackDroppedKeys() {
+        guard let window = view.window, Self.keysDropped(in: window) else { return }
+        // Only a page or viewer that is shown in this window can take them.
+        let target: NSView = visibleMarkup?.canvas ?? webView
+        guard target.window === window, !target.isHiddenOrHasHiddenAncestor else { return }
+        focusBrowserContent()
     }
 
     func cycleBrowserTab(_ action: GhosttyControlTabAction) {
@@ -676,6 +952,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     func closeBrowserTab(at index: Int) {
         let key = contextBucketKey()
         guard var tabs = tabsByContext[key], index >= 0, index < tabs.count else { return }
+        let restoreFocus = keepPageFocus()
+        defer { restoreFocus() }
         hideSelectionButton()
         commentPopover?.close()
         let removed = tabs.remove(at: index)
@@ -697,7 +975,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         if let tmpDoc = renderedDocTempFiles.removeValue(forKey: removedID) {
             try? FileManager.default.removeItem(at: tmpDoc)
         }
+        clearAudioViewer(removedID)
         removed.webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.selectionHandlerName)
+        removed.webView.configuration.userContentController.removeScriptMessageHandler(forName: AudioEditorBridge.handlerName)
         removed.markup?.removeFromSuperview()
         removed.webView.removeFromSuperview()
         if tabs.isEmpty {
@@ -851,6 +1131,66 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         urlField.cell?.lineBreakMode = .byTruncatingTail
         urlField.delegate = self
 
+        findBar.translatesAutoresizingMaskIntoConstraints = false
+        findBar.isHidden = true
+        findField.placeholderString = "ページ内を検索"
+        findField.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        findField.drawsBackground = true
+        findField.backgroundColor = theme.surface.nsColor
+        findField.textColor = theme.text.nsColor
+        findField.isEditable = true
+        findField.isBezeled = true
+        findField.bezelStyle = .roundedBezel
+        findField.cell?.usesSingleLineMode = true
+        findField.cell?.isScrollable = true
+        findField.cell?.lineBreakMode = .byTruncatingTail
+        findField.sendsSearchStringImmediately = true
+        findField.sendsWholeSearchString = false
+        findField.target = self
+        findField.action = #selector(findFieldChanged(_:))
+        findField.delegate = self
+        findResultLabel.font = .systemFont(ofSize: 11)
+        findResultLabel.textColor = theme.subtle.nsColor
+        findResultLabel.alignment = .right
+        findResultLabel.setContentHuggingPriority(.required, for: .horizontal)
+        findResultLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        findPreviousButton.bezelStyle = .rounded
+        findPreviousButton.controlSize = .small
+        findPreviousButton.imagePosition = .imageOnly
+        findPreviousButton.image = NSImage(systemSymbolName: "chevron.up", accessibilityDescription: "前を検索")
+        findPreviousButton.toolTip = "前を検索 (⇧↩)"
+        findPreviousButton.target = self
+        findPreviousButton.action = #selector(findPrevious(_:))
+        findNextButton.bezelStyle = .rounded
+        findNextButton.controlSize = .small
+        findNextButton.imagePosition = .imageOnly
+        findNextButton.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "次を検索")
+        findNextButton.toolTip = "次を検索 (↩)"
+        findNextButton.target = self
+        findNextButton.action = #selector(findNext(_:))
+        findCloseButton.bezelStyle = .rounded
+        findCloseButton.controlSize = .small
+        findCloseButton.imagePosition = .imageOnly
+        findCloseButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "検索を閉じる")
+        findCloseButton.toolTip = "検索を閉じる (Esc)"
+        findCloseButton.target = self
+        findCloseButton.action = #selector(closeFindButtonTapped(_:))
+        for button in [findPreviousButton, findNextButton, findCloseButton] {
+            button.contentTintColor = theme.text.nsColor
+            button.setContentHuggingPriority(.required, for: .horizontal)
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        }
+        let findControls = NSStackView(views: [findResultLabel, findPreviousButton, findNextButton, findCloseButton])
+        findControls.orientation = .horizontal
+        findControls.alignment = .centerY
+        findControls.spacing = 4
+        findControls.translatesAutoresizingMaskIntoConstraints = false
+        findControls.setContentHuggingPriority(.required, for: .horizontal)
+        findControls.setContentCompressionResistancePriority(.required, for: .horizontal)
+        findField.translatesAutoresizingMaskIntoConstraints = false
+        findBar.addSubview(findField)
+        findBar.addSubview(findControls)
+
         zoomResetButton.bezelStyle = .rounded
         zoomResetButton.controlSize = .small
         zoomResetButton.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
@@ -884,6 +1224,13 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             item.translatesAutoresizingMaskIntoConstraints = false
             toolbar.addSubview(item)
         }
+        // A sibling above the button, pinned to its corner, so the button keeps its size.
+        commentCountBadge.translatesAutoresizingMaskIntoConstraints = false
+        toolbar.addSubview(commentCountBadge, positioned: .above, relativeTo: commentModeButton)
+        NSLayoutConstraint.activate([
+            commentCountBadge.centerXAnchor.constraint(equalTo: commentModeButton.trailingAnchor, constant: -2),
+            commentCountBadge.topAnchor.constraint(equalTo: commentModeButton.topAnchor, constant: -3)
+        ])
 
         for button in [backButton, forwardButton, reloadButton, commentModeButton, pencilButton, originalButton, zoomResetButton, openExternalButton] {
             button.contentTintColor = theme.text.nsColor
@@ -946,11 +1293,14 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
         root.addSubview(tabBarContainer)
         root.addSubview(toolbar)
+        root.addSubview(findBar)
         root.addSubview(separator)
         root.addSubview(webViewContainer)
         root.addSubview(selectionCommentButton)
         root.addSubview(commentTray)
 
+        findBarTopConstraint = findBar.topAnchor.constraint(equalTo: toolbar.bottomAnchor)
+        findBarHeightConstraint = findBar.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             tabBarContainer.topAnchor.constraint(equalTo: root.topAnchor, constant: 6),
             tabBarContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor),
@@ -986,7 +1336,17 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             trailingControls.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor),
             trailingControls.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
 
-            separator.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 8),
+            findBarTopConstraint,
+            findBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            findBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            findBarHeightConstraint,
+            findField.leadingAnchor.constraint(equalTo: findBar.leadingAnchor, constant: 10),
+            findField.centerYAnchor.constraint(equalTo: findBar.centerYAnchor),
+            findField.trailingAnchor.constraint(equalTo: findControls.leadingAnchor, constant: -8),
+            findControls.trailingAnchor.constraint(equalTo: findBar.trailingAnchor, constant: -10),
+            findControls.centerYAnchor.constraint(equalTo: findBar.centerYAnchor),
+
+            separator.topAnchor.constraint(equalTo: findBar.bottomAnchor, constant: 8),
             separator.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             separator.heightAnchor.constraint(equalToConstant: 1),
@@ -1001,6 +1361,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             commentTray.bottomAnchor.constraint(equalTo: root.bottomAnchor)
         ])
 
+        root.onFind = { [weak self] in self?.showFindBar() }
+        root.ownsFirstResponder = { [weak self] in self?.isBrowserFocused ?? false }
         self.view = root
     }
 
@@ -1091,12 +1453,22 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     func openURL(_ raw: String, inNewTab: Bool = true, persistToWorkspace: Bool = true) {
-        guard let normalized = URLNormalizer.normalize(raw), URL(string: normalized) != nil else { return }
+        guard let normalized = URLNormalizer.normalize(raw), URL(string: normalized) != nil else {
+            LinkOpenLog.log("browser.open_url", ["result": .id("invalid_url"), "raw": .link(raw)])
+            return
+        }
         let key = contextBucketKey()
         var tabs = tabsByContext[key] ?? []
+        let loadedView = viewIfLoaded
 
         // Reuse an already-open tab with the exact same URL.
         if let existingIdx = tabs.firstIndex(where: { $0.urlString == normalized }) {
+            LinkOpenLog.log("browser.open_url", [
+                "result": .id("reuse_tab"), "url": .link(normalized), "bucket": .id(key),
+                "index": .int(existingIdx), "tabs": .int(tabs.count),
+                "context": .id(currentContextKey), "hidden": .bool(loadedView?.isHidden),
+                "in_window": .bool(loadedView.map { $0.window != nil }),
+            ])
             activeTabIndexByContext[key] = existingIdx
             loadedContextKey = currentContextKey
             showActiveTab()
@@ -1110,7 +1482,15 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             return
         }
 
-        if inNewTab, let current = activeTab(), !current.urlString.isEmpty {
+        let currentTab = activeTab()
+        let openInNew = inNewTab && !(currentTab?.urlString.isEmpty ?? true)
+        LinkOpenLog.log("browser.open_url", [
+            "result": .id(openInNew ? "new_tab" : "current_tab"),
+            "url": .link(normalized), "bucket": .id(key), "tabs": .int(tabs.count),
+            "context": .id(currentContextKey), "hidden": .bool(loadedView?.isHidden),
+            "in_window": .bool(loadedView.map { $0.window != nil }),
+        ])
+        if openInNew {
             let newTab = BrowserPageTab(urlString: normalized, title: "", webView: makeWebView())
             tabs.append(newTab)
             tabsByContext[key] = tabs
@@ -1127,6 +1507,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     func loadURLString(_ raw: String, persistToWorkspace: Bool = true) {
         guard let normalized = URLNormalizer.normalize(raw), let url = URL(string: normalized) else { return }
         let tab = ensureContextHasTab()
+        pendingNavigationContext[ObjectIdentifier(tab.webView)] = currentContextKey ?? ""
         tab.urlString = normalized
         if tab.title.isEmpty || tab.title == "新しいタブ" {
             tab.title = tabDisplayTitle(for: tab)
@@ -1149,8 +1530,48 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
+    private func clearAudioViewer(_ wvID: ObjectIdentifier) {
+        audioViewerOriginalURLByWebView.removeValue(forKey: wvID)
+        audioBridgesByWebView.removeValue(forKey: wvID)?.stop()
+        if let oldTmp = audioViewerTempFiles.removeValue(forKey: wvID) {
+            try? FileManager.default.removeItem(at: oldTmp)
+        }
+    }
+
     private func loadFileInWebView(_ url: URL, in tab: BrowserPageTab) {
         let wvID = ObjectIdentifier(tab.webView)
+        clearAudioViewer(wvID)
+        if url.isFileURL, isAudioSource(url.path) {
+            // The waveform editor page plays the file; the app gives it the
+            // waveform and saves its edits next to the file (or in Downloads).
+            let html = audioEditorDocument(audioURL: url, title: url.lastPathComponent)
+            let tmpURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ikesu-audio-viewer-\(tab.id.uuidString).html")
+            do {
+                try html.write(to: tmpURL, atomically: true, encoding: .utf8)
+                videoViewerOriginalURLByWebView.removeValue(forKey: wvID)
+                if let oldTmp = videoViewerTempFiles.removeValue(forKey: wvID) {
+                    try? FileManager.default.removeItem(at: oldTmp)
+                }
+                renderedDocOriginalURLByWebView.removeValue(forKey: wvID)
+                if let oldDocTmp = renderedDocTempFiles.removeValue(forKey: wvID) {
+                    try? FileManager.default.removeItem(at: oldDocTmp)
+                }
+                let bridge = AudioEditorBridge(playable: url, originalName: url.lastPathComponent,
+                                               originalFolder: url.deletingLastPathComponent())
+                bridge.webView = tab.webView
+                bridge.isCurrentPage = { [weak webView = tab.webView] in
+                    webView?.url?.standardizedFileURL == tmpURL.standardizedFileURL
+                }
+                audioViewerOriginalURLByWebView[wvID] = url
+                audioViewerTempFiles[wvID] = tmpURL
+                audioBridgesByWebView[wvID] = bridge
+                tab.webView.loadFileURL(tmpURL, allowingReadAccessTo: URL(fileURLWithPath: "/"))
+                return
+            } catch {
+                // Fall back to direct file load if the editor page cannot be written.
+            }
+        }
         if LocalDocumentRenderer.isVideoFile(url) {
             let html = LocalDocumentRenderer.renderVideoViewerHTML(videoURL: url, title: url.lastPathComponent)
             let tmpURL = FileManager.default.temporaryDirectory
@@ -1207,7 +1628,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         hideSelectionButton()
         if let tab = activeTab(),
            let url = URL(string: tab.urlString),
-           LocalDocumentRenderer.shouldRender(url) || LocalDocumentRenderer.isVideoFile(url) {
+           LocalDocumentRenderer.shouldRender(url) || LocalDocumentRenderer.isVideoFile(url) || (url.isFileURL && isAudioSource(url.path)) {
             loadFileInWebView(url, in: tab)
             return
         }
@@ -1234,9 +1655,191 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
+    /// The file a tab shows and its MIME type.
+    struct ShownFile {
+        let url: URL
+        let mimeType: String
+    }
+
+    /// The file a tab shows: the original behind the video or audio viewer
+    /// while that viewer is still on screen, or the page itself when it is an
+    /// image, video, audio file or PDF. Any other page shows no file.
+    func shownFile(in webView: WKWebView) -> ShownFile? {
+        let wvID = ObjectIdentifier(webView)
+        guard let url = webView.url else { return nil }
+        if url.isFileURL {
+            let current = url.standardizedFileURL
+            if let original = videoViewerOriginalURLByWebView[wvID], videoViewerTempFiles[wvID]?.standardizedFileURL == current {
+                return ShownFile(url: original, mimeType: "video/*")
+            }
+            if let original = audioViewerOriginalURLByWebView[wvID], audioViewerTempFiles[wvID]?.standardizedFileURL == current {
+                return ShownFile(url: original, mimeType: "audio/*")
+            }
+        }
+        guard url.isFileURL || url.scheme == "http" || url.scheme == "https",
+              let mime = tab(for: webView)?.mimeTypeByURL[url], BrowserFileActions.isFileMIMEType(mime) else { return nil }
+        return ShownFile(url: url, mimeType: mime)
+    }
+
+    func shownFileURL(in webView: WKWebView) -> URL? {
+        shownFile(in: webView)?.url
+    }
+
+    private func menuWebView(_ sender: Any?) -> WKWebView? {
+        ((sender as? NSMenuItem)?.representedObject as? WKWebView) ?? activeTab()?.webView
+    }
+
+    @objc func copyActiveShownFile(_ sender: Any?) {
+        if let webView = menuWebView(sender) { copyShownFile(in: webView) }
+    }
+
+    @objc func downloadActiveShownFile(_ sender: Any?) {
+        if let webView = menuWebView(sender) { downloadShownFile(in: webView) }
+    }
+
+    /// A local file for the shown file, on the main thread. A remote file is
+    /// fetched into its own folder (returned for cleanup): an image or PDF
+    /// from the bytes WebKit showed, anything else with WebKit's own session,
+    /// refusing an error page or a different kind of file.
+    private func obtainShownFile(_ shown: ShownFile, in webView: WKWebView, completion: @escaping (Result<(file: URL, folder: URL?), Error>) -> Void) {
+        if shown.url.isFileURL {
+            completion(.success((shown.url, nil)))
+            return
+        }
+        let folder: URL
+        do {
+            folder = try BrowserFileActions.makeFetchFolder()
+        } catch {
+            completion(.failure(error))
+            return
+        }
+        let fail: (Error) -> Void = { error in
+            try? FileManager.default.removeItem(at: folder)
+            completion(.failure(error))
+        }
+        var name = shown.url.lastPathComponent.isEmpty || shown.url.lastPathComponent == "/" ? "download" : shown.url.lastPathComponent
+        if URL(fileURLWithPath: name).pathExtension.isEmpty, let ext = UTType(mimeType: shown.mimeType)?.preferredFilenameExtension {
+            name += "." + ext
+        }
+        let target = BrowserDownloadPolicy.uniqueDestinationURL(in: folder, suggestedFilename: name)
+        if shown.mimeType.hasPrefix("image/") || shown.mimeType == "application/pdf", webView.url == shown.url {
+            webView.createWebArchiveData { result in
+                guard let archive = try? result.get() else {
+                    fail(BrowserFileActions.Failure.badResponse("表示中のデータを取り出せませんでした"))
+                    return
+                }
+                // Parsing and writing a large PDF stays off the main thread.
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let written: Result<URL, Error> = Result {
+                        guard let plist = try PropertyListSerialization.propertyList(from: archive, format: nil) as? [String: Any],
+                              let resource = plist["WebMainResource"] as? [String: Any],
+                              let data = resource["WebResourceData"] as? Data, !data.isEmpty else {
+                            throw BrowserFileActions.Failure.badResponse("表示中のデータを取り出せませんでした")
+                        }
+                        try data.write(to: target)
+                        return target
+                    }
+                    DispatchQueue.main.async {
+                        switch written {
+                        case .success(let file): completion(.success((file, folder)))
+                        case .failure(let error): fail(error)
+                        }
+                    }
+                }
+            }
+            return
+        }
+        let fetch = BrowserShownFileFetch(folder: folder, expectedMIMEType: shown.mimeType) { [weak self] result in
+            DispatchQueue.main.async {
+                self?.shownFileFetches.removeAll { $0.folder == folder }
+                switch result {
+                case .success(let file): completion(.success((file, folder)))
+                case .failure(let error): fail(error)
+                }
+            }
+        }
+        shownFileFetches.append((folder, fetch))
+        webView.startDownload(using: URLRequest(url: shown.url)) { download in
+            download.delegate = fetch
+        }
+    }
+
+    func copyShownFile(in webView: WKWebView) {
+        guard let shown = shownFile(in: webView) else { return }
+        copySequence += 1
+        let sequence = copySequence
+        let changeCount = NSPasteboard.general.changeCount
+        obtainShownFile(shown, in: webView) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let error):
+                // A failure of an older copy says nothing over a newer one.
+                guard sequence == self.copySequence else { return }
+                self.commentTray.showStatus(success: false, message: "コピーできませんでした: \(error.localizedDescription)")
+            case .success(let got):
+                let isImage = shown.mimeType.hasPrefix("image/")
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let prepared = Result { try BrowserFileActions.prepareCopy(of: got.file, isImage: isImage) }
+                    DispatchQueue.main.async {
+                        // A later copy, here or in another app, wins.
+                        guard sequence == self.copySequence, NSPasteboard.general.changeCount == changeCount else {
+                            if let folder = got.folder { try? FileManager.default.removeItem(at: folder) }
+                            return
+                        }
+                        switch prepared {
+                        case .failure(let error):
+                            if let folder = got.folder { try? FileManager.default.removeItem(at: folder) }
+                            self.commentTray.showStatus(success: false, message: "コピーできませんでした: \(error.localizedDescription)")
+                        case .success(let copy):
+                            guard BrowserFileActions.write(copy) else {
+                                if let folder = got.folder { try? FileManager.default.removeItem(at: folder) }
+                                self.commentTray.showStatus(success: false, message: "コピーできませんでした")
+                                return
+                            }
+                            // The last remote copy stays for pasting; the one before it
+                            // goes, unless the file just copied lives in it.
+                            let keep = got.folder ?? BrowserFileActions.fetchFolder(containing: got.file)
+                            if let old = self.lastCopiedFetchFolder, old != keep { try? FileManager.default.removeItem(at: old) }
+                            self.lastCopiedFetchFolder = keep
+                            let name = got.file.lastPathComponent
+                            self.commentTray.showStatus(success: true, message: copy.pictureMissing ? "ファイルとしてコピーしました（絵にはできませんでした）: \(name)" : "コピーしました: \(name)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func downloadShownFile(in webView: WKWebView) {
+        guard let shown = shownFile(in: webView) else { return }
+        guard let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first else {
+            commentTray.showStatus(success: false, message: "ダウンロードフォルダが見つかりません")
+            return
+        }
+        obtainShownFile(shown, in: webView) { [weak self] result in
+            switch result {
+            case .failure(let error):
+                self?.commentTray.showStatus(success: false, message: "ダウンロードできませんでした: \(error.localizedDescription)")
+            case .success(let got):
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let saved = Result { try BrowserFileActions.saveCopy(of: got.file, into: downloads) }
+                    if let folder = got.folder { try? FileManager.default.removeItem(at: folder) }
+                    DispatchQueue.main.async {
+                        switch saved {
+                        case .success(let url):
+                            self?.commentTray.showStatus(success: true, message: "ダウンロードしました: \((url.path as NSString).abbreviatingWithTildeInPath)")
+                        case .failure(let error):
+                            self?.commentTray.showStatus(success: false, message: "ダウンロードできませんでした: \(error.localizedDescription)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     @objc private func openInExternalBrowser() {
         let wvID = ObjectIdentifier(webView)
-        if let original = videoViewerOriginalURLByWebView[wvID] ?? renderedDocOriginalURLByWebView[wvID] {
+        if let original = videoViewerOriginalURLByWebView[wvID] ?? audioViewerOriginalURLByWebView[wvID] ?? renderedDocOriginalURLByWebView[wvID] {
             NSWorkspace.shared.open(original)
         } else if let current = webView.url {
             NSWorkspace.shared.open(current)
@@ -1295,12 +1898,20 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) {
         guard let tab = tab(for: view) else { return }
         tab.navigationID = UUID()
+        if !tab.mediaProgress.isEmpty {
+            tab.mediaProgress.removeAll()
+            samplePlayback()
+        }
+        // Reloading an image/PDF drops its viewer: hand the keys to the page
+        // that loads the new one, and refreshMarkup moves them into it later.
+        let hadKeys = markupHasKeys(tab)
         tab.markup?.removeFromSuperview()
         tab.markup = nil
         tab.original = false
         if view === webView {
             commentPopover?.close()
             refreshMarkup()
+            if hadKeys { focusBrowserContent() }
         }
     }
 
@@ -1340,6 +1951,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     private func installMarkup(_ doc: ReviewDocument, in tab: BrowserPageTab) {
         let viewer = BrowserMarkupView(document: doc)
+        let hadKeys = markupHasKeys(tab)
         tab.markup?.removeFromSuperview()
         tab.markup = viewer
         viewer.isHidden = true
@@ -1352,12 +1964,21 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             viewer.trailingAnchor.constraint(equalTo: webViewContainer.trailingAnchor)
         ])
         viewer.onZoom = { [weak self] in self?.updateZoomBadge() }
+        viewer.fileMenu = { [weak self, weak tab] in
+            guard let self, let tab, self.shownFileURL(in: tab.webView) != nil else { return nil }
+            let menu = NSMenu()
+            BrowserFileActions.insertItems(into: menu, target: self, copy: #selector(self.copyActiveShownFile(_:)), download: #selector(self.downloadActiveShownFile(_:)), representedObject: tab.webView)
+            menu.removeItem(at: menu.numberOfItems - 1)
+            return menu
+        }
         syncCommentModeToWebView(tab.webView)
         if currentContextTabs().contains(where: { $0 === tab }) { viewer.canvas.setPins(pinnedComments) }
         viewer.canvas.onComment = { [weak self, weak viewer] page, location, rect in
             guard let self, let viewer, self.visibleMarkup === viewer else { return }
             let selection = BrowserSelectionContext(quote: "", pageURL: doc.url.absoluteString,
-                                                   pageTitle: doc.url.lastPathComponent, location: location)
+                                                   pageTitle: doc.url.lastPathComponent,
+                                                   sourceFilePath: doc.url.isFileURL ? doc.url.path : nil,
+                                                   location: location)
             do {
                 let images = try page.capture(location)
                 self.onRequestRefreshPanes?()
@@ -1367,7 +1988,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             }
         }
         if tab.mimeType == "image/gif" && !isCommentModeEnabled { tab.original = true }
-        if tab === activeTab() { refreshMarkup() }
+        if tab === activeTab() {
+            refreshMarkup()
+            if hadKeys, let window = view.window, Self.keysDropped(in: window) { focusBrowserContent() }
+        }
     }
 
     // MARK: - Zoom Controls
@@ -1496,6 +2120,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     private func syncPinnedCommentsToWebView(_ targetWebView: WKWebView) {
+        if targetWebView === webView { updateCommentBadge() }
         guard let currentURL = targetWebView.url?.absoluteString, !currentURL.isEmpty else { return }
         let matching = pinnedComments.filter { $0.comment.selection.location == nil && $0.comment.selection.pageURL == currentURL }
         for pin in matching {
@@ -1586,10 +2211,22 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
         popoverVC.contextImages = images
         let prepare: (BrowserSelectionContext, String) -> BrowserReviewComment? = { [weak self, weak popoverVC] context, text in
-            guard let popoverVC, self?.review === sourceReview else { return nil }
+            guard let self, let popoverVC, self.review === sourceReview else { return nil }
+            let annotatedPNG: Data? = popoverVC.screenshotPNG.map { basePNG in
+                ReviewImage.annotateScreenshot(
+                    basePNG: basePNG,
+                    pinNumber: self.review.nextNumber,
+                    commentText: text,
+                    viewportPoint: context.viewportPoint,
+                    viewportSize: context.viewportSize,
+                    elementRect: context.elementRect,
+                    pageZoom: self.visibleMarkup == nil ? (self.webView?.pageZoom ?? 1.0) : 1.0
+                )
+            }
             do {
                 return BrowserReviewComment(selection: context, comment: text,
-                                            attachments: try ReviewImage.save(popoverVC.images))
+                                            attachments: try ReviewImage.save(popoverVC.images),
+                                            screenshot: ReviewImage.saveScreenshot(annotatedPNG))
             } catch {
                 popoverVC.showError("画像を保存できませんでした。もう一度お試しください")
                 return nil
@@ -1608,6 +2245,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
 
         popover.contentViewController = popoverVC
+        captureVisibleBrowser(into: popoverVC)
 
         self.commentPopover = popover
         self.activePopoverVC = popoverVC
@@ -1616,6 +2254,30 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         let anchor = rect ?? anchorRectInWebView()
         let preferredEdge: NSRectEdge = source.isFlipped ? .maxY : .minY
         popover.show(relativeTo: anchor, of: source, preferredEdge: preferredEdge)
+    }
+
+    /// Snapshot a clean (pin-free) view of the browser as the comment starts.
+    /// Existing comment bubbles are temporarily hidden during the capture so
+    /// subsequent comments never accumulate overlapping bubbles; the active
+    /// comment's own pin and callout are composited when the user submits.
+    func captureVisibleBrowser(into popoverVC: BrowserCommentPopoverViewController) {
+        if let viewer = visibleMarkup {
+            let rect = viewer.bounds
+            guard !rect.isEmpty, let rep = viewer.bitmapImageRepForCachingDisplay(in: rect) else { return }
+            viewer.cacheDisplay(in: rect, to: rep)
+            popoverVC.setScreenshot(rep.representation(using: .png, properties: [:]))
+            return
+        }
+        guard let webView, !webView.bounds.isEmpty else { return }
+        let hidePinsJS = "(() => { const l = document.getElementById('__ikesu-pin-layer'); if (!l) return false; l.style.visibility = 'hidden'; return true; })()"
+        let showPinsJS = "(() => { const l = document.getElementById('__ikesu-pin-layer'); if (l) l.style.visibility = ''; })()"
+        webView.evaluateJavaScript(hidePinsJS) { [weak webView, weak popoverVC] _, _ in
+            guard let webView, !webView.bounds.isEmpty else { return }
+            webView.takeSnapshot(with: nil) { [weak webView, weak popoverVC] image, _ in
+                webView?.evaluateJavaScript(showPinsJS, completionHandler: nil)
+                popoverVC?.setScreenshot(image.flatMap(ReviewImage.pngData))
+            }
+        }
     }
 
     func popoverDidClose(_ notification: Notification) {
@@ -1652,6 +2314,14 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     private func refreshDocumentPins(open: UUID? = nil) {
         for tab in currentContextTabs() { tab.markup?.canvas.setPins(pinnedComments, open: open) }
+        updateCommentBadge()
+    }
+
+    /// Counts pins of the page in view: web pins by page URL, document pins by file URL.
+    func updateCommentBadge() {
+        let pageURL = markup?.document.url.absoluteString ?? webView?.url?.absoluteString
+        let count = BrowserCommentBadge.remaining(pinnedComments.map(\.comment), onPage: pageURL)
+        commentCountBadge.setLabel(BrowserCommentBadge.label(for: count))
     }
 
     func addQueuedComment(_ item: BrowserReviewComment) {
@@ -1675,6 +2345,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
         upsertPinInWebView(pin, openBubble: true)
         hideSelectionButton()
+        updateCommentBadge()
     }
 
     private func removeQueuedComment(id: UUID) {
@@ -1746,6 +2417,11 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             commentTray.showStatus(success: false, message: "添付画像を読み込めないため送信を中止しました")
             return
         }
+        // A screenshot is optional context: never name a file the pane cannot open.
+        let items = items.map { item in
+            guard let shot = item.screenshot, !FileManager.default.isReadableFile(atPath: shot.path) else { return item }
+            return item.droppingScreenshot()
+        }
         let ids = Set(items.map(\.id))
         state.sending = true
         commentTray.setSending(true)
@@ -1788,6 +2464,23 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     // MARK: - WKScriptMessageHandler
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == Self.mediaHandler {
+            guard let view = message.webView, let tab = tab(for: view),
+                  let body = message.body as? [String: Any], let id = body["id"] as? String,
+                  let active = body["active"] as? Bool else { return }
+            let wasPlaying = !tab.mediaProgress.isEmpty
+            tab.mediaProgress[id] = active ? .now : nil
+            let isPlaying = !tab.mediaProgress.isEmpty
+            if wasPlaying != isPlaying { samplePlayback() }
+            return
+        }
+        if message.name == AudioEditorBridge.handlerName {
+            // Only the audio editor this pane opened in that tab is answered.
+            if let sender = message.webView, let bridge = audioBridgesByWebView[ObjectIdentifier(sender)] {
+                bridge.userContentController(userContentController, didReceive: message)
+            }
+            return
+        }
         guard message.webView === webView, markup == nil, message.frameInfo.isMainFrame,
               message.name == Self.selectionHandlerName,
               let body = message.body as? [String: Any],
@@ -1840,15 +2533,35 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
+    private func resolvedOriginalLocalURL(for webView: WKWebView) -> URL? {
+        let wvID = ObjectIdentifier(webView)
+        if let orig = renderedDocOriginalURLByWebView[wvID] { return orig }
+        if let orig = videoViewerOriginalURLByWebView[wvID] { return orig }
+        if let orig = audioViewerOriginalURLByWebView[wvID] { return orig }
+        if let current = webView.url, current.isFileURL { return current }
+        return nil
+    }
+
     private func parseSelectionPayload(_ dict: [String: Any], allowEmptyQuote: Bool) -> (context: BrowserSelectionContext, rect: CGRect)? {
         let quote = (dict["quote"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !allowEmptyQuote && quote.isEmpty {
             return nil
         }
-        let pageURL = (dict["pageURL"] as? String) ?? webView.url?.absoluteString ?? ""
+        let origLocalURL = resolvedOriginalLocalURL(for: webView)
+        let rawPageURL = (dict["pageURL"] as? String) ?? webView.url?.absoluteString ?? ""
+        let pageURL = origLocalURL?.absoluteString ?? rawPageURL
+        let sourceFilePath: String? = origLocalURL?.path ?? {
+            if let u = URL(string: rawPageURL), u.isFileURL, !u.path.isEmpty { return u.path }
+            return nil
+        }()
         let pageTitle = (dict["pageTitle"] as? String) ?? ""
         let heading = (dict["heading"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let selector = (dict["selector"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let xpath = (dict["xpath"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let elementTag = (dict["elementTag"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let elementText = (dict["elementText"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let elementAttributes = (dict["elementAttributes"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let elementHTML = (dict["elementHTML"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let before = (dict["contextBefore"] as? String)
         let after = (dict["contextAfter"] as? String)
         let pageX = (dict["pageX"] as? NSNumber)?.doubleValue
@@ -1860,12 +2573,47 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         let w = (rectDict?["width"] as? NSNumber)?.doubleValue ?? 80
         let h = (rectDict?["height"] as? NSNumber)?.doubleValue ?? 18
 
+        let elementRect: CGRect? = (dict["elementRect"] as? [String: Any]).flatMap { r in
+            guard let rx = (r["x"] as? NSNumber)?.doubleValue,
+                  let ry = (r["y"] as? NSNumber)?.doubleValue,
+                  let rw = (r["width"] as? NSNumber)?.doubleValue,
+                  let rh = (r["height"] as? NSNumber)?.doubleValue,
+                  rw > 0, rh > 0 else { return nil }
+            return CGRect(x: rx, y: ry, width: rw, height: rh)
+        }
+        let viewportPoint: CGPoint? = (dict["viewportPoint"] as? [String: Any]).flatMap { p in
+            guard let vx = (p["x"] as? NSNumber)?.doubleValue,
+                  let vy = (p["y"] as? NSNumber)?.doubleValue else { return nil }
+            return CGPoint(x: vx, y: vy)
+        }
+        let viewportSize: CGSize? = (dict["viewportSize"] as? [String: Any]).flatMap { s in
+            guard let sw = (s["width"] as? NSNumber)?.doubleValue,
+                  let sh = (s["height"] as? NSNumber)?.doubleValue,
+                  sw > 0, sh > 0 else { return nil }
+            return CGSize(width: sw, height: sh)
+        }
+        let scrollOffset: CGPoint? = (dict["scrollOffset"] as? [String: Any]).flatMap { s in
+            guard let sx = (s["x"] as? NSNumber)?.doubleValue,
+                  let sy = (s["y"] as? NSNumber)?.doubleValue else { return nil }
+            return CGPoint(x: sx, y: sy)
+        }
+
         let context = BrowserSelectionContext(
             quote: quote,
             pageURL: pageURL,
             pageTitle: pageTitle,
+            sourceFilePath: sourceFilePath,
             heading: (heading?.isEmpty == false) ? heading : nil,
             selector: (selector?.isEmpty == false) ? selector : nil,
+            xpath: (xpath?.isEmpty == false) ? xpath : nil,
+            elementTag: (elementTag?.isEmpty == false) ? elementTag : nil,
+            elementText: (elementText?.isEmpty == false) ? elementText : nil,
+            elementAttributes: (elementAttributes?.isEmpty == false) ? elementAttributes : nil,
+            elementHTML: (elementHTML?.isEmpty == false) ? elementHTML : nil,
+            elementRect: elementRect,
+            viewportPoint: viewportPoint,
+            viewportSize: viewportSize,
+            scrollOffset: scrollOffset,
             contextBefore: before,
             contextAfter: after,
             pageX: pageX,
@@ -1882,21 +2630,46 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     // MARK: - NSTextFieldDelegate & WKNavigationDelegate
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+        if control === findField {
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                let backwards = NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false
+                performFind(backwards: backwards)
+                return true
+            }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                closeFindBar()
+                return true
+            }
+            return false
+        }
+        if control === urlField, commandSelector == #selector(NSResponder.insertNewline(_:)) {
             loadURLString(urlField.stringValue)
             return true
         }
         return false
     }
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if let ctx = pendingNavigationContext.removeValue(forKey: ObjectIdentifier(webView)), let navigation {
+            trackedNavigations[ObjectIdentifier(navigation)] = ctx
+        }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         let wvID = ObjectIdentifier(webView)
+        if let navigation, let ctx = trackedNavigations.removeValue(forKey: ObjectIdentifier(navigation)) {
+            LinkOpenLog.log("browser.navigation", ["result": .id("finish"), "context": .id(ctx.isEmpty ? nil : ctx)])
+        }
         let effectiveURLString: String?
         if let originalVideo = videoViewerOriginalURLByWebView[wvID],
            let tmpViewer = videoViewerTempFiles[wvID],
            webView.url?.standardizedFileURL == tmpViewer.standardizedFileURL {
             effectiveURLString = originalVideo.absoluteString
             populateBrowserVideoScenes(videoURL: originalVideo, into: webView)
+        } else if let originalAudio = audioViewerOriginalURLByWebView[wvID],
+                  let tmpAudio = audioViewerTempFiles[wvID],
+                  webView.url?.standardizedFileURL == tmpAudio.standardizedFileURL {
+            effectiveURLString = originalAudio.absoluteString
         } else if let originalDoc = renderedDocOriginalURLByWebView[wvID],
                   let tmpDoc = renderedDocTempFiles[wvID],
                   webView.url?.standardizedFileURL == tmpDoc.standardizedFileURL {
@@ -1924,6 +2697,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             loadMarkup(for: finishedTab)
         }
         guard webView === self.webView else { return }
+        if isFindBarVisible && !findField.stringValue.isEmpty {
+            performFind(backwards: false)
+        }
         backButton.isEnabled = webView.canGoBack
         forwardButton.isEnabled = webView.canGoForward
         hideSelectionButton()
@@ -2028,7 +2804,11 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             return
         }
         if navigationResponse.isForMainFrame {
-            tab(for: webView)?.mimeType = navigationResponse.response.mimeType?.lowercased() ?? ""
+            let mime = navigationResponse.response.mimeType?.lowercased() ?? ""
+            tab(for: webView)?.mimeType = mime
+            if let url = navigationResponse.response.url {
+                tab(for: webView)?.mimeTypeByURL[url] = mime
+            }
         }
         decisionHandler(.allow)
     }
@@ -2069,10 +2849,26 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if let navigation, let ctx = trackedNavigations.removeValue(forKey: ObjectIdentifier(navigation)),
+           !BrowserDownloadPolicy.shouldIgnoreNavigationError(error) {
+            let nsError = error as NSError
+            LinkOpenLog.log("browser.navigation", [
+                "result": .id("provisional_fail"), "error_domain": .id(nsError.domain),
+                "error_code": .int(nsError.code), "context": .id(ctx.isEmpty ? nil : ctx),
+            ])
+        }
         handleNavigationError(error)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if let navigation, let ctx = trackedNavigations.removeValue(forKey: ObjectIdentifier(navigation)),
+           !BrowserDownloadPolicy.shouldIgnoreNavigationError(error) {
+            let nsError = error as NSError
+            LinkOpenLog.log("browser.navigation", [
+                "result": .id("fail"), "error_domain": .id(nsError.domain),
+                "error_code": .int(nsError.code), "context": .id(ctx.isEmpty ? nil : ctx),
+            ])
+        }
         handleNavigationError(error)
     }
 
@@ -2360,6 +3156,81 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         return parts.join(' > ') || null;
       }
 
+      function xpathOf(node) {
+        let el = node && node.nodeType === Node.ELEMENT_NODE ? node : node && node.parentElement;
+        if (!el || el.nodeType !== Node.ELEMENT_NODE) return null;
+        const segments = [];
+        while (el && el.nodeType === Node.ELEMENT_NODE) {
+          const tag = el.tagName.toLowerCase();
+          let index = 1;
+          let sibling = el.previousElementSibling;
+          while (sibling) {
+            if (sibling.tagName === el.tagName) index += 1;
+            sibling = sibling.previousElementSibling;
+          }
+          let hasSameNext = false;
+          let next = el.nextElementSibling;
+          while (next) {
+            if (next.tagName === el.tagName) { hasSameNext = true; break; }
+            next = next.nextElementSibling;
+          }
+          segments.unshift((index > 1 || hasSameNext) ? (tag + '[' + index + ']') : tag);
+          el = el.parentElement;
+        }
+        return segments.length ? '/' + segments.join('/') : null;
+      }
+
+      function describeElement(node) {
+        const el = node && node.nodeType === Node.ELEMENT_NODE ? node : node && node.parentElement;
+        if (!el || el.nodeType !== Node.ELEMENT_NODE) return {};
+        let tagSummary = el.tagName.toLowerCase();
+        if (el.id) tagSummary += '#' + el.id;
+        if (typeof el.className === 'string' && el.className.trim()) {
+          const classes = el.className.trim().split(/\s+/).filter(c => !c.startsWith('__ikesu-')).slice(0, 3);
+          if (classes.length) tagSummary += '.' + classes.join('.');
+        }
+        const attrNames = ['role', 'aria-label', 'name', 'alt', 'title', 'type', 'href', 'src'];
+        const attrs = [];
+        for (const a of attrNames) {
+          const v = el.getAttribute && el.getAttribute(a);
+          if (v && v.trim()) {
+            const clean = v.trim().replace(/\s+/g, ' ').slice(0, 60);
+            attrs.push(a + '="' + clean + '"');
+          }
+        }
+        if (el.attributes) {
+          for (let i = 0; i < el.attributes.length && attrs.length < 6; i++) {
+            const attr = el.attributes[i];
+            if (attr && attr.name && attr.name.startsWith('data-') && !attr.name.startsWith('data-ikesu-') && attr.value) {
+              attrs.push(attr.name + '="' + String(attr.value).trim().replace(/\s+/g, ' ').slice(0, 40) + '"');
+            }
+          }
+        }
+        const rawText = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+        const elementText = rawText ? rawText.slice(0, 120) : null;
+        let elementHTML = null;
+        try {
+          const clone = el.cloneNode(false);
+          const openTag = (clone.outerHTML || '').replace(/\s+/g, ' ').trim();
+          elementHTML = openTag ? openTag.slice(0, 200) : null;
+        } catch (_) {}
+        let elementRect = null;
+        try {
+          const r = el.getBoundingClientRect();
+          if (r && r.width > 0 && r.height > 0) {
+            elementRect = { x: r.left, y: r.top, width: r.width, height: r.height };
+          }
+        } catch (_) {}
+        return {
+          xpath: xpathOf(el),
+          elementTag: tagSummary,
+          elementText,
+          elementAttributes: attrs.length ? attrs.join(', ').slice(0, 180) : null,
+          elementHTML,
+          elementRect
+        };
+      }
+
       function nearestHeading(node) {
         let cur = node && node.nodeType === Node.ELEMENT_NODE ? node : node && node.parentElement;
         while (cur && cur !== document.body) {
@@ -2431,6 +3302,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
           }
         } catch (_) {}
 
+        const info = describeElement(range.startContainer);
         return {
           type: 'selection',
           quote,
@@ -2438,6 +3310,15 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
           pageTitle: document.title || '',
           heading: nearestHeading(range.startContainer),
           selector: cssPath(range.startContainer),
+          xpath: info.xpath || null,
+          elementTag: info.elementTag || null,
+          elementText: info.elementText || null,
+          elementAttributes: info.elementAttributes || null,
+          elementHTML: info.elementHTML || null,
+          elementRect: info.elementRect || null,
+          viewportPoint: { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 },
+          viewportSize: { width: window.innerWidth || 0, height: window.innerHeight || 0 },
+          scrollOffset: { x: window.scrollX || 0, y: window.scrollY || 0 },
           contextBefore: contextBefore || null,
           contextAfter: contextAfter || null,
           pageX: rect.right + window.scrollX,
@@ -2498,6 +3379,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         if (!handler) return;
         const pageX = e.clientX + window.scrollX;
         const pageY = e.clientY + window.scrollY;
+        const info = describeElement(e.target);
         handler.postMessage({
           type: 'pin_click',
           quote: '',
@@ -2505,6 +3387,15 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
           pageTitle: document.title || '',
           heading: nearestHeading(e.target),
           selector: cssPath(e.target),
+          xpath: info.xpath || null,
+          elementTag: info.elementTag || null,
+          elementText: info.elementText || null,
+          elementAttributes: info.elementAttributes || null,
+          elementHTML: info.elementHTML || null,
+          elementRect: info.elementRect || null,
+          viewportPoint: { x: e.clientX, y: e.clientY },
+          viewportSize: { width: window.innerWidth || 0, height: window.innerHeight || 0 },
+          scrollOffset: { x: window.scrollX || 0, y: window.scrollY || 0 },
           pageX,
           pageY,
           rect: {
@@ -2641,9 +3532,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
         const deleteBtn = document.createElement('button');
         deleteBtn.type = 'button';
-        deleteBtn.className = '__ikesu-bubble-icon-btn';
-        deleteBtn.textContent = '×';
-        deleteBtn.title = 'コメントを削除';
+        deleteBtn.className = '__ikesu-bubble-icon-btn __ikesu-bubble-done';
+        deleteBtn.textContent = '✔';
+        deleteBtn.title = '完了';
+        deleteBtn.setAttribute('aria-label', '完了');
         deleteBtn.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -2802,4 +3694,43 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
       };
     })();
     """#
+}
+
+/// Green count badge (same green as sent comment pins on the page). Never takes clicks.
+final class CommentCountBadgeView: NSView {
+    static let green = NSColor(srgbRed: 0x10 / 255.0, green: 0xb9 / 255.0, blue: 0x81 / 255.0, alpha: 1)
+    let label = NSTextField(labelWithString: "")
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.backgroundColor = Self.green.cgColor
+        layer?.cornerRadius = 7
+        label.font = .systemFont(ofSize: 9, weight: .bold)
+        label.textColor = .white
+        label.alignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 14),
+            widthAnchor.constraint(greaterThanOrEqualToConstant: 14),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 3),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -3)
+        ])
+        isHidden = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// nil hides the badge.
+    func setLabel(_ text: String?) {
+        label.stringValue = text ?? ""
+        isHidden = text == nil
+        setAccessibilityLabel(text.map { "このページに残っているコメント \($0)件" })
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

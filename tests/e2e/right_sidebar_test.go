@@ -67,7 +67,7 @@ func TestRightSidebarNarrowTerminalAdaptsWithoutSaving(t *testing.T) {
 				if tc.right > 0 && s.emu.CellAt(tc.cols-tc.right, 5).Content != "│" {
 					t.Fatal("automatic right divider missing")
 				}
-				if tc.cols == 64 && !strings.Contains(s.text(), "switch") {
+				if tc.cols == 64 && !strings.Contains(s.text(), "≡") {
 					t.Fatal("mobile switch control missing")
 				}
 				after, err := os.ReadFile(path)

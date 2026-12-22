@@ -15,7 +15,7 @@ func (a *App) modeHint() string {
 		return " RESIZE   h/l width  j/k height  esc done"
 	}
 	if a.workspaceNavigate && (!a.serverUI || a.navigateHint) {
-		return " NAVIGATE  esc back  up / down ws  ⇥ pane  g navigator  c new tab  v split│  - split─  x close  z zoom  r resize  ? keybinds  s settings"
+		return " NAVIGATE  esc back  up / down ws  ⇥ pane  m menu  ⇧↑↓ move  + new  < > check  i jobs  I log  g navigator  c new tab  v split│  - split─  x close  z zoom  r resize  ? keybinds  s settings"
 	}
 	return ""
 }
@@ -47,6 +47,9 @@ func (a *App) modeKey(k uv.Key) {
 		}
 		// The existing layout default is the observed 0.05 ratio step.
 		_ = a.exec(model.CmdResizePane{Pane: a.focusedPane(), Dir: dir})
+		return
+	}
+	if a.navigateExtraKey(k) {
 		return
 	}
 	if a.sidebarConfig.Keys.Actions != nil {

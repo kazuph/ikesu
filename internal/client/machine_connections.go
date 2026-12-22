@@ -10,6 +10,7 @@ import (
 	"github.com/kazuph/ikesu/internal/weblink"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"time"
 
@@ -43,6 +44,9 @@ func (m *machineClient) start(id string, supplied io.ReadWriteCloser) {
 	m.runawayDisconnect(id)
 	e.attempt++
 	attempt := e.attempt
+	recoverOnConnect := e.recoverOnConnect
+	e.recoverOnConnect = false
+	e.connectFailed = false
 	e.connection = nil
 	if e.inputOrder == nil {
 		e.inputOrder = newInputOrder()
@@ -63,6 +67,19 @@ func (m *machineClient) start(id string, supplied io.ReadWriteCloser) {
 	selection := m.reconnectSelection(id)
 	profile := e.profile
 	session := m.session
+	catalogPath := m.catalogPath()
+	openRemoteFn := m.openRemote
+	if openRemoteFn == nil {
+		openRemoteFn = func(p machine.Profile, approval func(string)) (io.ReadWriteCloser, error) {
+			return openSSHEndpoint(p, approval)
+		}
+	}
+	recoverRemoteFn := m.recoverRemote
+	if recoverRemoteFn == nil {
+		recoverRemoteFn = func(ctx context.Context, p machine.Profile, binary string) error {
+			return (machine.Catalog{Path: catalogPath}).EnsureRemoteServer(ctx, p, binary)
+		}
+	}
 	// Background Local reconnects also require hidden-viewer admission.
 	hidden := id != "local" || (m.active != "local" && (m.pending == nil || m.pending.id != "local"))
 	fileTransport := graphicsFileTransport(m.in, m.out, id != "local")
@@ -70,17 +87,65 @@ func (m *machineClient) start(id string, supplied io.ReadWriteCloser) {
 	go func() {
 		defer m.workers.Done()
 		defer cancel()
-		stream := supplied
-		var err error
-		if stream == nil {
-			if id == "local" {
-				stream, err = dialClient(api.SessionDir(session))
-			} else {
-				stream, err = openSSHEndpoint(profile, func(url string) { m.post(ctx, endpointEvent{id: id, attempt: attempt, approval: url}) })
+		dialAndConnect := func(existing io.ReadWriteCloser) (io.ReadWriteCloser, *endpointConnection, error) {
+			stream := existing
+			var err error
+			if stream == nil {
+				if id == "local" {
+					stream, err = dialClient(api.SessionDir(session))
+				} else {
+					stream, err = openRemoteFn(profile, func(url string) { m.post(ctx, endpointEvent{id: id, attempt: attempt, approval: url}) })
+				}
 			}
+			if err != nil {
+				return nil, nil, err
+			}
+			closed := make(chan struct{})
+			go func() {
+				select {
+				case <-ctx.Done():
+					stream.Close()
+				case <-closed:
+				}
+			}()
+			var firstUpgradeConn net.Conn
+			if id == "local" && settings.upgradeState != nil && !settings.upgradeState.Rollback {
+				firstUpgradeConn, _ = stream.(net.Conn)
+				if firstUpgradeConn != nil {
+					if err := firstUpgradeConn.SetDeadline(time.Now().Add(attachTimeout)); err != nil {
+						stream.Close()
+						close(closed)
+						return nil, nil, err
+					}
+				}
+			}
+			connection, err := connectEndpoint(stream, hidden, size, &settings, fileTransport, selection, order)
+			if err != nil {
+				stream.Close()
+				close(closed)
+				return nil, nil, err
+			}
+			if firstUpgradeConn != nil {
+				if err := firstUpgradeConn.SetDeadline(time.Time{}); err != nil {
+					stream.Close()
+					close(closed)
+					return nil, nil, err
+				}
+			}
+			close(closed)
+			return stream, connection, nil
+		}
+
+		stream, connection, err := dialAndConnect(supplied)
+		if err != nil && id != "local" && supplied == nil && recoverOnConnect && ctx.Err() == nil && isRemoteServerStopped(err) {
+			if recoverErr := recoverRemoteFn(ctx, profile, os.Getenv("IKESU_MACHINE_REMOTE_BINARY")); recoverErr != nil {
+				m.post(ctx, endpointEvent{id: id, attempt: attempt, err: recoverErr, connectFailed: true})
+				return
+			}
+			stream, connection, err = dialAndConnect(nil)
 		}
 		if err != nil {
-			m.post(ctx, endpointEvent{id: id, attempt: attempt, err: err})
+			m.post(ctx, endpointEvent{id: id, attempt: attempt, err: err, connectFailed: recoverOnConnect})
 			return
 		}
 		closed := make(chan struct{})
@@ -92,27 +157,6 @@ func (m *machineClient) start(id string, supplied io.ReadWriteCloser) {
 			}
 		}()
 		defer func() { stream.Close(); close(closed) }()
-		var firstUpgradeConn net.Conn
-		if id == "local" && settings.upgradeState != nil && !settings.upgradeState.Rollback {
-			firstUpgradeConn, _ = stream.(net.Conn)
-			if firstUpgradeConn != nil {
-				if err := firstUpgradeConn.SetDeadline(time.Now().Add(attachTimeout)); err != nil {
-					m.post(ctx, endpointEvent{id: id, attempt: attempt, err: err})
-					return
-				}
-			}
-		}
-		connection, err := connectEndpoint(stream, hidden, size, &settings, fileTransport, selection, order)
-		if err != nil {
-			m.post(ctx, endpointEvent{id: id, attempt: attempt, err: err})
-			return
-		}
-		if firstUpgradeConn != nil {
-			if err := firstUpgradeConn.SetDeadline(time.Time{}); err != nil {
-				m.post(ctx, endpointEvent{id: id, attempt: attempt, err: err})
-				return
-			}
-		}
 		if id != "local" && endpoint.Allows(connection.writer.available, endpoint.MachineGeneration, connection.writer.methods, "oyagoi_check") {
 			connection.remoteProbeAt = time.Now().Add(remoteProbeInterval)
 		}
@@ -143,6 +187,34 @@ func (m *machineClient) start(id string, supplied io.ReadWriteCloser) {
 			}
 		}
 	}()
+}
+
+// isRemoteServerStopped reports whether err indicates that SSH reached the
+// remote host (or local endpoint helper) but the remote session server is not
+// running. Authentication/SSH/protocol errors return false.
+func isRemoteServerStopped(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	if needsAttention(msg) || strings.HasPrefix(msg, "SSH approval expired:") {
+		return false
+	}
+	lower := strings.ToLower(msg)
+	for _, needle := range []string{
+		"remote endpoint server unavailable",
+		"server_not_running",
+		"server is not running",
+	} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	if strings.Contains(lower, "dial unix") &&
+		(strings.Contains(lower, "connection refused") || strings.Contains(lower, "no such file or directory")) {
+		return true
+	}
+	return false
 }
 
 func needsAttention(reason string) bool {
@@ -248,6 +320,23 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 			m.runawayDisconnect(event.id)
 		}
 		e.connection = nil
+		if event.connectFailed && event.id != "local" {
+			e.status = "disconnected"
+			e.autoDisconnected = true
+			e.connectFailed = true
+			e.reason = event.err.Error()
+			e.retry = retryPolicy{}
+			if m.oyagoi != nil && m.oyagoi.Machine == event.id {
+				for id := range m.endpoints {
+					if err := m.syncOyagoi(id); err != nil {
+						m.notify(err.Error())
+					}
+				}
+			}
+			m.showMachineFailure(e, e.reason)
+			_ = m.paint()
+			return 0, false
+		}
 		e.status = "reconnecting"
 		if m.oyagoi != nil && m.oyagoi.Machine == event.id {
 			for id := range m.endpoints {
@@ -280,6 +369,7 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 			}
 		}
 		e.runawayAlerts = nil
+		e.connectFailed = false
 		e.connection = event.connection
 		e.connection.lastRecv = time.Now()
 		if !e.connection.remoteProbeAt.IsZero() {
@@ -444,9 +534,23 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 			e.resumeInput = false
 			pending := e.restartInput
 			e.restartInput = nil
+			held := e.restartHeld
+			e.restartHeld = nil
 			if len(pending) > 0 {
 				if err := m.sendInput(event.id, pending); err != nil {
 					m.fail(event.id, err)
+				}
+			}
+			for _, item := range held {
+				var err error
+				if item.action != "" {
+					err = m.sendKeyAction(event.id, item.data, item.action, item.actionIndex)
+				} else {
+					err = m.sendInput(event.id, item.data)
+				}
+				if err != nil {
+					m.fail(event.id, err)
+					break
 				}
 			}
 			if e.upgradePending && !e.upgradeRetryAt.IsZero() && e.connection != nil {

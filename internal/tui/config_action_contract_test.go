@@ -152,6 +152,8 @@ func prepareRemapAction(t *testing.T, a *App, name string) func() bool {
 		return func() bool { return a.workspaceNavigate }
 	case "goto":
 		return func() bool { return a.navigator != nil }
+	case "main_menu":
+		return func() bool { return a.menu != nil && len(a.menu.m.Items) > 0 }
 	case "new_workspace":
 		return func() bool { return len(a.st.Workspaces) == 2 }
 	case "new_worktree":
@@ -170,7 +172,14 @@ func prepareRemapAction(t *testing.T, a *App, name string) func() bool {
 		return dialog("Rename pane")
 	case "new_tab":
 		return dialog("New tab")
-	case "previous_workspace", "next_workspace", "switch_workspace":
+	case "previous_workspace":
+		// Going back from the first space stops at the "spaces" heading, so
+		// start from the second one.
+		a.exec(model.CmdNewWorkspace{Name: "second", Cwd: a.cwd})
+		a.exec(model.CmdNewWorkspace{Name: "third", Cwd: a.cwd})
+		a.exec(model.CmdSelectWorkspace{Index: 2})
+		return func() bool { return a.st.Active == 1 }
+	case "next_workspace", "switch_workspace":
 		a.exec(model.CmdNewWorkspace{Name: "second", Cwd: a.cwd})
 		a.exec(model.CmdSelectWorkspace{Index: 0})
 		return func() bool { return a.st.Active == 1 }
@@ -186,17 +195,19 @@ func prepareRemapAction(t *testing.T, a *App, name string) func() bool {
 	case "close_pane":
 		twoPanes(layout.Vertical)
 		return func() bool { return count() == 1 }
-	case "zoom", "fullscreen":
+	case "zoom", "fullscreen", "zoom_focus_cycle":
 		second := twoPanes(layout.Vertical)
 		return func() bool { return tab().Zoomed == second }
 	case "resize_mode":
 		return func() bool { return a.resizeMode }
-	case "toggle_right_sidebar":
+	case "toggle_right_sidebar", "toggle_right_sidebar_visible":
 		mode := a.st.RightSidebarMode
 		return func() bool { return a.st.RightSidebarMode != mode }
 	case "toggle_sidebar":
 		visible := a.st.SidebarVisible
 		return func() bool { return a.st.SidebarVisible != visible }
+	case "toggle_sidebar_visible":
+		return func() bool { return a.st.SidebarArea().W == 0 }
 	case "copy_mode":
 		return func() bool { return a.cm != nil }
 	case "edit_scrollback":

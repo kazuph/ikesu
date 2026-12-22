@@ -35,4 +35,15 @@ func TestHugeRepeatCountsFinishQuickly(t *testing.T) {
 			t.Fatalf("REP %d: screen %q cursor %v, want %q %v", n, got, e.CursorPosition(), w, want.CursorPosition())
 		}
 	}
+	// A wide character on an odd width leaves one cell unused per line, so its
+	// cycle is the characters per line; the bound must keep the same screen.
+	for _, n := range []int{4, 5, 6, 7, 15, 16, 1001} {
+		e := NewEmulator(5, 2)
+		_, _ = e.WriteString(fmt.Sprintf("あ\x1b[%dbX", n))
+		want := NewEmulator(5, 2)
+		_, _ = want.WriteString(strings.Repeat("あ", 1+n) + "X")
+		if got, w := e.String(), want.String(); got != w || e.CursorPosition() != want.CursorPosition() {
+			t.Fatalf("wide REP %d: screen %q cursor %v, want %q %v", n, got, e.CursorPosition(), w, want.CursorPosition())
+		}
+	}
 }

@@ -2,11 +2,16 @@ package tui
 
 import (
 	"fmt"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/config"
+	"github.com/kazuph/ikesu/internal/input"
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/render"
+	"github.com/kazuph/ikesu/internal/sidebarplugin"
+	"slices"
 	"strings"
+	"time"
 )
 
 // SetGuardRoot は、このサーバーのペインの guard の作業フォルダを置く場所。セッションごとに分ける（Issue #67）。
@@ -284,4 +289,347 @@ func (a *App) CloseWorkspace(index int) error {
 	a.lastSpawnError = nil
 	_ = a.exec(model.CmdCloseWorkspace{Index: index})
 	return a.lastSpawnError
+}
+
+// sidebarStop is one place ⌘J/⌘K stops at in the left sidebar: a section
+// heading (section set) or a space (workspace index).
+type sidebarStop struct {
+	section   model.Section
+	workspace int
+}
+
+// sidebarStops lists the section headings and the spaces they show, in
+// the order the sidebar draws them. A folded heading stays so Enter can
+// open it again.
+func (a *App) sidebarStops() []sidebarStop {
+	var stops []sidebarStop
+	for i, ws := range a.st.Workspaces {
+		if a.isOyagoiWorkspace(ws) {
+			if !a.oyagoiCollapsed {
+				stops = append(stops, sidebarStop{workspace: i})
+			}
+			break
+		}
+	}
+	// A heading that is not on screen must not take Enter.
+	headings := !a.st.Mobile() && a.st.SidebarVisible && a.st.SidebarArea().W >= model.SidebarMinDefault
+	for _, sec := range model.SectionOrder {
+		var spaces []sidebarStop
+		for i, ws := range a.st.Workspaces {
+			if ws.SidebarSection() != sec || a.st.WorktreeHidden(i) || a.isOyagoiWorkspace(ws) {
+				continue
+			}
+			spaces = append(spaces, sidebarStop{workspace: i})
+		}
+		if len(spaces) == 0 {
+			continue
+		}
+		if headings {
+			stops = append(stops, sidebarStop{section: sec, workspace: -1})
+		}
+		if !a.st.CollapsedSections[sec] {
+			stops = append(stops, spaces...)
+		}
+	}
+	// The plugin headings at the bottom (マシン, usage, ...) come last, on a
+	// display that can show which one is chosen.
+	if a.viewerContext == nil || a.viewerContext.panelKeys {
+		for _, key := range a.panelHeadingKeys(headings) {
+			stops = append(stops, sidebarStop{section: panelFocus(key), workspace: -1})
+		}
+	}
+	return stops
+}
+
+// panelFocusPrefix marks a plugin heading in sidebarHeadingFocus, which
+// otherwise holds a section. No section name starts with NUL, so the two
+// never meet, and every key that leaves a section heading leaves this too.
+const panelFocusPrefix = "\x00panel:"
+
+func panelFocus(key string) model.Section { return model.Section(panelFocusPrefix + key) }
+
+// panelFocusKey is the plugin Key of a plugin heading focus.
+func panelFocusKey(focus model.Section) (string, bool) {
+	return strings.CutPrefix(string(focus), panelFocusPrefix)
+}
+
+// panelHeadingKeys lists the plugin headings on screen, left panel first
+// (when left, the left sidebar's headings are shown), in drawing order. The
+// right panel stands on its own: it is drawn whenever the right sidebar is.
+func (a *App) panelHeadingKeys(left bool) []string {
+	if a.panel == nil || a.st.Mobile() {
+		return nil
+	}
+	var headings []render.SidebarPanelHeading
+	if left {
+		headings = render.SidebarPanelLayout(a.st, a.sidebarPanel(sidebarplugin.Left))
+	}
+	if right := a.sidebarPanel(sidebarplugin.Right); right != nil {
+		headings = append(headings, render.SidebarPanelHeadings(right, render.RightSidebarPanelRect(a.st, right))...)
+	}
+	var keys []string
+	for _, h := range headings {
+		if strings.TrimSpace(h.Key) != "" && h.Rect.W > 0 && h.Rect.H > 0 {
+			keys = append(keys, h.Key)
+		}
+	}
+	return keys
+}
+
+// togglePanelSection folds or opens a plugin's section, as clicking its
+// heading does.
+func (a *App) togglePanelSection(key string) {
+	if a.panel == nil || !slices.ContainsFunc(a.panel.plugins, func(it sidebarplugin.Item) bool { return it.File == key }) {
+		return
+	}
+	if a.panel.collapsed == nil {
+		a.panel.collapsed = map[string]bool{}
+	}
+	a.panel.collapsed[key] = !a.panel.collapsed[key]
+	a.dirty = true
+}
+
+// sectionKeyFocus is the section heading ⌘J/⌘K rests on ("" on a plugin heading).
+func (a *App) sectionKeyFocus() model.Section {
+	if _, ok := panelFocusKey(a.sidebarHeadingFocus); ok {
+		return ""
+	}
+	return a.sidebarHeadingFocus
+}
+
+// panelKeyFocus is the plugin heading ⌘J/⌘K rests on.
+func (a *App) panelKeyFocus() string {
+	key, _ := panelFocusKey(a.sidebarHeadingFocus)
+	return key
+}
+
+// cycleSidebarStop moves to the next or previous stop. A space is selected
+// at once; on a heading the current space stays and Enter folds it.
+func (a *App) cycleSidebarStop(dir int) {
+	stops := a.sidebarStops()
+	if len(stops) == 0 {
+		return
+	}
+	stop := a.nextSidebarStop(stops, dir)
+	a.dirty = true
+	a.headingNavSeq++
+	if stop.section != "" {
+		a.sidebarHeadingFocus = stop.section
+		if _, panel := panelFocusKey(stop.section); !panel {
+			a.revealSidebarHeading(stop.section)
+		}
+		return
+	}
+	a.sidebarHeadingFocus = ""
+	_ = a.exec(model.CmdSelectWorkspace{Index: stop.workspace})
+}
+
+// nextSidebarStop is the stop one press of next_workspace (dir 1) or
+// previous_workspace (dir -1) moves to from the current one.
+func (a *App) nextSidebarStop(stops []sidebarStop, dir int) sidebarStop {
+	at := -1
+	for i, stop := range stops {
+		if a.sidebarHeadingFocus != "" && stop.section == a.sidebarHeadingFocus || a.sidebarHeadingFocus == "" && stop.section == "" && stop.workspace == a.st.Active {
+			at = i
+			break
+		}
+	}
+	if at < 0 && dir < 0 {
+		at = 0
+	}
+	return stops[(at+dir+len(stops))%len(stops)]
+}
+
+// commandHints are the ⌘ keys to draw in place while ⌘ is held: ⌘1…⌘9 on
+// the spaces those keys jump to, and the next / previous keys on the stop
+// they move to. Nothing when no such key is a ⌘ key, or the sidebar is not
+// shown wide enough to hold them.
+func (a *App) commandHints() *render.CommandHints {
+	if !a.commandHeld || a.st.Mobile() || a.keysTaken() {
+		return nil
+	}
+	keys := a.sidebarConfig.CommandHintKeys()
+	if !keys.Any() {
+		return nil
+	}
+	// With the left sidebar closed or narrow only the right sidebar's plugin
+	// headings can carry a hint.
+	left := a.st.SidebarVisible && a.st.SidebarArea().W >= model.SidebarMinDefault
+	hints := &render.CommandHints{Workspaces: map[int]string{}, Sections: map[model.Section]string{}, Panels: map[string]string{}}
+	for i, ws := range a.visibleWorkspaceOrder() {
+		if !left || i >= len(keys.Digits) {
+			break
+		}
+		render.AddCommandHint(hints.Workspaces, ws, config.JoinHints(keys.Digits[i], nil))
+	}
+	if stops := a.sidebarStops(); len(stops) > 0 {
+		for _, move := range []struct {
+			dir   int
+			label string
+		}{{1, config.JoinHints(keys.Next, nil)}, {-1, config.JoinHints(keys.Previous, nil)}} {
+			if move.label == "" {
+				continue
+			}
+			stop := a.nextSidebarStop(stops, move.dir)
+			if key, panel := panelFocusKey(stop.section); panel {
+				render.AddCommandHint(hints.Panels, key, move.label)
+			} else if !left {
+				continue
+			} else if stop.section != "" {
+				render.AddCommandHint(hints.Sections, stop.section, move.label)
+			} else {
+				render.AddCommandHint(hints.Workspaces, stop.workspace, move.label)
+			}
+		}
+	}
+	return hints
+}
+
+// keysTaken reports something that takes the keys now (a waiting prefix,
+// a dialog, a menu, COPY, RESIZE, NAVIGATE, ...): the ⌘ keys do something
+// else then, so no hint is drawn.
+func (a *App) keysTaken() bool {
+	return a.prefix || a.dialog != nil || a.menu != nil || a.help != nil || a.navigator != nil || a.settings != nil ||
+		a.cm != nil || a.resizeMode || a.workspaceNavigate
+}
+
+// commandHintsTTL ends a hold whose end never arrives (a lost message, a
+// display that went away).
+const commandHintsTTL = 15 * time.Second
+
+// commandKeyEvent takes Ikesu.app's request (⌘ alone held a moment, and its
+// end): while it lasts the sidebar shows the ⌘ keys in place. Any other key,
+// a mouse event, paste or the window losing focus ends it. A physical ⌘ key
+// (which a pane asking for every key makes the terminal report) is not the
+// request and changes nothing.
+func (a *App) commandKeyEvent(ev input.Event) bool {
+	if held, ok := input.CommandHintsRequest(ev); ok {
+		a.setCommandHeld(held, time.Now())
+		return true
+	}
+	switch ev.Kind {
+	case input.KindKey, input.KindPaste, input.KindBlur, input.KindMouseClick, input.KindMouseRelease, input.KindMouseWheel, input.KindMouseMotion:
+		if ev.Key.Code == uv.KeyLeftSuper || ev.Key.Code == uv.KeyRightSuper {
+			return false
+		}
+		a.setCommandHeld(false, time.Now())
+	case input.KindFocus, input.KindUnknown, input.KindTerminalReport, input.KindKeyRelease:
+	}
+	return false
+}
+
+func (a *App) setCommandHeld(held bool, now time.Time) {
+	if held {
+		a.commandHeldAt = now
+	}
+	if a.commandHeld != held {
+		a.commandHeld = held
+		a.dirty = true
+	}
+}
+
+// expireCommandHints ends a hold older than commandHintsTTL.
+func (a *App) expireCommandHints(now time.Time) {
+	if a.commandHeld && now.Sub(a.commandHeldAt) > commandHintsTTL {
+		a.setCommandHeld(false, now)
+	}
+}
+
+// sidebarCycleKey reports whether k is bound to next_workspace or
+// previous_workspace (prefix: the key after the prefix).
+func (a *App) sidebarCycleKey(k uv.Key, prefix bool) bool {
+	for _, name := range []string{"next_workspace", "previous_workspace"} {
+		for _, spec := range a.sidebarConfig.ActionBindings(name) {
+			if chord, err := config.ParseChord(spec); err == nil && chord.Match(k, prefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (a *App) leaveSidebarHeading() {
+	if a.sidebarHeadingFocus != "" {
+		a.sidebarHeadingFocus = ""
+		a.dirty = true
+	}
+}
+
+// headingFocusKey handles a key while ⌘J/⌘K rests on a section heading:
+// Enter folds or opens it, + makes a space in it and Esc leaves it. Any other key leaves it and is
+// handled as usual. COPY, RESIZE and NAVIGATE keep their own Enter and Esc.
+func (a *App) headingFocusKey(k uv.Key) bool {
+	if a.viewKeyAction != nil && (a.viewKeyAction.name == "next_workspace" || a.viewKeyAction.name == "previous_workspace") {
+		return false
+	}
+	if a.sidebarCycleKey(k, false) || k.Code >= uv.KeyLeftShift && k.Code <= uv.KeyIsoLevel5Shift {
+		// A modifier alone (a pane asking for every key) does not leave the
+		// heading: ⌘ of the next ⌘J comes first.
+		return false
+	}
+	modal := a.cm != nil || a.resizeMode || a.workspaceNavigate
+	if a.prefixMatches(k) && !modal {
+		// next_workspace may be a prefix binding; the key after it decides.
+		return false
+	}
+	section := a.sidebarHeadingFocus
+	a.dirty = true
+	code := typedRune(k)
+	if key, panel := panelFocusKey(section); panel {
+		// A plugin heading: Enter folds it and Esc leaves it.
+		if k.Mod&^uv.ModShift == 0 && !modal && (code == uv.KeyEnter || code == uv.KeyEscape) {
+			a.takeHeadingKey(k.Code)
+			if code == uv.KeyEscape || !slices.Contains(a.sidebarStops(), sidebarStop{section: section, workspace: -1}) {
+				// Esc, or the heading went away; do not fold what is no longer drawn.
+				a.sidebarHeadingFocus = ""
+				return true
+			}
+			a.togglePanelSection(key)
+			return true
+		}
+		a.sidebarHeadingFocus = ""
+		return false
+	}
+	if code == '+' && a.explicitlyBound(k) {
+		// The user's own binding on + keeps it.
+		a.sidebarHeadingFocus = ""
+		return false
+	}
+	if k.Mod&^uv.ModShift == 0 && !modal {
+		switch code {
+		case '+':
+			// The heading's [new]: a space in this section, while it is there.
+			a.sidebarHeadingFocus = ""
+			a.takeHeadingKey(k.Code)
+			if slices.Contains(a.sidebarStops(), sidebarStop{section: section, workspace: -1}) {
+				a.newWorkspaceInSection(section)
+			}
+			return true
+		case uv.KeyEnter:
+			a.takeHeadingKey(k.Code)
+			if !slices.Contains(a.sidebarStops(), sidebarStop{section: section, workspace: -1}) {
+				// The heading went away; do not fold what is no longer drawn.
+				a.sidebarHeadingFocus = ""
+				return true
+			}
+			a.toggleSection(section)
+			// Folding resets the list scroll; keep the heading in view.
+			a.revealSidebarHeading(section)
+			return true
+		case uv.KeyEscape:
+			a.sidebarHeadingFocus = ""
+			a.takeHeadingKey(k.Code)
+			return true
+		}
+	}
+	a.sidebarHeadingFocus = ""
+	return false
+}
+
+func (a *App) takeHeadingKey(code rune) {
+	a.headingNavSeq++
+	if a.headingReleases == nil {
+		a.headingReleases = map[rune]bool{}
+	}
+	a.headingReleases[code] = true
 }

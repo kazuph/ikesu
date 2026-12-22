@@ -6,8 +6,6 @@ const DefaultExample = `config_version = 2
 [guard]
 enabled = false # opt in with true
 # mode = "record" # default when enabled; set "enforce" to enforce
-# aws_space_profiles = [] # aws --profile NAME asks at L2 (12h/24h space grants) only for these exact names.
-#   List only profiles whose IAM permissions you are fine letting an AI use for 12-24 hours (e.g. read-only roles).
 
 [runaway]
 enabled = false # opt in with true

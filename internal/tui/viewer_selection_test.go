@@ -46,3 +46,35 @@ func TestViewerReconnectSelectionSurvivingIDsAndFallback(t *testing.T) {
 		})
 	}
 }
+
+func TestRestoreSelectionEndsStrayZoomOnOtherPane(t *testing.T) {
+	t.Parallel()
+	st := model.New(t.TempDir(), 120, 40)
+	st.Apply(model.CmdSplitFocused{Dir: layout.Vertical})
+	tab := st.ActiveWorkspace().TabRef()
+	ids := tab.Layout.PaneIDs()
+	paneA, paneB := ids[0], ids[1]
+	// Reconnecting client had paneB selected; another viewer zoomed paneA.
+	saved := &endpoint.ViewSelection{
+		Workspace: st.ActiveWorkspace().ID,
+		Tabs:      map[int]int{st.ActiveWorkspace().ID: tab.ID},
+		Pane:      int(paneB),
+	}
+	tab.Layout.Focus(paneA)
+	st.Apply(model.CmdZoomPane{Pane: int(paneA), Mode: "on"})
+	if tab.Zoomed != paneA {
+		t.Fatalf("tab.Zoomed = %d, want %d", tab.Zoomed, paneA)
+	}
+	app := NewApp(st, runtime.NewSupervisor(), io.Discard, "")
+	viewer := app.NewViewer(io.Discard, 120, 40, nil)
+	viewer.RestoreSelection(app, saved)
+	viewer.with(app, func(ui *App) {
+		cur := ui.st.ActiveWorkspace().TabRef()
+		if cur.Layout.Focused() != paneB {
+			t.Fatalf("focused = %d, want %d", cur.Layout.Focused(), paneB)
+		}
+		if cur.Zoomed != 0 {
+			t.Fatalf("stray zoom %d remained after restoring focus to %d", cur.Zoomed, paneB)
+		}
+	})
+}

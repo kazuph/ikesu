@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 
 	"os"
 	"runtime"
@@ -145,4 +146,49 @@ func TestGuardApprovalFollowsRemoteMachineSelection(t *testing.T) {
 	if len(m.endpoints["local"].guardApproval.pending) != 0 {
 		t.Fatal("remote answer changed local decisions")
 	}
+}
+
+// The keys that answer an approval go to its view, not to the pane: the next
+// approval that arrives right after must open at once (2026-12-17: it stayed
+// behind the Answer badge for the typing window).
+func TestGuardApprovalOpensRightAfterAnsweredOne(t *testing.T) {
+	h := newRightMachineHarness(t)
+	m, e := h.m, h.m.endpoints["local"]
+	create := func() {
+		h.api("local", api.MethodDecisionCreate, api.DecisionCreateParams{Kind: "command_guard", Title: "guard approval", Origin: &api.DecisionOrigin{PaneID: "p1", Command: "true"}, Options: []api.DecisionOption{{ID: "approve", Label: "approve", Role: "approve"}, {ID: "reject", Label: "reject", Role: "reject"}}})
+	}
+	create()
+	h.until("first approval opens", func() bool { return e.guardApproval.current() != nil && m.regions.ApprovalRect.W > 0 })
+	for _, code := range []rune{'1', uv.KeyEnter} {
+		if err := m.input(input.Event{Kind: input.KindKey, Key: uv.Key{Code: code}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.until("first answered", func() bool { return len(e.guardApproval.pending) == 0 })
+	create()
+	h.until("second approval opens", func() bool { return e.guardApproval.current() != nil })
+}
+
+// Ikesu.app finds its own terminal by the instance it gave it, whatever
+// client_id the server assigns (2026-12-17: after a reconnect the app took
+// another terminal for its own and its browser stopped following spaces).
+func TestClientViewCarriesDesktopAppInstance(t *testing.T) {
+	old := desktopAppInstance
+	desktopAppInstance = "app-test"
+	t.Cleanup(func() { desktopAppInstance = old })
+	h := newRightMachineHarness(t)
+	h.m.publishClientView(h.m.currentClientView())
+	h.until("view reported", func() bool {
+		r := h.request("local", api.MethodClientViewList, nil)
+		var list api.ClientViewListResult
+		if r.Err != nil || json.Unmarshal(r.Result, &list) != nil {
+			return false
+		}
+		for _, v := range list.Views {
+			if v.DesktopApp == "app-test" {
+				return true
+			}
+		}
+		return false
+	})
 }

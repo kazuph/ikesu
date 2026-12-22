@@ -157,11 +157,31 @@ func (m *machineClient) input(event input.Event) error {
 		}
 		return nil
 	}
-	if e := m.endpoints[m.active]; e != nil && e.snapshot != nil && e.snapshot.State != nil && (event.Kind == input.KindKey || event.Kind == input.KindPaste) {
+	// ⌘ alone held shows the ⌘ keys in place; it is not typing either.
+	if handled, err := m.commandKeyInput(event); handled || err != nil {
+		return err
+	}
+	// Enter on a sidebar heading folds it; it is not typing in the pane.
+	if handled, err := m.headingFocusInput(event); handled || err != nil {
+		return err
+	}
+	// Every key counts as typing until the client itself is known to have
+	// used it; undo restores the earlier time for a key the sidebar took.
+	undoTyping := func() {}
+	if e := m.endpoints[m.active]; e != nil && e.snapshot != nil && e.snapshot.State != nil && (event.Kind == input.KindKey || event.Kind == input.KindPaste) && !e.guardApproval.takesKeys() {
 		if e.approvalInput == nil {
 			e.approvalInput = make(map[string]time.Time)
 		}
-		e.approvalInput[fmt.Sprintf("p%d", e.snapshot.State.FocusedPane())] = time.Now()
+		pane := fmt.Sprintf("p%d", e.snapshot.State.FocusedPane())
+		previous, had := e.approvalInput[pane]
+		e.approvalInput[pane] = time.Now()
+		undoTyping = func() {
+			if had {
+				e.approvalInput[pane] = previous
+			} else {
+				delete(e.approvalInput, pane)
+			}
+		}
 	}
 	switch event.Kind {
 	case input.KindMouseClick, input.KindMouseRelease, input.KindMouseMotion, input.KindMouseWheel:
@@ -220,7 +240,13 @@ func (m *machineClient) input(event input.Event) error {
 		if m.workspaceSearchInput(event) {
 			return m.paint()
 		}
+		if m.runawayToastKey(event) {
+			undoTyping()
+			return m.paint()
+		}
 		if m.workspaceCycleInput(event) {
+			// The client moved along the sidebar; the pane saw nothing.
+			undoTyping()
 			return nil
 		}
 	}
@@ -338,6 +364,9 @@ func (m *machineClient) input(event input.Event) error {
 			}
 			if event.Kind == input.KindMouseWheel && (len(m.sidebar.Groups) > 1 || m.sidebar.Oyagoi != nil) {
 				left := active.snapshot.State.SidebarArea()
+				if switcherOpen(active.snapshot) {
+					left = render.MobileSwitcherRect(active.snapshot.State)
+				}
 				if left.W > 0 && contains(left.X, left.Y, left.W, left.H, event.Mouse.X, event.Mouse.Y) {
 					step := 3
 					if active.snapshot.SidebarConfig.UI.Sidebar.Spaces.Rows == nil {
@@ -391,6 +420,16 @@ func (m *machineClient) input(event input.Event) error {
 					}
 					break
 				}
+				if hit.Check {
+					// "↑ check" / "↓ check" scrolls the composed list to the
+					// first hidden space that waits for the human.
+					if event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseLeft {
+						m.suppressRelease = true
+						m.sidebar.Scroll = max(0, min(hit.Scroll, m.sidebar.MaxScroll))
+						return m.paint()
+					}
+					return nil
+				}
 				if hit.Machine != "" && m.endpoints[hit.Machine] == nil {
 					return nil
 				}
@@ -411,13 +450,20 @@ func (m *machineClient) input(event input.Event) error {
 				}
 				if (hit.Connect || hit.Disconnect) && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseLeft {
 					m.suppressRelease = true
-					profile := m.endpoints[hit.Machine].profile
+					endpoint := m.endpoints[hit.Machine]
+					profile := endpoint.profile
 					catalog := machine.Catalog{Path: m.catalogPath()}
 					action := "enable"
 					if hit.Disconnect {
 						action = "disable"
+						endpoint.recoverOnConnect = false
+						endpoint.connectFailed = false
+					} else {
+						endpoint.recoverOnConnect = true
+						endpoint.connectFailed = false
 					}
 					if _, err := catalog.Change(profile.ID, action, "", &profile); err != nil {
+						endpoint.recoverOnConnect = false
 						return err
 					}
 					return m.refreshMachineCatalog()
@@ -433,45 +479,12 @@ func (m *machineClient) input(event input.Event) error {
 					// A ▾/▸ header folds that machine's rows: space rows on the left,
 					// agent or job rows on the right.
 					toggled := (!hit.Right || hit.Fold) && event.Mouse.Button == uv.MouseLeft
-					if toggled {
-						folded := &m.sidebar.Collapsed
-						if hit.Right {
-							folded = &m.sidebar.RightCollapsed
-						}
-						if *folded == nil {
-							*folded = map[string]bool{}
-						}
-						(*folded)[hit.Machine] = !(*folded)[hit.Machine]
-					}
-					if e := m.endpoints[hit.Machine]; !e.profile.Enabled || e.autoDisconnected {
-						m.suppressRelease = true
-						if toggled {
-							return m.paint()
-						}
-						return nil
-					}
-					if e := m.endpoints[hit.Machine]; e.connection == nil {
-						if e.approval != "" || e.status == "awaiting approval" || e.status == machine.ApprovalStopped {
-							if err := machine.ClearApproval(e.profile.ID); err != nil {
-								return err
-							}
-							e.approval = ""
-						}
-						e.retry.retryNow(time.Now())
-						m.advance(time.Now())
-					}
 					m.suppressRelease = true
-					return m.paint()
+					return m.toggleMachineHeading(hit.Machine, hit.Right, toggled)
 				}
 				if hit.OyagoiHeading && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseLeft {
 					m.suppressRelease = true
-					if err := m.oyagoiStore.toggleCollapsed(); err != nil {
-						return err
-					}
-					if err := m.refreshOyagoi(); err != nil {
-						return err
-					}
-					return m.paint()
+					return m.toggleOyagoiHeading()
 				}
 				if hit.Row.Kind == render.RowSection {
 					if event.Kind != input.KindMouseClick {
@@ -486,8 +499,7 @@ func (m *machineClient) input(event input.Event) error {
 							}
 							if endpoint.Allows(e.connection.writer.available, endpoint.MachineGeneration, e.connection.writer.methods, "section_toggle") {
 								m.suppressRelease = true
-								sec := string(hit.Row.Section)
-								return e.connection.enqueue(msg{Type: "section_toggle", Section: &sec})
+								return m.toggleSectionHeading(hit.Machine, hit.Row.Section)
 							}
 						}
 					}
@@ -532,12 +544,28 @@ func (m *machineClient) input(event input.Event) error {
 			// The composed list owns the gaps and guides as well as the cards.
 			if event.Kind == input.KindMouseClick && len(m.sidebar.Groups) > 1 {
 				spaces := render.SidebarWorkspaceRect(active.snapshot.State)
+				if switcherOpen(active.snapshot) {
+					sw := render.MobileSwitcherInput(*active.snapshot)
+					spaces = render.SidebarWorkspaceRect(sw.State)
+					spaces.Y += render.MobileSwitcherRect(active.snapshot.State).Y
+				}
 				if list.Contains(event.Mouse.X, event.Mouse.Y) || spaces.Contains(event.Mouse.X, event.Mouse.Y) {
 					m.suppressRelease = true
 					return nil
 				}
 			}
 		}
+	}
+	if event.Kind == input.KindKeyRelease && m.workspaceKeyReleases[event.Key.Code] {
+		delete(m.workspaceKeyReleases, event.Key.Code)
+		return nil
+	}
+	if name, index, ok := m.viewKeyAction(event); ok {
+		if m.workspaceKeyReleases == nil {
+			m.workspaceKeyReleases = map[rune]bool{}
+		}
+		m.workspaceKeyReleases[event.Key.Code] = true
+		return m.sendKeyAction(m.active, eventBytes(event), name, index)
 	}
 	return m.sendInput(m.active, eventBytes(event))
 }
@@ -552,6 +580,9 @@ func (m *machineClient) createSectionWorkspace(id string, section model.Section)
 }
 
 func (m *machineClient) createWorkspaceInSection(id string, section *string) error {
+	if e := m.endpoints[id]; e == nil {
+		return fmt.Errorf("machine %s is not in the list", id)
+	}
 	e := m.endpoints[id]
 	if e.connection == nil || e.snapshot == nil {
 		return fmt.Errorf("machine %s is not connected", e.profile.Label)
@@ -597,7 +628,7 @@ func contains(x, y, w, h, px, py int) bool { return px >= x && py >= y && px < x
 func (m *machineClient) sendInput(id string, data []byte) error {
 	e := m.endpoints[id]
 	if id == "local" && e.restarting {
-		e.restartInput = append(e.restartInput, data...)
+		e.restartHeld = append(e.restartHeld, clipboardItem{data: append([]byte(nil), data...)})
 		return nil
 	}
 	if e.paste != nil {
@@ -634,11 +665,17 @@ func (m *machineClient) sidebarBytes(hit render.MachineHit, event input.Event) (
 	if e.connection == nil || e.snapshot == nil {
 		return nil, nil
 	}
-	view := render.SidebarViewForInput(*e.snapshot)
+	in, top := *e.snapshot, 0
+	if in.State != nil && in.State.Mobile() && in.MobileSwitcher {
+		// The narrow switcher draws the endpoint's sidebar below its header.
+		in, top = render.MobileSwitcherInput(in), render.MobileSwitcherRect(in.State).Y
+	}
+	view := render.SidebarViewForInput(in)
 	for _, position := range view.Rows {
 		if position.Row != hit.Row {
 			continue
 		}
+		position.Y += top
 		var button, x, y int
 		var final byte
 		if _, err := fmt.Sscanf(string(event.Raw), "\x1b[<%d;%d;%d%c", &button, &x, &y, &final); err != nil {
@@ -661,4 +698,10 @@ func remoteImagePasteKey(c config.Config, key uv.Key, prefix bool) bool {
 		}
 	}
 	return false
+}
+
+// switcherOpen is the narrow layout with its space switcher open: the
+// composed sidebar is drawn there, below the header.
+func switcherOpen(in *render.Input) bool {
+	return in != nil && in.State != nil && in.State.Mobile() && in.MobileSwitcher
 }

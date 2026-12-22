@@ -54,6 +54,16 @@ type FossilTransfer struct {
 }
 
 func (a *App) HandoffState() HandoffState {
+	// End any viewer's temporary focus mode before exporting state so sidebars
+	// are restored consistently across live-handoff (tab zoom stays as normal zoom).
+	if a.focusMode != nil {
+		a.endFocusMode()
+	}
+	for _, v := range a.sizeViewers {
+		if v != nil && v.app.focusMode != nil {
+			v.with(a, func(ui *App) { ui.endFocusMode() })
+		}
+	}
 	t := HandoffState{State: a.st, Counters: a.st.HandoffCounters(), Sessions: a.SessionRecords(), Reported: map[int]ReportTransfer{}, Scroll: a.scroll, BlockerObservations: a.blockerObservations}
 	if a.toast != nil && a.toast.upgrade && time.Now().Before(a.toast.until) {
 		t.UpgradeToast = &UpgradeToastTransfer{a.toast.title, a.toast.body, a.toast.kind, a.toast.until}

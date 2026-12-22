@@ -348,20 +348,22 @@ func TestWorkspaceSearchMobileSwitcherRowOpens(t *testing.T) {
 		t.Fatal("fixture is not mobile")
 	}
 	out := paintSearchUI(m)
+	// The open switcher is the regular sidebar: 🔍 sits on its title row,
+	// the first row below the header, where the wide sidebar has it.
 	r := m.searchButtons.mobile
-	if r.W != local.State.Cols || r.Y != 2 || m.searchButtons.sidebar.W != 0 {
-		t.Fatalf("mobile row %+v sidebar %+v", r, m.searchButtons.sidebar)
+	if r.W != 2 || r.Y != render.MobileHeaderRows || r.X != 8 || m.searchButtons.sidebar.W != 0 {
+		t.Fatalf("mobile button %+v sidebar %+v", r, m.searchButtons.sidebar)
 	}
-	if got := out.Frame.Cell(2, 2).Content; got != "🔍" {
+	if got := out.Frame.Cell(r.X, r.Y).Content; got != "🔍" {
 		t.Fatalf("glyph cell %q", got)
 	}
-	if !m.workspaceSearchInput(searchClick(t, 5, 2)) || m.search == nil {
-		t.Fatal("tap on the row did not open the search")
+	if !m.workspaceSearchInput(searchClick(t, r.X, r.Y)) || m.search == nil {
+		t.Fatal("tap on the button did not open the search")
 	}
 	m.search = nil
-	// Rows of the list (y >= 3) are not claimed.
-	if m.workspaceSearchInput(searchClick(t, 5, 3)) {
-		t.Fatal("list row click was taken")
+	// The rest of the title row and the list rows are not claimed.
+	if m.workspaceSearchInput(searchClick(t, 2, r.Y)) || m.workspaceSearchInput(searchClick(t, 5, r.Y+2)) {
+		t.Fatal("sidebar row click was taken")
 	}
 	// Without the open switcher there is no button.
 	local.MobileSwitcher = false

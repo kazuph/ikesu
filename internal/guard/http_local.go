@@ -7,16 +7,27 @@ import (
 	"strings"
 )
 
+func proxyEnvName(key string) bool {
+	return has([]string{"http_proxy", "https_proxy", "all_proxy"}, strings.ToLower(key))
+}
+
+func hasProxy(env map[string]string) bool {
+	for key, value := range env {
+		if value != "" && proxyEnvName(key) {
+			return true
+		}
+	}
+	return false
+}
+
 // Only options with known destination semantics qualify for this exception.
 func localHTTPDestinations(i Input) bool {
 	cmd := filepath.Base(i.Command)
 	if i.Unresolved || cmd == "wget" || !noHTTPDefaultConfig(i, cmd) {
 		return false
 	}
-	for key, value := range i.Env {
-		if value != "" && has([]string{"http_proxy", "https_proxy", "all_proxy"}, strings.ToLower(key)) {
-			return false
-		}
+	if hasProxy(i.Env) {
+		return false
 	}
 	urls := 0
 	for n := 0; n < len(i.Args); n++ {

@@ -13,6 +13,9 @@ func (s *AppState) Apply(cmd Command) (effects []Effect) {
 		return nil
 	}
 	defer func() {
+		if s.endStrayZooms() {
+			effects = append(effects, EffSyncLayout{})
+		}
 		effects = append(effects, s.syncPopupOwner()...)
 		if s.Overlay != nil {
 			wi, ti := s.FindPane(s.Overlay.TargetPaneID)
@@ -227,6 +230,19 @@ func (s *AppState) Apply(cmd Command) (effects []Effect) {
 		return []Effect{EffSyncLayout{}}
 	case CmdToggleRightSidebar:
 		s.ToggleRightSidebar()
+		return []Effect{EffSyncLayout{}}
+	case CmdSetSidebars:
+		s.SidebarVisible, s.SidebarHidden = c.SidebarVisible, c.SidebarHidden
+		if s.SidebarVisible {
+			s.SidebarSize = s.ExpandedSidebarWidth()
+		}
+		s.RightSidebarMode, s.RightSidebarBrowserShown = c.RightSidebarMode, c.RightSidebarBrowserShown
+		return []Effect{EffSyncLayout{}}
+	case CmdToggleRightSidebarVisible:
+		s.ToggleRightSidebarVisible(c.OpenMode)
+		return []Effect{EffSyncLayout{}}
+	case CmdToggleSidebarVisible:
+		s.ToggleSidebarVisible(c.OpenCollapsed)
 		return []Effect{EffSyncLayout{}}
 	case CmdResize:
 		s.Cols, s.Rows = c.Cols, c.Rows

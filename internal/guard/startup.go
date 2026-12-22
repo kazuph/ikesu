@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/kazuph/ikesu/internal/childenv"
+	"github.com/kazuph/ikesu/internal/detect"
 )
 
 // ConfigureShell is called before Prepare for the interactive pane shell.
@@ -59,19 +60,21 @@ func (a *Assets) prepareStartup(m map[string]string, dir string) error {
 // Keep the user's ZDOTDIR in their interactive shell, while external agents
 // inherit the generated startup chain for every tool shell they launch.
 func (a *Assets) agentFunctions(dir string) string {
-	var body string
-	for _, agent := range []string{"codex", "claude"} {
-		invocation := `ZDOTDIR=` + quote(dir) + ` BASH_ENV=` + quote(filepath.Join(dir, "bash-env")) + ` builtin command ` + agent + ` "$@"`
+	var body strings.Builder
+	for _, agent := range detect.AgentCommands() {
+		invocation := `local -x ZDOTDIR=` + quote(dir) + ` BASH_ENV=` + quote(filepath.Join(dir, "bash-env")) + `
+ builtin command ` + agent + ` "$@"`
 		if agent == "claude" {
 			invocation = `local _ikesu_claude_prefix=` + quote(filepath.Join(dir, "claude-prefix")) + `
- IKESU_GUARD_CLAUDE_PREFIX_ORIG="${CLAUDE_CODE_SHELL_PREFIX:-}" IKESU_GUARD_CLAUDE_PREFIX_SET="${CLAUDE_CODE_SHELL_PREFIX+x}" IKESU_GUARD_CLAUDE_PREFIX="$_ikesu_claude_prefix" CLAUDE_CODE_SHELL_PREFIX="$_ikesu_claude_prefix" ` + invocation
+ local -x IKESU_GUARD_CLAUDE_PREFIX_ORIG="${CLAUDE_CODE_SHELL_PREFIX:-}" IKESU_GUARD_CLAUDE_PREFIX_SET="${CLAUDE_CODE_SHELL_PREFIX+x}" IKESU_GUARD_CLAUDE_PREFIX="$_ikesu_claude_prefix" CLAUDE_CODE_SHELL_PREFIX="$_ikesu_claude_prefix"
+ ` + invocation
 		}
-		body += fmt.Sprintf(`if ! typeset -f %[1]s >/dev/null 2>&1 && ! alias %[1]s >/dev/null 2>&1; then
+		fmt.Fprintf(&body, `if ! typeset -f %[1]s >/dev/null 2>&1 && ! alias %[1]s >/dev/null 2>&1; then
 function %[1]s { %[2]s; }
 fi
 `, agent, invocation)
 	}
-	return body
+	return body.String()
 }
 
 // Use the same generator when proving a child bash will read our DEBUG hook.
@@ -326,6 +329,25 @@ func (a *Assets) generationHeader() string {
 	return fmt.Sprintf("# guard generator %q size=%d mtime=%d\n", a.Executable, info.Size(), info.ModTime().UnixNano())
 }
 
+// A simple path alias (e.g. pi='$HOME/.local/bin/pi') skips the named
+// function. Scope the same environment to that command without evaluating
+// alias text or changing the target. Leave compound aliases alone.
+func agentPathAliases(dir string) string {
+	prefix := "ZDOTDIR=" + quote(dir) + " BASH_ENV=" + quote(filepath.Join(dir, "bash-env")) + " "
+	return `if [[ -o interactive ]]; then
+ () {
+  local name target
+  for name in ` + strings.Join(detect.AgentCommands(), " ") + `; do
+   target=${aliases[$name]-}
+   case "$target" in
+    '$HOME/.local/bin/'"$name"|"$HOME/.local/bin/$name") aliases[$name]=` + quote(prefix) + `"$target";;
+   esac
+  done
+ }
+fi
+`
+}
+
 func (a *Assets) startupPayloads(dir string) map[string][]byte {
 	files := map[string][]byte{}
 	wrappers := a.shellFunctions() + a.agentFunctions(dir)
@@ -353,6 +375,17 @@ export IKESU_GUARD_ZDOTDIR_ORIG IKESU_GUARD_ZDOTDIR_SET
 		body += fmt.Sprintf("if [[ -f \"${ZDOTDIR:-${HOME-}}/%s\" ]]; then source \"${ZDOTDIR:-${HOME-}}/%s\"; fi\n", phase.name, phase.name) + capture + childenv.GuardPathPin
 		if phase.name == ".zshenv" {
 			body += wrappers + zshWrapperTexts + a.lineHook()
+			// A CLI can itself be a zsh launcher. Its .zshenv may have
+			// restored the user's BASH_ENV before it execs the real CLI.
+			body += `if [[ ! -o interactive && -n ${ZSH_SCRIPT-} ]]; then
+ case "${ZSH_SCRIPT:t}" in
+  ` + strings.Join(detect.AgentCommands(), "|") + `) export ZDOTDIR=` + quote(dir) + ` BASH_ENV=` + quote(filepath.Join(dir, "bash-env")) + `;;
+ esac
+fi
+`
+		}
+		if phase.name == ".zshrc" || phase.name == ".zlogin" {
+			body += agentPathAliases(dir)
 		}
 		body += "if " + phase.next + "; then export ZDOTDIR=\"${IKESU_GUARD_SHELL_DIR-}\"; fi\n" + restoreNounset
 		if phase.name == ".zshenv" {

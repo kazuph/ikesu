@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -401,7 +402,6 @@ func TestDaemonRetryOnUncertainCodexAnswerError(t *testing.T) {
 }
 
 func TestNativeDialogHostMultiplexing(t *testing.T) {
-	t.Parallel()
 	tmp := t.TempDir()
 	driver := filepath.Join(tmp, "fake-host.sh")
 	script := `#!/usr/bin/env python3
@@ -423,6 +423,7 @@ for raw in sys.stdin:
 	if err := os.WriteFile(driver, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
+	t.Parallel() // after the script is written; see TestNativeDialogHostRetiresIdleProcess
 
 	host := NewNativeDialogHost(driver, tmp, nil)
 	spec1 := filepath.Join(tmp, "w1.json")
@@ -449,5 +450,256 @@ for raw in sys.stdin:
 
 	if len(got1) != 2 || len(got2) != 2 {
 		t.Fatalf("expected 2 lines per window, got w1=%v w2=%v", got1, got2)
+	}
+}
+
+// An idle panel process quits, and the next decision opens in a new process
+// running the binary Resolve names then (a panel installed meanwhile).
+func TestNativeDialogHostRetiresIdleProcess(t *testing.T) {
+	tmp := t.TempDir()
+	starts := filepath.Join(tmp, "starts.log")
+	fake := func(name string) string {
+		path := filepath.Join(tmp, name)
+		script := `#!/usr/bin/env python3
+import sys, json
+with open(` + "'" + starts + "'" + `, "a") as f:
+    f.write("` + name + `\n")
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    msg = json.loads(raw)
+    op = msg.get("op")
+    if op == "open":
+        k = msg["key"]
+        print(json.dumps({"key": k, "event": "shown", "by": "` + name + `"}), flush=True)
+        print(json.dumps({"key": k, "event": "closed"}), flush=True)
+    elif op == "stop":
+        break
+`
+		if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	// The scripts are written before t.Parallel: a parallel test forking
+	// while a script is still open for writing makes exec fail with
+	// "text file busy" on Linux.
+	oldBin, newBin := fake("old"), fake("new")
+	t.Parallel()
+	host := NewNativeDialogHost(oldBin, tmp, nil)
+	host.IdleRetire = 20 * time.Millisecond
+	var mu sync.Mutex
+	next := oldBin
+	host.Resolve = func() (string, error) { mu.Lock(); defer mu.Unlock(); return next, nil }
+	defer host.Stop()
+
+	shownBy := func(spec string) string {
+		t.Helper()
+		h, err := host.Open(filepath.Join(tmp, spec))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var by string
+		for line := range h.Lines() {
+			if strings.Contains(line, `"by"`) {
+				by = line
+			}
+		}
+		<-h.Exited()
+		return by
+	}
+	if got := shownBy("w1.json"); !strings.Contains(got, `"old"`) {
+		t.Fatalf("first decision shown by %q, want old", got)
+	}
+	mu.Lock()
+	next = newBin
+	mu.Unlock()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		host.mu.Lock()
+		gone := host.cmd == nil
+		host.mu.Unlock()
+		if gone {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("idle panel process did not quit")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := shownBy("w2.json"); !strings.Contains(got, `"new"`) {
+		t.Fatalf("decision after idle shown by %q, want new", got)
+	}
+	raw, err := os.ReadFile(starts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != "old\nnew\n" {
+		t.Fatalf("panel processes started: %q, want old then new", raw)
+	}
+}
+
+// A decision arriving while the idle panel is quitting waits for it and opens
+// in a new process instead of being lost.
+func TestNativeDialogHostOpenDuringRetire(t *testing.T) {
+	tmp := t.TempDir()
+	driver := filepath.Join(tmp, "slow-stop.sh")
+	script := `#!/usr/bin/env python3
+import sys, json, time
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    msg = json.loads(raw)
+    op = msg.get("op")
+    if op == "open":
+        k = msg["key"]
+        print(json.dumps({"key": k, "event": "shown"}), flush=True)
+        print(json.dumps({"key": k, "event": "closed"}), flush=True)
+    elif op == "stop":
+        time.sleep(0.2)
+        break
+`
+	if err := os.WriteFile(driver, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Parallel() // after the script is written; see TestNativeDialogHostRetiresIdleProcess
+	host := NewNativeDialogHost(driver, tmp, nil)
+	host.IdleRetire = time.Millisecond
+	defer host.Stop()
+	for _, spec := range []string{"a.json", "b.json"} {
+		h, err := host.Open(filepath.Join(tmp, spec))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := 0
+		for range h.Lines() {
+			lines++
+		}
+		if exit := <-h.Exited(); exit.Err != nil || lines != 1 {
+			t.Fatalf("%s: lines=%d exit=%+v", spec, lines, exit)
+		}
+		// Let the retire start before the next decision arrives.
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			host.mu.Lock()
+			r := host.retiring || host.cmd == nil
+			host.mu.Unlock()
+			if r || time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+}
+
+// An approval refused because this bridge is not one the server started asks
+// for a replacement and leaves the panel without an error; without a
+// replacement the panel shows the error and can answer again.
+func TestDaemonUnregisteredBridgeAsksForReplacement(t *testing.T) {
+	t.Parallel()
+	refused := `{"error":{"code":"permission_denied","message":"command guard decisions require an authenticated client outside all panes"},"id":"cli:decision:answer"}`
+	for _, replaced := range []bool{true, false} {
+		t.Run(map[bool]string{true: "replaced", false: "not replaced"}[replaced], func(t *testing.T) {
+			t.Parallel()
+			var mu sync.Mutex
+			var reasons []string
+			answered := make(chan struct{}, 1)
+			handle := newFakeDialogHandle()
+			d := NewDaemon(DaemonOptions{
+				Config: Config{StateDir: t.TempDir(), PresentDelay: 5 * time.Millisecond, LaterDur: time.Minute},
+				Watch:  func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+				GetDecision: func(_ context.Context, _, id string) (api.Decision, error) {
+					return *sampleDecision(id), nil
+				},
+				RunAnswer: func(_ context.Context, _ []string) core.CommandResult {
+					defer func() { answered <- struct{}{} }()
+					return core.CommandResult{Code: 1, Stdout: refused}
+				},
+				SpawnDialog: func(_ string, _ core.DialogSpec) (DialogHandle, error) {
+					go handle.emit(map[string]any{"result": "answer", "option_ids": []string{"yes"}})
+					return handle, nil
+				},
+				ReplaceUnregistered: func(reason string) bool {
+					mu.Lock()
+					defer mu.Unlock()
+					reasons = append(reasons, reason)
+					return replaced
+				},
+			})
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if err := d.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+			defer d.Stop()
+			d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "local", Label: "local"}, Decision: sampleDecision("d-unregistered")})
+			select {
+			case <-answered:
+			case <-time.After(2 * time.Second):
+				t.Fatal("the answer was not sent")
+			}
+			errorShown := func() bool {
+				handle.mu.Lock()
+				defer handle.mu.Unlock()
+				for _, r := range handle.responses {
+					if r["status"] == "error" {
+						return true
+					}
+				}
+				return false
+			}
+			deadline := time.Now().Add(2 * time.Second)
+			for {
+				mu.Lock()
+				asked := len(reasons)
+				mu.Unlock()
+				if asked == 1 && (replaced || errorShown()) {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("replacement asked %d times, error shown %v", asked, errorShown())
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			if replaced && errorShown() {
+				t.Fatal("the panel showed an error while the bridge is being replaced")
+			}
+		})
+	}
+}
+
+// A replacement is asked for at most once in selfRefreshQuiet, so a
+// replacement that is itself unregistered does not loop.
+func TestRequestReplacementOnceInQuietPeriod(t *testing.T) {
+	tmp := t.TempDir()
+	calls := filepath.Join(tmp, "calls")
+	bin := filepath.Join(tmp, "ikesu")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho \"$@\" >> '"+calls+"'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Parallel() // after the script is written; see TestNativeDialogHostRetiresIdleProcess
+	state := t.TempDir()
+	if !requestReplacement(bin, state, "test", func(string) {}) {
+		t.Fatal("first request was not made")
+	}
+	if requestReplacement(bin, state, "test", func(string) {}) {
+		t.Fatal("second request within the quiet period was made")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		raw, _ := os.ReadFile(calls)
+		if string(raw) == "guard bridge-refresh\n" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("ikesu was run with %q, want one guard bridge-refresh", raw)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !unregisteredAnswerError(`{"error":{"code":"permission_denied","message":"command guard decisions require an authenticated client outside all panes"}}`) ||
+		unregisteredAnswerError(`{"error":{"code":"permission_denied","message":"other"}}`) {
+		t.Fatal("unregisteredAnswerError misjudged the refusal")
 	}
 }

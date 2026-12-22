@@ -222,60 +222,88 @@ type App struct {
 	claudeTeams     *claudeteam.Watcher
 	claudeTeamRoots map[int]claudeTeamRoot
 
-	navigator           *navigatorView
-	resizeMode          bool
-	workspaceNavigate   bool
-	navigateHint        bool
-	navigateSelected    int
-	inputEOF            bool // input close means quit (local mode)
-	windowBlurred       bool
-	detacher            func(reason string) // server mode: detach the client
-	sinkOn              func() bool         // nil = always draw
-	quitHook            func()              // runs on the loop right before Run returns
-	availHook           func(pid int)       // pane status changed; server flushes mail
-	changeHook          func()              // persistent state changed; server coalesces saves
-	upgradeHook         func([]api.UpgradeMachine) error
-	restartHook         func() // main menu "Restart server…" (server mode only)
-	snapshotHook        func(int) (string, error)
-	standaloneRestart   bool
-	sessionCwds         map[int]string // derived once from the pane snapshots of a session read
-	jobsPanel           bool
-	jobScroll           int
-	jobRows             []render.JobRow
-	mobileSwitcher      bool
-	mobileScroll        int
-	oyagoiWorkspace     int
-	oyagoiCollapsed     bool
-	oyagoiGeneration    string
-	oyagoiForeignName   string
-	oyagoiForeignOnline bool
-	popupSel            *selState
-	popupSelections     map[int]*selState
-	popupCopies         map[int]*copyMode
-	popupCopy           *copyMode
-	popupAutoScroll     int
-	restoreHook         func(dryRun bool) // main menu "Restore agents…"
-	localRestore        bool
-	localObservedStart  map[int]time.Time
-	localAgyGroup       map[int]int
-	localAgyPending     map[int]bool
-	localAgySeen        map[int]localAgyScan
-	localAgyResults     chan localAgyResult
-	spaceClosedHook     func(ws session.Workspace, label, reason string) // whole space removed with its panes
-	closedSpacesList    func() []ClosedSpace
-	skipClosedRecord    bool // rollback of a space this app just created
-	closedSpaceReopen   func(id string) (int, error)
-	paneClosedHook      func(pid int)                                  // pane permanently removed; server cleans ledger
-	postExecHook        func(cmd model.Command, prev *model.StateSnap) // after every state-changing command
-	exitedHook          func(pid int)                                  // pane process exited; server emits pane.exited
-	outHook             func(pid int)                                  // pane output changed; server emits pane.output_changed
-	openLink            func(string) error
-	clipboardHook       func(pid int, data string, transferred bool)
-	worktreeHook        func(string, WorktreeOutcome, bool)
-	configWarning       string
-	configWarningBanner bool
-	restoreWarnings     map[int]string
-	warningsHook        func() []api.AgentSessionWarningInfo // restart confirm lists missing ids
+	navigator         *navigatorView
+	resizeMode        bool
+	workspaceNavigate bool
+	// commandHeld is set while ⌘ alone is held (kitty's LeftSuper/RightSuper
+	// press until its release or any other input); the sidebar then shows
+	// the ⌘ keys in place.
+	commandHeld   bool
+	commandHeldAt time.Time
+	// sidebarHeadingFocus is the section heading ⌘J/⌘K rests on.
+	sidebarHeadingFocus model.Section
+	// focusMode holds the sidebars as they were before zoom_focus_cycle hid
+	// them, while that focus mode lasts.
+	focusMode *focusModeSaved
+	// rightOpenMode is the right sidebar's mode before
+	// toggle_right_sidebar_visible closed it ("" or "compact").
+	rightOpenMode string
+	// leftOpenCollapsed: toggle_sidebar_visible closed a collapsed sidebar.
+	leftOpenCollapsed bool
+	// viewKeyAction is the action a display client named for the key being
+	// handled (Viewer.InputAction).
+	viewKeyAction *viewKeyAction
+	// headingNavSeq counts moves and folds on the sidebar headings.
+	headingNavSeq uint64
+	// headingReleases are key releases whose press a heading took.
+	headingReleases map[rune]bool
+	// lastInputHeadingOnly marks an input that only moved along or folded a
+	// sidebar heading, without selecting a tab.
+	lastInputHeadingOnly bool
+	navigateHint         bool
+	navigateSelected     int
+	inputEOF             bool // input close means quit (local mode)
+	windowBlurred        bool
+	detacher             func(reason string) // server mode: detach the client
+	sinkOn               func() bool         // nil = always draw
+	quitHook             func()              // runs on the loop right before Run returns
+	availHook            func(pid int)       // pane status changed; server flushes mail
+	changeHook           func()              // persistent state changed; server coalesces saves
+	upgradeHook          func([]api.UpgradeMachine) error
+	restartHook          func() // main menu "Restart server…" (server mode only)
+	snapshotHook         func(int) (string, error)
+	standaloneRestart    bool
+	sessionCwds          map[int]string // derived once from the pane snapshots of a session read
+	jobsPanel            bool
+	jobScroll            int
+	jobRows              []render.JobRow
+	mobileSwitcher       bool
+	mobileScroll         int
+	// switcherGeometry holds while the narrow switcher's input runs in the
+	// sidebar geometry; switcherPreferences saves after it is put back.
+	switcherGeometry, switcherPreferences bool
+	oyagoiWorkspace                       int
+	oyagoiCollapsed                       bool
+	oyagoiGeneration                      string
+	oyagoiForeignName                     string
+	oyagoiForeignOnline                   bool
+	popupSel                              *selState
+	popupSelections                       map[int]*selState
+	popupCopies                           map[int]*copyMode
+	popupCopy                             *copyMode
+	popupAutoScroll                       int
+	restoreHook                           func(dryRun bool) // main menu "Restore agents…"
+	localRestore                          bool
+	localObservedStart                    map[int]time.Time
+	localAgyGroup                         map[int]int
+	localAgyPending                       map[int]bool
+	localAgySeen                          map[int]localAgyScan
+	localAgyResults                       chan localAgyResult
+	spaceClosedHook                       func(ws session.Workspace, label, reason string) // whole space removed with its panes
+	closedSpacesList                      func() []ClosedSpace
+	skipClosedRecord                      bool // rollback of a space this app just created
+	closedSpaceReopen                     func(id string) (int, error)
+	paneClosedHook                        func(pid int)                                  // pane permanently removed; server cleans ledger
+	postExecHook                          func(cmd model.Command, prev *model.StateSnap) // after every state-changing command
+	exitedHook                            func(pid int)                                  // pane process exited; server emits pane.exited
+	outHook                               func(pid int)                                  // pane output changed; server emits pane.output_changed
+	openLink                              func(string) error
+	clipboardHook                         func(pid int, data string, transferred bool)
+	worktreeHook                          func(string, WorktreeOutcome, bool)
+	configWarning                         string
+	configWarningBanner                   bool
+	restoreWarnings                       map[int]string
+	warningsHook                          func() []api.AgentSessionWarningInfo // restart confirm lists missing ids
 
 	prefix                                   bool
 	navKey                                   rune // prefix+<navKey> jumps to the toast target

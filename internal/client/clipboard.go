@@ -23,9 +23,11 @@ type clipboardContent struct {
 }
 
 type clipboardItem struct {
-	modalText *string
-	data      []byte
-	paste     bool
+	modalText   *string
+	data        []byte
+	paste       bool
+	action      string
+	actionIndex int
 }
 
 type clipboardPaste struct{ held []clipboardItem }
@@ -147,6 +149,8 @@ func (m *machineClient) startClipboardPaste(id string) error {
 					sendErr = m.sendModalPaste(id, *held.modalText)
 				} else if held.paste {
 					sendErr = m.startClipboardPaste(id)
+				} else if held.action != "" {
+					sendErr = m.sendKeyAction(id, held.data, held.action, held.actionIndex)
 				} else {
 					sendErr = m.sendInput(id, held.data)
 				}

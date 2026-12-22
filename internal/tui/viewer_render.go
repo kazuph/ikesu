@@ -14,20 +14,34 @@ func (v *Viewer) onInput(ui *App, event input.Event) {
 }
 
 type viewerInput struct {
-	event input.Event
-	order uint64
+	event  input.Event
+	order  uint64
+	action *viewKeyAction
 }
 
 func (v *Viewer) applyInput(ui *App, event input.Event) {
+	v.applyInputAction(ui, event, nil)
+}
+
+func (v *Viewer) applyInputAction(ui *App, event input.Event, action *viewKeyAction) {
 	root := ui.viewerOwner
 	root.sizeInputOrder++
-	pending := viewerInput{event, root.sizeInputOrder}
+	pending := viewerInput{event, root.sizeInputOrder, action}
 	if event.Kind == input.KindFocus {
 		v.awaitFocusFrame()
 	}
-	if time.Now().Before(v.focusUntil) && (event.Kind == input.KindKey || event.Kind == input.KindPaste) {
-		v.heldKeys = append(v.heldKeys, pending)
-		return
+	held := event.Kind == input.KindKey || event.Kind == input.KindPaste || event.Kind == input.KindKeyRelease && len(v.heldKeys) > 0
+	if held {
+		if time.Now().Before(v.focusUntil) {
+			// A release waits behind its held press so they stay in order.
+			v.heldKeys = append(v.heldKeys, pending)
+			return
+		}
+		if len(v.heldKeys) > 0 {
+			// Focus render deadline expired: flush queued input in order
+			// before delivering the new event so it cannot overtake them.
+			v.releaseKeys(ui)
+		}
 	}
 	v.deliverInput(ui, pending)
 }
@@ -45,7 +59,9 @@ func (v *Viewer) deliverInput(ui *App, pending viewerInput) {
 	before := ui.currentSizeTab()
 	resizing := ui.resizeDragActive()
 	hadPrefix := ui.prefix
+	ui.viewKeyAction = pending.action
 	selected := ui.onInput(event)
+	ui.viewKeyAction = nil
 	after := ui.currentSizeTab()
 	basis := root.sizeOwners[after]
 	if after != before {
@@ -53,6 +69,10 @@ func (v *Viewer) deliverInput(ui *App, pending viewerInput) {
 		return
 	}
 	if selected {
+		if ui.lastInputHeadingOnly {
+			// A heading is not a tab entry; nobody's size changes.
+			return
+		}
 		if v.mobileAutoFit() && root.sizeOwners[after].viewer != v {
 			v.takeSize(root)
 			ui.syncLayout()

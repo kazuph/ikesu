@@ -146,14 +146,14 @@ func TestGuardSpaceGrantAuthorization(t *testing.T) {
 		}
 	}
 	// The space grants replace the day permit where they are offered.
-	l2SpaceOpts := []string{"approve", api.GuardSpace12h, api.GuardSpace24h, "reject"}
+	l2SpaceOpts := append(append([]string{"approve"}, api.GuardSpaceOptions...), "reject")
 	l2Opts := []string{"approve", "day_allow", "reject"}
 	plainOpts := []string{"approve", "reject"}
 	// L3 は毎回聞く（2026-12-14 店長の決定）: rm・mv・委ねる（source）は L3 なので、grant class が
 	// あってもスペース許可の選択肢を出さない。L3 の ask を含む行も同じ。
 	fire(i, rm, false, plainOpts)
 	fire(i, rm+"; "+mv, false, plainOpts)
-	fire(i, rm+"; aws s3 ls", false, plainOpts)
+	fire(i, rm+"; aws --profile p --endpoint-url https://example.com s3 ls", false, plainOpts)
 	fire(i, "source ./opaque.sh", false, plainOpts)
 	fire(i, rm+"; "+http, false, plainOpts)
 	fire(i, http, false, l2SpaceOpts)

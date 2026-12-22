@@ -138,8 +138,15 @@ func (e *Emulator) handleGrapheme(content string, width int) {
 		}
 	}
 
-	if cell.Width == 1 && len(content) == 1 {
-		e.lastChar, _ = utf8.DecodeRuneInString(content)
+	// REP repeats this character, so remember it whatever its byte length or
+	// width: a box-drawing line is one "─" followed by REP, and keeping the
+	// ASCII character printed before it filled the line with that instead.
+	// A cluster of several runes has no single character to repeat; forget
+	// the old one rather than repeat something that is no longer previous.
+	if r, size := utf8.DecodeRuneInString(content); size == len(content) && (r != utf8.RuneError || size > 1) {
+		e.lastChar = r
+	} else {
+		e.lastChar = 0
 	}
 
 	e.scr.SetCell(x, y, &cell)

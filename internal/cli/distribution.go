@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
-	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/distribution"
 	"github.com/kazuph/ikesu/internal/plugin"
 )
@@ -76,12 +75,6 @@ func (r *runner) distributionCLI(p distribution.Product, args []string) int {
 			return 1
 		}
 		store.ConfigRoot = filepath.Dir(configPath)
-	} else {
-		configPath, err = filepath.Abs(config.Path())
-		if err != nil {
-			fmt.Fprintln(r.errOut(), err)
-			return 1
-		}
 	}
 	installer := &distribution.Installer{Product: p, Home: home, Store: store, Fetch: distribution.Curl{}}
 	installer.Register = func(ctx context.Context, manifest string) (bool, error) {
@@ -93,21 +86,13 @@ func (r *runner) distributionCLI(p distribution.Product, args []string) int {
 		if err != nil {
 			return true, err
 		}
-		exe, err := os.Executable()
-		if err != nil {
-			return true, err
-		}
-		engine := plugin.Engine{Store: store, SocketPath: r.socketPath(), BinPath: exe, ConfigPath: configPath}
-		env, err := engine.Environment(p, plugin.Context{}, nil)
-		if err != nil {
-			return true, err
-		}
-		cmd := exec.CommandContext(ctx, exe, "bridge", "mac-dialog", "ensure")
-		cmd.Env = env
-		cmd.Dir = p.Root
-		output, err := cmd.CombinedOutput()
-		if err != nil {
-			return true, fmt.Errorf("start or request Mac dialog cutover: %w: %s", err, output)
+		// The server starts the bridge itself: only a bridge it started may
+		// send command approvals, and one started from this command (often
+		// run in a pane) would fail every approval with permission_denied.
+		// A bridge already running keeps going; its next panel process uses
+		// the panel installed now.
+		if _, err := r.bridgeUpgradeRequest(api.MethodGuardBridgeEnsure, api.GuardBridgeEnsureParams{PluginID: p.ID}); err != nil {
+			return true, fmt.Errorf("ask the server to start the Mac dialog bridge: %w", err)
 		}
 		return true, nil
 	}

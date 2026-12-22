@@ -100,6 +100,7 @@ bridge は接続のたびに、その時点の許可一覧を全件送る。一�
 - `answer`: `{"type":"answer","id","options":[選んだ選択肢の id…],"text","images":[base64…],"sequence"}`。`beat` を足してよい。画像は4枚まで、1枚20MBまで。`sequence` は送信番号で、同じ番号の送り直しは1回だけ保存する。マシン・パス・コマンド・回答者はアプリから指定できない。
 - `later`: `{"type":"later","id"}`。`shown`: `{"type":"shown","ids":[…]}`（200件まで）。`operate_end`: `{"type":"operate_end"}`。
 - `snapshot`: `{"type":"snapshot","decisions":[…]}`。各判断待ちは、題名・本文・選択肢・`media_items`（`[{"key","kind","name","size"}]`）・`cards`・`notify` などを持つ。画像や動画の本体は先読み送信せず、タップ時に `media_fetch` で取得する。
+  選択肢（`options`）のうち `group` が同じ空でない値のものは、1つの選択の言い換え（スペース許可の時間 1・3・6・12・24時間）。アプリは1行にまとめ、見出しに `group_label`（「任せる（このスペースの …）」）、プルダウンに各選択肢の `choice_label`（「1時間」など）を出し、既定は最初の1つ。答えは選んだ選択肢の id 1つで、`answer` の形は変わらない。通知のボタン（スマホの3つまで）には組の最初の1つだけを出し、時計には全部を出す。
 - `media_fetch`: `{"type":"media_fetch","request_id","decision_id","key"}` または `{"type":"media_fetch","request_id","path"}`。許可された画像（`.png`/`.jpg`/`.gif`/`.webp`、20 MB まで）・動画（`.mp4`/`.mov`/`.m4v`/`.webm`/`.ogv`/`.ogg`、50 MB まで）・HTML（`.html`/`.htm`、15 MB まで）のみ対象とし、symlink 解決後に機密ディレクトリ（`.ssh` 等）を拒否して 32KB ずつ `media_chunk` で送り、最後に `media_end`（`sha256` 付き）を返す。失敗時は `media_error` を返す。`media_cancel`: `{"type":"media_cancel","request_id"}` で中断する。
 - Android アプリは受信したメディア・HTML をアプリ固有のプライベート領域にのみ保存し、最大 24 時間で自動削除する。HTML ビューアは外部通信をすべて遮断する。ユーザーが右上の保存ボタンを押したときだけ Android の `Downloads/ikesu` へ書き出す。
 - 前面で画面や判断待ちを閲覧中に回線が切れた場合、アプリは直前の本文や画面を消さず閲覧のみ継続し（再接続中バナーを表示）、回答や入力は再接続と生体認証後に再開する。アプリがバックグラウンドへ移った場合や PC 側から `operate_expired` が届いた場合は即時に画面と本文をロックする。

@@ -151,7 +151,7 @@ func KoiSceneFor(in Input, machines *MachineSidebar) KoiScene {
 		agents[i].Glow = in.KoiGlow[agents[i].ID]
 	}
 	n := KoiCount(len(agents), scene.Pond.W, scene.Pond.H)
-	if in.JobsPanel || a.W <= 1 {
+	if a.W <= 1 {
 		n = 0
 	}
 	scene.Agents, scene.Capacity = agents, n
@@ -271,7 +271,6 @@ func itoa(n int) string { // IDs only, not user-facing labels.
 }
 
 func drawKoiDecoration(f *Frame, in Input, machines *MachineSidebar) {
-	f.hideKoiPond = in.JobsPanel
 	scene := KoiSceneFor(in, machines)
 	f.KoiScene = scene
 	f.KoiActive = scene.Active || len(scene.Mini) > 0

@@ -558,8 +558,15 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
         let result = super.resignFirstResponder()
         if result {
             focusState = false
-            if let surface {
-                ghostty_surface_set_focus(surface, false)
+            // The new first responder is set only after this returns: decide on the next turn of the run loop.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let surface = self.surface else { return }
+                let responder = self.window?.firstResponder
+                let blur = TerminalFocusPolicy.reportsBlur(
+                    stillFirstResponder: responder === self,
+                    anotherTerminalTookKeys: responder is GhosttyTerminalView && responder !== self
+                )
+                if blur { ghostty_surface_set_focus(surface, false) }
             }
         }
         return result
@@ -635,9 +642,12 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
         var lines: [String] = []
         lines.reserveCapacity(endRow + 1)
         for r in 0...endRow {
+            // COORD_EXACT: TOP_LEFT/BOTTOM_RIGHT name the corners of the whole
+            // viewport and ignore x and y, which read the full screen for
+            // every row and left the wrapped-link resolver nothing to stitch.
             let sel = ghostty_selection_s(
-                top_left: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: UInt32(r)),
-                bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: lastCol, y: UInt32(r)),
+                top_left: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_EXACT, x: 0, y: UInt32(r)),
+                bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_EXACT, x: lastCol, y: UInt32(r)),
                 rectangle: false
             )
             var text = ghostty_text_s()
@@ -674,9 +684,12 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
         var lines: [String] = []
         lines.reserveCapacity(endRow - startRow + 1)
         for r in startRow...endRow {
+            // COORD_EXACT: TOP_LEFT/BOTTOM_RIGHT name the corners of the whole
+            // viewport and ignore x and y, which read the full screen for
+            // every row and left the wrapped-link resolver nothing to stitch.
             let sel = ghostty_selection_s(
-                top_left: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: UInt32(r)),
-                bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: lastCol, y: UInt32(r)),
+                top_left: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_EXACT, x: 0, y: UInt32(r)),
+                bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_EXACT, x: lastCol, y: UInt32(r)),
                 rectangle: false
             )
             var text = ghostty_text_s()
@@ -757,10 +770,36 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
         if isCmdClick {
             let openExternally = event.modifierFlags.contains(.shift)
             DispatchQueue.main.async { [weak self] in
-                guard let self, !self.openURLHandledForCurrentClick else { return }
+                guard let self else { return }
+                if self.openURLHandledForCurrentClick {
+                    LinkOpenLog.log("cmd_click.fallback", ["result": .id("ghostty_handled")])
+                    return
+                }
                 if let resolved = self.resolveWrappedLink(rawURL: nil) {
                     self.openURLHandledForCurrentClick = true
-                    GhosttyRuntime.shared.onOpenURL?(resolved, openExternally, self.clickedPaneID())
+                    if let handler = GhosttyRuntime.shared.onOpenURL {
+                        let paneID = self.clickedPaneID()
+                        LinkOpenLog.log("cmd_click.fallback", [
+                            "result": .id("open"),
+                            "resolved": .link(resolved), "pane": .id(paneID),
+                            "external": .bool(openExternally),
+                            "col": .int(self.lastMouseCell?.col), "row": .int(self.lastMouseCell?.row),
+                        ])
+                        handler(resolved, openExternally, paneID)
+                    } else {
+                        LinkOpenLog.log("cmd_click.fallback", [
+                            "result": .id("no_handler"),
+                            "resolved": .link(resolved),
+                            "external": .bool(openExternally),
+                            "col": .int(self.lastMouseCell?.col), "row": .int(self.lastMouseCell?.row),
+                        ])
+                    }
+                } else {
+                    LinkOpenLog.log("cmd_click.fallback", [
+                        "result": .id("no_link"),
+                        "external": .bool(openExternally),
+                        "col": .int(self.lastMouseCell?.col), "row": .int(self.lastMouseCell?.row),
+                    ])
                 }
             }
         }
@@ -924,6 +963,40 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
         return ghostty_surface_binding_action(surface, binding, UInt(binding.utf8.count))
     }
 
+    /// Encodes raw bytes as a Ghostty `text:` keybind action so escape
+    /// sequences reach the PTY verbatim without bracketed-paste wrapping or
+    /// ESC sanitization (which `ghostty_surface_text` performs).
+    static func ghosttyBindingTextAction(for raw: String) -> String {
+        var encoded = "text:"
+        for byte in raw.utf8 {
+            switch byte {
+            case 0x5c: // '\'
+                encoded += "\\\\"
+            case 0x20...0x7e:
+                encoded.append(Character(UnicodeScalar(byte)))
+            default:
+                encoded += String(format: "\\x%02x", byte)
+            }
+        }
+        return encoded
+    }
+
+    func sendText(_ text: String) {
+        guard let surface else { return }
+        text.withCString { ptr in
+            ghostty_surface_text(surface, ptr, UInt(text.utf8.count))
+        }
+    }
+
+    @discardableResult
+    func sendEscapeSequence(_ seq: String) -> Bool {
+        guard let surface else { return false }
+        let action = Self.ghosttyBindingTextAction(for: seq)
+        return action.withCString { ptr in
+            ghostty_surface_binding_action(surface, ptr, UInt(action.utf8.count))
+        }
+    }
+
     @discardableResult
     func handleControlTab(_ event: NSEvent) -> Bool {
         guard let tabAction = event.controlTabAction else { return false }
@@ -940,9 +1013,7 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
             return true
         }
         let seq = tabAction.kittyEscapeSequence
-        seq.withCString { ptr in
-            ghostty_surface_text(surface, ptr, UInt(seq.utf8.count))
-        }
+        _ = sendEscapeSequence(seq)
         onNavigationHint?()
         return true
     }
@@ -966,6 +1037,17 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
                 keyCode: event.keyCode
             ) {
                 return performFontZoomAction(action)
+            }
+            if TerminalCommandKeyPolicy.terminalTakes(
+                charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+                hasCommand: true,
+                hasShift: mods.contains(.shift),
+                hasControl: mods.contains(.control),
+                hasOption: mods.contains(.option)
+            ) {
+                // Sent to ikesu before the Edit menu's Undo can take it.
+                keyDown(with: event)
+                return true
             }
             return false
         }
@@ -1283,6 +1365,17 @@ final class GhosttyTerminalSurface: @preconcurrency TerminalSurface {
     @discardableResult
     func performFontZoomAction(_ action: BrowserZoomAction) -> Bool {
         terminalView.performFontZoomAction(action)
+    }
+
+    /// Writes a raw escape sequence to the program in the terminal verbatim
+    /// (bypassing Ghostty's paste/text ESC sanitization).
+    func sendEscapeSequence(_ seq: String) {
+        _ = terminalView.sendEscapeSequence(seq)
+    }
+
+    /// Writes text to the program in the terminal as pasted/typed text.
+    func sendText(_ text: String) {
+        terminalView.sendText(text)
     }
 }
 

@@ -34,11 +34,23 @@ func (a *App) configuredKey(k uv.Key, prefix bool) bool {
 			return true
 		}
 	}
+	if action := a.viewKeyAction; action != nil && !prefix {
+		// The display client's own config gave this key the action.
+		a.viewKeyAction = nil
+		return a.runViewKeyAction(action, k)
+	}
 	names := make([]string, 0, len(config.ActionDefaults))
 	for name := range config.ActionDefaults {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	// A binding the user wrote wins over a default on the same chord (an
+	// explicit new_tab = "prefix+m" over main_menu's default).
+	sort.SliceStable(names, func(i, j int) bool {
+		_, iSet := a.sidebarConfig.Keys.Actions[names[i]]
+		_, jSet := a.sidebarConfig.Keys.Actions[names[j]]
+		return iSet && !jSet
+	})
 	for _, name := range names {
 		if strings.HasPrefix(name, "navigate_") || (name == "remote_image_paste" || name == "fullscreen" || name == "workspace_search") {
 			continue
@@ -65,9 +77,19 @@ func (a *App) configAction(name string, k uv.Key) bool {
 	if a.workspaceNavigate && !strings.HasPrefix(name, "focus_pane_") && name != "workspace_picker" && name != "cycle_pane_next" && name != "cycle_pane_previous" {
 		a.workspaceNavigate = false
 	}
+	if name != "next_workspace" && name != "previous_workspace" && a.sidebarHeadingFocus != "" {
+		a.sidebarHeadingFocus = ""
+		a.dirty = true
+	}
 	switch name {
 	case "toggle_right_sidebar":
 		_ = a.exec(model.CmdToggleRightSidebar{})
+	case "toggle_right_sidebar_visible":
+		a.toggleRightSidebarVisible()
+	case "toggle_sidebar_visible":
+		a.toggleSidebarVisible()
+	case "zoom_focus_cycle":
+		a.zoomFocusCycle()
 	case "resize_mode":
 		a.resizeMode = !a.resizeMode
 		a.dirty = true
@@ -75,9 +97,9 @@ func (a *App) configAction(name string, k uv.Key) bool {
 		dirs := map[string]layout.NavDir{"swap_pane_left": layout.NavLeft, "swap_pane_down": layout.NavDown, "swap_pane_up": layout.NavUp, "swap_pane_right": layout.NavRight}
 		_ = a.exec(model.CmdSwapDir{Pane: a.focusedPane(), Dir: dirs[name]})
 	case "previous_workspace":
-		a.cycleWorkspace(-1)
+		a.cycleSidebarStop(-1)
 	case "next_workspace":
-		a.cycleWorkspace(1)
+		a.cycleSidebarStop(1)
 	case "switch_workspace":
 		order := a.visibleWorkspaceOrder()
 		i := int(k.Code - '1')
@@ -122,7 +144,7 @@ func (a *App) configAction(name string, k uv.Key) bool {
 	case "previous_agent", "next_agent", "focus_agent":
 		a.configAgentFocus(name, k)
 	default:
-		codes := map[string]rune{"help": '?', "settings": 's', "detach": 'q', "reload_config": 'R', "workspace_picker": 'w', "goto": 'g', "new_workspace": 'N', "new_worktree": 'G', "rename_workspace": 'W', "close_workspace": 'D', "rename_tab": 'T', "previous_tab": 'p', "next_tab": 'n', "close_tab": 'X', "focus_pane_left": 'h', "focus_pane_down": 'j', "focus_pane_up": 'k', "focus_pane_right": 'l', "cycle_pane_next": uv.KeyTab, "cycle_pane_previous": uv.KeyTab, "close_pane": 'x', "zoom": 'z', "resize_mode": 'r', "toggle_sidebar": 'b'}
+		codes := map[string]rune{"help": '?', "settings": 's', "detach": 'q', "reload_config": 'R', "workspace_picker": 'w', "main_menu": 'm', "goto": 'g', "new_workspace": 'N', "new_worktree": 'G', "rename_workspace": 'W', "close_workspace": 'D', "rename_tab": 'T', "previous_tab": 'p', "next_tab": 'n', "close_tab": 'X', "focus_pane_left": 'h', "focus_pane_down": 'j', "focus_pane_up": 'k', "focus_pane_right": 'l', "cycle_pane_next": uv.KeyTab, "cycle_pane_previous": uv.KeyTab, "close_pane": 'x', "zoom": 'z', "resize_mode": 'r', "toggle_sidebar": 'b'}
 		code, ok := codes[name]
 		if !ok {
 			return false

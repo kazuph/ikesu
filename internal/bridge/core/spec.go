@@ -436,8 +436,8 @@ func BuildDialogSpec(decision api.Decision, machine Machine, queueRemaining int,
 
 	media := DiscoverRichContent(title, body, decision.Options)
 	mediaSeen := make(map[string]bool)
-	mediaSources := make([]string, 0, len(media.Links)+len(media.Images)+len(media.Videos)+len(media.Pages))
-	for _, group := range [][]string{media.Links, media.Images, media.Videos, media.Pages} {
+	mediaSources := make([]string, 0, len(media.Links)+len(media.Images)+len(media.Videos)+len(media.Audios)+len(media.Pages))
+	for _, group := range [][]string{media.Links, media.Images, media.Videos, media.Audios, media.Pages} {
 		for _, item := range group {
 			if !mediaSeen[item] {
 				mediaSeen[item] = true
@@ -459,13 +459,19 @@ func BuildDialogSpec(decision api.Decision, machine Machine, queueRemaining int,
 		if o.Preview != nil {
 			prev = strings.TrimRightFunc(*o.Preview, unicode.IsSpace)
 		}
-		opts = append(opts, SpecOption{
+		opt := SpecOption{
 			ID:                 o.ID,
 			Label:              label,
 			Description:        desc,
 			Preview:            prev,
 			PreviewUnavailable: o.PreviewUnavailable,
-		})
+		}
+		if o.Group != "" {
+			opt.Group = o.Group
+			opt.GroupLabel = o.GroupLabel
+			opt.ChoiceLabel = o.ChoiceLabel()
+		}
+		opts = append(opts, opt)
 	}
 
 	var explanation, cmdNote, warning string
@@ -487,6 +493,8 @@ func BuildDialogSpec(decision api.Decision, machine Machine, queueRemaining int,
 
 	displayBody := ""
 	if decision.Kind != "command_guard" {
+		// Audio paths stay in the body: a panel from before audio tabs lists
+		// them only there.
 		localMedia := make([]string, 0, len(media.Images)+len(media.Videos)+len(media.Pages))
 		localMedia = append(localMedia, media.Images...)
 		localMedia = append(localMedia, media.Videos...)

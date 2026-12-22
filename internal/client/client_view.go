@@ -8,6 +8,7 @@ import (
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/render"
 	"image"
+	"os"
 	"reflect"
 	"sort"
 )
@@ -45,6 +46,9 @@ func (m *machineClient) currentClientView() api.ClientView {
 		}
 		sort.Strings(view.PaneIDs)
 		view.WorkspacePaneIDs = workspacePaneIDs(state, ws)
+		if focused := state.FocusedPane(); focused > 0 {
+			view.FocusedPaneID = fmt.Sprintf("p%d", focused)
+		}
 	}
 	return view
 }
@@ -146,6 +150,9 @@ func (m *machineClient) reportClientFocus() {
 	m.publishClientView(view)
 }
 
+// desktopAppInstance marks this terminal as the one an Ikesu.app window runs.
+var desktopAppInstance = os.Getenv("IKESU_DESKTOP_APP_INSTANCE")
+
 func (m *machineClient) publishClientView(view api.ClientView) {
 	local := m.endpoints["local"]
 	if local == nil || local.connection == nil {
@@ -155,6 +162,7 @@ func (m *machineClient) publishClientView(view api.ClientView) {
 	if !endpoint.Allows(c.writer.available, 1, c.writer.methods, "client_view") {
 		return
 	}
+	view.DesktopApp = desktopAppInstance
 	if c == m.clientViewConnection && reflect.DeepEqual(m.lastClientView, &view) {
 		return
 	}

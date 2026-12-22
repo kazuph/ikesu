@@ -197,7 +197,9 @@ func slackRetryAfter(header http.Header) time.Duration {
 	if err != nil {
 		return time.Second
 	}
-	return time.Duration(min(seconds, 30)) * time.Second
+	// Retrying before Slack allows it only uses up the attempts; the wait can
+	// be cancelled, so follow the header. The bound keeps a bad value sane.
+	return time.Duration(min(seconds, 3600)) * time.Second
 }
 
 // AuthTest calls auth.test and returns the bot user ID.

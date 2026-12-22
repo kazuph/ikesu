@@ -19,6 +19,8 @@ type Config struct {
 	DangerWords       []string `toml:"danger_words"`
 	ProtectedPatterns []string `toml:"protected_patterns"`
 	WranglerAllow     []string `toml:"wrangler_allow"`
+	// AWSSpaceProfiles は使わない（2026-12-16 から、aws のプロファイルは設定に書かず確認のたびに選ぶ）。
+	// サーバーとペインの間で受け渡す方針の JSON の形を、バージョンの違うもの同士で保つために残している。
 	AWSSpaceProfiles  []string `toml:"aws_space_profiles"`
 	AskTimeoutSeconds *int     `toml:"ask_timeout_seconds"`
 }
@@ -43,14 +45,24 @@ func defaults(v, d []string) []string {
 	return v
 }
 func (c Config) Commands() []string {
-	return defaults(c.Targets, strings.Fields("rm rmdir rimraf trash mv dd mkfs fdisk diskutil format parted gparted git gh curl wget http https aws npm npx pnpm pnpx yarn bun bunx deno cargo env arch firebase vercel flyctl fly wrangler sqlite3 psql mysql netlify railway render amplify cdk serverless sls pulumi terraform ikesu herdr touch tee cp ln"))
+	if c.Targets != nil {
+		return c.Targets
+	}
+	commands := strings.Fields("rm rmdir rimraf trash mv dd mkfs fdisk diskutil format parted gparted git gh curl wget http https npm npx pnpm pnpx yarn bun bunx deno cargo env arch vercel sqlite3 psql mysql netlify railway render amplify cdk serverless sls ikesu herdr touch tee cp ln")
+	for _, rule := range targetRules {
+		commands = append(commands, rule.names...)
+	}
+	return commands
 }
 
 type Input struct {
-	spaceMultiCommand  bool
-	SpaceIdentity      *api.GuardIdentityResult  `json:"-"`
-	VerifiedOutside    *Marker                   `json:"-"`
-	ApprovedInvocation func(string, string) bool `json:"-"`
+	targetAssignmentsKnown bool     // whether the shell call supplied assignment provenance
+	workspaceAssignments   []string // TF_WORKSPACE values attached to that call only
+	proxyEnvUncertain      bool
+	spaceMultiCommand      bool
+	SpaceIdentity          *api.GuardIdentityResult  `json:"-"`
+	VerifiedOutside        *Marker                   `json:"-"`
+	ApprovedInvocation     func(string, string) bool `json:"-"`
 	// RevokeApproval は、承認のあとで中身が変わった判断待ち（id）の承認をサーバーで無効にする。
 	RevokeApproval       func(string) bool       `json:"-"`
 	ShellParentDirenv    func() (string, string) `json:"-"`
@@ -87,7 +99,9 @@ type Input struct {
 	scriptLine           uint
 	scriptKnownArgs      []string
 	scriptUnknownCommand bool
-	callOffset           int // lineCommands が解析した文字列の中での、この命令の位置（表示用の行の割り当て専用）
+	callEnd              int    // End of a direct command in RawLine.
+	dangerLine           string // RawLine with confirmed local AWS calls blanked for danger words.
+	callOffset           int    // lineCommands が解析した文字列の中での、この命令の位置（表示用の行の割り当て専用）
 	judgement            *lineJudgement
 	TriggerCommand       string            `json:"-"` // Display only; never used by policy or approval keys.
 	CwdUncertain         bool              `json:"-"`
@@ -265,15 +279,18 @@ func classifyRules(c Config, i Input) Verdict {
 		return result("block", "wildcard", "宛先 '*' は --room を付けても room 内に限定されず、全agentへ一斉配信されます。これは承認では解除できません。")
 	}
 	if rest, ok := sandboxArgs(cmd, a); ok {
-		if inner, widen := sandboxInner(rest); widen != "" {
-			return askAt("sandbox-widen", "箱を広げる "+widen+" を付けた ikesu guard sandbox は、箱の中のコマンドを外への通信（--port N はどのホストの N 番へも）や作業ツリーの外への書き込みに使えるため承認が必要です。", TierL3, DestUnknown)
-		} else if len(inner) > 0 {
-			// 箱の中のコマンドも、箱の外と同じく判定する（包むだけで判定を抜けられないように）。
+		inner, widen := sandboxInner(rest)
+		if len(inner) > 0 {
 			in := i
 			in.Command, in.Args = inner[0], inner[1:]
 			v := classifyRules(c, in)
-			v.GrantClass = "" // Direct exec has no parsed inner command for an impact check.
-			return v
+			if widen == "" || blocksRun(v.Decision) {
+				v.GrantClass = ""
+				return v
+			}
+		}
+		if widen != "" {
+			return askAt("sandbox-widen", "箱を広げる "+widen+" を付けた ikesu guard sandbox は、箱の中のコマンドを外への通信（--port N はどのホストの N 番へも）や作業ツリーの外への書き込みに使えるため承認が必要です。", TierL3, DestUnknown)
 		}
 	}
 	// zsh の set -k は INTERACTIVE_COMMENTS なので、zsh の行では止めない。
@@ -309,20 +326,31 @@ func classifyRules(c Config, i Input) Verdict {
 	if v, ok := wideScan(i); ok {
 		return v
 	}
+	if v, ok := targetRequired(i); ok {
+		return v
+	}
 	allow := result("allow", "default", "")
-	// A direct `wrangler types` skips the generic --local match so that only
-	// wranglerLocalOnly decides it (a `--local` there is not a types option).
-	if cmd == "sqlite3" || localWrangler(i) && !(cmd == "wrangler" && arg(a, 0) == "types") {
+	if cmd == "sqlite3" {
 		return allow
 	}
-	if d1(i) {
-		if exactD1Help(i) || readonlySQL(sqlArgument(a)) && !fileSQL(a) {
+	if name, args := cloudCommand(cmd, a); name == "wrangler" {
+		w := wranglerTarget(args)
+		if w.local && (w.d1 || w.command == "dev") {
 			return allow
 		}
-		return destinationAsk(i, "d1-sql-write", "D1 への書き込み SQL は確認が必要です")
+		if w.d1 {
+			if w.help || len(w.sql) == 1 && readonlySQL(w.sql[0]) && !fileSQL(args) {
+				return allow
+			}
+			return destinationAsk(i, "d1-sql-write", "D1 への書き込み SQL は確認が必要です")
+		}
 	}
+
 	// deploy/publish の語があっても、下の規則（削除・外向き・SQL など）は必ず評価する。
 	rest := commandRules(c, i, cmd, a)
+	if blocksRun(rest.Decision) || rest.Rule == awsEmulatorRule {
+		return rest
+	}
 	if danger(c, i) {
 		own := i
 		own.RawLine = ""
@@ -399,7 +427,7 @@ func commandRules(c Config, i Input, cmd string, a []string) Verdict {
 			return askAt("http-write", "HTTPの書き込みには承認が必要です。", tier, DestHTTP)
 		}
 	case "aws":
-		return awsAsk(c, i)
+		return awsAsk(i)
 	case "wrangler":
 		// types (and its --check) reads the config and asks a workerd it starts
 		// on localhost; on 2026-11-26 it succeeded under sandbox-exec with every
@@ -747,7 +775,11 @@ func hasDangerWord(c Config, i Input) bool {
 		i.RawLine = ""
 		i.Args = i.scriptKnownArgs
 	}
-	for _, w := range strings.FieldsFunc(strings.ToLower(i.Line()), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+	line := i.Line()
+	if i.RawLine != "" && i.dangerLine != "" {
+		line = i.dangerLine
+	}
+	for _, w := range strings.FieldsFunc(strings.ToLower(line), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
 		if has(defaults(c.DangerWords, []string{"publish", "deploy"}), w) {
 			return true
 		}

@@ -88,7 +88,8 @@ func TestViewerWorkspaceRoundTripKeepsLastInputSize(t *testing.T) {
 		keys   string
 		target int
 	}{{large, "\x1b2", 1}, {large, "\x1b1", 0}, {small, "\x1b1", 0}, {small, "\x1b2", 1},
-		{large, "\x02o", 1}, {large, "\x02o", 0}, {small, "\x02o", 0}, {small, "\x02o", 1}} {
+		// Wrapping to the first space passes the "spaces" heading first.
+		{large, "\x02o", 1}, {large, "\x02o\x02o", 0}, {small, "\x02o\x02o", 0}, {small, "\x02o", 1}} {
 		visit.viewer.Input(a, []byte(visit.keys))
 		if visit.viewer.workspace != a.st.Workspaces[visit.target].ID {
 			t.Fatalf("workspace %d was not selected", visit.target)

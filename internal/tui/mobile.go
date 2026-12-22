@@ -3,8 +3,8 @@ package tui
 import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/kazuph/ikesu/internal/input"
-	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/render"
+	"github.com/kazuph/ikesu/internal/sidebarplugin"
 )
 
 func (a *App) mobileMouse(ev input.Event) bool {
@@ -12,6 +12,11 @@ func (a *App) mobileMouse(ev input.Event) bool {
 		return false
 	}
 	m := ev.Mouse
+	if a.mobileSwitcher && (a.sidebarGesture != nil || a.sidebarBar != nil) {
+		// A press in the switcher keeps its motion and release.
+		a.switcherSidebarMouse(ev)
+		return true
+	}
 	if pointIn(m.X, m.Y, render.MobileSwitchRect(a.st)) {
 		if ev.Kind == input.KindMouseClick && m.Button == uv.MouseLeft {
 			a.mobileSwitcher = !a.mobileSwitcher
@@ -22,72 +27,64 @@ func (a *App) mobileMouse(ev input.Event) bool {
 		return true
 	}
 	if !a.mobileSwitcher {
-		return m.Y < 2
-	}
-	if ev.Kind == input.KindMouseWheel {
-		if m.Button == uv.MouseWheelUp {
-			a.mobileScroll -= 2
-		} else if m.Button == uv.MouseWheelDown {
-			a.mobileScroll += 2
+		if ev.Kind == input.KindMouseClick && m.Button == uv.MouseLeft && pointIn(m.X, m.Y, render.MobileTabLabelRect(a.st)) {
+			// The header has no tab strip: its tab label moves to the next tab.
+			a.cycleTab(1)
 		}
-		rows := render.MobileRowsWithCollapsedOyagoi(a.st, a.mainMenuItems(), a.oyagoiWorkspace, a.oyagoiForeignName, a.oyagoiCollapsed, a.oyagoiGeneration)
-		a.mobileScroll = max(0, min(a.mobileScroll, max(0, len(rows)-render.MobileViewport(a.st).H)))
+		return m.Y < render.MobileHeaderRows
 	}
-	if ev.Kind == input.KindMouseClick && m.Button == uv.MouseLeft {
-		viewport := render.MobileViewport(a.st)
-		if pointIn(m.X, m.Y, viewport) {
-			rows := render.MobileRowsWithCollapsedOyagoi(a.st, a.mainMenuItems(), a.oyagoiWorkspace, a.oyagoiForeignName, a.oyagoiCollapsed, a.oyagoiGeneration)
-			index := m.Y - viewport.Y + max(0, min(a.mobileScroll, max(0, len(rows)-viewport.H)))
-			if index < len(rows) {
-				row := rows[index]
-				switch row.Kind {
-				case render.RowMobileOyagoi:
-					if a.machineRequest != nil {
-						if err := a.machineRequest("oyagoi:toggle"); err != nil {
-							a.worktreeError(err)
-						}
-					}
-				case render.RowMobileForeignOyagoi:
-					if a.oyagoiForeignOnline && a.machineRequest != nil {
-						if err := a.machineRequest("oyagoi:select"); err != nil {
-							a.worktreeError(err)
-						} else {
-							a.mobileSwitcher = false
-						}
-					}
-				case render.RowMobileNewWorkspace:
-					a.mobileSwitcher = false
-					a.newWorkspace()
-				case render.RowMobileNewTab:
-					a.mobileSwitcher = false
-					a.newTabNameDialog()
-				case render.RowMobileTab:
-					a.mobileSwitcher = false
-					_ = a.exec(model.CmdSelectTab{Workspace: a.st.Active, Tab: row.Line})
-				case render.RowMobileMenuItem:
-					item := a.mainMenuItems()[row.Line]
-					if !item.Separator && !item.Disabled {
-						a.mobileSwitcher = false
-						a.openMainMenu(0, 0)
-						a.activateMenu(row.Line)
-					}
-				case render.RowSection:
-					a.toggleSection(row.Section)
-				case render.RowWorkspace, render.RowGit:
-					// As in the sidebar: a tap on the space already shown opens its menu.
-					active := row.Ws == a.st.Active
-					a.mobileSwitcher = false
-					if active {
-						a.openWorkspaceMenu(m.X, m.Y, row.Ws)
-					} else {
-						_ = a.exec(model.CmdSelectWorkspace{Index: row.Ws})
-					}
-				case render.RowAgent, render.RowSep, render.RowTitle, render.RowRule,
-					render.RowBlank, render.RowCardBlank, render.RowJob, render.RowMobileSpaces,
-					render.RowMobileTabs, render.RowMobileMenu:
-				}
-			}
+	if m.Y < render.MobileHeaderRows {
+		// The open switcher's header reads "switch / × close": a tap closes it.
+		if ev.Kind == input.KindMouseClick && m.Button == uv.MouseLeft {
+			a.mobileSwitcher = false
 		}
+		return true
 	}
+	a.switcherSidebarMouse(ev)
 	return true
+}
+
+// switcherSidebarMouse hands the open switcher's mouse to the regular left
+// sidebar's handlers, in the geometry the switcher draws it with. Choosing a
+// space or pane, or opening a menu or dialog, closes the switcher.
+func (a *App) switcherSidebarMouse(ev input.Event) {
+	rect := render.MobileSwitcherRect(a.st)
+	ev.Mouse.Y -= rect.Y
+	active, pane, menu, dialog := a.st.Active, a.focusedPane(), a.menu, a.dialog
+	deferred := a.deferResize
+	a.deferResize = true
+	a.switcherGeometry = true
+	restore := render.UseSwitcherSidebar(a.st, a.sidebarPanel(sidebarplugin.Left))
+	switch {
+	case a.sidebarBar != nil:
+		a.sidebarScrollbarMouse(ev)
+	case a.sidebarGesture != nil:
+		a.sidebarGestureMouse(ev)
+	default:
+		switch ev.Kind {
+		case input.KindMouseClick:
+			a.sidebarClick(ev.Mouse)
+		case input.KindMouseWheel:
+			a.wheel(ev.Mouse)
+		case input.KindKey, input.KindMouseRelease, input.KindMouseMotion, input.KindPaste, input.KindFocus,
+			input.KindBlur, input.KindUnknown, input.KindTerminalReport, input.KindKeyRelease:
+		}
+	}
+	restore()
+	a.switcherGeometry = false
+	a.deferResize = deferred
+	if !deferred {
+		a.flushResize()
+	}
+	if a.switcherPreferences {
+		a.switcherPreferences = false
+		a.saveViewPreferences()
+	}
+	if a.menu != nil && a.menu != menu {
+		// Menus open where the press was on screen.
+		a.menu.m.Y += rect.Y
+	}
+	if a.st.Active != active || a.focusedPane() != pane || a.menu != nil && a.menu != menu || a.dialog != nil && a.dialog != dialog {
+		a.mobileSwitcher = false
+	}
 }

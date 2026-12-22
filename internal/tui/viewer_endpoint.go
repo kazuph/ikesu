@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"time"
 
 	"github.com/kazuph/ikesu/internal/input"
 	"github.com/kazuph/ikesu/internal/model"
@@ -45,6 +46,9 @@ func (v *Viewer) SelectWorkspace(a *App, id int) bool {
 		if workspace.ID == id {
 			v.with(a, func(ui *App) {
 				before := ui.currentSizeTab()
+				// A space chosen in the client's composed list closes the
+				// narrow switcher it was chosen from.
+				ui.mobileSwitcher = false
 				_ = ui.exec(model.CmdSelectWorkspace{Index: index})
 				if ui.currentSizeTab() != before || v.mobileAutoFit() {
 					v.sizeOnTabEntry(ui, before)
@@ -58,17 +62,29 @@ func (v *Viewer) SelectWorkspace(a *App, id int) bool {
 
 // NewWorkspace creates a workspace using this viewer's current selection and cwd.
 func (v *Viewer) NewWorkspace(a *App) {
-	v.with(a, func(ui *App) { ui.newWorkspace() })
+	v.with(a, func(ui *App) { ui.mobileSwitcher = false; ui.newWorkspace() })
 }
 
 // NewSectionWorkspace creates a workspace in the requested sidebar section.
 func (v *Viewer) NewSectionWorkspace(a *App, section model.Section) {
-	v.with(a, func(ui *App) { ui.newSectionWorkspace(section) })
+	v.with(a, func(ui *App) { ui.mobileSwitcher = false; ui.newSectionWorkspace(section) })
 }
 
 // ToggleSection folds or unfolds a sidebar section regardless of scroll offset.
 func (v *Viewer) ToggleSection(a *App, section model.Section) {
 	v.with(a, func(ui *App) { ui.toggleSection(section) })
+}
+
+// SetCommandHeld starts or ends the ⌘ hints of this display (its client
+// was told ⌘ alone is held, and draws no sidebar of its own).
+func (v *Viewer) SetCommandHeld(a *App, held bool) {
+	v.with(a, func(ui *App) { ui.setCommandHeld(held, time.Now()) })
+}
+
+// TogglePanelSection folds or opens a plugin's section by its Key, as
+// clicking its heading does.
+func (v *Viewer) TogglePanelSection(a *App, key string) {
+	v.with(a, func(ui *App) { ui.togglePanelSection(key) })
 }
 
 func (v *Viewer) HasWorkspace(a *App, id int, generation string) bool {

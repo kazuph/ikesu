@@ -21,6 +21,9 @@ var markers = map[string]bool{
 	"IKESU_WORKSPACE_ID":        true,
 	"IKESU_ORIGINAL_EXECUTABLE": true,
 	"IKESU_RETAINED_REEXEC":     true,
+	// Only the terminal Ikesu.app runs carries it; a server or pane it starts
+	// must not, or a client in a pane would pass for the app's own terminal.
+	"IKESU_DESKTOP_APP_INSTANCE": true,
 }
 
 // GuardPathPin is shared by the shell startup and prompt hooks.

@@ -96,6 +96,19 @@ type AppState struct {
 	// from that screen's size. It hides the right sidebar without touching
 	// its saved mode or width. Older servers never set it.
 	Portrait bool `json:"-"`
+
+	// BrowserOpen holds the spaces whose desktop browser (Ikesu.app) the
+	// server's browser commands left open. It is the same for every screen.
+	BrowserOpen map[WorkspaceID]bool `json:",omitempty"`
+	// BrowserGeneration counts the changes to BrowserOpen.
+	BrowserGeneration uint64 `json:",omitempty"`
+	// BrowserBeside is this screen's own: it is Ikesu.app's terminal, so the
+	// browser opened for the displayed space takes columns beside it.
+	BrowserBeside bool `json:",omitempty"`
+	// RightSidebarBrowserShown is this screen's own: the BrowserGeneration at
+	// which the user showed the right sidebar again while the browser hid it.
+	RightSidebarBrowserShown uint64 `json:",omitempty"`
+
 	// PaneLabels holds optional API-assigned pane names (pane.rename).
 	PaneLabels            map[PaneID]string
 	PaneGenerations       map[PaneID]string `json:"-"`
@@ -340,6 +353,20 @@ type (
 	CmdCyclePane struct{ Next bool }
 	// CmdToggleSidebar toggles the sidebar.
 	CmdToggleSidebar struct{}
+	// CmdSetSidebars puts both sidebars in a given state at once (the focus
+	// mode hides them and later restores what they were).
+	// CmdToggleRightSidebarVisible opens or closes the right sidebar: shown
+	// in any mode it is hidden; hidden (or hidden by the browser) it opens in
+	// OpenMode ("" or "compact").
+	CmdToggleRightSidebarVisible struct{ OpenMode string }
+	// CmdToggleSidebarVisible opens or closes the left sidebar (two states;
+	// it opens collapsed when OpenCollapsed).
+	CmdToggleSidebarVisible struct{ OpenCollapsed bool }
+	CmdSetSidebars          struct {
+		SidebarVisible, SidebarHidden bool
+		RightSidebarMode              string
+		RightSidebarBrowserShown      uint64
+	}
 	// CmdResize records the outer terminal size.
 	CmdResize struct{ Cols, Rows int }
 	// CmdInput feeds bytes to a pane.
@@ -532,36 +559,39 @@ type ApplyOutcome struct {
 	PaneIDs []int
 }
 
-func (CmdNewWorkspace) isCommand()    {}
-func (CmdRenameWorkspace) isCommand() {}
-func (CmdNewTab) isCommand()          {}
-func (CmdSelectTab) isCommand()       {}
-func (CmdRenameTab) isCommand()       {}
-func (CmdCloseTab) isCommand()        {}
-func (CmdRenamePane) isCommand()      {}
-func (CmdSplitPane) isCommand()       {}
-func (CmdCloseWorkspace) isCommand()  {}
-func (CmdSelectWorkspace) isCommand() {}
-func (CmdSplitFocused) isCommand()    {}
-func (CmdClosePane) isCommand()       {}
-func (CmdFocusPane) isCommand()       {}
-func (CmdFocusDir) isCommand()        {}
-func (CmdCyclePane) isCommand()       {}
-func (CmdToggleSidebar) isCommand()   {}
-func (CmdResize) isCommand()          {}
-func (CmdInput) isCommand()           {}
-func (CmdQuit) isCommand()            {}
-func (CmdPaneExited) isCommand()      {}
-func (CmdSplitImplicit) isCommand()   {}
-func (CmdArrange) isCommand()         {}
-func (CmdZoomPane) isCommand()        {}
-func (CmdResizePane) isCommand()      {}
-func (CmdFocusPaneDir) isCommand()    {}
-func (CmdSwapPanes) isCommand()       {}
-func (CmdSwapDir) isCommand()         {}
-func (CmdMovePane) isCommand()        {}
-func (CmdSetSplitRatio) isCommand()   {}
-func (CmdApplyLayout) isCommand()     {}
+func (CmdNewWorkspace) isCommand()              {}
+func (CmdRenameWorkspace) isCommand()           {}
+func (CmdNewTab) isCommand()                    {}
+func (CmdSelectTab) isCommand()                 {}
+func (CmdRenameTab) isCommand()                 {}
+func (CmdCloseTab) isCommand()                  {}
+func (CmdRenamePane) isCommand()                {}
+func (CmdSplitPane) isCommand()                 {}
+func (CmdCloseWorkspace) isCommand()            {}
+func (CmdSelectWorkspace) isCommand()           {}
+func (CmdSplitFocused) isCommand()              {}
+func (CmdClosePane) isCommand()                 {}
+func (CmdFocusPane) isCommand()                 {}
+func (CmdFocusDir) isCommand()                  {}
+func (CmdCyclePane) isCommand()                 {}
+func (CmdToggleSidebar) isCommand()             {}
+func (CmdSetSidebars) isCommand()               {}
+func (CmdToggleRightSidebarVisible) isCommand() {}
+func (CmdToggleSidebarVisible) isCommand()      {}
+func (CmdResize) isCommand()                    {}
+func (CmdInput) isCommand()                     {}
+func (CmdQuit) isCommand()                      {}
+func (CmdPaneExited) isCommand()                {}
+func (CmdSplitImplicit) isCommand()             {}
+func (CmdArrange) isCommand()                   {}
+func (CmdZoomPane) isCommand()                  {}
+func (CmdResizePane) isCommand()                {}
+func (CmdFocusPaneDir) isCommand()              {}
+func (CmdSwapPanes) isCommand()                 {}
+func (CmdSwapDir) isCommand()                   {}
+func (CmdMovePane) isCommand()                  {}
+func (CmdSetSplitRatio) isCommand()             {}
+func (CmdApplyLayout) isCommand()               {}
 
 // Effect is a side effect the runtime must perform after Apply.
 type Effect interface{ isEffect() }

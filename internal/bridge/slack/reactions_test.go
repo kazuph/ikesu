@@ -35,7 +35,8 @@ func TestPostReactionRetries(t *testing.T) {
 	}{
 		{name: "rate limited", status: 429, retryAfter: "2", failures: 1, wantAttempts: 2, wantDelay: 2 * time.Second},
 		{name: "default rate limit delay", status: 429, failures: 1, wantAttempts: 2, wantDelay: time.Second},
-		{name: "capped rate limit delay", status: 429, retryAfter: "60", failures: 1, wantAttempts: 2, wantDelay: 30 * time.Second},
+		{name: "long rate limit delay", status: 429, retryAfter: "120", failures: 1, wantAttempts: 2, wantDelay: 120 * time.Second},
+		{name: "capped rate limit delay", status: 429, retryAfter: "999999", failures: 1, wantAttempts: 2, wantDelay: time.Hour},
 		{name: "server unavailable", status: 503, failures: 1, wantAttempts: 2, wantDelay: 200 * time.Millisecond},
 		{name: "retries exhausted", code: "internal_error", failures: 10, wantAttempts: 4, wantDelay: 200 * time.Millisecond, wantStop: true},
 		{name: "permanent failure", code: "invalid_name", failures: 10, wantAttempts: 1, wantStop: true},
