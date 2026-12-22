@@ -5,46 +5,13 @@ import Foundation
 public enum YunomiMarkdownPolicy {
     /// Returns the local filesystem path if `rawURL` points to a local `.md` or `.markdown` file.
     public static func localMarkdownFilePath(from rawURL: String) -> String? {
-        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") {
-            return nil
-        }
+        guard let path = LocalFileLinkPolicy.localFilePath(from: rawURL), isMarkdownFile(atPath: path) else { return nil }
+        return path
+    }
 
-        let path: String
-        if trimmed.hasPrefix("file://") {
-            if let url = URL(string: trimmed), url.isFileURL, !url.path.isEmpty {
-                path = url.path
-            } else {
-                var dropped = String(trimmed.dropFirst("file://".count))
-                if let hashIdx = dropped.firstIndex(of: "#") {
-                    dropped = String(dropped[..<hashIdx])
-                }
-                if let queryIdx = dropped.firstIndex(of: "?") {
-                    dropped = String(dropped[..<queryIdx])
-                }
-                path = dropped.removingPercentEncoding ?? dropped
-            }
-        } else if trimmed.hasPrefix("~/") {
-            path = NSString(string: trimmed).expandingTildeInPath
-        } else if trimmed.hasPrefix("/") {
-            path = trimmed
-        } else {
-            return nil
-        }
-
-        var cleanPath = path
-        if let hashIdx = cleanPath.firstIndex(of: "#") {
-            cleanPath = String(cleanPath[..<hashIdx])
-        }
-        if let queryIdx = cleanPath.firstIndex(of: "?") {
-            cleanPath = String(cleanPath[..<queryIdx])
-        }
-        guard !cleanPath.isEmpty else { return nil }
-
-        let ext = (cleanPath as NSString).pathExtension.lowercased()
-        guard ext == "md" || ext == "markdown" else { return nil }
-        return cleanPath
+    static func isMarkdownFile(atPath path: String) -> Bool {
+        let ext = (path as NSString).pathExtension.lowercased()
+        return ext == "md" || ext == "markdown"
     }
 
     /// Builds `yunomi` CLI arguments for a local Markdown file and optional ikesu pane ID.

@@ -737,7 +737,7 @@ Go 1.27.5、スキーマ 2
 
 - lean-layout-operations (internal/layout/lean_diff_spec_test.go) Go and Lean agree after each reachable bounded transition。深さ 4、遷移 2846、除外 0、定義域 map[initial:New(1) operations:one concrete input per admissible operation per state]、有効遷移 map[0:178 1:178 10:178 11:178 12:176 13:178 14:178 15:178 2:178 3:178 4:178 5:178 6:178 7:178 8:178 9:178]。
 
-- github.com/kazuph/ikesu/internal/cli（テスト 40 ファイル） `e2530193c79f92021c493761ad30e6a83de84056da2058cfa00b3c0cf3e08ae1`
+- github.com/kazuph/ikesu/internal/cli（テスト 40 ファイル） `be28d608013233102234ecfb6e9374e826c09ea53d89ea0cffb38ff66bc3b6ae`
 
 - github.com/kazuph/ikesu/internal/layout（テスト 11 ファイル） `89c57e143b30aa24b24aa5a2bb9e9b7c870030c8a2fb521d8ff6e9cde83bd69b`
 
