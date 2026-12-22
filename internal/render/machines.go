@@ -111,7 +111,7 @@ type sidebarFollow struct {
 	machine   string
 	workspace int
 	scroll    int
-	rows      int  // card rows drawn
+	rows      int  // card rows to keep on screen
 	away      bool // the person scrolled the space off the list
 }
 
@@ -247,7 +247,7 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 		}
 	}
 	place()
-	m.followActive(rows, ys, func() []int { place(); return ys })
+	m.followActive(rows, ys, full.H, func() []int { place(); return ys })
 	m.Scroll = max(0, min(m.Scroll, m.MaxScroll))
 	f.Fill(full.X, full.Y, full.W, full.H, " ", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG})
 	for _, check := range []struct {
@@ -454,13 +454,17 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 // and pushed the space it was showing out. place lays the list out at
 // m.Scroll, and ys is that layout now. A space the person scrolled away from
 // is left alone.
-func (m *MachineSidebar) followActive(rows []machineRow, ys []int, place func() []int) {
-	last := m.followed
-	m.followed = sidebarFollow{}
+func (m *MachineSidebar) followActive(rows []machineRow, ys []int, height int, place func() []int) {
 	first, end := m.activeCard(rows)
-	if first < 0 {
+	if first < 0 && !m.followed.away {
+		m.followed = sidebarFollow{} // folded away: show it when it opens again
 		return
 	}
+	if first < 0 || height < 2 {
+		// Go on from the last draw that had room for the card.
+		return
+	}
+	last := m.followed
 	group := m.Groups[rows[first].group]
 	now := sidebarFollow{machine: group.ID, workspace: group.Input.State.Workspaces[rows[first].row.Ws].ID}
 	// drawn counts the card's rows on screen; without its name row, none.
@@ -483,7 +487,7 @@ func (m *MachineSidebar) followActive(rows []machineRow, ys []int, place func() 
 			now.away = drawn(ys) == 0
 		}
 	}
-	pushed := !now.away && m.Scroll == last.scroll && m.KeyFocus == nil && drawn(ys) < last.rows
+	pushed := !now.away && m.Scroll == last.scroll && m.KeyFocus == nil && drawn(ys) < min(last.rows, end-first)
 	if moved && drawn(ys) < end-first || pushed {
 		before := 0 // rows the scroll counts before the card
 		for _, row := range rows[:first] {
@@ -494,6 +498,10 @@ func (m *MachineSidebar) followActive(rows []machineRow, ys []int, place func() 
 		ys = m.scrollToCard(before, end-first, place, drawn)
 	}
 	now.scroll, now.rows = max(0, min(m.Scroll, m.MaxScroll)), drawn(ys)
+	if moved || pushed {
+		// Show the rest of the card once the list has room for it again.
+		now.rows = end - first
+	}
 	m.followed = now
 }
 
@@ -518,7 +526,7 @@ func (m *MachineSidebar) scrollToCard(at, height int, place func() []int, drawn 
 		if n > most {
 			best, most = scroll, n
 		}
-		if dir > 0 && scroll >= min(at, m.MaxScroll) {
+		if dir > 0 && scroll >= min(at, m.MaxScroll) || dir < 0 && scroll <= at {
 			break
 		}
 	}

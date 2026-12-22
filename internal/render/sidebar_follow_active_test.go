@@ -154,3 +154,40 @@ func TestSidebarFollowStaysAwayAcrossPanelChanges(t *testing.T) {
 		t.Fatalf("scroll moved to %d after the person scrolled away", m.Scroll)
 	}
 }
+
+// Folding and opening the machine does not undo the person's scroll.
+func TestSidebarFollowStaysAwayAcrossFold(t *testing.T) {
+	t.Parallel()
+	m, s := followSidebar(t, "slim")
+	draw := func() { m.drawExpanded(NewFrame(120, 30), Input{State: s}, nil) }
+	s.Apply(model.CmdSelectWorkspace{Index: 25})
+	draw()
+	m.Scroll = 0
+	draw()
+	m.Collapsed = map[string]bool{"local": true}
+	draw()
+	m.Collapsed = nil
+	draw()
+	if m.Scroll != 0 || activeShown(m, s) {
+		t.Fatalf("scroll moved to %d after folding and opening", m.Scroll)
+	}
+}
+
+// A window made too short for any card still shows the active one again
+// once it has room.
+func TestSidebarFollowReturnsAfterNoRoom(t *testing.T) {
+	t.Parallel()
+	m, s := followSidebar(t, "slim")
+	draw := func() { m.drawExpanded(NewFrame(120, 30), Input{State: s}, nil) }
+	s.Apply(model.CmdSelectWorkspace{Index: 12})
+	draw()
+	whole := activeRows(m, s)
+	room := SidebarWorkspaceRect(s).H
+	for _, height := range []int{0, 1, 2, 3, 4, 8} {
+		s.SidebarPanelRows = room - height
+		draw()
+	}
+	if got := activeRows(m, s); got != whole {
+		t.Fatalf("card shows %d rows with room again, want %d", got, whole)
+	}
+}
