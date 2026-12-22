@@ -93,6 +93,7 @@ public struct ClientPreferences: Codable, Equatable {
     public var dividerRatio: Double?
     public var tabBrowsers: [String: TabBrowserState]
     public var openMarkdownWithYunomi: Bool
+    public var openFileLinksExternally: Bool
 
     public init(
         terminalFontZoomSteps: Int = 0,
@@ -101,7 +102,8 @@ public struct ClientPreferences: Codable, Equatable {
         browserOnLeft: Bool = false,
         dividerRatio: Double? = nil,
         tabBrowsers: [String: TabBrowserState] = [:],
-        openMarkdownWithYunomi: Bool = true
+        openMarkdownWithYunomi: Bool = true,
+        openFileLinksExternally: Bool = false
     ) {
         self.terminalFontZoomSteps = TerminalFontZoomPolicy.clamped(terminalFontZoomSteps)
         self.browserPageZoom = BrowserZoomPolicy.clamped(browserPageZoom)
@@ -110,6 +112,7 @@ public struct ClientPreferences: Codable, Equatable {
         self.dividerRatio = Self.clampedDividerRatio(dividerRatio)
         self.tabBrowsers = tabBrowsers
         self.openMarkdownWithYunomi = openMarkdownWithYunomi
+        self.openFileLinksExternally = openFileLinksExternally
     }
 
     public init(from decoder: Decoder) throws {
@@ -121,6 +124,7 @@ public struct ClientPreferences: Codable, Equatable {
         let ratio = try container.decodeIfPresent(Double.self, forKey: .dividerRatio)
         let tabBrowsers = try container.decodeIfPresent([String: TabBrowserState].self, forKey: .tabBrowsers) ?? [:]
         let openMarkdownWithYunomi = try container.decodeIfPresent(Bool.self, forKey: .openMarkdownWithYunomi) ?? true
+        let openFileLinksExternally = try container.decodeIfPresent(Bool.self, forKey: .openFileLinksExternally) ?? false
         self.init(
             terminalFontZoomSteps: steps,
             browserPageZoom: zoom,
@@ -128,7 +132,8 @@ public struct ClientPreferences: Codable, Equatable {
             browserOnLeft: onLeft,
             dividerRatio: ratio,
             tabBrowsers: tabBrowsers,
-            openMarkdownWithYunomi: openMarkdownWithYunomi
+            openMarkdownWithYunomi: openMarkdownWithYunomi,
+            openFileLinksExternally: openFileLinksExternally
         )
     }
 
@@ -190,6 +195,12 @@ public final class ClientPreferencesStore {
     public func setOpenMarkdownWithYunomi(_ enabled: Bool) {
         update { prefs in
             prefs.openMarkdownWithYunomi = enabled
+        }
+    }
+
+    public func setOpenFileLinksExternally(_ enabled: Bool) {
+        update { prefs in
+            prefs.openFileLinksExternally = enabled
         }
     }
 
