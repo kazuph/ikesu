@@ -30,10 +30,21 @@ final class TerminalFileLinkTests: XCTestCase {
             ("/tmp/report.html", "/tmp/report.html"),
             ("  /tmp/report.html#section?query  ", "/tmp/report.html"),
             ("~/report.pdf?page=2", "\(home)/report.pdf"),
+            ("file:///tmp/report%23final%3F.pdf#page=2", "/tmp/report#final?.pdf"),
+            ("file://localhost/tmp/report.pdf", "/tmp/report.pdf"),
         ]
         for (link, path) in cases {
             XCTAssertEqual(LocalFileLinkPolicy.localFilePath(from: link), path, link)
         }
+    }
+
+    func testFileURLHostMustBeThisMac() {
+        for host in ["my-mac", "My-Mac.local"] {
+            XCTAssertEqual(LocalFileLinkPolicy.localFilePath(from: "file://\(host)/tmp/report.pdf", localHost: "my-mac.local"), "/tmp/report.pdf", host)
+        }
+        XCTAssertNil(LocalFileLinkPolicy.localFilePath(from: "file://other-host/tmp/report.pdf", localHost: "my-mac.local"))
+        let link = "file://other-host/tmp/report.pdf"
+        XCTAssertEqual(destination(link), .browser(link))
     }
 
     func testNonLocalLinksHaveNoFilePath() {

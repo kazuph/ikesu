@@ -1,12 +1,20 @@
 import Foundation
 
 public enum LocalFileLinkPolicy {
+    /// The path of a link to a file on this Mac. A `file://` URL that names
+    /// another host is not one, even if the same path exists here.
     public static func localFilePath(from rawURL: String) -> String? {
+        localFilePath(from: rawURL, localHost: currentHost())
+    }
+
+    static func localFilePath(from rawURL: String, localHost: String) -> String? {
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let path: String
         if trimmed.hasPrefix("file://") {
             if let url = URL(string: trimmed), url.isFileURL, !url.path.isEmpty {
-                path = url.path
+                // The URL already separated its query and fragment; an encoded
+                // # or ? left in the path belongs to the file name.
+                return isLocal(host: url.host ?? "", localHost: localHost) ? url.path : nil
             } else {
                 let pathWithoutSuffix = withoutQueryOrFragment(String(trimmed.dropFirst("file://".count)))
                 path = pathWithoutSuffix.removingPercentEncoding ?? pathWithoutSuffix
@@ -21,6 +29,23 @@ public enum LocalFileLinkPolicy {
 
         let cleanPath = withoutQueryOrFragment(path)
         return cleanPath.isEmpty ? nil : cleanPath
+    }
+
+    private static func isLocal(host: String, localHost: String) -> Bool {
+        let host = shortName(host)
+        return host.isEmpty || host == "localhost" || host == "127.0.0.1" || host == shortName(localHost)
+    }
+
+    private static func shortName(_ host: String) -> String {
+        let name = host.lowercased()
+        return name.hasSuffix(".local") ? String(name.dropLast(".local".count)) : name
+    }
+
+    /// `gethostname` answers at once; `ProcessInfo.hostName` may wait for DNS.
+    private static func currentHost() -> String {
+        var buffer = [CChar](repeating: 0, count: 256)
+        guard gethostname(&buffer, buffer.count - 1) == 0 else { return "" }
+        return String(cString: buffer)
     }
 
     private static func withoutQueryOrFragment(_ path: String) -> String {
