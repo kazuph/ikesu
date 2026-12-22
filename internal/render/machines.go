@@ -111,7 +111,8 @@ type sidebarFollow struct {
 	machine   string
 	workspace int
 	scroll    int
-	shown     bool
+	rows      int  // card rows drawn
+	away      bool // the person scrolled the space off the list
 }
 
 func (m *MachineSidebar) connectionDim() bool {
@@ -462,43 +463,66 @@ func (m *MachineSidebar) followActive(rows []machineRow, ys []int, place func() 
 	}
 	group := m.Groups[rows[first].group]
 	now := sidebarFollow{machine: group.ID, workspace: group.Input.State.Workspaces[rows[first].row.Ws].ID}
-	shown := func(ys []int, end int) bool {
+	// drawn counts the card's rows on screen; without its name row, none.
+	drawn := func(ys []int) int {
+		n := 0
 		for _, y := range ys[first:end] {
-			if y < 0 {
-				return false
+			if y >= 0 {
+				n++
 			}
 		}
-		return true
+		if ys[first] < 0 {
+			return 0
+		}
+		return n
 	}
-	start := m.Scroll
 	moved := last.machine != now.machine || last.workspace != now.workspace
-	pushed := last.shown && last.scroll == start && m.KeyFocus == nil
-	if moved && !shown(ys, end) || pushed && !shown(ys, first+1) {
-		ys = m.scrollToCard(start, place, func(ys []int) bool { return shown(ys, end) }, func(ys []int) bool { return shown(ys, first+1) })
+	if !moved {
+		now.away = last.away
+		if m.Scroll != last.scroll {
+			now.away = drawn(ys) == 0
+		}
 	}
-	now.scroll, now.shown = max(0, min(m.Scroll, m.MaxScroll)), shown(ys, first+1)
+	pushed := !now.away && m.Scroll == last.scroll && m.KeyFocus == nil && drawn(ys) < last.rows
+	if moved && drawn(ys) < end-first || pushed {
+		before := 0 // rows the scroll counts before the card
+		for _, row := range rows[:first] {
+			if !row.fixed() {
+				before++
+			}
+		}
+		ys = m.scrollToCard(before, end-first, place, drawn)
+	}
+	now.scroll, now.rows = max(0, min(m.Scroll, m.MaxScroll)), drawn(ys)
 	m.followed = now
 }
 
-// scrollToCard leaves m.Scroll at the nearest scroll that satisfies the
-// first of the wanted conditions any scroll can, or at start.
-func (m *MachineSidebar) scrollToCard(start int, place func() []int, wanted ...func([]int) bool) []int {
-	// The list end depends on the check lines, so it is read per layout.
-	for _, want := range wanted {
-		for _, dir := range []int{1, -1} {
-			for scroll := max(0, min(start, m.MaxScroll)); scroll >= 0; scroll += dir {
-				m.Scroll = scroll
-				ys := place()
-				if want(ys) {
-					return ys
-				}
-				if dir > 0 && scroll >= m.MaxScroll {
-					break
-				}
-			}
+// scrollToCard moves m.Scroll toward the card, which starts at scroll row at,
+// until all its rows are drawn. A card taller than the list stops where most
+// of it shows.
+func (m *MachineSidebar) scrollToCard(at, height int, place func() []int, drawn func([]int) int) []int {
+	start := max(0, min(m.Scroll, m.MaxScroll))
+	dir := 1
+	if at < start {
+		dir = -1
+	}
+	best, most := start, 0
+	// The list's end depends on the check lines, so it is read per layout.
+	for scroll := start; scroll >= 0; scroll += dir {
+		m.Scroll = scroll
+		ys := place()
+		n := drawn(ys)
+		if n == height {
+			return ys
+		}
+		if n > most {
+			best, most = scroll, n
+		}
+		if dir > 0 && scroll >= min(at, m.MaxScroll) {
+			break
 		}
 	}
-	m.Scroll = start
+	m.Scroll = best
 	return place()
 }
 

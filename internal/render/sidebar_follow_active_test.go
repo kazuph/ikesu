@@ -94,3 +94,63 @@ func TestSidebarFollowKeepsActiveSpaceUntilScrolledAway(t *testing.T) {
 		t.Fatal("selecting another space did not scroll to it")
 	}
 }
+
+// activeRows counts the drawn rows of the active card.
+func activeRows(m *MachineSidebar, s *model.AppState) int {
+	n := 0
+	for _, hit := range m.Hits {
+		if !hit.Right && hit.Machine == "local" && hit.Row.isWorkspaceCard() && hit.Row.Ws == s.Active && hit.Workspace == s.Workspaces[s.Active].ID {
+			n++
+		}
+	}
+	return n
+}
+
+// A panel growing one row at a time must not cut the card's second row.
+func TestSidebarFollowKeepsWholeCard(t *testing.T) {
+	t.Parallel()
+	m, s := followSidebar(t, "slim")
+	draw := func() { m.drawExpanded(NewFrame(120, 30), Input{State: s}, nil) }
+	s.Apply(model.CmdSelectWorkspace{Index: 12})
+	draw()
+	whole := activeRows(m, s)
+	if whole < 2 {
+		t.Fatalf("slim card drew %d rows, want at least 2", whole)
+	}
+	for rows := 1; rows <= 8; rows++ {
+		s.SidebarPanelRows = rows
+		draw()
+		if got := activeRows(m, s); got != whole {
+			t.Fatalf("panel of %d rows left %d of the card's %d rows", rows, got, whole)
+		}
+	}
+}
+
+// After the person scrolls the active space away, a panel that shrinks and
+// grows again does not start following it.
+func TestSidebarFollowStaysAwayAcrossPanelChanges(t *testing.T) {
+	t.Parallel()
+	m, s := followSidebar(t, "slim")
+	draw := func() { m.drawExpanded(NewFrame(120, 30), Input{State: s}, nil) }
+	s.SidebarPanelRows = 10
+	s.Apply(model.CmdSelectWorkspace{Index: 10})
+	draw()
+	if m.Scroll == 0 {
+		t.Fatal("the list never had to scroll")
+	}
+	m.Scroll = 0
+	draw()
+	if activeShown(m, s) {
+		t.Fatal("the active space should be off screen")
+	}
+	s.SidebarPanelRows = 0
+	draw()
+	if !activeShown(m, s) {
+		t.Fatal("the taller list should show the active space")
+	}
+	s.SidebarPanelRows = 10
+	draw()
+	if m.Scroll != 0 {
+		t.Fatalf("scroll moved to %d after the person scrolled away", m.Scroll)
+	}
+}
