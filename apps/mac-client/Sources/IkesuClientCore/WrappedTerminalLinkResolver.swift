@@ -45,6 +45,9 @@ public enum WrappedTerminalLinkResolver {
     ) -> String? {
         guard clickRow >= 0, clickRow < lines.count else { return ghosttyURL }
 
+        // The path belongs to another machine, so files here say nothing about it.
+        if let raw = ghosttyURL, LocalFileLinkPolicy.namesOtherHost(raw) { return raw }
+
         let clickedLine = lines[clickRow]
         let (paneLeft, paneRight) = findPaneBounds(in: clickedLine, aroundCol: max(0, clickCol))
         let paneWidth = max(1, paneRight - paneLeft)

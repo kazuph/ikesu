@@ -11,12 +11,15 @@ public enum LocalFileLinkPolicy {
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let path: String
         if trimmed.hasPrefix("file://") {
+            guard !namesOtherHost(trimmed, localHost: localHost) else { return nil }
             if let url = URL(string: trimmed), url.isFileURL, !url.path.isEmpty {
                 // The URL already separated its query and fragment; an encoded
                 // # or ? left in the path belongs to the file name.
-                return isLocal(host: url.host ?? "", localHost: localHost) ? url.path : nil
+                return url.path
             } else {
-                let pathWithoutSuffix = withoutQueryOrFragment(String(trimmed.dropFirst("file://".count)))
+                let rest = trimmed.dropFirst("file://".count)
+                guard let slash = rest.firstIndex(of: "/") else { return nil }
+                let pathWithoutSuffix = withoutQueryOrFragment(String(rest[slash...]))
                 path = pathWithoutSuffix.removingPercentEncoding ?? pathWithoutSuffix
             }
         } else if trimmed.hasPrefix("~/") {
@@ -31,9 +34,17 @@ public enum LocalFileLinkPolicy {
         return cleanPath.isEmpty ? nil : cleanPath
     }
 
-    private static func isLocal(host: String, localHost: String) -> Bool {
-        let host = shortName(host)
-        return host.isEmpty || host == "localhost" || host == "127.0.0.1" || host == shortName(localHost)
+    /// Whether a `file://` URL names a host other than this Mac. Reads the
+    /// text, so it also answers for a URL that does not parse.
+    static func namesOtherHost(_ rawURL: String) -> Bool {
+        namesOtherHost(rawURL, localHost: currentHost())
+    }
+
+    private static func namesOtherHost(_ rawURL: String, localHost: String) -> Bool {
+        guard rawURL.hasPrefix("file://") else { return false }
+        let host = rawURL.dropFirst("file://".count).prefix { $0 != "/" && $0 != "?" && $0 != "#" }.lowercased()
+        if host.isEmpty || host == "localhost" || host == "127.0.0.1" { return false }
+        return localHost.isEmpty || shortName(host) != shortName(localHost)
     }
 
     private static func shortName(_ host: String) -> String {

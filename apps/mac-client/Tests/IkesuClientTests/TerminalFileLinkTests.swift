@@ -42,7 +42,19 @@ final class TerminalFileLinkTests: XCTestCase {
         for host in ["my-mac", "My-Mac.local"] {
             XCTAssertEqual(LocalFileLinkPolicy.localFilePath(from: "file://\(host)/tmp/report.pdf", localHost: "my-mac.local"), "/tmp/report.pdf", host)
         }
-        XCTAssertNil(LocalFileLinkPolicy.localFilePath(from: "file://other-host/tmp/report.pdf", localHost: "my-mac.local"))
+        for link in [
+            "file://other-host/tmp/report.pdf", "file://localhost.local/tmp/report.pdf",
+            "file://127.0.0.1.local/tmp/report.pdf", "file://other-host", "file://",
+        ] {
+            XCTAssertNil(LocalFileLinkPolicy.localFilePath(from: link, localHost: "my-mac.local"), link)
+        }
+        // Trimming an annotation off the link must not drop the host.
+        let annotated = "file://other-host/tmp/report.pdf(notes)"
+        let resolved = WrappedTerminalLinkResolver.resolve(
+            lines: ["report"], clickRow: 0, clickCol: 2, ghosttyURL: annotated,
+            fileExists: { $0 == "/tmp/report.pdf" }
+        )
+        XCTAssertEqual(resolved, annotated)
         let link = "file://other-host/tmp/report.pdf"
         XCTAssertEqual(destination(link), .browser(link))
     }
