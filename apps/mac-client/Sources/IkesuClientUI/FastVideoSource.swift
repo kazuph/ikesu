@@ -8,6 +8,9 @@ import WebKit
 /// given time, without encoding it again.
 final class FastVideoReader: NSObject, AVAssetWriterDelegate {
     enum Failure: Error { case unsupported, failed }
+    /// A piece runs from key frame to key frame. A file with fewer key frames
+    /// than this allows would pile up in memory; the ordinary player keeps it.
+    static let largestPiece = 12 << 20
 
     /// For MediaSource.addSourceBuffer.
     let type: String
@@ -16,7 +19,9 @@ final class FastVideoReader: NSObject, AVAssetWriterDelegate {
     private let writer: AVAssetWriter
     private var tracks: [(output: AVAssetReaderTrackOutput, input: AVAssetWriterInput, next: CMSampleBuffer?)] = []
     private var pieceStart: CMTime
+    private var pieceSize = 0
     private var finished = false
+    private var cancelled = false
     private let lock = NSCondition()
     private var pieces: [Data] = []
 
@@ -29,6 +34,10 @@ final class FastVideoReader: NSObject, AVAssetWriterDelegate {
         let length = try await asset.load(.duration)
         duration = length.seconds
         guard duration.isFinite, duration > 0 else { throw Failure.unsupported }
+
+        // MediaSource ignores the turn a phone writes beside the picture.
+        let turn = try await video.load(.preferredTransform)
+        guard turn.a == 1, turn.b == 0, turn.c == 0, turn.d == 1 else { throw Failure.unsupported }
 
         // Pieces begin at a key frame, so begin at the one before the time.
         var start = CMTime(seconds: max(0, min(seconds, duration - 0.05)), preferredTimescale: 90_000)
@@ -44,7 +53,6 @@ final class FastVideoReader: NSObject, AVAssetWriterDelegate {
         writer.preferredOutputSegmentInterval = .indefinite
 
         let picture = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: format)
-        picture.transform = try await video.load(.preferredTransform)
         var lines = [(AVAssetReaderTrackOutput(track: video, outputSettings: nil), picture)]
         var codecs = [videoCodec]
         if let audio, let sound = try await audio.load(.formatDescriptions).first {
@@ -88,11 +96,25 @@ final class FastVideoReader: NSObject, AVAssetWriterDelegate {
         lock.unlock()
     }
 
+    /// Makes a running or later next() give up soon.
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.broadcast()
+        lock.unlock()
+    }
+
+    private var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+
     /// The next piece, a second or more long, or nil after the last. Blocks,
     /// so call it off the main thread, one call at a time.
     func next() throws -> Data? {
         guard !finished else { return nil }
-        while true {
+        while !isCancelled {
             // The earliest sample first keeps sound and picture together.
             let ready = tracks.indices.filter { tracks[$0].next != nil }
             guard let i = ready.min(by: { time(tracks[$0].next!) < time(tracks[$1].next!) }) else {
@@ -106,24 +128,28 @@ final class FastVideoReader: NSObject, AVAssetWriterDelegate {
             let buffer = tracks[i].next!, at = time(buffer)
             if i == 0, Self.isKeyFrame(buffer), (at - pieceStart).seconds >= 1 {
                 pieceStart = at
+                pieceSize = 0
                 writer.flushSegment()
                 lock.lock()
                 let deadline = Date().addingTimeInterval(10)
                 // The header comes as a piece of its own before the first.
-                while !pieces.contains(where: Self.hasMedia), lock.wait(until: deadline) {}
+                while !cancelled, !pieces.contains(where: Self.hasMedia), lock.wait(until: deadline) {}
                 lock.unlock()
                 guard let data = take() else { throw Failure.failed }
                 return data
             }
             let deadline = Date().addingTimeInterval(10)
             while !tracks[i].input.isReadyForMoreMediaData {
-                guard writer.status == .writing, Date() < deadline else { throw Failure.failed }
+                guard writer.status == .writing, !isCancelled, Date() < deadline else { throw Failure.failed }
                 usleep(500)
             }
             guard tracks[i].input.append(buffer) else { throw Failure.failed }
+            pieceSize += CMSampleBufferGetTotalSampleSize(buffer)
+            guard pieceSize <= Self.largestPiece else { throw Failure.unsupported }
             tracks[i].next = Self.sample(tracks[i].output)
             if tracks[i].next == nil { tracks[i].input.markAsFinished() }
         }
+        throw Failure.failed
     }
 
     private func take() -> Data? {
@@ -175,38 +201,49 @@ final class FastVideoBridge: NSObject, WKScriptMessageHandlerWithReply {
     static let handlerName = "ikesuFastVideo"
     /// The video a web view's viewer page shows right now, if any.
     private let shownVideo: (WKWebView) -> URL?
-    private let work = DispatchQueue(label: "ikesu.fast-video", qos: .userInitiated)
 
+    /// One start request. The reader comes later; a newer start or a stop
+    /// takes its place in the meantime.
     private final class Session {
         let id = UUID().uuidString
-        let reader: FastVideoReader
-        init(_ reader: FastVideoReader) { self.reader = reader }
+        let url: URL
+        var reader: FastVideoReader?
+        let work = DispatchQueue(label: "ikesu.fast-video", qos: .userInitiated)
+        init(url: URL) { self.url = url }
     }
     private let sessions = NSMapTable<WKWebView, Session>.weakToStrongObjects()
 
     init(shownVideo: @escaping (WKWebView) -> URL?) { self.shownVideo = shownVideo }
 
-    func stop(_ webView: WKWebView) { sessions.removeObject(forKey: webView) }
+    func stop(_ webView: WKWebView) {
+        sessions.object(forKey: webView)?.reader?.cancel()
+        sessions.removeObject(forKey: webView)
+    }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+        // The page names its own video: one being replaced must not get the
+        // pieces of the next.
         guard message.frameInfo.isMainFrame, let webView = message.webView, let url = shownVideo(webView),
-              let body = message.body as? [String: Any] else {
+              let body = message.body as? [String: Any], body["video"] as? String == url.absoluteString else {
             replyHandler(nil, "unavailable")
             return
         }
         if let start = body["start"] as? Double {
-            sessions.removeObject(forKey: webView)
+            stop(webView)
+            let session = Session(url: url)
+            sessions.setObject(session, forKey: webView)
             Task { @MainActor [weak self, weak webView] in
                 do {
-                    let session = Session(try await FastVideoReader(url: url, from: start))
-                    guard let self, let webView, self.shownVideo(webView) == url else { return replyHandler(nil, "unavailable") }
-                    self.sessions.setObject(session, forKey: webView)
-                    replyHandler(["session": session.id, "type": session.reader.type, "duration": session.reader.duration], nil)
+                    let reader = try await FastVideoReader(url: url, from: start)
+                    guard let self, let webView, self.sessions.object(forKey: webView) === session else { return replyHandler(nil, "replaced") }
+                    session.reader = reader
+                    replyHandler(["session": session.id, "type": reader.type, "duration": reader.duration], nil)
                 } catch { replyHandler(nil, "unsupported") }
             }
-        } else if let id = body["next"] as? String, let session = sessions.object(forKey: webView), session.id == id {
-            work.async {
-                let result = Result { try session.reader.next()?.base64EncodedString() }
+        } else if let id = body["next"] as? String, let session = sessions.object(forKey: webView), session.id == id,
+                  session.url == url, let reader = session.reader {
+            session.work.async {
+                let result = Result { try reader.next()?.base64EncodedString() }
                 DispatchQueue.main.async {
                     switch result {
                     case .success(let data): replyHandler(data ?? "", nil)

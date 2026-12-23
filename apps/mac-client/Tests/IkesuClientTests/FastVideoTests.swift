@@ -84,8 +84,8 @@ final class FastVideoTests: XCTestCase {
     const sleep = ms => new Promise(r => setTimeout(r, ms));
     const until = async (what, test) => { for (const end = performance.now() + 6000; performance.now() < end; await sleep(20)) if (test()) return; throw new Error('timed out: ' + what + ' ' + JSON.stringify([v.currentTime, v.readyState, v.paused, v.seeking, !!v.srcObject, v.playbackRate, v.dataset.fastRefused, v.error?.message, [...Array(v.buffered.length).keys()].map(i => [v.buffered.start(i), v.buffered.end(i)])])); };
     const play = async () => { v.play().catch(() => {}); await until('play', () => !v.paused && v.readyState >= 3); };
-    let frames = 0;
-    const tick = () => { frames++; v.requestVideoFrameCallback(tick); };
+    let frames = 0, shown = [];
+    const tick = (now, m) => { frames++; shown.push(m.mediaTime); v.requestVideoFrameCallback(tick); };
     v.requestVideoFrameCallback(tick);
     // Per second, by the clock: a hidden page's timers run late.
     const count = async () => {
@@ -108,7 +108,10 @@ final class FastVideoTests: XCTestCase {
             out.kept = v.currentTime;
             out.sound = v.srcObject.sourceBuffers[0].audioTracks.length;
             await sleep(300);
+            shown = [];
             out.fast = await count();
+            // The longest stretch of the video without a new picture.
+            out.gap = Math.max(...shown.slice(1).map((t, i) => t - shown[i]));
             out.duration = v.duration;
             v.currentTime = 30;
             await until('seek', () => !v.seeking && v.currentTime > 30.3);
@@ -123,11 +126,26 @@ final class FastVideoTests: XCTestCase {
             await until('fast again', () => v.srcObject && v.readyState >= 3);
             v.currentTime = 38;
             await until('end', () => v.ended);
+            v.play();
+            await until('again from the start', () => v.srcObject && !v.paused && v.currentTime > 0.5 && v.currentTime < 20);
+            // Seeks that overtake each other: the last one counts.
+            v.currentTime = 33; await sleep(1); v.currentTime = 20; await sleep(1); v.currentTime = 10;
+            await until('last seek', () => !v.seeking && v.currentTime > 10.3 && v.currentTime < 19);
+            // Speeds that overtake each other.
+            speed(2); speed(3); speed(2); speed(3);
+            await until('last speed', () => v.srcObject && v.readyState >= 3 && !v.paused);
+            const late = v.currentTime;
+            await until('still playing', () => v.currentTime > late + 2);
+            // The video's own controls change the rate directly.
+            v.playbackRate = 1.5;
+            await until('own controls', () => !v.srcObject && v.readyState >= 3 && v.playbackRate === 1.5);
+            if (v.dataset.fastRefused) throw new Error(v.dataset.fastRefused);
             return out;
             """, contentWorld: .page) as? [String: Any]
             let out = try XCTUnwrap(result, "\(codec)")
             let fast = try XCTUnwrap(out["fast"] as? [Double]), ordinary = try XCTUnwrap(out["ordinary"] as? [Double])
-            // The key frames alone would be one or none here.
+            // Key frames alone would be one picture in 8 seconds of video.
+            XCTAssertLessThan(out["gap"] as? Double ?? 99, 0.5, "\(codec) \(out)")
             XCTAssertGreaterThan(fast[0], 15, "\(codec) \(out)")
             XCTAssertEqual(fast[1], 3, accuracy: 0.7, "\(codec) \(out)")
             XCTAssertEqual(ordinary[1], 2, accuracy: 0.6, "\(codec) \(out)")
@@ -146,11 +164,21 @@ final class FastVideoTests: XCTestCase {
         v.currentTime = 4;
         await until('seek', () => !v.seeking);
         speed(3);
-        await sleep(1500);
-        await until('place', () => v.readyState >= 1 && Math.abs(v.currentTime - 4) < 0.1);
-        return [v.paused, true, v.playbackRate === 3, v.videoWidth === size[0] && v.videoHeight === size[1], size[0] < size[1]];
+        await until('refusal', () => v.dataset.fastRefused);
+        return [v.paused, Math.abs(v.currentTime - 4) < 0.1, v.playbackRate === 3, !v.srcObject, v.videoWidth === size[0], size[0] < size[1]];
         """, contentWorld: .page) as? [Bool]
-        XCTAssertEqual(result, [true, true, true, true, true])
+        XCTAssertEqual(result, [true, true, true, true, true, true])
+
+        let (plain, _) = try await open(try await makeVideo(seconds: 10))
+        let paused = try await plain.webView.callAsyncJavaScript(Self.helpers + """
+        v.currentTime = 4;
+        await until('seek', () => !v.seeking);
+        speed(3);
+        await until('fast', () => v.srcObject && v.readyState >= 2);
+        await sleep(200);
+        return [v.paused, Math.abs(v.currentTime - 4) < 0.1];
+        """, contentWorld: .page) as? [Bool]
+        XCTAssertEqual(paused, [true, true])
     }
 
     func testReaderHandsOverTheRestInPieces() async throws {

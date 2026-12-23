@@ -405,10 +405,14 @@ public enum LocalDocumentRenderer {
             function setRate(rate) {
               if (!video) return;
               video.defaultPlaybackRate = rate;
-              if (rate <= 2) leaveFast();
               video.playbackRate = rate;
-              if (rate > 2) enterFast();
+              followRate();
+            }
+            // The rate also changes from the video's own controls.
+            function followRate() {
               syncRate();
+              video.defaultPlaybackRate = video.playbackRate;
+              if (video.playbackRate > 2) enterFast(); else leaveFast();
             }
 
             // Above 2x the system draws only key frames of a file: a still
@@ -417,7 +421,7 @@ public enum LocalDocumentRenderer {
             // cannot be played so keeps playing the ordinary way.
             var fast = null, fastRefused = false;
             var fileSrc = video ? video.getAttribute('src') : '';
-            function ask(body) { return window.webkit.messageHandlers.ikesuFastVideo.postMessage(body); }
+            function ask(body) { body.video = fileSrc; return window.webkit.messageHandlers.ikesuFastVideo.postMessage(body); }
             function once(target, name) {
               return new Promise(function(done) { target.addEventListener(name, done, { once: true }); });
             }
@@ -454,23 +458,24 @@ public enum LocalDocumentRenderer {
               if (shown) swap(function() { video.srcObject = null; video.src = fileSrc; });
             }
             async function enterFast() {
-              if (fast || fastRefused || !window.MediaSource || !window.webkit || !video.currentSrc) return;
-              var mine = fast = { shown: false, session: '', buffer: null, waiting: null, ended: false, busy: false, seek: null };
+              if (fast || fastRefused || !window.MediaSource || !window.webkit || !video.readyState) return;
+              var mine = fast = { shown: false, session: '', buffer: null, waiting: null, ended: false, busy: false, seek: null, stale: false };
               try {
-                var info = await ask({ start: here() });
+                var from = here(), info = await ask({ start: from });
                 if (fast !== mine) return;
                 if (!MediaSource.isTypeSupported(info.type)) throw new Error('type');
                 mine.session = info.session;
                 mine.waiting = await ask({ next: info.session });
                 if (fast !== mine) return;
                 var media = mine.media = new MediaSource(), opened = once(media, 'sourceopen');
-                mine.size = [video.videoWidth, video.videoHeight];
                 mine.shown = true;
                 swap(function() { video.removeAttribute('src'); video.srcObject = media; });
                 await opened;
                 if (fast !== mine) return;
                 media.duration = info.duration;
                 mine.buffer = media.addSourceBuffer(info.type);
+                // Moved while the pieces were made ready.
+                if (here() < from || here() > from + 10) mine.seek = here();
                 feed(mine);
               } catch (e) {
                 if (fast === mine) leaveFast(e);
@@ -496,13 +501,17 @@ public enum LocalDocumentRenderer {
                   if (mine.seek !== null) {
                     var to = mine.seek;
                     mine.seek = null;
-                    if (bufferedTo(to) < 0) {
+                    if (mine.stale || bufferedTo(to) < 0) {
+                      // Until the buffer starts over, any newer seek wins.
+                      mine.stale = true;
                       var info = await ask({ start: to });
                       if (fast !== mine) return;
                       mine.session = info.session;
+                      if (mine.seek !== null) continue;
+                      await drop(mine, 0, Infinity);
                       mine.waiting = null;
                       mine.ended = false;
-                      await drop(mine, 0, Infinity);
+                      mine.stale = false;
                     }
                     continue;
                   }
@@ -535,15 +544,10 @@ public enum LocalDocumentRenderer {
             if (video) {
               video.addEventListener('timeupdate', function() { if (fast) feed(fast); });
               video.addEventListener('seeking', function() {
-                if (!fast || !fast.buffer || place !== null || bufferedTo(video.currentTime) >= 0) return;
+                if (!fast || !fast.buffer || place !== null) return;
+                if (!fast.stale && bufferedTo(video.currentTime) >= 0) return;
                 fast.seek = video.currentTime;
                 feed(fast);
-              });
-              // A turned video must not come out on its side. The size is known
-              // only with the first frame.
-              video.addEventListener('resize', function() {
-                if (!fast || !fast.shown || !video.videoWidth) return;
-                if (video.videoWidth !== fast.size[0] || video.videoHeight !== fast.size[1]) leaveFast('size');
               });
               video.addEventListener('error', function() { if (fast && fast.shown) leaveFast(video.error ? video.error.message : 'error'); });
             }
@@ -555,7 +559,11 @@ public enum LocalDocumentRenderer {
               else if (dir > 0) idx += 1;
               setRate(speeds[Math.max(0, Math.min(speeds.length - 1, idx))]);
             }
-            if (video) video.addEventListener('ratechange', syncRate);
+            if (video) {
+              video.addEventListener('ratechange', followRate);
+              // A speed chosen before the file was ready.
+              video.addEventListener('loadedmetadata', followRate);
+            }
             syncRate();
 
             function nativeFullscreenElement() {

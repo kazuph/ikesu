@@ -987,6 +987,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             try? FileManager.default.removeItem(at: tmpDoc)
         }
         clearAudioViewer(removedID)
+        fastVideo.stop(removed.webView)
         removed.webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.selectionHandlerName)
         removed.webView.configuration.userContentController.removeScriptMessageHandler(forName: AudioEditorBridge.handlerName)
         removed.markup?.removeFromSuperview()
