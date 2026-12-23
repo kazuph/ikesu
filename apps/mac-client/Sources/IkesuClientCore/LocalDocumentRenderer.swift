@@ -545,7 +545,8 @@ public enum LocalDocumentRenderer {
               video.addEventListener('timeupdate', function() { if (fast) feed(fast); });
               video.addEventListener('seeking', function() {
                 if (!fast || !fast.buffer || place !== null) return;
-                if (!fast.stale && bufferedTo(video.currentTime) >= 0) return;
+                // Every seek, also into what is ready: it replaces an earlier
+                // one still waiting its turn.
                 fast.seek = video.currentTime;
                 feed(fast);
               });

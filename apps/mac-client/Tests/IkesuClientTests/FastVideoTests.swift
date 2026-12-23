@@ -109,7 +109,14 @@ final class FastVideoTests: XCTestCase {
             out.sound = v.srcObject.sourceBuffers[0].audioTracks.length;
             await sleep(300);
             shown = [];
+            const before = v.getVideoPlaybackQuality(), from = v.currentTime;
             out.fast = await count();
+            // Every frame of the file reaches the screen's layer: 30 for each
+            // second of video, none dropped. (The callbacks above run no more
+            // often than the page is drawn.)
+            const after = v.getVideoPlaybackQuality();
+            out.used = (after.totalVideoFrames - before.totalVideoFrames) / (v.currentTime - from);
+            out.dropped = after.droppedVideoFrames - before.droppedVideoFrames;
             // The longest stretch of the video without a new picture.
             out.gap = Math.max(...shown.slice(1).map((t, i) => t - shown[i]));
             out.duration = v.duration;
@@ -131,6 +138,9 @@ final class FastVideoTests: XCTestCase {
             // Seeks that overtake each other: the last one counts.
             v.currentTime = 33; await sleep(1); v.currentTime = 20; await sleep(1); v.currentTime = 10;
             await until('last seek', () => !v.seeking && v.currentTime > 10.3 && v.currentTime < 19);
+            // Away and at once back into what is ready.
+            v.currentTime = 36; await sleep(1); v.currentTime = 12;
+            await until('back at once', () => !v.seeking && v.currentTime > 12.5 && v.currentTime < 22);
             // Speeds that overtake each other.
             speed(2); speed(3); speed(2); speed(3);
             await until('last speed', () => v.srcObject && v.readyState >= 3 && !v.paused);
@@ -146,6 +156,8 @@ final class FastVideoTests: XCTestCase {
             let fast = try XCTUnwrap(out["fast"] as? [Double]), ordinary = try XCTUnwrap(out["ordinary"] as? [Double])
             // Key frames alone would be one picture in 8 seconds of video.
             XCTAssertLessThan(out["gap"] as? Double ?? 99, 0.5, "\(codec) \(out)")
+            XCTAssertGreaterThan(out["used"] as? Double ?? 0, 25, "\(codec) \(out)")
+            XCTAssertLessThan(out["dropped"] as? Double ?? 99, 5, "\(codec) \(out)")
             XCTAssertGreaterThan(fast[0], 15, "\(codec) \(out)")
             XCTAssertEqual(fast[1], 3, accuracy: 0.7, "\(codec) \(out)")
             XCTAssertEqual(ordinary[1], 2, accuracy: 0.6, "\(codec) \(out)")

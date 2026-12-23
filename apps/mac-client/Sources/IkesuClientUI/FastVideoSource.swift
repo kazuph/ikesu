@@ -72,6 +72,7 @@ final class FastVideoReader: NSObject, AVAssetWriterDelegate {
             writer.add(input)
             tracks.append((output, input, nil))
         }
+        try Task.checkCancellation()
         guard reader.startReading(), writer.startWriting() else { throw Failure.unsupported }
         writer.startSession(atSourceTime: start)
         for i in tracks.indices { tracks[i].next = Self.sample(tracks[i].output) }
@@ -126,7 +127,7 @@ final class FastVideoReader: NSObject, AVAssetWriterDelegate {
                 return take()
             }
             let buffer = tracks[i].next!, at = time(buffer)
-            if i == 0, Self.isKeyFrame(buffer), (at - pieceStart).seconds >= 1 {
+            if i == 0, Self.isKeyFrame(buffer), (at - pieceStart).seconds >= 1 || pieceSize > Self.largestPiece / 3 {
                 pieceStart = at
                 pieceSize = 0
                 writer.flushSegment()
@@ -208,6 +209,7 @@ final class FastVideoBridge: NSObject, WKScriptMessageHandlerWithReply {
         let id = UUID().uuidString
         let url: URL
         var reader: FastVideoReader?
+        var opening: Task<Void, Never>?
         let work = DispatchQueue(label: "ikesu.fast-video", qos: .userInitiated)
         init(url: URL) { self.url = url }
     }
@@ -216,7 +218,9 @@ final class FastVideoBridge: NSObject, WKScriptMessageHandlerWithReply {
     init(shownVideo: @escaping (WKWebView) -> URL?) { self.shownVideo = shownVideo }
 
     func stop(_ webView: WKWebView) {
-        sessions.object(forKey: webView)?.reader?.cancel()
+        let old = sessions.object(forKey: webView)
+        old?.opening?.cancel()
+        old?.reader?.cancel()
         sessions.removeObject(forKey: webView)
     }
 
@@ -232,7 +236,7 @@ final class FastVideoBridge: NSObject, WKScriptMessageHandlerWithReply {
             stop(webView)
             let session = Session(url: url)
             sessions.setObject(session, forKey: webView)
-            Task { @MainActor [weak self, weak webView] in
+            session.opening = Task { @MainActor [weak self, weak webView] in
                 do {
                     let reader = try await FastVideoReader(url: url, from: start)
                     guard let self, let webView, self.sessions.object(forKey: webView) === session else { return replyHandler(nil, "replaced") }
@@ -244,7 +248,10 @@ final class FastVideoBridge: NSObject, WKScriptMessageHandlerWithReply {
                   session.url == url, let reader = session.reader {
             session.work.async {
                 let result = Result { try reader.next()?.base64EncodedString() }
-                DispatchQueue.main.async {
+                DispatchQueue.main.async { [weak self, weak webView] in
+                    // The page may have moved on while the piece was made.
+                    guard let self, let webView, self.sessions.object(forKey: webView) === session,
+                          self.shownVideo(webView) == url else { return replyHandler(nil, "replaced") }
                     switch result {
                     case .success(let data): replyHandler(data ?? "", nil)
                     case .failure: replyHandler(nil, "failed")
