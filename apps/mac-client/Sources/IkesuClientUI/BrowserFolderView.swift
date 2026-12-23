@@ -64,7 +64,10 @@ enum BrowserFolder {
     }
 
     static func kind(of url: URL) -> Kind {
-        if isFolder(url) { return .folder }
+        isFolder(url) ? .folder : fileKind(of: url)
+    }
+
+    private static func fileKind(of url: URL) -> Kind {
         if LocalDocumentRenderer.isVideoFile(url) { return .video }
         if isAudioSource(url.path) { return .audio }
         if LocalDocumentRenderer.shouldRender(url) { return .document }
@@ -76,11 +79,13 @@ enum BrowserFolder {
 
     /// The visible files of a folder. Throws when it is gone or unreadable.
     static func entries(of folder: URL) throws -> [Entry] {
-        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .isDirectoryKey, .isSymbolicLinkKey]
         return try FileManager.default.contentsOfDirectory(at: folder.resolvingSymlinksInPath(), includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles).map { url in
             // A file may go away while the folder is read.
             let values = try? url.resourceValues(forKeys: keys)
-            return Entry(url: url, kind: kind(of: url), size: values?.fileSize ?? 0,
+            // Only a directory or a link needs the slower look at what it is.
+            let plain = values?.isDirectory == false && values?.isSymbolicLink == false
+            return Entry(url: url, kind: plain ? fileKind(of: url) : kind(of: url), size: values?.fileSize ?? 0,
                          modified: values?.contentModificationDate ?? .distantPast)
         }
     }
@@ -231,8 +236,12 @@ enum BrowserFolder {
       resize();
       sort.onchange = () => { save('sort', sort.value); draw(); };
       size.oninput = () => { save('size', size.value); resize(); };
-      refresh();
-      setInterval(() => { if (!document.hidden) refresh(); }, 1500);
+      // A folder that takes long to read is read less often.
+      (async function keepUp() {
+        const start = performance.now();
+        if (!document.hidden || !last) await refresh();
+        setTimeout(keepUp, Math.min(5000, Math.max(1500, 10 * (performance.now() - start))));
+      })();
       document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
     })();
     </script></body></html>
@@ -242,7 +251,10 @@ enum BrowserFolder {
 /// Answers the folder page: the page, its file list and the previews.
 final class BrowserFolderSchemeHandler: NSObject, WKURLSchemeHandler {
     private let theme: IkesuTheme
-    private var running = Set<ObjectIdentifier>()
+    /// The unfinished requests, with the preview being made for them.
+    private var running: [ObjectIdentifier: Operation?] = [:]
+    /// The folders the app itself opened in each web view.
+    private let opened = NSMapTable<WKWebView, NSMutableSet>.weakToStrongObjects()
     private let lists = DispatchQueue(label: "ikesu.folder.list", qos: .userInitiated)
     private let previews: OperationQueue = {
         let queue = OperationQueue()
@@ -258,20 +270,36 @@ final class BrowserFolderSchemeHandler: NSObject, WKURLSchemeHandler {
 
     init(theme: IkesuTheme) { self.theme = theme }
 
+    /// The only way to show a folder: a page cannot open one by its address.
+    func open(_ folder: URL, in webView: WKWebView) {
+        let page = BrowserFolder.pageURL(for: folder)
+        let folders = opened.object(forKey: webView) ?? NSMutableSet()
+        if let path = BrowserFolder.folder(ofPage: page)?.path { folders.add(path) }
+        opened.setObject(folders, forKey: webView)
+        webView.load(URLRequest(url: page))
+    }
+
+    /// Only a folder page the app opened in this web view may ask, and only
+    /// for its own folder. The list and previews are never pages themselves.
+    private func allows(_ action: String, _ path: String, for task: WKURLSchemeTask, in webView: WKWebView) -> Bool {
+        guard let folder = BrowserFolder.folder(ofPage: task.request.mainDocumentURL),
+              opened.object(forKey: webView)?.contains(folder.path) == true else { return false }
+        guard action == "thumb" else { return path == folder.path }
+        return URL(fileURLWithPath: path).deletingLastPathComponent().resolvingSymlinksInPath().path == folder.resolvingSymlinksInPath().path
+    }
+
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
-        // Only the folder page itself may ask: a web page or a local HTML file
-        // must not read folder contents or probe for files through this scheme.
         guard let url = task.request.url, let (action, path) = BrowserFolder.request(url),
-              task.request.mainDocumentURL?.scheme == BrowserFolder.scheme else {
+              allows(action, path, for: task, in: webView) else {
             task.didFailWithError(URLError(.noPermissionsToReadFile))
             return
         }
         let id = ObjectIdentifier(task)
-        running.insert(id)
+        running[id] = .some(nil)
         let reply: (Int, String, Data) -> Void = { [weak self] status, type, body in
             DispatchQueue.main.async {
                 // WebKit raises an exception for an answer to a stopped task.
-                guard let self, self.running.remove(id) != nil else { return }
+                guard let self, self.running.removeValue(forKey: id) != nil else { return }
                 task.didReceive(HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
                                                 headerFields: ["Content-Type": type, "Cache-Control": "no-store"])!)
                 task.didReceive(body)
@@ -297,26 +325,30 @@ final class BrowserFolderSchemeHandler: NSObject, WKURLSchemeHandler {
                 reply(200, "image/png", data as Data)
                 return
             }
-            previews.addOperation { [cache] in
-                guard let data = Self.preview(of: file) else {
+            let work = BlockOperation()
+            work.addExecutionBlock { [cache, weak work] in
+                guard let data = Self.preview(of: file, isCancelled: { work?.isCancelled ?? true }) else {
                     reply(404, "text/plain", Data())
                     return
                 }
                 cache.setObject(data as NSData, forKey: key, cost: data.count)
                 reply(200, "image/png", data)
             }
+            running[id] = work
+            previews.addOperation(work)
         default:
             reply(404, "text/plain", Data())
         }
     }
 
     func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {
-        running.remove(ObjectIdentifier(task))
+        // Previews of a page that was left must not hold up the next one.
+        if let work = running.removeValue(forKey: ObjectIdentifier(task)) { work?.cancel() }
     }
 
     /// A PNG preview: the picture itself, Quick Look's for other files, or the
     /// icon Finder shows. Runs off the main thread.
-    static func preview(of file: URL, pixels: Int = 640) -> Data? {
+    static func preview(of file: URL, pixels: Int = 640, isCancelled: () -> Bool = { false }) -> Data? {
         let kind = BrowserFolder.kind(of: file)
         if kind == .image, let source = CGImageSourceCreateWithURL(file as CFURL, nil),
            let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
@@ -335,8 +367,14 @@ final class BrowserFolderSchemeHandler: NSObject, WKURLSchemeHandler {
                 image = result?.cgImage
                 done.signal()
             }
-            if done.wait(timeout: .now() + 10) == .timedOut {
+            let deadline = Date().addingTimeInterval(10)
+            var finished = false
+            while !finished, !isCancelled(), Date() < deadline {
+                finished = done.wait(timeout: .now() + 0.1) == .success
+            }
+            if !finished {
                 QLThumbnailGenerator.shared.cancel(request)
+                if isCancelled() { return nil }
             } else if let image {
                 return png(image)
             }

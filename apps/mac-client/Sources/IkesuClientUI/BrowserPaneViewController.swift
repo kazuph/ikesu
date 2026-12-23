@@ -1546,7 +1546,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         let wvID = ObjectIdentifier(tab.webView)
         clearAudioViewer(wvID)
         if BrowserFolder.isFolder(url) {
-            tab.webView.load(URLRequest(url: BrowserFolder.pageURL(for: url)))
+            folderHandler.open(url, in: tab.webView)
             return
         }
         if url.isFileURL, isAudioSource(url.path) {
@@ -2132,7 +2132,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     private func syncPinnedCommentsToWebView(_ targetWebView: WKWebView) {
         if targetWebView === webView { updateCommentBadge() }
-        guard let currentURL = targetWebView.url?.absoluteString, !currentURL.isEmpty else { return }
+        guard let currentURL = commentPageURL(of: targetWebView), !currentURL.isEmpty else { return }
         let matching = pinnedComments.filter { $0.comment.selection.location == nil && $0.comment.selection.pageURL == currentURL }
         for pin in matching {
             upsertPinInWebView(pin, openBubble: false, targetWebView: targetWebView)
@@ -2330,7 +2330,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     /// Counts pins of the page in view: web pins by page URL, document pins by file URL.
     func updateCommentBadge() {
-        let pageURL = markup?.document.url.absoluteString ?? webView?.url?.absoluteString
+        let pageURL = markup?.document.url.absoluteString ?? webView.flatMap(commentPageURL(of:))
         let count = BrowserCommentBadge.remaining(pinnedComments.map(\.comment), onPage: pageURL)
         commentCountBadge.setLabel(BrowserCommentBadge.label(for: count))
     }
@@ -2453,7 +2453,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             }
             self.commentTray.updateComments(self.queuedComments)
             for pin in state.pins where ids.contains(pin.comment.id) {
-                if pin.comment.selection.location == nil, pin.comment.selection.pageURL == self.webView.url?.absoluteString {
+                if pin.comment.selection.location == nil, pin.comment.selection.pageURL == self.commentPageURL(of: self.webView) {
                     self.upsertPinInWebView(pin, openBubble: false)
                 }
             }
@@ -2544,12 +2544,21 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
+    /// The address comments on this page are kept under.
+    private func commentPageURL(of webView: WKWebView) -> String? {
+        (BrowserFolder.folder(ofPage: webView.url) ?? webView.url)?.absoluteString
+    }
+
     private func resolvedOriginalLocalURL(for webView: WKWebView) -> URL? {
         let wvID = ObjectIdentifier(webView)
         if let folder = BrowserFolder.folder(ofPage: webView.url) { return folder }
-        if let orig = renderedDocOriginalURLByWebView[wvID] { return orig }
-        if let orig = videoViewerOriginalURLByWebView[wvID] { return orig }
-        if let orig = audioViewerOriginalURLByWebView[wvID] { return orig }
+        // Only while its viewer is still the page: the tab may have moved on.
+        let current = webView.url?.standardizedFileURL
+        for (originals, viewers) in [(renderedDocOriginalURLByWebView, renderedDocTempFiles),
+                                     (videoViewerOriginalURLByWebView, videoViewerTempFiles),
+                                     (audioViewerOriginalURLByWebView, audioViewerTempFiles)] {
+            if let original = originals[wvID], viewers[wvID]?.standardizedFileURL == current { return original }
+        }
         if let current = webView.url, current.isFileURL { return current }
         return nil
     }
@@ -2752,17 +2761,28 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     /// WebKit's own image page (an animated GIF, the original view) follows
-    /// the pane's size too, times the page zoom.
+    /// the pane like the markup view: at 100% it is fitted again on every
+    /// resize, zoomed by hand it keeps its size.
     private func fitPlainImage(in tab: BrowserPageTab) {
         guard tab.mimeType.hasPrefix("image/") else { return }
-        let share = Double(tab.webView.pageZoom) * 100
+        let pane = tab.webView.bounds.size
         tab.webView.evaluateJavaScript("""
-        (() => {
-          const image = document.body?.children.length && document.querySelector('body > img');
-          if (!image) return;
-          document.body.style.cssText = 'margin:0';
-          image.style.cssText = 'display:block;margin:0;object-fit:contain;width:\(share)vw;height:\(share)vh';
-        })()
+        ((zoom, width, height) => {
+          const image = document.querySelector('body > img');
+          if (!image?.naturalWidth) return;
+          const fit = (w, h) => {
+            const tall = image.naturalHeight > image.naturalWidth * 3;
+            const scale = tall ? w / image.naturalWidth : Math.min(w / image.naturalWidth, h / image.naturalHeight);
+            document.documentElement.style.overflowX = window.__ikesuImageZoom === 1 ? 'hidden' : '';
+            document.body.style.cssText = 'margin:0;display:flex;min-height:100vh';
+            image.style.cssText = `display:block;flex:none;margin:auto;width:${image.naturalWidth * scale}px;height:${image.naturalHeight * scale}px`;
+          };
+          if (window.__ikesuImageZoom === undefined)
+            addEventListener('resize', () => { if (window.__ikesuImageZoom === 1) fit(innerWidth, innerHeight); });
+          if (window.__ikesuImageZoom === zoom) return;
+          window.__ikesuImageZoom = zoom;
+          fit(width, height);
+        })(\(Double(tab.webView.pageZoom)), \(pane.width), \(pane.height))
         """, completionHandler: nil)
     }
 

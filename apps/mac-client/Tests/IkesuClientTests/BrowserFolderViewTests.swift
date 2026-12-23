@@ -108,12 +108,40 @@ final class BrowserFolderViewTests: XCTestCase {
         try writeImage(gif, 300, 100, type: .gif)
         browser.loadURLString(gif.absoluteString)
         func width() async throws -> Double {
-            try await browser.webView.evaluateJavaScript("document.querySelector('img')?.getBoundingClientRect().width ?? 0") as? Double ?? 0
+            // CSS pixels, so times the page zoom for the size on screen.
+            let css = try await browser.webView.evaluateJavaScript("document.querySelector('img')?.getBoundingClientRect().width ?? 0") as? Double ?? 0
+            return css * Double(browser.webView.pageZoom)
         }
         for size in [CGSize(width: 900, height: 700), CGSize(width: 1200, height: 700)] {
             resize(window, size)
             try await wait("animation at \(size)") { abs(try await width() - Double(browser.webView.bounds.width)) < 2 }
         }
+        browser.zoomInBrowser()
+        try await wait("zoomed animation") { try await width() > Double(browser.webView.bounds.width) * 1.02 }
+        let zoomed = try await width()
+        resize(window, CGSize(width: 700, height: 700))
+        try await Task.sleep(nanoseconds: 200_000_000)
+        let kept = try await width()
+        XCTAssertEqual(kept, zoomed, accuracy: 1)
+        browser.resetBrowserZoom()
+        try await wait("animation fitted again") { abs(try await width() - Double(browser.webView.bounds.width)) < 2 }
+
+        let tallGIF = folder.appendingPathComponent("tall.gif")
+        try writeImage(tallGIF, 100, 900, type: .gif)
+        browser.loadURLString(tallGIF.absoluteString)
+        try await wait("tall animation") {
+            guard browser.webView.url?.lastPathComponent == "tall.gif" else { return false }
+            return abs(try await width() - Double(browser.webView.bounds.width)) < 2
+        }
+
+        let tiny = folder.appendingPathComponent("tiny.png")
+        try writeImage(tiny, 16, 16)
+        browser.loadURLString(tiny.absoluteString)
+        try await wait("tiny picture") { browser.markup?.document.url.lastPathComponent == "tiny.png" }
+        window.layoutIfNeeded()
+        let small = try XCTUnwrap(browser.markup)
+        XCTAssertEqual(small.zoom, (min(small.scroll.frame.width, small.scroll.frame.height) - 2) / 16, accuracy: 0.01)
+        XCTAssertGreaterThan(small.zoom, 12)
     }
 
     func testFolderListsPreviewsAndKeepsUp() async throws {
@@ -182,6 +210,27 @@ final class BrowserFolderViewTests: XCTestCase {
         return [list, thumb];
         """, arguments: ["path": folder.path], contentWorld: .page) as? [String]
         XCTAssertEqual(result, ["refused", "refused"])
+
+        // Nor may a page make the pane show a list or a folder by its address.
+        for action in ["list", "open"] {
+            var parts = URLComponents(url: BrowserFolder.pageURL(for: folder), resolvingAgainstBaseURL: false)!
+            parts.path = "/" + action
+            browser.webView.load(URLRequest(url: parts.url!))
+            try await Task.sleep(nanoseconds: 300_000_000)
+            let text = try await browser.webView.evaluateJavaScript("document.body?.innerText ?? ''") as? String ?? ""
+            XCTAssertFalse(text.contains("secret.png"), action)
+        }
+
+        // The page of one folder reads only that folder.
+        let inner = folder.appendingPathComponent("inner")
+        try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: false)
+        browser.loadURLString(inner.absoluteString)
+        try await wait("inner folder") { BrowserFolder.folder(ofPage: browser.webView.url)?.lastPathComponent == "inner" && !browser.webView.isLoading }
+        let outer = try await browser.webView.callAsyncJavaScript("""
+        const read = p => fetch('ikesu-folder://local/list?path=' + encodeURIComponent(p)).then(r => r.text(), () => 'refused');
+        return [await read(outer), await read(inner)];
+        """, arguments: ["outer": folder.path, "inner": inner.path], contentWorld: .page) as? [String]
+        XCTAssertEqual(outer, ["refused", "[]"])
     }
 
     func testKinds() throws {

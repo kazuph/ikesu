@@ -40,7 +40,7 @@ final class BrowserMarkupView: NSView {
         // one (a full-page screenshot) fills the width and scrolls.
         let tall = document.size.height > document.size.width * 3
         let whole = min((scroll.frame.width - 2) / document.size.width, (scroll.frame.height - 2) / document.size.height)
-        return min(scroll.maxMagnification, max(scroll.minMagnification, tall ? width : whole))
+        return max(scroll.minMagnification, tall ? width : whole)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -121,6 +121,7 @@ final class BrowserMarkupView: NSView {
         guard scroll.frame.width > 2, scroll.frame.height > 2, scroll.frame.size != fittedSize else { return }
         let first = fittedSize == .zero
         fittedSize = scroll.frame.size
+        scroll.maxMagnification = max(12, fit) // A tiny picture fills the pane too.
         guard followsPane else {
             onZoom?() // The badge compares with the fitted size.
             return
