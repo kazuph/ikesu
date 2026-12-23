@@ -4,7 +4,11 @@ import IkesuClientCore
 /// One scroll/zoom transform for the source, ink, and comment views.
 final class BrowserMarkupView: NSView {
     let document: ReviewDocument
-    let scroll = NSScrollView()
+    let scroll: NSScrollView = {
+        let scroll = NSScrollView()
+        scroll.contentView = CenteringClipView()
+        return scroll
+    }()
     let canvas: ReviewCanvas
     private let tools = NSStackView()
     private let picker = NSPopUpButton()
@@ -13,7 +17,10 @@ final class BrowserMarkupView: NSView {
     private let undoButton = NSButton()
     private let redoButton = NSButton()
     private let comment = NSButton()
-    private var fitted = false
+    private var fittedSize = CGSize.zero
+    /// Whether the page keeps filling the pane as it is resized. Zooming by
+    /// hand stops it; returning to the fitted size starts it again.
+    private var followsPane = true
     private var lastZoom: CGFloat = 0
     var onZoom: (() -> Void)?
     /// The right-click menu for the shown file (copy, download).
@@ -25,7 +32,16 @@ final class BrowserMarkupView: NSView {
         }
     }
     var zoom: CGFloat { scroll.magnification }
-    var fit: CGFloat { min(1, max(scroll.minMagnification, (scroll.contentSize.width - 2) / document.size.width)) }
+    var fit: CGFloat {
+        let scroller = scroll.scrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+        let width = (scroll.frame.width - scroller - 2) / document.size.width
+        guard document.isImage else { return min(1, max(scroll.minMagnification, width)) }
+        // A picture shows whole, larger than life if the pane is. A very tall
+        // one (a full-page screenshot) fills the width and scrolls.
+        let tall = document.size.height > document.size.width * 3
+        let whole = min((scroll.frame.width - 2) / document.size.width, (scroll.frame.height - 2) / document.size.height)
+        return min(scroll.maxMagnification, max(scroll.minMagnification, tall ? width : whole))
+    }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         fileMenu?() ?? super.menu(for: event)
@@ -46,6 +62,9 @@ final class BrowserMarkupView: NSView {
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(clipChanged),
                                                 name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+        scroll.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(paneResized),
+                                                name: NSView.frameDidChangeNotification, object: scroll)
         tools.orientation = .horizontal
         tools.spacing = 5
         tools.isHidden = true
@@ -98,24 +117,32 @@ final class BrowserMarkupView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override func layout() {
-        super.layout()
-        if !fitted, scroll.contentSize.width > 1 {
-            fitted = true
-            setZoom(fit)
-            scroll.contentView.scroll(to: .zero)
+    @objc private func paneResized() {
+        guard scroll.frame.width > 2, scroll.frame.height > 2, scroll.frame.size != fittedSize else { return }
+        let first = fittedSize == .zero
+        fittedSize = scroll.frame.size
+        guard followsPane else {
+            onZoom?() // The badge compares with the fitted size.
+            return
         }
+        let top = first ? 0 : max(0, scroll.contentView.bounds.minY)
+        setZoom(fit)
+        let clip = scroll.contentView
+        clip.scroll(to: clip.constrainBoundsRect(CGRect(origin: CGPoint(x: 0, y: top), size: clip.bounds.size)).origin)
+        scroll.reflectScrolledClipView(clip)
     }
 
     func setZoom(_ scale: CGFloat) {
         scroll.magnification = min(scroll.maxMagnification, max(scroll.minMagnification, scale))
         clipChanged()
+        followsPane = abs(zoom - fit) < fit * 0.005
     }
 
     @objc private func clipChanged() {
         // Scrolling already moves the canvas. Only zoom changes the badge size.
         guard lastZoom != zoom else { return }
         lastZoom = zoom
+        followsPane = abs(zoom - fit) < fit * 0.005
         canvas.updatePins()
         onZoom?()
     }
@@ -133,6 +160,17 @@ final class BrowserMarkupView: NSView {
         undoButton.isEnabled = canvas.canUndo
         redoButton.isEnabled = canvas.canRedo
         comment.isEnabled = document.pages.contains { !$0.strokes.isEmpty }
+    }
+}
+
+/// Keeps a page smaller than the pane in its middle.
+private final class CenteringClipView: NSClipView {
+    override func constrainBoundsRect(_ proposed: NSRect) -> NSRect {
+        var rect = super.constrainBoundsRect(proposed)
+        guard let page = documentView?.frame else { return rect }
+        if rect.width > page.width { rect.origin.x = page.midX - rect.width / 2 }
+        if rect.height > page.height { rect.origin.y = page.midY - rect.height / 2 }
+        return rect
     }
 }
 

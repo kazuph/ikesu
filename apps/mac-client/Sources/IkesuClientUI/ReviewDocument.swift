@@ -412,6 +412,7 @@ final class ReviewDocument {
     let pages: [ReviewPage]
     let size: CGSize
     private let pdf: CGPDFDocument?
+    var isImage: Bool { pdf == nil }
 
     init?(url: URL, data: Data) {
         self.url = url

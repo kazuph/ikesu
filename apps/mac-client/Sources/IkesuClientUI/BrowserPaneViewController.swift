@@ -174,6 +174,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     private let initialURLString: String?
     private let theme: IkesuTheme
     private let initialPageZoom: Double
+    private lazy var folderHandler = BrowserFolderSchemeHandler(theme: theme)
     private var currentWorkspaceID: String?
     private var currentContextKey: String?
     private var loadedContextKey: String?
@@ -434,6 +435,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         // The video viewer puts the video and its scene strip in full screen together.
         config.preferences.isElementFullscreenEnabled = true
+        config.setURLSchemeHandler(folderHandler, forURLScheme: BrowserFolder.scheme)
         let ucc = config.userContentController
         ucc.add(WeakScriptMessageHandler(self), contentWorld: Self.mediaWorld, name: Self.mediaHandler)
         ucc.addUserScript(WKUserScript(source: Self.mediaScript, injectionTime: .atDocumentStart,
@@ -571,7 +573,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     private func fallbackFavicon(for tab: BrowserPageTab) -> NSImage {
         let symbolName: String
-        if let url = URL(string: tab.urlString), url.isFileURL {
+        if BrowserFolder.folder(ofPage: tab.webView.url) != nil {
+            symbolName = "folder"
+        } else if let url = URL(string: tab.urlString), url.isFileURL {
             symbolName = "doc.text"
         } else {
             symbolName = "globe"
@@ -585,7 +589,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     private func fetchFavicon(for tab: BrowserPageTab) {
         guard let pageURL = tab.webView.url ?? URL(string: tab.urlString) else { return }
-        if pageURL.isFileURL || pageURL.scheme == "about" {
+        if pageURL.isFileURL || pageURL.scheme == "about" || pageURL.scheme == BrowserFolder.scheme {
             tab.favicon = nil
             tab.faviconSourceURL = ""
             rebuildTabBar()
@@ -1541,6 +1545,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     private func loadFileInWebView(_ url: URL, in tab: BrowserPageTab) {
         let wvID = ObjectIdentifier(tab.webView)
         clearAudioViewer(wvID)
+        if BrowserFolder.isFolder(url) {
+            tab.webView.load(URLRequest(url: BrowserFolder.pageURL(for: url)))
+            return
+        }
         if url.isFileURL, isAudioSource(url.path) {
             // The waveform editor page plays the file; the app gives it the
             // waveform and saves its edits next to the file (or in Downloads).
@@ -1646,7 +1654,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     @objc func openLocalFile() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
-        panel.canChooseDirectories = false
+        panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.begin { [weak self] response in
             if response == .OK, let url = panel.url {
@@ -1839,7 +1847,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     @objc private func openInExternalBrowser() {
         let wvID = ObjectIdentifier(webView)
-        if let original = videoViewerOriginalURLByWebView[wvID] ?? audioViewerOriginalURLByWebView[wvID] ?? renderedDocOriginalURLByWebView[wvID] {
+        if let folder = BrowserFolder.folder(ofPage: webView.url) {
+            NSWorkspace.shared.open(folder)
+        } else if let original = videoViewerOriginalURLByWebView[wvID] ?? audioViewerOriginalURLByWebView[wvID] ?? renderedDocOriginalURLByWebView[wvID] {
             NSWorkspace.shared.open(original)
         } else if let current = webView.url {
             NSWorkspace.shared.open(current)
@@ -2033,6 +2043,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     private func updateZoomBadge() {
+        if let tab = activeTab() { fitPlainImage(in: tab) }
         let zoom = Double(visibleMarkup?.zoom ?? webView.pageZoom)
         if abs(zoom - (visibleMarkup.map { Double($0.fit) } ?? BrowserZoomPolicy.defaultZoom)) < 0.005 {
             zoomResetButton.isHidden = true
@@ -2535,6 +2546,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     private func resolvedOriginalLocalURL(for webView: WKWebView) -> URL? {
         let wvID = ObjectIdentifier(webView)
+        if let folder = BrowserFolder.folder(ofPage: webView.url) { return folder }
         if let orig = renderedDocOriginalURLByWebView[wvID] { return orig }
         if let orig = videoViewerOriginalURLByWebView[wvID] { return orig }
         if let orig = audioViewerOriginalURLByWebView[wvID] { return orig }
@@ -2660,8 +2672,15 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         if let navigation, let ctx = trackedNavigations.removeValue(forKey: ObjectIdentifier(navigation)) {
             LinkOpenLog.log("browser.navigation", ["result": .id("finish"), "context": .id(ctx.isEmpty ? nil : ctx)])
         }
+        // Going back shows a kept page without a response; its type is the one
+        // it was loaded with, not the type of the page just left.
+        if let url = webView.url, let tab = tab(for: webView), let mime = tab.mimeTypeByURL[url] {
+            tab.mimeType = mime
+        }
         let effectiveURLString: String?
-        if let originalVideo = videoViewerOriginalURLByWebView[wvID],
+        if let folder = BrowserFolder.folder(ofPage: webView.url) {
+            effectiveURLString = folder.absoluteString
+        } else if let originalVideo = videoViewerOriginalURLByWebView[wvID],
            let tmpViewer = videoViewerTempFiles[wvID],
            webView.url?.standardizedFileURL == tmpViewer.standardizedFileURL {
             effectiveURLString = originalVideo.absoluteString
@@ -2694,6 +2713,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         rebuildTabBar()
         if let finishedTab {
             fetchFavicon(for: finishedTab)
+            fitPlainImage(in: finishedTab)
             loadMarkup(for: finishedTab)
         }
         guard webView === self.webView else { return }
@@ -2717,6 +2737,33 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         } else if let wsID = currentWorkspaceID {
             urlStore.setURLString(current, for: wsID)
         }
+    }
+
+    /// What the pane cannot show is pointed out in Finder instead of being
+    /// downloaded as a copy.
+    private func openFolderItem(_ item: URL, inNewTab: Bool) {
+        if BrowserFolder.kind(of: item) == .other {
+            NSWorkspace.shared.activateFileViewerSelecting([item])
+        } else if inNewTab {
+            openURL(item.absoluteString, inNewTab: true)
+        } else {
+            loadURLString(item.absoluteString)
+        }
+    }
+
+    /// WebKit's own image page (an animated GIF, the original view) follows
+    /// the pane's size too, times the page zoom.
+    private func fitPlainImage(in tab: BrowserPageTab) {
+        guard tab.mimeType.hasPrefix("image/") else { return }
+        let share = Double(tab.webView.pageZoom) * 100
+        tab.webView.evaluateJavaScript("""
+        (() => {
+          const image = document.body?.children.length && document.querySelector('body > img');
+          if (!image) return;
+          document.body.style.cssText = 'margin:0';
+          image.style.cssText = 'display:block;margin:0;object-fit:contain;width:\(share)vw;height:\(share)vh';
+        })()
+        """, completionHandler: nil)
     }
 
     private func populateBrowserVideoScenes(videoURL: URL, into targetWebView: WKWebView) {
@@ -2744,6 +2791,13 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
         guard let url = navigationAction.request.url else {
             decisionHandler(.allow)
+            return
+        }
+        if let item = BrowserFolder.clickedItem(url) {
+            decisionHandler(.cancel)
+            // Only a click in the folder page itself.
+            guard BrowserFolder.folder(ofPage: webView.url) != nil else { return }
+            openFolderItem(item, inNewTab: navigationAction.modifierFlags.contains(.command) || navigationAction.buttonNumber == 2)
             return
         }
         let action = BrowserLinkNavigationPolicy.decide(
