@@ -103,6 +103,13 @@ final class DecisionAnswerTests: XCTestCase {
         }
         XCTAssertFalse(sent.ok)
         XCTAssertFalse(sent.message.isEmpty)
+        // No reply to the hello: the answer is not sent on that connection.
+        try? FileManager.default.removeItem(atPath: root + "/t/ikesu.sock")
+        let silent = try serve([""]) {
+            bridge.answerDecision(decisionID: "dec-1", machineID: "local", optionIDs: ["approve"], text: nil, completion: $0)
+        }
+        XCTAssertFalse(silent.ok)
+        XCTAssertEqual(silent.requests.map { $0["method"] as? String }, ["guard.approver"])
     }
 
     // Another machine: the app gets a ticket for this answer and hands it to

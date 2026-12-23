@@ -244,9 +244,10 @@ final class IkesuBridge {
     /// carries the proof counts as the app's. An older server gives none, and
     /// answers as it always did.
     static func requestAsApp(_ method: String, params: [String: Any], socketPath: String) -> Data? {
-        guard let connection = SocketConnection(path: socketPath, seconds: 15) else { return nil }
-        let hello = connection.request("guard.approver", params: ["op": "hello"])
-        return connection.request(method, params: params, proof: hello.flatMap { resultString("proof", in: $0) })
+        // Without a reply to the hello, a late one would pass for the answer's.
+        guard let connection = SocketConnection(path: socketPath, seconds: 15),
+              let hello = connection.request("guard.approver", params: ["op": "hello"]) else { return nil }
+        return connection.request(method, params: params, proof: resultString("proof", in: hello))
     }
 
     static func resultString(_ key: String, in reply: Data) -> String? {

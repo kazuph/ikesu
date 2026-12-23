@@ -109,6 +109,16 @@ func TestDesktopProofOverTheSocket(t *testing.T) {
 	if got, err := call(first, ticket, hello.Proof); err != nil || got.Ticket == "" {
 		t.Fatalf("ticket = %+v %+v", got, err)
 	}
+	// 判断待ちへの回答も、合言葉があれば承認になる（1日許可の道と同じ入口）。
+	approve := "approve"
+	d := f.create(t)
+	if err := api.WriteRequest(first.conn, api.Request{ID: "a", Method: api.MethodDecisionAnswer, Proof: hello.Proof,
+		Params: api.MarshalParams(api.DecisionAnswerParams{DecisionID: d.DecisionID, OptionID: &approve, Responder: "mac-client"})}); err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := api.ReadResponse(first.rd); err != nil || resp.Err != nil {
+		t.Fatalf("approval with a proof = %+v %v", resp, err)
+	}
 	signed = false
 	if got, err := call(second, api.GuardApproverParams{Op: "hello"}, ""); err == nil || got.Proof != "" {
 		t.Fatalf("an unsigned process got %+v", got)
