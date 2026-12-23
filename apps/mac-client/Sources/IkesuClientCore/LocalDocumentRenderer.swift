@@ -431,7 +431,7 @@ public enum LocalDocumentRenderer {
             }
             function bufferedTo(time) {
               for (var i = 0; i < video.buffered.length; i++)
-                if (video.buffered.start(i) <= time + 0.1 && video.buffered.end(i) > time) return video.buffered.end(i);
+                if (video.buffered.start(i) <= time + 0.25 && video.buffered.end(i) > time) return video.buffered.end(i);
               return -1;
             }
             // Puts another source under the video at the same place. Until the
@@ -492,6 +492,15 @@ public enum LocalDocumentRenderer {
               mine.buffer.remove(from, to);
               await done;
             }
+            // On some systems the first picture is a tenth of a second in, and
+            // playback from the very start would wait for one before it.
+            function skipLeadIn() {
+              if (place !== null || video.readyState >= 3) return;
+              for (var i = 0; i < video.buffered.length; i++) {
+                var gap = video.buffered.start(i) - video.currentTime;
+                if (gap > 0 && gap <= 0.25) { video.currentTime = video.buffered.start(i) + 0.001; return; }
+              }
+            }
             // Keeps half a minute ready ahead of the place being played.
             async function feed(mine) {
               if (mine.busy || !mine.buffer) return;
@@ -515,6 +524,7 @@ public enum LocalDocumentRenderer {
                     }
                     continue;
                   }
+                  skipLeadIn();
                   if (mine.ended || bufferedTo(here()) - here() > 30) return;
                   if (mine.waiting === null) mine.waiting = await ask({ next: mine.session });
                   if (fast !== mine) return;
