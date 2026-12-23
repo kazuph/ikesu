@@ -114,8 +114,7 @@ enum BrowserFolder {
       #count { color: %SUBTLE%; }
       select { font: inherit; }
       main { display: grid; gap: 12px; padding: 14px; grid-template-columns: repeat(auto-fill, minmax(min(var(--size), 100%), 1fr)); }
-      .card { display: block; min-width: 0; padding: 7px; border-radius: 8px; color: inherit; text-decoration: none;
-              content-visibility: auto; contain-intrinsic-size: auto 220px; }
+      .card { display: block; min-width: 0; padding: 7px; border-radius: 8px; color: inherit; text-decoration: none; }
       .card:hover { background: %SURFACE%; }
       .card:focus-visible { outline: 2px solid %ACCENT%; }
       .card img { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; }

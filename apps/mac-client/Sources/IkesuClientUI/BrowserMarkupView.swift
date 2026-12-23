@@ -142,7 +142,8 @@ final class BrowserMarkupView: NSView {
         // Scrolling already moves the canvas. Only zoom changes the badge size.
         guard lastZoom != zoom else { return }
         lastZoom = zoom
-        followsPane = abs(zoom - fit) < fit * 0.005
+        // Before the first fit the zoom is only the scroll view's default.
+        if fittedSize == scroll.frame.size { followsPane = abs(zoom - fit) < fit * 0.005 }
         canvas.updatePins()
         onZoom?()
     }
@@ -160,17 +161,6 @@ final class BrowserMarkupView: NSView {
         undoButton.isEnabled = canvas.canUndo
         redoButton.isEnabled = canvas.canRedo
         comment.isEnabled = document.pages.contains { !$0.strokes.isEmpty }
-    }
-}
-
-/// Keeps a page smaller than the pane in its middle.
-private final class CenteringClipView: NSClipView {
-    override func constrainBoundsRect(_ proposed: NSRect) -> NSRect {
-        var rect = super.constrainBoundsRect(proposed)
-        guard let page = documentView?.frame else { return rect }
-        if rect.width > page.width { rect.origin.x = page.midX - rect.width / 2 }
-        if rect.height > page.height { rect.origin.y = page.midY - rect.height / 2 }
-        return rect
     }
 }
 

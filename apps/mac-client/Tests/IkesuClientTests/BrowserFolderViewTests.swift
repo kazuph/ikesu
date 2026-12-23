@@ -129,9 +129,12 @@ final class BrowserFolderViewTests: XCTestCase {
         let first = try await names(browser)
         XCTAssertEqual(Set(first), ["a 1#?&<b>.png", "b.jpg", "memo.md", "data.zzz", "sub"])
         XCTAssertEqual(browser.browserTabURLs, [URL(fileURLWithPath: folder.path, isDirectory: false).absoluteString])
-        try await wait("previews") {
-            try await browser.webView.evaluateJavaScript("[...document.images].every(i => i.complete && i.naturalWidth > 0)") as? Bool == true
+        func previews() async throws {
+            try await wait("previews") {
+                try await browser.webView.evaluateJavaScript("[...document.images].every(i => i.complete && i.naturalWidth > 0)") as? Bool == true
+            }
         }
+        try await previews()
         let ratio = try await browser.webView.evaluateJavaScript("(() => { const i = document.querySelector('.card[title^=\"a 1\"] img'); return i.naturalWidth / i.naturalHeight; })()") as? Double
         XCTAssertEqual(try XCTUnwrap(ratio), 600.0 / 900.0, accuracy: 0.01)
         try await screenshot(browser, "folder-5")
@@ -144,6 +147,7 @@ final class BrowserFolderViewTests: XCTestCase {
         try await wait("added file first") { try await refresh(); return try await self.names(browser).first == "c.png" }
         try FileManager.default.removeItem(at: folder.appendingPathComponent("b.jpg"))
         try await wait("removed file") { try await refresh(); return try await !self.names(browser).contains("b.jpg") }
+        try await previews()
         try await screenshot(browser, "folder-added")
 
         // Open a picture, then go back to the list.
