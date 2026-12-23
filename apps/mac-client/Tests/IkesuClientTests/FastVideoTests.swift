@@ -1,0 +1,177 @@
+import AVFoundation
+import AppKit
+import WebKit
+import XCTest
+@testable import IkesuClientUI
+import IkesuClientCore
+
+@MainActor
+final class FastVideoTests: XCTestCase {
+    /// A video whose key frames are 8 seconds apart, with a tone.
+    private func makeVideo(seconds: Int = 40, codec: AVVideoCodecType = .h264, turned: Bool = false, plainSound: Bool = false) async throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ikesu-fast-\(UUID().uuidString).\(plainSound ? "mov" : "mp4")")
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let writer = try AVAssetWriter(outputURL: url, fileType: plainSound ? .mov : .mp4)
+        let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: codec, AVVideoWidthKey: 320, AVVideoHeightKey: 180,
+            AVVideoCompressionPropertiesKey: [AVVideoMaxKeyFrameIntervalKey: 240, AVVideoMaxKeyFrameIntervalDurationKey: 8]])
+        if turned { video.transform = CGAffineTransform(rotationAngle: .pi / 2) }
+        let frames = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: video, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: 320, kCVPixelBufferHeightKey as String: 180])
+        let audio = AVAssetWriterInput(mediaType: .audio, outputSettings: plainSound ? nil : [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 1])
+        writer.add(video)
+        writer.add(audio)
+        XCTAssertTrue(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        let sound = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 1, interleaved: true)!
+        // Each input is fed on its own: the writer holds one back until the
+        // other catches up.
+        func feed(_ input: AVAssetWriterInput, _ append: @escaping (Int) -> Bool) async {
+            var i = 0
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                input.requestMediaDataWhenReady(on: DispatchQueue(label: "ikesu.test.feed")) {
+                    while input.isReadyForMoreMediaData {
+                        guard i < seconds * 30, append(i) else {
+                            input.markAsFinished()
+                            done.resume()
+                            return
+                        }
+                        i += 1
+                    }
+                }
+            }
+        }
+        async let pictures: Void = feed(video) { i in
+            var pixels: CVPixelBuffer?
+            guard let pool = frames.pixelBufferPool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pixels) == 0, let buffer = pixels else { return false }
+            CVPixelBufferLockBaseAddress(buffer, [])
+            memset(CVPixelBufferGetBaseAddress(buffer), Int32(i * 3 % 256), CVPixelBufferGetDataSize(buffer))
+            CVPixelBufferUnlockBaseAddress(buffer, [])
+            return frames.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: 30))
+        }
+        async let sounds: Void = feed(audio) { i in
+            var block: CMBlockBuffer?, sample: CMSampleBuffer?
+            CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: 3200, blockAllocator: nil, customBlockSource: nil, offsetToData: 0, dataLength: 3200, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block)
+            CMBlockBufferFillDataBytes(with: 0, blockBuffer: block!, offsetIntoDestination: 0, dataLength: 3200)
+            CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: nil, dataBuffer: block!, formatDescription: sound.formatDescription, sampleCount: 1600, presentationTimeStamp: CMTime(value: CMTimeValue(i * 1600), timescale: 48_000), packetDescriptions: nil, sampleBufferOut: &sample)
+            return audio.append(sample!)
+        }
+        _ = await (pictures, sounds)
+        await writer.finishWriting()
+        XCTAssertEqual(writer.status, .completed)
+        return url
+    }
+
+    private func open(_ url: URL) async throws -> (BrowserPaneViewController, NSWindow) {
+        let browser = BrowserPaneViewController(urlStore: WorkspaceURLStore(), initialURLString: url.absoluteString)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = browser
+        window.layoutIfNeeded()
+        addTeardownBlock { @MainActor in window.close() }
+        for _ in 0..<250 {
+            if try await browser.webView.evaluateJavaScript("(document.querySelector('video') || {}).readyState || 0") as? Int ?? 0 >= 1 { return (browser, window) }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTFail("the video did not load")
+        throw CancellationError()
+    }
+
+    private static let helpers = """
+    const v = document.querySelector('video');
+    v.muted = true;
+    const speed = r => [...document.querySelectorAll('.speed-btn')].find(b => b.dataset.rate == r).click();
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    const until = async (what, test) => { for (const end = performance.now() + 6000; performance.now() < end; await sleep(20)) if (test()) return; throw new Error('timed out: ' + what + ' ' + JSON.stringify([v.currentTime, v.readyState, v.paused, v.seeking, !!v.srcObject, v.playbackRate, v.dataset.fastRefused, v.error?.message, [...Array(v.buffered.length).keys()].map(i => [v.buffered.start(i), v.buffered.end(i)])])); };
+    const play = async () => { v.play().catch(() => {}); await until('play', () => !v.paused && v.readyState >= 3); };
+    let frames = 0;
+    const tick = () => { frames++; v.requestVideoFrameCallback(tick); };
+    v.requestVideoFrameCallback(tick);
+    // Per second, by the clock: a hidden page's timers run late.
+    const count = async () => {
+      const n = frames, t = v.currentTime, at = performance.now();
+      await sleep(1000);
+      const s = (performance.now() - at) / 1000;
+      return [(frames - n) / s, (v.currentTime - t) / s];
+    };
+    """
+
+    func testEveryFrameShowsAtThreeTimesSpeed() async throws {
+        for codec in [AVVideoCodecType.h264, .hevc] {
+            let (browser, _) = try await open(try await makeVideo(codec: codec))
+            let result = try await browser.webView.callAsyncJavaScript(Self.helpers + """
+            const out = {};
+            v.currentTime = 5;
+            await play();
+            speed(3);
+            await until('fast', () => v.srcObject && v.readyState >= 3 && !v.paused);
+            out.kept = v.currentTime;
+            out.sound = v.srcObject.sourceBuffers[0].audioTracks.length;
+            await sleep(300);
+            out.fast = await count();
+            out.duration = v.duration;
+            v.currentTime = 30;
+            await until('seek', () => !v.seeking && v.currentTime > 30.3);
+            out.seek = v.currentTime;
+            v.currentTime = 2;
+            await until('seek back', () => !v.seeking && v.currentTime > 2.3 && v.currentTime < 10);
+            speed(2);
+            await until('ordinary', () => !v.srcObject && v.readyState >= 3 && !v.paused);
+            out.back = v.currentTime;
+            out.ordinary = await count();
+            speed(3);
+            await until('fast again', () => v.srcObject && v.readyState >= 3);
+            v.currentTime = 38;
+            await until('end', () => v.ended);
+            return out;
+            """, contentWorld: .page) as? [String: Any]
+            let out = try XCTUnwrap(result, "\(codec)")
+            let fast = try XCTUnwrap(out["fast"] as? [Double]), ordinary = try XCTUnwrap(out["ordinary"] as? [Double])
+            // The key frames alone would be one or none here.
+            XCTAssertGreaterThan(fast[0], 15, "\(codec) \(out)")
+            XCTAssertEqual(fast[1], 3, accuracy: 0.7, "\(codec) \(out)")
+            XCTAssertEqual(ordinary[1], 2, accuracy: 0.6, "\(codec) \(out)")
+            XCTAssertEqual(out["duration"] as? Double ?? 0, 40, accuracy: 0.2)
+            XCTAssertEqual(out["sound"] as? Int, 1)
+            XCTAssertEqual(out["kept"] as? Double ?? 0, 6, accuracy: 2)
+            XCTAssertEqual(out["back"] as? Double ?? 0, 4, accuracy: 3)
+        }
+    }
+
+    // A paused video stays paused, and a turned one is never shown on its side.
+    func testPausedAndTurnedVideos() async throws {
+        let (browser, _) = try await open(try await makeVideo(seconds: 10, turned: true))
+        let result = try await browser.webView.callAsyncJavaScript(Self.helpers + """
+        const size = [v.videoWidth, v.videoHeight];
+        v.currentTime = 4;
+        await until('seek', () => !v.seeking);
+        speed(3);
+        await sleep(1500);
+        await until('place', () => v.readyState >= 1 && Math.abs(v.currentTime - 4) < 0.1);
+        return [v.paused, true, v.playbackRate === 3, v.videoWidth === size[0] && v.videoHeight === size[1], size[0] < size[1]];
+        """, contentWorld: .page) as? [Bool]
+        XCTAssertEqual(result, [true, true, true, true, true])
+    }
+
+    func testReaderHandsOverTheRestInPieces() async throws {
+        let reader = try await FastVideoReader(url: try await makeVideo(seconds: 20), from: 9)
+        XCTAssertTrue(reader.type.hasPrefix("video/mp4; codecs=\"avc1.") && reader.type.hasSuffix(",mp4a.40.2\""), reader.type)
+        XCTAssertEqual(reader.duration, 20, accuracy: 0.1)
+        var pieces = 0
+        while let piece = try reader.next() {
+            XCTAssertEqual(piece.range(of: Data("ftyp".utf8)) != nil, pieces == 0)
+            XCTAssertNotNil(piece.range(of: Data("moof".utf8)))
+            pieces += 1
+        }
+        // Key frames at 8 and 16 seconds.
+        XCTAssertEqual(pieces, 2)
+        XCTAssertNil(try reader.next())
+
+        // Other sound keeps the ordinary player.
+        let plain = try await makeVideo(seconds: 2, plainSound: true)
+        do {
+            _ = try await FastVideoReader(url: plain, from: 0)
+            XCTFail("uncompressed sound was accepted")
+        } catch {}
+    }
+}

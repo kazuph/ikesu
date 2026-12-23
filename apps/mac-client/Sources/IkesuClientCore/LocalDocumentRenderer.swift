@@ -404,9 +404,148 @@ public enum LocalDocumentRenderer {
             }
             function setRate(rate) {
               if (!video) return;
-              video.playbackRate = rate;
               video.defaultPlaybackRate = rate;
+              if (rate <= 2) leaveFast();
+              video.playbackRate = rate;
+              if (rate > 2) enterFast();
               syncRate();
+            }
+
+            // Above 2x the system draws only key frames of a file: a still
+            // picture under fast speech. There the app hands over the same
+            // file in pieces, and MediaSource draws every frame. A video that
+            // cannot be played so keeps playing the ordinary way.
+            var fast = null, fastRefused = false;
+            var fileSrc = video ? video.getAttribute('src') : '';
+            function ask(body) { return window.webkit.messageHandlers.ikesuFastVideo.postMessage(body); }
+            function once(target, name) {
+              return new Promise(function(done) { target.addEventListener(name, done, { once: true }); });
+            }
+            function bytes(text) {
+              if (Uint8Array.fromBase64) return Uint8Array.fromBase64(text);
+              return Uint8Array.from(atob(text), function(c) { return c.charCodeAt(0); });
+            }
+            function bufferedTo(time) {
+              for (var i = 0; i < video.buffered.length; i++)
+                if (video.buffered.start(i) <= time + 0.1 && video.buffered.end(i) > time) return video.buffered.end(i);
+              return -1;
+            }
+            // Puts another source under the video at the same place. Until the
+            // new source has its metadata, `place` is where the video is.
+            var place = null;
+            function here() { return place === null ? video.currentTime : place; }
+            function swap(setSource) {
+              var at = here(), playing = !video.paused && !video.ended;
+              place = at;
+              setSource();
+              video.addEventListener('loadedmetadata', function() {
+                if (place !== at) return;
+                place = null;
+                video.currentTime = at;
+              }, { once: true });
+              if (playing) video.play().catch(function() {});
+            }
+            function leaveFast(refused) {
+              if (refused) { fastRefused = true; video.dataset.fastRefused = String(refused); }
+              if (!fast) return;
+              var shown = fast.shown;
+              fast = null;
+              ask({ stop: true }).catch(function() {});
+              if (shown) swap(function() { video.srcObject = null; video.src = fileSrc; });
+            }
+            async function enterFast() {
+              if (fast || fastRefused || !window.MediaSource || !window.webkit || !video.currentSrc) return;
+              var mine = fast = { shown: false, session: '', buffer: null, waiting: null, ended: false, busy: false, seek: null };
+              try {
+                var info = await ask({ start: here() });
+                if (fast !== mine) return;
+                if (!MediaSource.isTypeSupported(info.type)) throw new Error('type');
+                mine.session = info.session;
+                mine.waiting = await ask({ next: info.session });
+                if (fast !== mine) return;
+                var media = mine.media = new MediaSource(), opened = once(media, 'sourceopen');
+                mine.size = [video.videoWidth, video.videoHeight];
+                mine.shown = true;
+                swap(function() { video.removeAttribute('src'); video.srcObject = media; });
+                await opened;
+                if (fast !== mine) return;
+                media.duration = info.duration;
+                mine.buffer = media.addSourceBuffer(info.type);
+                feed(mine);
+              } catch (e) {
+                if (fast === mine) leaveFast(e);
+              }
+            }
+            async function append(mine, data) {
+              var done = once(mine.buffer, 'updateend');
+              mine.buffer.appendBuffer(data);
+              await done;
+            }
+            async function drop(mine, from, to) {
+              if (to <= from) return;
+              var done = once(mine.buffer, 'updateend');
+              mine.buffer.remove(from, to);
+              await done;
+            }
+            // Keeps half a minute ready ahead of the place being played.
+            async function feed(mine) {
+              if (mine.busy || !mine.buffer) return;
+              mine.busy = true;
+              try {
+                while (fast === mine) {
+                  if (mine.seek !== null) {
+                    var to = mine.seek;
+                    mine.seek = null;
+                    if (bufferedTo(to) < 0) {
+                      var info = await ask({ start: to });
+                      if (fast !== mine) return;
+                      mine.session = info.session;
+                      mine.waiting = null;
+                      mine.ended = false;
+                      await drop(mine, 0, Infinity);
+                    }
+                    continue;
+                  }
+                  if (mine.ended || bufferedTo(here()) - here() > 30) return;
+                  if (mine.waiting === null) mine.waiting = await ask({ next: mine.session });
+                  if (fast !== mine) return;
+                  if (mine.seek !== null) continue;
+                  if (mine.waiting === '') {
+                    mine.ended = true;
+                    if (mine.media.readyState === 'open') mine.media.endOfStream();
+                    return;
+                  }
+                  try {
+                    await append(mine, bytes(mine.waiting));
+                    mine.waiting = null;
+                  } catch (e) {
+                    if (e.name !== 'QuotaExceededError') throw e;
+                    // Full: make room behind, or try again as it plays on.
+                    await drop(mine, 0, video.currentTime - 2);
+                    try { await append(mine, bytes(mine.waiting)); mine.waiting = null; } catch (again) {
+                      if (again.name !== 'QuotaExceededError' || bufferedTo(here()) - here() < 1) throw again;
+                      return;
+                    }
+                  }
+                }
+              } catch (e) {
+                if (fast === mine) leaveFast(e);
+              } finally { mine.busy = false; }
+            }
+            if (video) {
+              video.addEventListener('timeupdate', function() { if (fast) feed(fast); });
+              video.addEventListener('seeking', function() {
+                if (!fast || !fast.buffer || place !== null || bufferedTo(video.currentTime) >= 0) return;
+                fast.seek = video.currentTime;
+                feed(fast);
+              });
+              // A turned video must not come out on its side. The size is known
+              // only with the first frame.
+              video.addEventListener('resize', function() {
+                if (!fast || !fast.shown || !video.videoWidth) return;
+                if (video.videoWidth !== fast.size[0] || video.videoHeight !== fast.size[1]) leaveFast('size');
+              });
+              video.addEventListener('error', function() { if (fast && fast.shown) leaveFast(video.error ? video.error.message : 'error'); });
             }
             function stepRate(dir) {
               if (!video) return;

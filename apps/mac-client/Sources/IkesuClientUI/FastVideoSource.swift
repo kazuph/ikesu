@@ -1,0 +1,224 @@
+import AVFoundation
+import IkesuClientCore
+import WebKit
+
+/// Above 2x the system player draws only a file's key frames: seconds of still
+/// picture under fast speech. The viewer then plays the same frames through
+/// MediaSource, which draws them all; this hands it the file in pieces from a
+/// given time, without encoding it again.
+final class FastVideoReader: NSObject, AVAssetWriterDelegate {
+    enum Failure: Error { case unsupported, failed }
+
+    /// For MediaSource.addSourceBuffer.
+    let type: String
+    let duration: Double
+    private let reader: AVAssetReader
+    private let writer: AVAssetWriter
+    private var tracks: [(output: AVAssetReaderTrackOutput, input: AVAssetWriterInput, next: CMSampleBuffer?)] = []
+    private var pieceStart: CMTime
+    private var finished = false
+    private let lock = NSCondition()
+    private var pieces: [Data] = []
+
+    init(url: URL, from seconds: Double) async throws {
+        let asset = AVURLAsset(url: url)
+        guard let video = try await asset.loadTracks(withMediaType: .video).first,
+              let format = try await video.load(.formatDescriptions).first,
+              let videoCodec = Self.codec(of: format) else { throw Failure.unsupported }
+        let audio = try await asset.loadTracks(withMediaType: .audio).first
+        let length = try await asset.load(.duration)
+        duration = length.seconds
+        guard duration.isFinite, duration > 0 else { throw Failure.unsupported }
+
+        // Pieces begin at a key frame, so begin at the one before the time.
+        var start = CMTime(seconds: max(0, min(seconds, duration - 0.05)), preferredTimescale: 90_000)
+        if let cursor = video.makeSampleCursor(presentationTimeStamp: start) {
+            while !cursor.currentSampleSyncInfo.sampleIsFullSync.boolValue, cursor.stepInDecodeOrder(byCount: -1) == -1 {}
+            start = cursor.presentationTimeStamp
+        }
+        pieceStart = start
+        reader = try AVAssetReader(asset: asset)
+        reader.timeRange = CMTimeRange(start: start, end: .positiveInfinity)
+        writer = AVAssetWriter(contentType: .mpeg4Movie)
+        writer.outputFileTypeProfile = .mpeg4AppleHLS
+        writer.preferredOutputSegmentInterval = .indefinite
+
+        let picture = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: format)
+        picture.transform = try await video.load(.preferredTransform)
+        var lines = [(AVAssetReaderTrackOutput(track: video, outputSettings: nil), picture)]
+        var codecs = [videoCodec]
+        if let audio, let sound = try await audio.load(.formatDescriptions).first {
+            // The writer cannot encode sound beside a picture it passes on.
+            guard CMFormatDescriptionGetMediaSubType(sound) == kAudioFormatMPEG4AAC else { throw Failure.unsupported }
+            lines.append((AVAssetReaderTrackOutput(track: audio, outputSettings: nil),
+                          AVAssetWriterInput(mediaType: .audio, outputSettings: nil, sourceFormatHint: sound)))
+            codecs.append("mp4a.40.2")
+        }
+        type = "video/mp4; codecs=\"\(codecs.joined(separator: ","))\""
+        super.init()
+        writer.delegate = self
+        for (output, input) in lines {
+            output.alwaysCopiesSampleData = false
+            guard reader.canAdd(output), writer.canAdd(input) else { throw Failure.unsupported }
+            reader.add(output)
+            writer.add(input)
+            tracks.append((output, input, nil))
+        }
+        guard reader.startReading(), writer.startWriting() else { throw Failure.unsupported }
+        writer.startSession(atSourceTime: start)
+        for i in tracks.indices { tracks[i].next = Self.sample(tracks[i].output) }
+    }
+
+    deinit {
+        reader.cancelReading()
+        if writer.status == .writing { writer.cancelWriting() }
+    }
+
+    private static func sample(_ output: AVAssetReaderTrackOutput) -> CMSampleBuffer? {
+        while let buffer = output.copyNextSampleBuffer() {
+            if CMSampleBufferGetNumSamples(buffer) > 0 { return buffer }
+        }
+        return nil
+    }
+
+    func assetWriter(_ writer: AVAssetWriter, didOutputSegmentData data: Data, segmentType: AVAssetSegmentType) {
+        lock.lock()
+        pieces.append(data)
+        lock.signal()
+        lock.unlock()
+    }
+
+    /// The next piece, a second or more long, or nil after the last. Blocks,
+    /// so call it off the main thread, one call at a time.
+    func next() throws -> Data? {
+        guard !finished else { return nil }
+        while true {
+            // The earliest sample first keeps sound and picture together.
+            let ready = tracks.indices.filter { tracks[$0].next != nil }
+            guard let i = ready.min(by: { time(tracks[$0].next!) < time(tracks[$1].next!) }) else {
+                guard reader.status == .completed else { throw Failure.failed }
+                finished = true
+                let done = DispatchSemaphore(value: 0)
+                writer.finishWriting { done.signal() }
+                guard done.wait(timeout: .now() + 10) == .success, writer.status == .completed else { throw Failure.failed }
+                return take()
+            }
+            let buffer = tracks[i].next!, at = time(buffer)
+            if i == 0, Self.isKeyFrame(buffer), (at - pieceStart).seconds >= 1 {
+                pieceStart = at
+                writer.flushSegment()
+                lock.lock()
+                let deadline = Date().addingTimeInterval(10)
+                // The header comes as a piece of its own before the first.
+                while !pieces.contains(where: Self.hasMedia), lock.wait(until: deadline) {}
+                lock.unlock()
+                guard let data = take() else { throw Failure.failed }
+                return data
+            }
+            let deadline = Date().addingTimeInterval(10)
+            while !tracks[i].input.isReadyForMoreMediaData {
+                guard writer.status == .writing, Date() < deadline else { throw Failure.failed }
+                usleep(500)
+            }
+            guard tracks[i].input.append(buffer) else { throw Failure.failed }
+            tracks[i].next = Self.sample(tracks[i].output)
+            if tracks[i].next == nil { tracks[i].input.markAsFinished() }
+        }
+    }
+
+    private func take() -> Data? {
+        lock.lock()
+        defer { lock.unlock() }
+        let data = pieces.reduce(Data(), +)
+        pieces = []
+        return data.isEmpty ? nil : data
+    }
+
+    private func time(_ buffer: CMSampleBuffer) -> CMTime {
+        let decode = CMSampleBufferGetDecodeTimeStamp(buffer)
+        return decode.isNumeric ? decode : CMSampleBufferGetPresentationTimeStamp(buffer)
+    }
+
+    private static func hasMedia(_ piece: Data) -> Bool { piece.range(of: Data("moof".utf8)) != nil }
+
+    private static func isKeyFrame(_ buffer: CMSampleBuffer) -> Bool {
+        let info = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false) as? [[CFString: Any]]
+        return info?.first?[kCMSampleAttachmentKey_NotSync] as? Bool != true
+    }
+
+    /// The codecs parameter (RFC 6381) for a picture MediaSource may take.
+    static func codec(of format: CMFormatDescription) -> String? {
+        let atoms = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? [String: Any]
+        func atom(_ name: String) -> [UInt8]? { (atoms?[name] as? Data ?? (atoms?[name] as? [Data])?.first).map { [UInt8]($0) } }
+        func hex(_ byte: UInt8) -> String { String(format: "%02X", byte) }
+        switch CMFormatDescriptionGetMediaSubType(format) {
+        case kCMVideoCodecType_H264:
+            guard let c = atom("avcC"), c.count >= 4 else { return nil }
+            return "avc1." + c[1...3].map(hex).joined()
+        case kCMVideoCodecType_HEVC:
+            guard let c = atom("hvcC"), c.count >= 13 else { return nil }
+            let space = ["", "A", "B", "C"][Int(c[1] >> 6)]
+            let flags = c[2...5].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+            let reversed = (0..<32).reduce(UInt32(0)) { $0 | ((flags >> UInt32($1)) & 1) << UInt32(31 - $1) }
+            var limits = Array(c[6...11])
+            while limits.last == 0 { limits.removeLast() }
+            return (["hvc1", space + String(c[1] & 31), String(reversed, radix: 16, uppercase: true),
+                     (c[1] & 32 == 0 ? "L" : "H") + String(c[12])] + limits.map { String($0, radix: 16, uppercase: true) }).joined(separator: ".")
+        default:
+            return nil
+        }
+    }
+}
+
+/// Answers the video viewer's requests for pieces of the video it shows.
+final class FastVideoBridge: NSObject, WKScriptMessageHandlerWithReply {
+    static let handlerName = "ikesuFastVideo"
+    /// The video a web view's viewer page shows right now, if any.
+    private let shownVideo: (WKWebView) -> URL?
+    private let work = DispatchQueue(label: "ikesu.fast-video", qos: .userInitiated)
+
+    private final class Session {
+        let id = UUID().uuidString
+        let reader: FastVideoReader
+        init(_ reader: FastVideoReader) { self.reader = reader }
+    }
+    private let sessions = NSMapTable<WKWebView, Session>.weakToStrongObjects()
+
+    init(shownVideo: @escaping (WKWebView) -> URL?) { self.shownVideo = shownVideo }
+
+    func stop(_ webView: WKWebView) { sessions.removeObject(forKey: webView) }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+        guard message.frameInfo.isMainFrame, let webView = message.webView, let url = shownVideo(webView),
+              let body = message.body as? [String: Any] else {
+            replyHandler(nil, "unavailable")
+            return
+        }
+        if let start = body["start"] as? Double {
+            sessions.removeObject(forKey: webView)
+            Task { @MainActor [weak self, weak webView] in
+                do {
+                    let session = Session(try await FastVideoReader(url: url, from: start))
+                    guard let self, let webView, self.shownVideo(webView) == url else { return replyHandler(nil, "unavailable") }
+                    self.sessions.setObject(session, forKey: webView)
+                    replyHandler(["session": session.id, "type": session.reader.type, "duration": session.reader.duration], nil)
+                } catch { replyHandler(nil, "unsupported") }
+            }
+        } else if let id = body["next"] as? String, let session = sessions.object(forKey: webView), session.id == id {
+            work.async {
+                let result = Result { try session.reader.next()?.base64EncodedString() }
+                DispatchQueue.main.async {
+                    switch result {
+                    case .success(let data): replyHandler(data ?? "", nil)
+                    case .failure: replyHandler(nil, "failed")
+                    }
+                }
+            }
+        } else if body["stop"] != nil {
+            stop(webView)
+            replyHandler("", nil)
+        } else {
+            replyHandler(nil, "unavailable")
+        }
+    }
+}

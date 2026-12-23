@@ -175,6 +175,12 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     private let theme: IkesuTheme
     private let initialPageZoom: Double
     private lazy var folderHandler = BrowserFolderSchemeHandler(theme: theme)
+    private lazy var fastVideo = FastVideoBridge { [weak self] webView in
+        guard let self else { return nil }
+        let id = ObjectIdentifier(webView)
+        guard let page = webView.url, self.videoViewerTempFiles[id]?.standardizedFileURL == page.standardizedFileURL else { return nil }
+        return self.videoViewerOriginalURLByWebView[id]
+    }
     private var currentWorkspaceID: String?
     private var currentContextKey: String?
     private var loadedContextKey: String?
@@ -442,6 +448,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
                                        forMainFrameOnly: false, in: Self.mediaWorld))
         ucc.add(WeakScriptMessageHandler(self), name: Self.selectionHandlerName)
         ucc.add(WeakScriptMessageHandler(self), name: AudioEditorBridge.handlerName)
+        ucc.addScriptMessageHandler(fastVideo, contentWorld: .page, name: FastVideoBridge.handlerName)
         ucc.addUserScript(WKUserScript(
             source: Self.selectionBridgeScript,
             injectionTime: .atDocumentEnd,
@@ -1903,6 +1910,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) {
+        fastVideo.stop(view)
         guard let tab = tab(for: view) else { return }
         tab.navigationID = UUID()
         if !tab.mediaProgress.isEmpty {
