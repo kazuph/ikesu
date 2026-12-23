@@ -2788,8 +2788,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
           const last = window.__ikesuImageZoom;
           if (last === zoom) return;
           window.__ikesuImageZoom = zoom;
-          // The page zoom scales a zoomed picture; only 100% fits it again.
-          if (last === undefined || zoom === 1) fit(width, height);
+          // The page zoom scales a zoomed picture; only to or from 100% is it
+          // fitted again (the resize the zoom causes may have come first).
+          if (last === undefined || last === 1 || zoom === 1) fit(width, height);
           else document.documentElement.style.overflowX = '';
         })(\(Double(tab.webView.pageZoom)), \(pane.width), \(pane.height))
         """, completionHandler: nil)
