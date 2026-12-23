@@ -18,6 +18,8 @@ IDENTITY = "Developer ID Application: KAZUHIRO HOMMA (67M8FDFZ28)"
 REQUIREMENT = ('=anchor apple generic and certificate leaf[subject.OU] = "67M8FDFZ28" '
                'and certificate leaf[subject.CN] = "' + IDENTITY + '"')
 ICON_NAME = "AppIcon.icns"
+# The hardened runtime blocks the microphone and camera without these.
+ENTITLEMENTS_NAME = "IkesuClient.entitlements"
 
 
 def stage_app_bundle(pkg_dir: Path, bin_path: Path, ikesu_cli_path: Path, app: Path, version: str) -> None:
@@ -51,6 +53,9 @@ def stage_app_bundle(pkg_dir: Path, bin_path: Path, ikesu_cli_path: Path, app: P
             "CFBundleShortVersionString": version,
             "LSMinimumSystemVersion": "14.0",
             "NSHighResolutionCapable": True,
+            # WKWebView hides navigator.mediaDevices from pages without these.
+            "NSMicrophoneUsageDescription": "ikesu のブラウザで開いたページが、通話や録音のためにマイクを使います。",
+            "NSCameraUsageDescription": "ikesu のブラウザで開いたページが、ビデオ通話や撮影のためにカメラを使います。",
             "NSAppTransportSecurity": {
                 "NSAllowsLocalNetworking": True,
                 "NSAllowsArbitraryLoads": True,
@@ -143,7 +148,9 @@ def main() -> None:
             run("codesign", "--force", "--options", "runtime", "--timestamp",
                 "--sign", IDENTITY, "--keychain", str(keychain), str(bundled_cli))
             run("codesign", "--verify", "--strict", "-R", REQUIREMENT, str(bundled_cli))
-            run("codesign", "--force", "--deep", "--options", "runtime", "--timestamp",
+            # No --deep: it would re-sign the CLI above with the app's entitlements.
+            run("codesign", "--force", "--options", "runtime", "--timestamp",
+                "--entitlements", str(pkg_dir / "Resources" / ENTITLEMENTS_NAME),
                 "--sign", IDENTITY, "--keychain", str(keychain), str(app))
             run("codesign", "--verify", "--deep", "--strict", "-R", REQUIREMENT, str(app))
             run(str(bundled_cli), "--version")
