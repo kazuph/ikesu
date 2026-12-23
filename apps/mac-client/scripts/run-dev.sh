@@ -59,6 +59,10 @@ cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
   <string>0.1.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>ikesu のブラウザで開いたページが、通話や録音のためにマイクを使います。</string>
+  <key>NSCameraUsageDescription</key>
+  <string>ikesu のブラウザで開いたページが、ビデオ通話や撮影のためにカメラを使います。</string>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsLocalNetworking</key>
