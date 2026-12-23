@@ -75,6 +75,32 @@ func TestSignedRelayArgsFromBridge(t *testing.T) {
 	}
 }
 
+// Ikesu.app が起こした CLI は、受け取った引換券を、署名する回答と一緒に見せる。
+func TestSignedRelayArgsShowsTheAppTicket(t *testing.T) {
+	signedRelayFixture(t)
+	fs := newFakeServer(t, api.Success("", api.GuardApproverResult{Type: "guard_approver", Bridge: true}))
+	defer fs.close()
+	r, _ := relayRunner(fs.sock)
+	base := r.o.Getenv
+	r.o.Getenv = func(key string) string {
+		if key == api.GuardApprovalTicketEnv {
+			return "ticket-1"
+		}
+		return base(key)
+	}
+	p := machine.Profile{ID: "m1", Label: "mini", Target: "mini", Session: "default", Enabled: true}
+	if args := r.signedRelayArgs(p, []string{"dec-1", "approve", "--text", "ok"}); args == nil {
+		t.Fatal("answer with a ticket was not signed")
+	}
+	var sent api.GuardApproverParams
+	if err := json.Unmarshal(fs.reqs[0].Params, &sent); err != nil {
+		t.Fatal(err)
+	}
+	if want := (api.GuardApproverParams{Op: "attest", Decision: "dec-1", Option: "approve", Text: "ok", Ticket: "ticket-1"}); sent != want {
+		t.Fatalf("attest = %+v, want %+v", sent, want)
+	}
+}
+
 // 手元のサーバーが登録済みブリッジと認めない（ペインの中の CLI など）ときは署名しない。
 func TestSignedRelayArgsRequiresBridge(t *testing.T) {
 	signedRelayFixture(t)

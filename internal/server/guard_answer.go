@@ -11,6 +11,8 @@ import (
 // 人の窓口として認めるのは次のどれか。
 //   - 登録済みのブリッジ（Mac の判断待ちパネル・Slack・Android）。サーバー自身が公式の
 //     プラグインから起動したプロセスの子孫であることを、開始時刻つきで確かめる（guardBridgeMatches）。
+//   - 配布している署名の Ikesu.app が、自分でつないで送った回答で、ペイン・job と無関係なもの
+//     （guardDesktopApp）。
 //   - 表示中の画面（ikesu の TUI）からの回答で、相手がペイン・job と無関係なもの。
 //   - CLI（ikesu decision answer）で、相手がペイン・job と無関係で、制御端末を持つもの。端末を持た
 //     ない CLI（job・daemon・ssh のコマンド実行・離れたプロセス）は、ペインから仕込めるため認めない。
@@ -33,8 +35,8 @@ func (s *Server) guardAnswerHuman(peer int, display bool, approval bool) *api.Er
 	if prov.pane != 0 || prov.inJob {
 		return &api.Error{Code: "permission_denied", Message: "command guard decisions require an authenticated client outside all panes"}
 	}
-	if approval && !display && !prov.hasTTY {
-		return &api.Error{Code: "permission_denied", Message: "approving a command guard decision requires the ikesu screen, a registered bridge, or a terminal outside all panes"}
+	if approval && !display && !prov.hasTTY && !s.guardDesktopApp(peer) {
+		return &api.Error{Code: "permission_denied", Message: "approving a command guard decision requires the ikesu screen, Ikesu.app, a registered bridge, or a terminal outside all panes"}
 	}
 	return nil
 }

@@ -184,7 +184,9 @@ func (r *runner) signedRelayArgs(p machine.Profile, clean []string) []string {
 	}
 	// 署名してよいのは、手元のサーバーが登録済みブリッジ（の子孫）と認めたプロセスだけ。ペインの
 	// 中の CLI は、ここで断られる（サーバーはカーネルの示す相手のプロセスで確かめる）。
-	attest, err := r.guardApproverCall(api.GuardApproverParams{Op: "attest"})
+	// Ikesu.app が起こしたときは、アプリがこの回答1つに受け取った引換券を見せる。
+	attest, err := r.guardApproverCall(api.GuardApproverParams{Op: "attest", Decision: decision, Option: options[0], Text: text,
+		Ticket: r.o.getenv(api.GuardApprovalTicketEnv)})
 	if err != nil || !attest.Bridge {
 		return nil
 	}

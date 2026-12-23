@@ -180,7 +180,7 @@ final class IkesuBridge {
         return "\(stateRoot)/\(sessionName)/ikesu.sock"
     }
 
-    static func querySocketRPC(method: String, socketPath: String) -> Data? {
+    static func querySocketRPC(method: String, params: [String: Any] = [:], socketPath: String, seconds: Double = 1.5) -> Data? {
         let pathBytes = Array(socketPath.utf8)
         guard !pathBytes.isEmpty else { return nil }
 
@@ -191,7 +191,7 @@ final class IkesuBridge {
         var noSigPipe: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
 
-        var timeout = timeval(tv_sec: 1, tv_usec: 500_000)
+        var timeout = timeval(tv_sec: Int(seconds), tv_usec: Int32(seconds.truncatingRemainder(dividingBy: 1) * 1_000_000))
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
 
@@ -213,7 +213,8 @@ final class IkesuBridge {
         }
         guard connectRes == 0 else { return nil }
 
-        let reqBytes = Array("{\"id\":\"mac-client:\(method)\",\"method\":\"\(method)\",\"params\":{}}\n".utf8)
+        guard let request = try? JSONSerialization.data(withJSONObject: ["id": "mac-client:\(method)", "method": method, "params": params]) else { return nil }
+        let reqBytes = Array(request) + [0x0A]
         var sent = 0
         while sent < reqBytes.count {
             let n = reqBytes.withUnsafeBytes { rawBuf in
@@ -679,27 +680,69 @@ final class IkesuBridge {
         text: String?,
         completion: @escaping (Bool, String) -> Void
     ) {
+        let isLocal = machineID?.isEmpty != false || machineID == "local"
+        let words = text.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        if isLocal {
+            // Sent by the app itself, not through the CLI: the server checks
+            // the signature of the process that connects, and takes a command
+            // approval from no program the app starts.
+            var params: [String: Any] = ["decision_id": decisionID, "responder": "mac-client"]
+            if optionIDs.count == 1 { params["option_id"] = optionIDs[0] } else if !optionIDs.isEmpty {
+                params["option_id"] = optionIDs[0]
+                params["option_ids"] = optionIDs
+            }
+            if let words { params["text"] = words }
+            let path = socketPath()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = Self.answerResult(Self.querySocketRPC(method: "decision.answer", params: params, socketPath: path, seconds: 15))
+                DispatchQueue.main.async { completion(result.ok, result.message) }
+            }
+            return
+        }
         var args = ["--session", sessionName, "decision", "answer", decisionID]
         args.append(contentsOf: optionIDs)
-        if let machineID, !machineID.isEmpty, machineID != "local" {
-            args.append(contentsOf: ["--machine", machineID])
-        }
-        if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            args.append(contentsOf: ["--text", text])
-        }
+        args.append(contentsOf: ["--machine", machineID ?? ""])
+        if let words { args.append(contentsOf: ["--text", words]) }
         args.append(contentsOf: ["--responder", "mac-client"])
-        runCLICommand(arguments: args, completion: completion)
+        let path = socketPath()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, args] in
+            // Another machine takes an approval signed with this Mac's key. The
+            // local server lets the CLI sign this one answer for the app.
+            var environment: [String: String] = [:]
+            if optionIDs.count == 1, let reply = Self.querySocketRPC(method: "guard.approver", params: [
+                "op": "ticket", "decision": decisionID, "option": optionIDs[0], "text": words ?? "",
+            ], socketPath: path, seconds: 15), let ticket = Self.ticket(in: reply) {
+                environment["IKESU_APPROVAL_TICKET"] = ticket
+            }
+            self?.runCLICommand(arguments: args, environment: environment, completion: completion)
+        }
+    }
+
+    static func answerResult(_ reply: Data?) -> (ok: Bool, message: String) {
+        guard let reply, let body = try? JSONSerialization.jsonObject(with: reply) as? [String: Any] else {
+            return (false, "ikesu サーバーから返事がありません")
+        }
+        if let error = body["error"] as? [String: Any] {
+            return (false, error["message"] as? String ?? "回答を送れませんでした")
+        }
+        return (body["result"] != nil, String(decoding: reply, as: UTF8.self))
+    }
+
+    static func ticket(in reply: Data) -> String? {
+        let body = try? JSONSerialization.jsonObject(with: reply) as? [String: Any]
+        return (body?["result"] as? [String: Any])?["ticket"] as? String
     }
 
     private func runCLICommand(
         arguments: [String],
+        environment: [String: String] = [:],
         completion: @escaping (Bool, String) -> Void
     ) {
         DispatchQueue.global(qos: .userInitiated).async { [ikesuBin] in
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: ikesuBin)
             proc.arguments = arguments
-            proc.environment = Self.sanitizedChildEnvironmentDict()
+            proc.environment = Self.sanitizedChildEnvironmentDict().merging(environment) { $1 }
 
             let outPipe = Pipe()
             let errPipe = Pipe()
