@@ -308,7 +308,7 @@ func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientCon
 				}
 				signed = signErr == nil
 			}
-			if err := s.guardAnswerHuman(req.PeerPID, fromDisplay, approves && !signed); err != nil {
+			if err := s.guardAnswerHuman(req.PeerPID, fromDisplay || req.DesktopApp, approves && !signed); err != nil {
 				return api.Failure(req.ID, err.Code, err.Message)
 			}
 			if signed {

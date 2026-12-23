@@ -77,8 +77,10 @@ func TestSignedRelayArgsFromBridge(t *testing.T) {
 
 // Ikesu.app が起こした CLI は、受け取った引換券を、署名する回答と一緒に見せる。
 func TestSignedRelayArgsShowsTheAppTicket(t *testing.T) {
-	signedRelayFixture(t)
-	fs := newFakeServer(t, api.Success("", api.GuardApproverResult{Type: "guard_approver", Bridge: true}))
+	public := signedRelayFixture(t)
+	// macOS がコマンドの引数の濁点を分けても、アプリで見えていた文字に署名する。
+	seen := "だめ"
+	fs := newFakeServer(t, api.Success("", api.GuardApproverResult{Type: "guard_approver", Bridge: true, Text: &seen}))
 	defer fs.close()
 	r, _ := relayRunner(fs.sock)
 	base := r.o.Getenv
@@ -89,14 +91,19 @@ func TestSignedRelayArgsShowsTheAppTicket(t *testing.T) {
 		return base(key)
 	}
 	p := machine.Profile{ID: "m1", Label: "mini", Target: "mini", Session: "default", Enabled: true}
-	if args := r.signedRelayArgs(p, []string{"dec-1", "approve", "--text", "ok"}); args == nil {
+	args := r.signedRelayArgs(p, []string{"dec-1", "approve", "--text", "た\u3099め"})
+	if args == nil {
 		t.Fatal("answer with a ticket was not signed")
+	}
+	claim, _, err := approver.Verify(args[3], []ed25519.PublicKey{public}, time.Now())
+	if err != nil || claim.Text != seen {
+		t.Fatalf("signed text = %q %v", claim.Text, err)
 	}
 	var sent api.GuardApproverParams
 	if err := json.Unmarshal(fs.reqs[0].Params, &sent); err != nil {
 		t.Fatal(err)
 	}
-	if want := (api.GuardApproverParams{Op: "attest", Decision: "dec-1", Option: "approve", Text: "ok", Ticket: "ticket-1"}); sent != want {
+	if want := (api.GuardApproverParams{Op: "attest", Decision: "dec-1", Option: "approve", Ticket: "ticket-1"}); sent != want {
 		t.Fatalf("attest = %+v, want %+v", sent, want)
 	}
 }

@@ -3,7 +3,9 @@ package api
 // MethodGuardApprover は、ほかのマシンへ署名つきで承認を届ける approver の操作（2026-12-14）。
 // Op で操作を選ぶ:
 //   - attest: 呼び出し元が登録済みブリッジ（の子孫）か、同じ回答に出された引換券を持つか（署名して
-//     よいか）を返す。引換券は1回で無効になる。
+//     よいか）を返す。引換券は1回で無効になり、署名してよい文字（Text）が返る。
+//   - hello: 接続してきたプロセスが配布している署名の Ikesu.app なら、合言葉（Proof）を返す。アプリは
+//     同じ接続の続く要求に付ける（Request.Proof）。
 //   - ticket: Ikesu.app にだけ、回答1つ（Decision・Option・Text）の引換券を出す。
 //   - machine-id: このマシンの ID（署名の宛先）を返す。
 //   - list: 信頼する approver の公開鍵の一覧を返す。
@@ -38,4 +40,6 @@ type GuardApproverResult struct {
 	Keys      []GuardApproverKey `json:"keys,omitempty"`
 	Changed   bool               `json:"changed,omitempty"`
 	Ticket    string             `json:"ticket,omitempty"`
+	Text      *string            `json:"text,omitempty"`
+	Proof     string             `json:"proof,omitempty"`
 }

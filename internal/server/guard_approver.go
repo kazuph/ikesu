@@ -46,13 +46,15 @@ func (s *Server) guardApprover(req *api.Request) api.Response {
 	case "attest":
 		result.Bridge = s.guardBridgeMatches(req.PeerPID)
 		if !result.Bridge && p.Ticket != "" && s.guardAnswerHuman(req.PeerPID, false, false) == nil {
-			result.Bridge = s.useGuardTicket(p, time.Now())
+			if text, ok := s.useGuardTicket(p, time.Now()); ok {
+				result.Bridge, result.Text = true, &text
+			}
 		}
 	case "ticket":
 		if denied := s.guardAnswerHuman(req.PeerPID, false, false); denied != nil {
 			return api.Failure(req.ID, denied.Code, denied.Message)
 		}
-		if !s.guardDesktopApp(req.PeerPID) {
+		if !req.DesktopApp {
 			return api.Failure(req.ID, "permission_denied", "an approval ticket requires Ikesu.app")
 		}
 		if p.Decision == "" || p.Option == "" {

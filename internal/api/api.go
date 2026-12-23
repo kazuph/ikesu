@@ -140,11 +140,15 @@ func (e *Error) Error() string {
 //
 //	{"id": "...", "method": "...", "params": {...}}
 type Request struct {
-	PeerPID      int             `json:"-"`
+	PeerPID int `json:"-"`
+	// DesktopApp は、この接続の相手を Ikesu.app と確かめてあり、要求がその合言葉を付けていること。
+	DesktopApp   bool            `json:"-"`
 	ID           string          `json:"id"`
 	Method       string          `json:"method"`
 	Params       json.RawMessage `json:"params"`
 	CallerPaneID string          `json:"caller_pane_id,omitempty"`
+	// Proof は、同じ接続の guard.approver の hello で受け取った合言葉。
+	Proof string `json:"proof,omitempty"`
 }
 
 // MarshalParams encodes params for a request; nil becomes {}.

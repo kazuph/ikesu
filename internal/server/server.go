@@ -131,8 +131,7 @@ type Server struct {
 	guardJobsRecovered bool
 	guardBridgeEnsures map[int]guardBridgeProcess
 	guardBridges       map[int]guardBridgeProcess
-	// Ikesu.app の署名を確かめた結果と、ほかのマシンへの承認の引換券（guard_desktop.go）。
-	guardDesktopApps   map[int]desktopApp
+	// Ikesu.app の署名の確かめ方と、ほかのマシンへの承認の引換券（guard_desktop.go）。
 	guardDesktopVerify func(pid int) bool // 試験用。nil なら verifyDesktopApp。
 	guardTickets       map[string]guardTicket
 	// guardApproverDir は、署名つきの承認の状態のフォルダ（空なら api.StateDir()/guard-approver）。

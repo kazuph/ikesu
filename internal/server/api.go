@@ -66,6 +66,7 @@ func (s *Server) serveAPIWithPeer(conn net.Conn, accepted latency.PeerIdentity, 
 	}
 	defer stopPeer()
 	rd := bufio.NewReader(conn)
+	var desktop desktopConn
 	for {
 		req, err := api.ReadRequest(rd)
 		if err != nil {
@@ -76,6 +77,7 @@ func (s *Server) serveAPIWithPeer(conn net.Conn, accepted latency.PeerIdentity, 
 		if accepted.PID > 1 && accepted == current && peerErr == nil && start == acceptedStart {
 			req.PeerPID = accepted.PID
 		}
+		req.DesktopApp = desktop.shows(req)
 		if s.closing.Load() != 0 {
 			// Pending waits reconnect to the successor with the same decision ID.
 			if req.Method == api.MethodDecisionWait {
@@ -96,6 +98,20 @@ func (s *Server) serveAPIWithPeer(conn net.Conn, accepted latency.PeerIdentity, 
 				return
 			}
 			continue
+		case api.MethodGuardApprover:
+			var p api.GuardApproverParams
+			if req.DecodeParams(&p) == nil && p.Op == "hello" {
+				resp := api.Failure(req.ID, "permission_denied", "the connected process is not Ikesu.app")
+				if req.PeerPID > 1 {
+					if proof := desktop.hello(accepted, func() latency.PeerIdentity { return latency.PeerIdentityOf(conn) }, s.guardDesktopVerify); proof != "" {
+						resp = api.Success(req.ID, api.GuardApproverResult{Type: "guard_approver", Proof: proof})
+					}
+				}
+				if err := api.WriteResponse(conn, resp); err != nil {
+					return
+				}
+				continue
+			}
 		case api.MethodPaneGraphicsStream:
 			s.serveGraphicsStream(ctx, conn, rd, req)
 			return
