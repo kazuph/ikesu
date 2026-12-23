@@ -121,7 +121,7 @@ final class BrowserMarkupView: NSView {
         guard scroll.frame.width > 2, scroll.frame.height > 2, scroll.frame.size != fittedSize else { return }
         let first = fittedSize == .zero
         fittedSize = scroll.frame.size
-        scroll.maxMagnification = max(12, fit) // A tiny picture fills the pane too.
+        scroll.maxMagnification = max(12, fit * 8) // A tiny picture fills the pane and still zooms.
         guard followsPane else {
             onZoom?() // The badge compares with the fitted size.
             return

@@ -1846,10 +1846,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     @objc private func openInExternalBrowser() {
-        let wvID = ObjectIdentifier(webView)
-        if let folder = BrowserFolder.folder(ofPage: webView.url) {
-            NSWorkspace.shared.open(folder)
-        } else if let original = videoViewerOriginalURLByWebView[wvID] ?? audioViewerOriginalURLByWebView[wvID] ?? renderedDocOriginalURLByWebView[wvID] {
+        if let original = resolvedOriginalLocalURL(for: webView) {
             NSWorkspace.shared.open(original)
         } else if let current = webView.url {
             NSWorkspace.shared.open(current)
@@ -2779,9 +2776,12 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
           };
           if (window.__ikesuImageZoom === undefined)
             addEventListener('resize', () => { if (window.__ikesuImageZoom === 1) fit(innerWidth, innerHeight); });
-          if (window.__ikesuImageZoom === zoom) return;
+          const last = window.__ikesuImageZoom;
+          if (last === zoom) return;
           window.__ikesuImageZoom = zoom;
-          fit(width, height);
+          // The page zoom scales a zoomed picture; only 100% fits it again.
+          if (last === undefined || zoom === 1) fit(width, height);
+          else document.documentElement.style.overflowX = '';
         })(\(Double(tab.webView.pageZoom)), \(pane.width), \(pane.height))
         """, completionHandler: nil)
     }

@@ -100,6 +100,7 @@ final class BrowserFolderViewTests: XCTestCase {
         try writeImage(tall, 200, 1600)
         let (browser, window) = open(tall)
         try await wait("tall picture") { browser.markup != nil }
+        window.layoutIfNeeded()
         let viewer = try XCTUnwrap(browser.markup)
         XCTAssertEqual(viewer.canvas.frame.width * viewer.zoom, viewer.scroll.frame.width, accuracy: 20)
         XCTAssertEqual(viewer.scroll.contentView.bounds.minY, 0, accuracy: 1)
@@ -123,6 +124,8 @@ final class BrowserFolderViewTests: XCTestCase {
         try await Task.sleep(nanoseconds: 200_000_000)
         let kept = try await width()
         XCTAssertEqual(kept, zoomed, accuracy: 1)
+        browser.zoomInBrowser()
+        try await wait("zoomed further after the resize") { try await width() > zoomed * 1.02 }
         browser.resetBrowserZoom()
         try await wait("animation fitted again") { abs(try await width() - Double(browser.webView.bounds.width)) < 2 }
 
@@ -142,6 +145,9 @@ final class BrowserFolderViewTests: XCTestCase {
         let small = try XCTUnwrap(browser.markup)
         XCTAssertEqual(small.zoom, (min(small.scroll.frame.width, small.scroll.frame.height) - 2) / 16, accuracy: 0.01)
         XCTAssertGreaterThan(small.zoom, 12)
+        let fitted = small.zoom
+        browser.zoomInBrowser()
+        XCTAssertGreaterThan(small.zoom, fitted * 1.2)
     }
 
     func testFolderListsPreviewsAndKeepsUp() async throws {
