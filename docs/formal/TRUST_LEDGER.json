@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "5983f1a06d4f2fa052b6b8ced1a69c32a67557042cb84bee23f4281648e55fbf",
+      "sha256": "71e91a4b7bf14a709ac0af533d8628675486b6b2b36d9af982ccaf4e6ca4ed2c",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -449,7 +449,7 @@
       ]
     },
     "file_hashes": {
-      ".github/workflows/ci.yml": "03735dc9553e44955fb44d30ac9ac0587d34efeafd15b702d7d01d7fd279eb97",
+      ".github/workflows/ci.yml": "c87fa333056545482619ea7f86a370fb2740e3eaf824c3c50b6ce4a245b846f6",
       ".golangci.yml": "8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0",
       "docs/formal/lean/Audit.lean": "f64f877493d67b988b9d37e8f35d81f0544f0c07174bc512251fbedb9a901949",
       "docs/formal/lean/IkesuLayout.lean": "9f0a209d249a66d8e6f047a209ffaad1b98f7c7b7d2bfd41be13cc6f7fd77128",
