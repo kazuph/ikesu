@@ -306,3 +306,26 @@ jobs:
         env:
           ASSURE_MODE: ${{ matrix.mode }}
         run: scripts/assure.sh "$ASSURE_MODE"
+
+  # Ikesu.app is built only when a release is tagged; without this job a
+  # compiler or test failure on the release runner shows after the merge.
+  mac-app:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      GHOSTTYKIT_URL: https://github.com/kazuph/ikesu/releases/download/ghosttykit-arm64-v1/GhosttyKit-darwin-arm64.xcframework.tar.gz
+      GHOSTTYKIT_SHA256: d7482db5d866122b918ea3f03549d9da6aad43190123e8d3040d968405c25062
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and verify GhosttyKit.xcframework
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/ghosttykit.tar.gz"
+          curl -fLsS --retry 2 "$GHOSTTYKIT_URL" -o "$archive"
+          echo "$GHOSTTYKIT_SHA256  $archive" | shasum -a 256 -c -
+          mkdir -p apps/mac-client/Vendor
+          tar -C apps/mac-client/Vendor -xzf "$archive"
+      - name: Run Swift unit tests
+        run: |
+          cd apps/mac-client
+          env -u DEVELOPER_DIR swift test
