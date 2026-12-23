@@ -174,6 +174,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     private let initialURLString: String?
     private let theme: IkesuTheme
     private let initialPageZoom: Double
+    private lazy var folderHandler = BrowserFolderSchemeHandler(theme: theme)
     private var currentWorkspaceID: String?
     private var currentContextKey: String?
     private var loadedContextKey: String?
@@ -434,6 +435,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         // The video viewer puts the video and its scene strip in full screen together.
         config.preferences.isElementFullscreenEnabled = true
+        config.setURLSchemeHandler(folderHandler, forURLScheme: BrowserFolder.scheme)
         let ucc = config.userContentController
         ucc.add(WeakScriptMessageHandler(self), contentWorld: Self.mediaWorld, name: Self.mediaHandler)
         ucc.addUserScript(WKUserScript(source: Self.mediaScript, injectionTime: .atDocumentStart,
@@ -571,7 +573,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     private func fallbackFavicon(for tab: BrowserPageTab) -> NSImage {
         let symbolName: String
-        if let url = URL(string: tab.urlString), url.isFileURL {
+        if BrowserFolder.folder(ofPage: tab.webView.url) != nil {
+            symbolName = "folder"
+        } else if let url = URL(string: tab.urlString), url.isFileURL {
             symbolName = "doc.text"
         } else {
             symbolName = "globe"
@@ -585,7 +589,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     private func fetchFavicon(for tab: BrowserPageTab) {
         guard let pageURL = tab.webView.url ?? URL(string: tab.urlString) else { return }
-        if pageURL.isFileURL || pageURL.scheme == "about" {
+        if pageURL.isFileURL || pageURL.scheme == "about" || pageURL.scheme == BrowserFolder.scheme {
             tab.favicon = nil
             tab.faviconSourceURL = ""
             rebuildTabBar()
@@ -1541,6 +1545,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     private func loadFileInWebView(_ url: URL, in tab: BrowserPageTab) {
         let wvID = ObjectIdentifier(tab.webView)
         clearAudioViewer(wvID)
+        if BrowserFolder.isFolder(url) {
+            folderHandler.open(url, in: tab.webView)
+            return
+        }
         if url.isFileURL, isAudioSource(url.path) {
             // The waveform editor page plays the file; the app gives it the
             // waveform and saves its edits next to the file (or in Downloads).
@@ -1646,7 +1654,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     @objc func openLocalFile() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
-        panel.canChooseDirectories = false
+        panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.begin { [weak self] response in
             if response == .OK, let url = panel.url {
@@ -1838,8 +1846,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     @objc private func openInExternalBrowser() {
-        let wvID = ObjectIdentifier(webView)
-        if let original = videoViewerOriginalURLByWebView[wvID] ?? audioViewerOriginalURLByWebView[wvID] ?? renderedDocOriginalURLByWebView[wvID] {
+        if let original = resolvedOriginalLocalURL(for: webView) {
             NSWorkspace.shared.open(original)
         } else if let current = webView.url {
             NSWorkspace.shared.open(current)
@@ -2033,6 +2040,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     private func updateZoomBadge() {
+        if let tab = activeTab() { fitPlainImage(in: tab) }
         let zoom = Double(visibleMarkup?.zoom ?? webView.pageZoom)
         if abs(zoom - (visibleMarkup.map { Double($0.fit) } ?? BrowserZoomPolicy.defaultZoom)) < 0.005 {
             zoomResetButton.isHidden = true
@@ -2121,7 +2129,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     private func syncPinnedCommentsToWebView(_ targetWebView: WKWebView) {
         if targetWebView === webView { updateCommentBadge() }
-        guard let currentURL = targetWebView.url?.absoluteString, !currentURL.isEmpty else { return }
+        guard let currentURL = commentPageURL(of: targetWebView), !currentURL.isEmpty else { return }
         let matching = pinnedComments.filter { $0.comment.selection.location == nil && $0.comment.selection.pageURL == currentURL }
         for pin in matching {
             upsertPinInWebView(pin, openBubble: false, targetWebView: targetWebView)
@@ -2319,7 +2327,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     /// Counts pins of the page in view: web pins by page URL, document pins by file URL.
     func updateCommentBadge() {
-        let pageURL = markup?.document.url.absoluteString ?? webView?.url?.absoluteString
+        let pageURL = markup?.document.url.absoluteString ?? webView.flatMap(commentPageURL(of:))
         let count = BrowserCommentBadge.remaining(pinnedComments.map(\.comment), onPage: pageURL)
         commentCountBadge.setLabel(BrowserCommentBadge.label(for: count))
     }
@@ -2442,7 +2450,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             }
             self.commentTray.updateComments(self.queuedComments)
             for pin in state.pins where ids.contains(pin.comment.id) {
-                if pin.comment.selection.location == nil, pin.comment.selection.pageURL == self.webView.url?.absoluteString {
+                if pin.comment.selection.location == nil, pin.comment.selection.pageURL == self.commentPageURL(of: self.webView) {
                     self.upsertPinInWebView(pin, openBubble: false)
                 }
             }
@@ -2533,11 +2541,21 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
+    /// The address comments on this page are kept under.
+    private func commentPageURL(of webView: WKWebView) -> String? {
+        (BrowserFolder.folder(ofPage: webView.url) ?? webView.url)?.absoluteString
+    }
+
     private func resolvedOriginalLocalURL(for webView: WKWebView) -> URL? {
         let wvID = ObjectIdentifier(webView)
-        if let orig = renderedDocOriginalURLByWebView[wvID] { return orig }
-        if let orig = videoViewerOriginalURLByWebView[wvID] { return orig }
-        if let orig = audioViewerOriginalURLByWebView[wvID] { return orig }
+        if let folder = BrowserFolder.folder(ofPage: webView.url) { return folder }
+        // Only while its viewer is still the page: the tab may have moved on.
+        let current = webView.url?.standardizedFileURL
+        for (originals, viewers) in [(renderedDocOriginalURLByWebView, renderedDocTempFiles),
+                                     (videoViewerOriginalURLByWebView, videoViewerTempFiles),
+                                     (audioViewerOriginalURLByWebView, audioViewerTempFiles)] {
+            if let original = originals[wvID], viewers[wvID]?.standardizedFileURL == current { return original }
+        }
         if let current = webView.url, current.isFileURL { return current }
         return nil
     }
@@ -2660,8 +2678,15 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         if let navigation, let ctx = trackedNavigations.removeValue(forKey: ObjectIdentifier(navigation)) {
             LinkOpenLog.log("browser.navigation", ["result": .id("finish"), "context": .id(ctx.isEmpty ? nil : ctx)])
         }
+        // Going back shows a kept page without a response; its type is the one
+        // it was loaded with, not the type of the page just left.
+        if let url = webView.url, let tab = tab(for: webView), let mime = tab.mimeTypeByURL[url] {
+            tab.mimeType = mime
+        }
         let effectiveURLString: String?
-        if let originalVideo = videoViewerOriginalURLByWebView[wvID],
+        if let folder = BrowserFolder.folder(ofPage: webView.url) {
+            effectiveURLString = folder.absoluteString
+        } else if let originalVideo = videoViewerOriginalURLByWebView[wvID],
            let tmpViewer = videoViewerTempFiles[wvID],
            webView.url?.standardizedFileURL == tmpViewer.standardizedFileURL {
             effectiveURLString = originalVideo.absoluteString
@@ -2694,6 +2719,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         rebuildTabBar()
         if let finishedTab {
             fetchFavicon(for: finishedTab)
+            fitPlainImage(in: finishedTab)
             loadMarkup(for: finishedTab)
         }
         guard webView === self.webView else { return }
@@ -2717,6 +2743,47 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         } else if let wsID = currentWorkspaceID {
             urlStore.setURLString(current, for: wsID)
         }
+    }
+
+    /// What the pane cannot show is pointed out in Finder instead of being
+    /// downloaded as a copy.
+    private func openFolderItem(_ item: URL, inNewTab: Bool) {
+        if BrowserFolder.kind(of: item) == .other {
+            NSWorkspace.shared.activateFileViewerSelecting([item])
+        } else if inNewTab {
+            openURL(item.absoluteString, inNewTab: true)
+        } else {
+            loadURLString(item.absoluteString)
+        }
+    }
+
+    /// WebKit's own image page (an animated GIF, the original view) follows
+    /// the pane like the markup view: at 100% it is fitted again on every
+    /// resize, zoomed by hand it keeps its size.
+    private func fitPlainImage(in tab: BrowserPageTab) {
+        guard tab.mimeType.hasPrefix("image/") else { return }
+        let pane = tab.webView.bounds.size
+        tab.webView.evaluateJavaScript("""
+        ((zoom, width, height) => {
+          const image = document.querySelector('body > img');
+          if (!image?.naturalWidth) return;
+          const fit = (w, h) => {
+            const tall = image.naturalHeight > image.naturalWidth * 3;
+            const scale = tall ? w / image.naturalWidth : Math.min(w / image.naturalWidth, h / image.naturalHeight);
+            document.documentElement.style.overflowX = window.__ikesuImageZoom === 1 ? 'hidden' : '';
+            document.body.style.cssText = 'margin:0;display:flex;min-height:100vh';
+            image.style.cssText = `display:block;flex:none;margin:auto;width:${image.naturalWidth * scale}px;height:${image.naturalHeight * scale}px`;
+          };
+          if (window.__ikesuImageZoom === undefined)
+            addEventListener('resize', () => { if (window.__ikesuImageZoom === 1) fit(innerWidth, innerHeight); });
+          const last = window.__ikesuImageZoom;
+          if (last === zoom) return;
+          window.__ikesuImageZoom = zoom;
+          // The page zoom scales a zoomed picture; only 100% fits it again.
+          if (last === undefined || zoom === 1) fit(width, height);
+          else document.documentElement.style.overflowX = '';
+        })(\(Double(tab.webView.pageZoom)), \(pane.width), \(pane.height))
+        """, completionHandler: nil)
     }
 
     private func populateBrowserVideoScenes(videoURL: URL, into targetWebView: WKWebView) {
@@ -2744,6 +2811,13 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
         guard let url = navigationAction.request.url else {
             decisionHandler(.allow)
+            return
+        }
+        if let item = BrowserFolder.clickedItem(url) {
+            decisionHandler(.cancel)
+            // Only a click in the folder page itself.
+            guard BrowserFolder.folder(ofPage: webView.url) != nil else { return }
+            openFolderItem(item, inNewTab: navigationAction.modifierFlags.contains(.command) || navigationAction.buttonNumber == 2)
             return
         }
         let action = BrowserLinkNavigationPolicy.decide(

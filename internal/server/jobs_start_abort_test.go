@@ -52,9 +52,15 @@ func TestFailedStartKillsCommandBeforeCancelledRow(t *testing.T) {
 	if row, _ := store.CommandRow("start-fail"); row == nil || row.Status != "cancelled" {
 		t.Fatalf("row = %+v", row)
 	}
-	// The runner itself exits without a result.
-	deadline := time.Now().Add(3 * time.Second)
-	for pid > 0 && processGroupAlive(pid) && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	// The supervisor's exit record is the last file it writes; wait for it so
+	// that nothing is still writing while the test's directory is removed.
+	exit := filepath.Join(dir, "start-fail.log.monitor-exit.json")
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(exit); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the supervisor did not record the monitor's exit")
+		}
 	}
 }

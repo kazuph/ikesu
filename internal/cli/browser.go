@@ -32,6 +32,7 @@ Targeting:
 Examples (AI recipes):
   ikesu browser open http://localhost:5173/preview --side left
   ikesu browser open ./docs/report.html --side right
+  ikesu browser open ./out                 # a folder: previews of its files, updated live (no gallery HTML needed)
   ikesu browser side swap
   ikesu browser close
 `
