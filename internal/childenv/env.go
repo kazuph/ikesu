@@ -24,6 +24,8 @@ var markers = map[string]bool{
 	// Only the terminal Ikesu.app runs carries it; a server or pane it starts
 	// must not, or a client in a pane would pass for the app's own terminal.
 	"IKESU_DESKTOP_APP_INSTANCE": true,
+	// One use, for the CLI Ikesu.app starts itself (api.GuardApprovalTicketEnv).
+	"IKESU_APPROVAL_TICKET": true,
 }
 
 // GuardPathPin is shared by the shell startup and prompt hooks.

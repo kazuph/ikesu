@@ -4642,6 +4642,41 @@
       },
       {
         "kind": "discarded-error",
+        "path": "internal/server/guard_desktop_test.go",
+        "decl": "TestDesktopAppRequirement",
+        "ordinal": 1,
+        "text": "sleep.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_desktop_test.go",
+        "decl": "TestDesktopAppRequirement",
+        "ordinal": 2,
+        "text": "sleep.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_desktop_test.go",
+        "decl": "connPair",
+        "ordinal": 1,
+        "text": "os.RemoveAll(dir)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_desktop_test.go",
+        "decl": "connPair",
+        "ordinal": 2,
+        "text": "near.Close()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_desktop_test.go",
+        "decl": "connPair",
+        "ordinal": 3,
+        "text": "far.Close()"
+      },
+      {
+        "kind": "discarded-error",
         "path": "internal/server/guard_line_approval_test.go",
         "decl": "TestLineApprovalEndsWithOwner",
         "ordinal": 1,
@@ -21727,7 +21762,7 @@
         "function": "Server",
         "fingerprint": "da9922bdfda461d2",
         "message": "may require checklocks annotation for guardBridgeMu, used with lock held 100% of the time",
-        "count": 1
+        "count": 2
       },
       {
         "analyzer": "checklocks",
@@ -28545,7 +28580,7 @@
         "function": "Server",
         "fingerprint": "da9922bdfda461d2",
         "message": "may require checklocks annotation for guardBridgeMu, used with lock held 100% of the time",
-        "count": 1
+        "count": 2
       },
       {
         "analyzer": "checklocks",
@@ -36061,6 +36096,9 @@
         "internal/server/guard_bridge.go",
         "internal/server/guard_bridge_test.go",
         "internal/server/guard_day_scope_test.go",
+        "internal/server/guard_desktop.go",
+        "internal/server/guard_desktop_darwin.go",
+        "internal/server/guard_desktop_test.go",
         "internal/server/guard_execution.go",
         "internal/server/guard_execution_test.go",
         "internal/server/guard_grants.go",
@@ -38115,6 +38153,9 @@
         "internal/server/guard_bridge.go",
         "internal/server/guard_bridge_test.go",
         "internal/server/guard_day_scope_test.go",
+        "internal/server/guard_desktop.go",
+        "internal/server/guard_desktop_other.go",
+        "internal/server/guard_desktop_test.go",
         "internal/server/guard_execution.go",
         "internal/server/guard_execution_test.go",
         "internal/server/guard_grants.go",
@@ -38959,7 +39000,7 @@
   ],
   "specs": {
     "github.com/kazuph/ikesu/internal/cli": {
-      "sha256": "be28d608013233102234ecfb6e9374e826c09ea53d89ea0cffb38ff66bc3b6ae",
+      "sha256": "ff313e89f8be22119e894f2ea52a8bf81fe75cf3117fbed322d28a247a76595e",
       "files": [
         "internal/cli/agent_explain_test.go",
         "internal/cli/agent_prompt_test.go",

@@ -41,9 +41,17 @@ final class FastVideoReader: NSObject, AVAssetWriterDelegate {
 
         // Pieces begin at a key frame, so begin at the one before the time.
         var start = CMTime(seconds: max(0, min(seconds, duration - 0.05)), preferredTimescale: 90_000)
-        if let cursor = video.makeSampleCursor(presentationTimeStamp: start) {
-            while !cursor.currentSampleSyncInfo.sampleIsFullSync.boolValue, cursor.stepInDecodeOrder(byCount: -1) == -1 {}
-            start = cursor.presentationTimeStamp
+        // The cursor counts in the track's own time, which an edit list (a
+        // picture that starts after the sound, say) shifts from the file's.
+        let parts = try await video.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping)
+        if let part = parts.last(where: { $0.target.start < start }) {
+            let shift = part.target.start - part.source.start
+            if let cursor = video.makeSampleCursor(presentationTimeStamp: start - shift) {
+                while !cursor.currentSampleSyncInfo.sampleIsFullSync.boolValue, cursor.stepInDecodeOrder(byCount: -1) == -1 {}
+                start = max(part.target.start, cursor.presentationTimeStamp + shift)
+            }
+        } else {
+            start = .zero
         }
         pieceStart = start
         reader = try AVAssetReader(asset: asset)

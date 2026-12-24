@@ -1,0 +1,272 @@
+package server
+
+import (
+	"bufio"
+	"encoding/json"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/kazuph/ikesu/internal/api"
+	"github.com/kazuph/ikesu/internal/latency"
+	"github.com/kazuph/ikesu/internal/teststate"
+)
+
+// 合言葉は、署名を確かめる前後で相手が替わっていないときだけ出す。exec しても番号と開始時刻は
+// 同じで、世代（Version）だけが変わる。
+func TestDesktopHelloBindsTheProcessGeneration(t *testing.T) {
+	t.Parallel()
+	app := latency.PeerIdentity{PID: 100, Version: 7}
+	replaced := latency.PeerIdentity{PID: 100, Version: 8}
+	for name, c := range map[string]struct {
+		accepted latency.PeerIdentity
+		seen     []latency.PeerIdentity
+		signed   bool
+		want     bool
+	}{
+		"the app":                       {app, []latency.PeerIdentity{app, app}, true, true},
+		"another program":               {app, []latency.PeerIdentity{app, app}, false, false},
+		"replaced before the check":     {app, []latency.PeerIdentity{replaced, replaced}, true, false},
+		"replaced during the check":     {app, []latency.PeerIdentity{app, replaced}, true, false},
+		"unknown peer":                  {latency.PeerIdentity{}, []latency.PeerIdentity{{}, {}}, true, false},
+		"a system without a generation": {latency.PeerIdentity{PID: 100}, []latency.PeerIdentity{{PID: 100}, {PID: 100}}, true, false},
+	} {
+		n := 0
+		conn := desktopConn{proof: "old"}
+		proof := conn.hello(c.accepted, func() latency.PeerIdentity { n++; return c.seen[n-1] }, func(pid int) bool { return c.signed && pid == 100 })
+		if (proof != "") != c.want || conn.proof != proof {
+			t.Errorf("%s: proof %q", name, proof)
+		}
+		for _, req := range []*api.Request{{PeerPID: 100}, {PeerPID: 100, Proof: "old"}, {Proof: proof}} {
+			if conn.shows(req) {
+				t.Errorf("%s: %+v passed", name, req)
+			}
+		}
+		if conn.shows(&api.Request{PeerPID: 100, Proof: proof}) != c.want {
+			t.Errorf("%s: the proof itself: want %v", name, c.want)
+		}
+	}
+}
+
+// 本物の接続で: 合言葉の無い要求、違う合言葉、ほかの接続の合言葉は、アプリからのものにならない。
+func TestDesktopProofOverTheSocket(t *testing.T) {
+	if latency.PeerIdentityOf(selfConn(t)).Version == 0 {
+		t.Skip("this system does not report process generations")
+	}
+	f := newApproverFixture(t)
+	signed := true
+	f.s.guardDesktopVerify = func(pid int) bool { return signed && pid == os.Getpid() }
+	type client struct {
+		conn net.Conn
+		rd   *bufio.Reader
+	}
+	dial := func() client {
+		t.Helper()
+		far, near := connPair(t)
+		if !f.s.admitAPI() {
+			t.Fatal("server does not admit")
+		}
+		go f.s.serveAPI(near)
+		return client{far, bufio.NewReader(far)}
+	}
+	call := func(c client, p api.GuardApproverParams, proof string) (api.GuardApproverResult, *api.Error) {
+		t.Helper()
+		if err := api.WriteRequest(c.conn, api.Request{ID: "t", Method: api.MethodGuardApprover, Params: api.MarshalParams(p), Proof: proof}); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := api.ReadResponse(c.rd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var r api.GuardApproverResult
+		if resp.Err == nil {
+			if err := json.Unmarshal(resp.Result, &r); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return r, resp.Err
+	}
+	ticket := api.GuardApproverParams{Op: "ticket", Decision: "dec-1", Option: "approve"}
+	first, second := dial(), dial()
+	if _, err := call(first, ticket, ""); err == nil {
+		t.Fatal("a ticket without a proof")
+	}
+	hello, err := call(first, api.GuardApproverParams{Op: "hello"}, "")
+	if err != nil || hello.Proof == "" {
+		t.Fatalf("hello = %+v %+v", hello, err)
+	}
+	for name, c := range map[string]struct {
+		client client
+		proof  string
+	}{"no proof": {first, ""}, "a wrong proof": {first, hello.Proof + "x"}, "another connection": {second, hello.Proof}} {
+		if _, err := call(c.client, ticket, c.proof); err == nil || err.Code != "permission_denied" {
+			t.Fatalf("%s: %+v", name, err)
+		}
+	}
+	if got, err := call(first, ticket, hello.Proof); err != nil || got.Ticket == "" {
+		t.Fatalf("ticket = %+v %+v", got, err)
+	}
+	// 判断待ちへの回答も、合言葉があれば承認になる（1日許可の道と同じ入口）。
+	approve := "approve"
+	d := f.create(t)
+	if err := api.WriteRequest(first.conn, api.Request{ID: "a", Method: api.MethodDecisionAnswer, Proof: hello.Proof,
+		Params: api.MarshalParams(api.DecisionAnswerParams{DecisionID: d.DecisionID, OptionID: &approve, Responder: "mac-client"})}); err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := api.ReadResponse(first.rd); err != nil || resp.Err != nil {
+		t.Fatalf("approval with a proof = %+v %v", resp, err)
+	}
+	signed = false
+	if got, err := call(second, api.GuardApproverParams{Op: "hello"}, ""); err == nil || got.Proof != "" {
+		t.Fatalf("an unsigned process got %+v", got)
+	}
+}
+
+func connPair(t *testing.T) (near, far net.Conn) {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "ikesu-desktop-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	l, err := net.Listen("unix", filepath.Join(dir, "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if near, err = net.Dial("unix", l.Addr().String()); err != nil {
+		t.Fatal(err)
+	}
+	if far, err = l.Accept(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = near.Close(); _ = far.Close() })
+	return near, far
+}
+
+func selfConn(t *testing.T) net.Conn {
+	_, far := connPair(t)
+	return far
+}
+
+// 2026-12-24: Ikesu.app の窓で押した承認（1日許可を含む）は、ペイン・job の外からなら受ける。
+// スペース許可は、今までどおり画面と登録済みブリッジからだけ受ける。
+func TestGuardDesktopAppApproves(t *testing.T) {
+	f := newApproverFixture(t)
+	store, err := f.s.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := func() string {
+		t.Helper()
+		d, err := store.CreateDecision(api.DecisionCreateParams{Kind: "command_guard", Title: "試験", Origin: &api.DecisionOrigin{PaneID: "p1"}, Options: []api.DecisionOption{
+			{ID: "approve", Label: "承認", Role: "approve"}, {ID: "day_allow", Label: "1日許可", Role: "approve"},
+			{ID: "space_1h", Label: "1時間", Role: "approve"}, {ID: "reject", Label: "却下", Role: "reject"},
+		}}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.DecisionID
+	}
+	answer := func(peer int, option string, app bool) *api.Error {
+		req := &api.Request{ID: "answer", Method: api.MethodDecisionAnswer, PeerPID: peer, DesktopApp: app,
+			Params: api.MarshalParams(api.DecisionAnswerParams{DecisionID: create(), OptionID: &option, Responder: "mac-client"})}
+		var resp api.Response
+		f.do(func() { resp = f.s.decisionRequestFromDisplay(req, nil) })
+		return resp.Err
+	}
+	for _, option := range []string{"approve", "day_allow", "reject"} {
+		if err := answer(f.detached, option, true); err != nil {
+			t.Fatalf("Ikesu.app %s refused: %+v", option, err)
+		}
+	}
+	for name, err := range map[string]*api.Error{
+		"space grant":       answer(f.detached, "space_1h", true),
+		"unproved approval": answer(f.detached, "approve", false),
+		"app in a pane":     answer(f.child, "approve", true),
+		"orphan of a pane":  answer(f.orphan, "approve", true),
+	} {
+		if err == nil || err.Code != "permission_denied" {
+			t.Fatalf("%s accepted: %+v", name, err)
+		}
+	}
+}
+
+// ほかのマシンへの署名の引換券は、同じ回答に1回だけ使え、署名する文字は券のものを返す。
+func TestGuardDesktopTicket(t *testing.T) {
+	f := newApproverFixture(t)
+	answer := api.GuardApproverParams{Decision: "dec-1", Option: "approve", Text: "だめ"}
+	attest := func(peer int, change func(*api.GuardApproverParams), ticket string) (string, bool) {
+		t.Helper()
+		p := api.GuardApproverParams{Op: "attest", Decision: answer.Decision, Option: answer.Option, Ticket: ticket}
+		if change != nil {
+			change(&p)
+		}
+		resp := f.approverOp(peer, p)
+		var r api.GuardApproverResult
+		if resp.Err != nil || json.Unmarshal(resp.Result, &r) != nil {
+			t.Fatalf("attest = %+v", resp)
+		}
+		if !r.Bridge {
+			return "", false
+		}
+		return *r.Text, true
+	}
+	issue := func() string { return f.s.issueGuardTicket(answer, time.Now()) }
+	for name, peer := range map[string]int{"pane child": f.child, "pane orphan": f.orphan} {
+		ticket := issue()
+		if _, ok := attest(peer, nil, ticket); ok {
+			t.Fatalf("%s used a ticket", name)
+		}
+		if _, ok := attest(f.detached, nil, ticket); !ok {
+			t.Fatalf("%s spoiled a ticket", name)
+		}
+	}
+	ticket := issue()
+	if text, ok := attest(f.detached, nil, ticket); !ok || text != answer.Text {
+		t.Fatalf("ticket = %q %v", text, ok)
+	}
+	for name, used := range map[string]string{"used": ticket, "none": "", "made up": "x"} {
+		if _, ok := attest(f.detached, nil, used); ok {
+			t.Fatalf("%s ticket worked", name)
+		}
+	}
+	for name, change := range map[string]func(*api.GuardApproverParams){
+		"decision": func(p *api.GuardApproverParams) { p.Decision = "dec-2" },
+		"option":   func(p *api.GuardApproverParams) { p.Option = "day_allow" },
+	} {
+		ticket := issue()
+		if _, ok := attest(f.detached, change, ticket); ok {
+			t.Fatalf("a ticket worked for another %s", name)
+		}
+		if _, ok := attest(f.detached, nil, ticket); ok {
+			t.Fatalf("a ticket tried on another %s still worked", name)
+		}
+	}
+	if _, ok := attest(f.detached, nil, f.s.issueGuardTicket(answer, time.Now().Add(-guardTicketLife))); ok {
+		t.Fatal("an expired ticket worked")
+	}
+}
+
+// 要件の文字列が、配布しているアプリに合い、ほかのプロセスには合わないこと。
+func TestDesktopAppRequirement(t *testing.T) {
+	teststate.Lock(t)
+	sleep := exec.Command("/bin/sleep", "30")
+	if err := sleep.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sleep.Process.Kill(); _ = sleep.Wait() })
+	if verifyDesktopApp(sleep.Process.Pid) {
+		t.Fatal("/bin/sleep passed as Ikesu.app")
+	}
+	const app = "/Applications/Ikesu.app"
+	if _, err := os.Stat(app); err != nil {
+		t.Skip("Ikesu.app is not installed here")
+	}
+	if out, err := exec.Command("/usr/bin/codesign", "--verify", "-R", desktopAppRequirement, app).CombinedOutput(); err != nil {
+		t.Fatalf("the installed app does not meet the requirement: %v %s", err, out)
+	}
+}

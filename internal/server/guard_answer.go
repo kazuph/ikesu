@@ -11,6 +11,8 @@ import (
 // 人の窓口として認めるのは次のどれか。
 //   - 登録済みのブリッジ（Mac の判断待ちパネル・Slack・Android）。サーバー自身が公式の
 //     プラグインから起動したプロセスの子孫であることを、開始時刻つきで確かめる（guardBridgeMatches）。
+//   - 配布している署名の Ikesu.app が、自分でつないで送った回答で、ペイン・job と無関係なもの
+//     （desktopConn）。window は、この窓か、表示中の画面からの回答であること。
 //   - 表示中の画面（ikesu の TUI）からの回答で、相手がペイン・job と無関係なもの。
 //   - CLI（ikesu decision answer）で、相手がペイン・job と無関係で、制御端末を持つもの。端末を持た
 //     ない CLI（job・daemon・ssh のコマンド実行・離れたプロセス）は、ペインから仕込めるため認めない。
@@ -22,7 +24,7 @@ import (
 // 自分で話すもの）を走らせれば、ここは見分けられない。guard はそのような専用のプログラムを
 // 書いて走らせることまでは止めない（それができれば、絶対パスの exec でシムも通らない）。ここで
 // 閉じるのは、シェルの書き方だけで作れる経路（`( cmd & )`・ikesu run・ssh のコマンド実行）。
-func (s *Server) guardAnswerHuman(peer int, display bool, approval bool) *api.Error {
+func (s *Server) guardAnswerHuman(peer int, window bool, approval bool) *api.Error {
 	if s.guardBridgeMatches(peer) {
 		return nil
 	}
@@ -33,8 +35,8 @@ func (s *Server) guardAnswerHuman(peer int, display bool, approval bool) *api.Er
 	if prov.pane != 0 || prov.inJob {
 		return &api.Error{Code: "permission_denied", Message: "command guard decisions require an authenticated client outside all panes"}
 	}
-	if approval && !display && !prov.hasTTY {
-		return &api.Error{Code: "permission_denied", Message: "approving a command guard decision requires the ikesu screen, a registered bridge, or a terminal outside all panes"}
+	if approval && !window && !prov.hasTTY {
+		return &api.Error{Code: "permission_denied", Message: "approving a command guard decision requires the ikesu screen, Ikesu.app, a registered bridge, or a terminal outside all panes"}
 	}
 	return nil
 }

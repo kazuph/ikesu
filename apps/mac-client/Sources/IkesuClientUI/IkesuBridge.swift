@@ -180,62 +180,79 @@ final class IkesuBridge {
         return "\(stateRoot)/\(sessionName)/ikesu.sock"
     }
 
+    /// One connection to the server, for requests that follow each other.
+    final class SocketConnection {
+        private let fd: Int32
+        private var pending = Data()
+
+        init?(path: String, seconds: Double) {
+            let pathBytes = Array(path.utf8)
+            var addr = sockaddr_un()
+            addr.sun_family = sa_family_t(AF_UNIX)
+            guard !pathBytes.isEmpty, pathBytes.count < MemoryLayout.size(ofValue: addr.sun_path) else { return nil }
+            withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: pathBytes) }
+
+            fd = socket(AF_UNIX, SOCK_STREAM, 0)
+            guard fd >= 0 else { return nil }
+            // Not for the programs this app starts.
+            _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+            var noSigPipe: Int32 = 1
+            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+            var timeout = timeval(tv_sec: Int(seconds), tv_usec: Int32(seconds.truncatingRemainder(dividingBy: 1) * 1_000_000))
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+            let connected = withUnsafePointer(to: &addr) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+                }
+            }
+            guard connected == 0 else { return nil }
+        }
+
+        deinit { if fd >= 0 { close(fd) } }
+
+        func request(_ method: String, params: [String: Any] = [:], proof: String? = nil) -> Data? {
+            var body: [String: Any] = ["id": "mac-client:\(method)", "method": method, "params": params]
+            if let proof { body["proof"] = proof }
+            guard let json = try? JSONSerialization.data(withJSONObject: body) else { return nil }
+            let bytes = Array(json) + [0x0A]
+            var sent = 0
+            while sent < bytes.count {
+                let n = bytes.withUnsafeBytes { Darwin.send(fd, $0.baseAddress!.advanced(by: sent), bytes.count - sent, 0) }
+                if n <= 0 { return nil }
+                sent += n
+            }
+            var chunk = [UInt8](repeating: 0, count: 32_768)
+            while !pending.contains(0x0A), pending.count < 4_194_304 {
+                let n = Darwin.recv(fd, &chunk, chunk.count, 0)
+                if n <= 0 { break }
+                pending.append(contentsOf: chunk[0..<n])
+            }
+            let end = pending.firstIndex(of: 0x0A) ?? pending.endIndex
+            let reply = Data(pending[pending.startIndex..<end])
+            pending = end < pending.endIndex ? Data(pending[pending.index(after: end)...]) : Data()
+            return reply.isEmpty ? nil : reply
+        }
+    }
+
     static func querySocketRPC(method: String, socketPath: String) -> Data? {
-        let pathBytes = Array(socketPath.utf8)
-        guard !pathBytes.isEmpty else { return nil }
+        SocketConnection(path: socketPath, seconds: 1.5)?.request(method)
+    }
 
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { return nil }
-        defer { close(fd) }
+    /// Sends a person's choice as this app. The server checks the signature of
+    /// the connected process first and gives it a proof; only a request that
+    /// carries the proof counts as the app's. An older server gives none, and
+    /// answers as it always did.
+    static func requestAsApp(_ method: String, params: [String: Any], socketPath: String) -> Data? {
+        // Without a reply to the hello, a late one would pass for the answer's.
+        guard let connection = SocketConnection(path: socketPath, seconds: 15),
+              let hello = connection.request("guard.approver", params: ["op": "hello"]) else { return nil }
+        return connection.request(method, params: params, proof: resultString("proof", in: hello))
+    }
 
-        var noSigPipe: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
-
-        var timeout = timeval(tv_sec: 1, tv_usec: 500_000)
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let maxLen = MemoryLayout.size(ofValue: addr.sun_path) - 1
-        guard pathBytes.count <= maxLen else { return nil }
-        withUnsafeMutableBytes(of: &addr.sun_path) { rawBuf in
-            rawBuf.initializeMemory(as: UInt8.self, repeating: 0)
-            for (i, byte) in pathBytes.enumerated() {
-                rawBuf[i] = byte
-            }
-        }
-
-        let connectRes = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
-                Darwin.connect(fd, saPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        guard connectRes == 0 else { return nil }
-
-        let reqBytes = Array("{\"id\":\"mac-client:\(method)\",\"method\":\"\(method)\",\"params\":{}}\n".utf8)
-        var sent = 0
-        while sent < reqBytes.count {
-            let n = reqBytes.withUnsafeBytes { rawBuf in
-                Darwin.send(fd, rawBuf.baseAddress!.advanced(by: sent), reqBytes.count - sent, 0)
-            }
-            if n <= 0 { return nil }
-            sent += n
-        }
-
-        var responseData = Data()
-        var chunk = [UInt8](repeating: 0, count: 32_768)
-        while responseData.count < 4_194_304 {
-            let n = Darwin.recv(fd, &chunk, chunk.count, 0)
-            if n <= 0 { break }
-            let slice = chunk[0..<n]
-            responseData.append(contentsOf: slice)
-            if slice.contains(0x0A) { break }
-        }
-        if let nl = responseData.firstIndex(of: 0x0A) {
-            responseData = responseData.subdata(in: responseData.startIndex..<nl)
-        }
-        return responseData.isEmpty ? nil : responseData
+    static func resultString(_ key: String, in reply: Data) -> String? {
+        let body = try? JSONSerialization.jsonObject(with: reply) as? [String: Any]
+        return (body?["result"] as? [String: Any])?[key] as? String
     }
 
     private func querySocketRPC(method: String) -> Data? {
@@ -679,27 +696,63 @@ final class IkesuBridge {
         text: String?,
         completion: @escaping (Bool, String) -> Void
     ) {
+        let isLocal = machineID?.isEmpty != false || machineID == "local"
+        let words = text.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        if isLocal {
+            // Sent by the app itself, not through the CLI: the server takes a
+            // command approval from no program the app starts.
+            var params: [String: Any] = ["decision_id": decisionID, "responder": "mac-client"]
+            if optionIDs.count == 1 { params["option_id"] = optionIDs[0] } else if !optionIDs.isEmpty {
+                params["option_id"] = optionIDs[0]
+                params["option_ids"] = optionIDs
+            }
+            if let words { params["text"] = words }
+            let path = socketPath()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = Self.answerResult(Self.requestAsApp("decision.answer", params: params, socketPath: path))
+                DispatchQueue.main.async { completion(result.ok, result.message) }
+            }
+            return
+        }
         var args = ["--session", sessionName, "decision", "answer", decisionID]
         args.append(contentsOf: optionIDs)
-        if let machineID, !machineID.isEmpty, machineID != "local" {
-            args.append(contentsOf: ["--machine", machineID])
-        }
-        if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            args.append(contentsOf: ["--text", text])
-        }
+        args.append(contentsOf: ["--machine", machineID ?? ""])
+        if let words { args.append(contentsOf: ["--text", words]) }
         args.append(contentsOf: ["--responder", "mac-client"])
-        runCLICommand(arguments: args, completion: completion)
+        let path = socketPath()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, args] in
+            // Another machine takes an approval signed with this Mac's key. The
+            // local server lets the CLI sign this one answer for the app.
+            var environment: [String: String] = [:]
+            if optionIDs.count == 1, let reply = Self.requestAsApp("guard.approver", params: [
+                "op": "ticket", "decision": decisionID, "option": optionIDs[0], "text": words ?? "",
+            ], socketPath: path), let ticket = Self.resultString("ticket", in: reply) {
+                environment["IKESU_APPROVAL_TICKET"] = ticket
+            }
+            self?.runCLICommand(arguments: args, environment: environment, completion: completion)
+        }
+    }
+
+    static func answerResult(_ reply: Data?) -> (ok: Bool, message: String) {
+        guard let reply, let body = try? JSONSerialization.jsonObject(with: reply) as? [String: Any] else {
+            return (false, "ikesu サーバーから返事がありません")
+        }
+        if let error = body["error"] as? [String: Any] {
+            return (false, error["message"] as? String ?? "回答を送れませんでした")
+        }
+        return (body["result"] != nil, String(decoding: reply, as: UTF8.self))
     }
 
     private func runCLICommand(
         arguments: [String],
+        environment: [String: String] = [:],
         completion: @escaping (Bool, String) -> Void
     ) {
         DispatchQueue.global(qos: .userInitiated).async { [ikesuBin] in
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: ikesuBin)
             proc.arguments = arguments
-            proc.environment = Self.sanitizedChildEnvironmentDict()
+            proc.environment = Self.sanitizedChildEnvironmentDict().merging(environment) { $1 }
 
             let outPipe = Pipe()
             let errPipe = Pipe()
