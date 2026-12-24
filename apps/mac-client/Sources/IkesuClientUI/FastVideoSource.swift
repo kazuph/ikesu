@@ -185,12 +185,21 @@ final class FastVideoReader: NSObject, AVAssetWriterDelegate {
         case kCMVideoCodecType_HEVC:
             guard let c = atom("hvcC"), c.count >= 13 else { return nil }
             let space = ["", "A", "B", "C"][Int(c[1] >> 6)]
-            let flags = c[2...5].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
-            let reversed = (0..<32).reduce(UInt32(0)) { $0 | ((flags >> UInt32($1)) & 1) << UInt32(31 - $1) }
+            // The 32 compatibility flags, written with their bits reversed.
+            var flags: UInt32 = 0, reversed: UInt32 = 0
+            for byte in c[2...5] { flags = (flags << 8) | UInt32(byte) }
+            for _ in 0..<32 {
+                reversed = (reversed << 1) | (flags & 1)
+                flags >>= 1
+            }
             var limits = Array(c[6...11])
             while limits.last == 0 { limits.removeLast() }
-            return (["hvc1", space + String(c[1] & 31), String(reversed, radix: 16, uppercase: true),
-                     (c[1] & 32 == 0 ? "L" : "H") + String(c[12])] + limits.map { String($0, radix: 16, uppercase: true) }).joined(separator: ".")
+            let tier = c[1] & 32 == 0 ? "L" : "H"
+            var parts: [String] = ["hvc1", space + String(c[1] & 31)]
+            parts.append(String(reversed, radix: 16, uppercase: true))
+            parts.append(tier + String(c[12]))
+            for limit in limits { parts.append(String(limit, radix: 16, uppercase: true)) }
+            return parts.joined(separator: ".")
         default:
             return nil
         }
