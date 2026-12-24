@@ -440,7 +440,7 @@ public enum LocalDocumentRenderer {
             function here() { return place === null ? video.currentTime : place; }
             function swap(setSource) {
               var at = here(), playing = !video.paused && !video.ended;
-              place = at;
+              place = wanted = at;
               setSource();
               video.addEventListener('loadedmetadata', function() {
                 if (place !== at) return;
@@ -492,14 +492,18 @@ public enum LocalDocumentRenderer {
               mine.buffer.remove(from, to);
               await done;
             }
-            // On some systems the first picture is a tenth of a second in, and
-            // playback from the very start would wait for one before it.
-            function skipLeadIn() {
-              if (place !== null || video.readyState >= 3) return;
-              for (var i = 0; i < video.buffered.length; i++) {
-                var gap = video.buffered.start(i) - video.currentTime;
-                if (gap > 0 && gap <= 0.25) { video.currentTime = video.buffered.start(i) + 0.001; return; }
-              }
+            // Brings a source that begins at 0 to the place wanted. On some
+            // systems the place set with the metadata is lost, and the first
+            // picture is a tenth of a second in, so playback from the very
+            // start would wait for one before it.
+            var wanted = null;
+            function settle() {
+              if (wanted === null || place !== null || video.seeking || !video.buffered.length) return;
+              var goal = wanted, first = video.buffered.start(0);
+              if (goal < first && first - goal <= 0.25) goal = first + 0.001;
+              // The player rounds the time it is given.
+              if (video.currentTime >= Math.min(goal, 0.25) - 0.002) { wanted = null; return; }
+              if (bufferedTo(goal) >= 0) video.currentTime = goal;
             }
             // Keeps half a minute ready ahead of the place being played.
             async function feed(mine) {
@@ -524,7 +528,7 @@ public enum LocalDocumentRenderer {
                     }
                     continue;
                   }
-                  skipLeadIn();
+                  settle();
                   if (mine.ended || bufferedTo(here()) - here() > 30) return;
                   if (mine.waiting === null) mine.waiting = await ask({ next: mine.session });
                   if (fast !== mine) return;
@@ -555,6 +559,8 @@ public enum LocalDocumentRenderer {
               video.addEventListener('timeupdate', function() { if (fast) feed(fast); });
               video.addEventListener('seeking', function() {
                 if (!fast || !fast.buffer || place !== null) return;
+                // Not the start a new source shows before it is brought to its place.
+                if (wanted === null || wanted < 0.25 || video.currentTime >= 0.25) wanted = video.currentTime;
                 // Every seek, also into what is ready: it replaces an earlier
                 // one still waiting its turn.
                 fast.seek = video.currentTime;

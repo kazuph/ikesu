@@ -192,9 +192,16 @@ final class FastVideoTests: XCTestCase {
         let paused = try await plain.webView.callAsyncJavaScript(Self.helpers + """
         v.currentTime = 4;
         await until('seek', () => !v.seeking);
-        speed(3);
-        await until('fast at the same place', () => v.srcObject && v.readyState >= 2 && !v.seeking && Math.abs(v.currentTime - 4) < 0.1);
-        await sleep(200);
+        // More than once: on some systems the place was lost only now and then.
+        for (let i = 0; i < 4; i++) {
+          speed(3);
+          await until('fast at the same place ' + i, () => v.srcObject && v.readyState >= 2 && !v.seeking && Math.abs(v.currentTime - 4) < 0.1);
+          await sleep(200);
+          if (i < 3) {
+            speed(1);
+            await until('ordinary at the same place ' + i, () => !v.srcObject && v.readyState >= 2 && !v.seeking && Math.abs(v.currentTime - 4) < 0.1);
+          }
+        }
         return [v.paused, Math.abs(v.currentTime - 4) < 0.1];
         """, contentWorld: .page) as? [Bool]
         XCTAssertEqual(paused, [true, true])
