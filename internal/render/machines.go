@@ -234,10 +234,10 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 			}
 			above, below = m.hiddenAttention(rows, ys, scrolledAbove)
 			nextTop, nextBottom := top, bottom
-			if len(above.Glyphs) > 0 {
+			if above.shows() {
 				nextTop = 1
 			}
-			if len(below.Glyphs) > 0 {
+			if below.shows() {
 				nextBottom = 1
 			}
 			if nextTop == top && nextBottom == bottom || pass >= 2 {
@@ -256,7 +256,7 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 		y     int
 		on    bool
 	}{{above, "↑", full.Y, top > 0}, {below, "↓", area.Y + area.H, bottom > 0}} {
-		if !check.on || len(check.c.Glyphs) == 0 {
+		if !check.on || !check.c.shows() {
 			continue
 		}
 		check.c.Rect = layout.Rect{X: full.X, Y: check.y, W: full.W, H: 1}
@@ -592,7 +592,7 @@ func placeMachineRows(rows []machineRow, scroll, top, height int, bands bool) (y
 	return ys, above
 }
 
-// hiddenAttention collects the spaces that wait for the human but have no
+// hiddenAttention collects the spaces that wait for the human or play but have no
 // drawn name row, split by the side they are hidden on, in list order. A
 // space shown twice (its HQ card and its own row) counts once.
 func (m *MachineSidebar) hiddenAttention(rows []machineRow, ys []int, scrolledAbove []bool) (above, below SidebarCheck) {
@@ -620,18 +620,11 @@ func (m *MachineSidebar) hiddenAttention(rows []machineRow, ys []int, scrolledAb
 			continue
 		}
 		seen[k] = true
-		g := wsGlyph(in.State, entry.row.Ws, *in)
-		if !spaceNeedsAttention(g) {
-			continue
-		}
 		side := &below
 		if scrolledAbove[i] {
 			side = &above
 		}
-		if len(side.Glyphs) == 0 {
-			side.Scroll = at
-		}
-		side.Glyphs = append(side.Glyphs, g)
+		side.add(wsGlyph(in.State, entry.row.Ws, *in), in.BrowserPlaying[in.State.Workspaces[entry.row.Ws].ID], at)
 	}
 	return above, below
 }
