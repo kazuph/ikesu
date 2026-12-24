@@ -7,8 +7,9 @@ import IkesuClientCore
 
 @MainActor
 final class FastVideoTests: XCTestCase {
-    /// A video whose key frames are 8 seconds apart, with a tone.
-    private func makeVideo(seconds: Int = 40, codec: AVVideoCodecType = .h264, turned: Bool = false, plainSound: Bool = false) async throws -> URL {
+    /// A video whose key frames are 8 seconds apart, with a tone. `late` is
+    /// how many frames after the start the first picture comes.
+    private func makeVideo(seconds: Int = 40, late: Int = 0, codec: AVVideoCodecType = .h264, turned: Bool = false, plainSound: Bool = false) async throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("ikesu-fast-\(UUID().uuidString).\(plainSound ? "mov" : "mp4")")
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
         let writer = try AVAssetWriter(outputURL: url, fileType: plainSound ? .mov : .mp4)
@@ -47,7 +48,7 @@ final class FastVideoTests: XCTestCase {
             CVPixelBufferLockBaseAddress(buffer, [])
             memset(CVPixelBufferGetBaseAddress(buffer), Int32(i * 3 % 256), CVPixelBufferGetDataSize(buffer))
             CVPixelBufferUnlockBaseAddress(buffer, [])
-            return frames.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: 30))
+            return frames.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(i + late), timescale: 30))
         }
         async let sounds: Void = feed(audio) { i in
             var block: CMBlockBuffer?, sample: CMSampleBuffer?
@@ -175,6 +176,36 @@ final class FastVideoTests: XCTestCase {
         }
     }
 
+    // On some systems every video looks so to MediaSource: nothing to show at
+    // 0, and a seek to 0 never ends by itself.
+    func testStartsOverBeforeALateFirstPicture() async throws {
+        let (browser, _) = try await open(try await makeVideo(seconds: 40, late: 3))
+        let started = try await browser.webView.callAsyncJavaScript(Self.helpers + """
+        await play();
+        speed(3);
+        await until('fast', () => v.srcObject && v.readyState >= 3 && !v.paused && v.currentTime > 0.5);
+        const from = [];
+        for (let i = 0; i < 2; i++) {
+          v.currentTime = 38;
+          await until('end ' + i, () => v.ended);
+          v.play();
+          await until('again from the start ' + i, () => v.srcObject && !v.paused && !v.seeking && v.currentTime > 0.5 && v.currentTime < 20);
+          from.push(v.buffered.start(0));
+        }
+        // Moved to the start while it plays, right after another move.
+        v.currentTime = 20; await sleep(1); v.currentTime = 0;
+        await until('back to the start', () => !v.seeking && v.currentTime > 0.5 && v.currentTime < 10);
+        // And while paused.
+        v.pause();
+        v.currentTime = 30;
+        await until('paused away', () => !v.seeking && v.currentTime > 29);
+        v.currentTime = 0;
+        await until('paused at the start', () => !v.seeking && v.readyState >= 2 && v.currentTime < 0.25);
+        return from;
+        """, contentWorld: .page) as? [Double]
+        for start in try XCTUnwrap(started) { XCTAssertEqual(start, 0.1, accuracy: 0.05) }
+    }
+
     // A paused video stays paused, and a turned one is never shown on its side.
     func testPausedAndTurnedVideos() async throws {
         let (browser, _) = try await open(try await makeVideo(seconds: 10, turned: true))
@@ -220,6 +251,15 @@ final class FastVideoTests: XCTestCase {
         // Key frames at 8 and 16 seconds.
         XCTAssertEqual(pieces, 2)
         XCTAssertNil(try reader.next())
+
+        // A picture that starts after the sound shifts the key frames too.
+        let late = try await makeVideo(seconds: 20, late: 3)
+        for (from, count) in [(0.0, 3), (0.05, 3), (8.05, 3), (9, 2), (19, 1)] {
+            let reader = try await FastVideoReader(url: late, from: from)
+            var pieces = 0
+            while try reader.next() != nil { pieces += 1 }
+            XCTAssertEqual(pieces, count, "from \(from)")
+        }
 
         // Other sound keeps the ordinary player.
         let plain = try await makeVideo(seconds: 2, plainSound: true)
