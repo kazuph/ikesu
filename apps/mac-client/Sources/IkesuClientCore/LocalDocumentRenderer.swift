@@ -498,7 +498,8 @@ public enum LocalDocumentRenderer {
             // systems the place set with the metadata is lost, and the first
             // picture is a tenth of a second in, so playback from the very
             // start would wait for one before it.
-            // `fresh` until a new source has come to its place.
+            // `fresh` until a new source has come to its place. A move made
+            // before a file shows its first picture is lost the same way.
             var wanted = null, fresh = false, tries = 0;
             function settle() {
               if (wanted === null || place !== null) return;
@@ -576,6 +577,7 @@ public enum LocalDocumentRenderer {
                 if (place !== null) return;
                 // Not the start a new source shows before it is brought to its place.
                 if (!fresh || wanted === null || video.currentTime >= 0.25) wanted = video.currentTime;
+                if (!fresh && video.readyState < 2 && (!fast || !fast.shown)) { fresh = true; tries = 0; }
                 if (!fast || !fast.buffer) return;
                 // Every seek, also into what is ready: it replaces an earlier
                 // one still waiting its turn.

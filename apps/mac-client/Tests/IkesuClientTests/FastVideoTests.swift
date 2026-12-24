@@ -216,7 +216,7 @@ final class FastVideoTests: XCTestCase {
         let result = try await browser.webView.callAsyncJavaScript(Self.helpers + """
         const size = [v.videoWidth, v.videoHeight];
         v.currentTime = 4;
-        await until('seek', () => !v.seeking);
+        await until('seek', () => !v.seeking && Math.abs(v.currentTime - 4) < 0.1);
         speed(3);
         await until('refusal', () => v.dataset.fastRefused);
         return [v.paused, Math.abs(v.currentTime - 4) < 0.1, v.playbackRate === 3, !v.srcObject, v.videoWidth === size[0], size[0] < size[1]];
@@ -225,8 +225,11 @@ final class FastVideoTests: XCTestCase {
 
         let (plain, _) = try await open(try await makeVideo(seconds: 10))
         let paused = try await plain.webView.callAsyncJavaScript(Self.helpers + """
+        // The first move of a video just opened, lost as older systems do.
+        v.addEventListener('seeking', () => setTimeout(() => { v.currentTime = 0; }, 0), { once: true });
         v.currentTime = 4;
-        await until('seek', () => !v.seeking);
+        await until('first move', () => v.readyState >= 2 && !v.seeking && Math.abs(v.currentTime - 4) < 0.1);
+        await sleep(200);
         // More than once: on some systems the place was lost only now and then.
         // The later rounds lose it every time.
         for (let i = 0; i < 8; i++) {
