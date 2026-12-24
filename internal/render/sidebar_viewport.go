@@ -37,7 +37,7 @@ func SidebarSplitY(s *model.AppState) int {
 }
 
 func SidebarViewFor(s *model.AppState, panes map[int]*PaneSnap, cfg config.Config, workspaceScroll, agentScroll int, serverUI bool, selected *int) SidebarView {
-	return sidebarViewFor(s, panes, cfg, workspaceScroll, agentScroll, serverUI, selected, nil)
+	return sidebarViewFor(s, panes, cfg, workspaceScroll, agentScroll, serverUI, selected, nil, nil)
 }
 
 // SidebarWorkspaceRect is the scrollable space list, excluding its title and footer.
@@ -46,17 +46,20 @@ func SidebarWorkspaceRect(s *model.AppState) layout.Rect {
 	return layout.Rect{X: a.X, Y: a.Y + 2, W: max(0, a.W-1), H: max(0, SidebarSplitY(s)-a.Y-3-s.SidebarPanelRows)}
 }
 
-func sidebarViewFor(s *model.AppState, panes map[int]*PaneSnap, cfg config.Config, workspaceScroll, agentScroll int, serverUI bool, selected *int, rightPanel *SidebarPanel) SidebarView {
+func sidebarViewFor(s *model.AppState, panes map[int]*PaneSnap, cfg config.Config, workspaceScroll, agentScroll int, serverUI bool, selected *int, rightPanel *SidebarPanel, playing map[int]bool) SidebarView {
 	full := SidebarWorkspaceRect(s)
 	// Reserving a check row only shrinks the list, which hides no fewer
 	// spaces on either side, so the reservations settle within three passes.
+	// Only waiting spaces reserve one: the server lays out the same list for
+	// clicks and does not know what plays in the client's window, so a 🔊
+	// joins a line that is already there.
 	top, bottom := 0, 0
 	for pass := 0; ; pass++ {
 		view := sidebarViewLayout(s, panes, cfg, workspaceScroll, agentScroll, serverUI, selected, rightPanel, top, bottom)
 		if full.H < sidebarCheckMinRows {
 			return view
 		}
-		above, below := view.hiddenAttention(s, panes)
+		above, below := view.hiddenAttention(s, panes, playing)
 		nextTop, nextBottom := top, bottom
 		if len(above.Glyphs) > 0 {
 			nextTop = 1
@@ -80,9 +83,9 @@ func sidebarViewFor(s *model.AppState, panes map[int]*PaneSnap, cfg config.Confi
 	}
 }
 
-// hiddenAttention collects the spaces that wait for the human but have no
+// hiddenAttention collects the spaces that wait for the human or play but have no
 // visible name row, split by the side they are hidden on, in list order.
-func (v *SidebarView) hiddenAttention(s *model.AppState, panes map[int]*PaneSnap) (above, below SidebarCheck) {
+func (v *SidebarView) hiddenAttention(s *model.AppState, panes map[int]*PaneSnap, playing map[int]bool) (above, below SidebarCheck) {
 	r := v.Workspace.Rect
 	visible := make([]bool, len(s.Workspaces))
 	for _, pos := range v.Rows {
@@ -101,18 +104,11 @@ func (v *SidebarView) hiddenAttention(s *model.AppState, panes map[int]*PaneSnap
 		if row.Kind != RowWorkspace || row.Ws < 0 || row.Ws >= len(visible) || visible[row.Ws] {
 			continue
 		}
-		g := wsGlyph(s, row.Ws, in)
-		if !spaceNeedsAttention(g) {
-			continue
-		}
 		side := &below
 		if at < v.Workspace.Offset {
 			side = &above
 		}
-		if len(side.Glyphs) == 0 {
-			side.Scroll = min(at, maxOffset)
-		}
-		side.Glyphs = append(side.Glyphs, g)
+		side.add(wsGlyph(s, row.Ws, in), playing[s.Workspaces[row.Ws].ID], min(at, maxOffset))
 	}
 	return above, below
 }
