@@ -442,6 +442,7 @@ public enum LocalDocumentRenderer {
               var at = here(), playing = !video.paused && !video.ended;
               place = wanted = at;
               fresh = true;
+              tries = 0;
               setSource();
               video.addEventListener('loadedmetadata', function() {
                 if (place !== at) return;
@@ -498,9 +499,16 @@ public enum LocalDocumentRenderer {
             // picture is a tenth of a second in, so playback from the very
             // start would wait for one before it.
             // `fresh` until a new source has come to its place.
-            var wanted = null, fresh = false;
+            var wanted = null, fresh = false, tries = 0;
             function settle() {
-              if (wanted === null || place !== null || !video.buffered.length) return;
+              if (wanted === null || place !== null) return;
+              if (!fast || !fast.shown) {
+                if (!fresh || video.seeking) return;
+                if (video.currentTime < Math.min(wanted, 0.25) - 0.002 && tries++ < 5) video.currentTime = wanted;
+                else fresh = false;
+                return;
+              }
+              if (!video.buffered.length) return;
               var goal = wanted, first = video.buffered.start(0);
               // A move to before the first picture never ends by itself.
               if (video.seeking && video.currentTime >= first) return;
@@ -561,10 +569,14 @@ public enum LocalDocumentRenderer {
             }
             if (video) {
               video.addEventListener('timeupdate', function() { if (fast) feed(fast); });
+              ['loadeddata', 'canplay', 'seeked', 'timeupdate'].forEach(function(name) {
+                video.addEventListener(name, function() { if (!fast || !fast.shown) settle(); });
+              });
               video.addEventListener('seeking', function() {
-                if (!fast || !fast.buffer || place !== null) return;
+                if (place !== null) return;
                 // Not the start a new source shows before it is brought to its place.
                 if (!fresh || wanted === null || video.currentTime >= 0.25) wanted = video.currentTime;
+                if (!fast || !fast.buffer) return;
                 // Every seek, also into what is ready: it replaces an earlier
                 // one still waiting its turn.
                 fast.seek = video.currentTime;

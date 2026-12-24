@@ -81,9 +81,13 @@ final class FastVideoTests: XCTestCase {
     private static let helpers = """
     const v = document.querySelector('video');
     v.muted = true;
+    // What the player did last, for a failure on a system not at hand.
+    const events = [];
+    for (const name of ['loadedmetadata', 'loadeddata', 'canplay', 'seeking', 'seeked', 'timeupdate', 'emptied'])
+      v.addEventListener(name, () => { events.push(name + ' ' + v.currentTime.toFixed(2) + (v.seeking ? ' seeking' : '')); });
     const speed = r => [...document.querySelectorAll('.speed-btn')].find(b => b.dataset.rate == r).click();
     const sleep = ms => new Promise(r => setTimeout(r, ms));
-    const until = async (what, test) => { for (const end = performance.now() + 6000; performance.now() < end; await sleep(20)) if (test()) return; throw new Error('timed out: ' + what + ' ' + JSON.stringify([v.currentTime, v.readyState, v.paused, v.seeking, !!v.srcObject, v.playbackRate, v.dataset.fastRefused, v.error?.message, [...Array(v.buffered.length).keys()].map(i => [v.buffered.start(i), v.buffered.end(i)])])); };
+    const until = async (what, test) => { for (const end = performance.now() + 6000; performance.now() < end; await sleep(20)) if (test()) return; throw new Error('timed out: ' + what + ' ' + JSON.stringify([v.currentTime, v.readyState, v.paused, v.seeking, !!v.srcObject, v.playbackRate, v.dataset.fastRefused, v.error?.message, events.slice(-25), [...Array(v.buffered.length).keys()].map(i => [v.buffered.start(i), v.buffered.end(i)])])); };
     const play = async () => { v.play().catch(() => {}); await until('play', () => !v.paused && v.readyState >= 3); };
     let frames = 0, shown = [];
     const tick = (now, m) => { frames++; shown.push(m.mediaTime); v.requestVideoFrameCallback(tick); };
@@ -224,13 +228,16 @@ final class FastVideoTests: XCTestCase {
         v.currentTime = 4;
         await until('seek', () => !v.seeking);
         // More than once: on some systems the place was lost only now and then.
-        for (let i = 0; i < 4; i++) {
+        // The later rounds lose it every time.
+        for (let i = 0; i < 8; i++) {
+          if (i === 4) v.addEventListener('loadedmetadata', () => setTimeout(() => { v.currentTime = 0; }, 0));
           speed(3);
           await until('fast at the same place ' + i, () => v.srcObject && v.readyState >= 2 && !v.seeking && Math.abs(v.currentTime - 4) < 0.1);
           await sleep(200);
-          if (i < 3) {
+          if (i < 7) {
             speed(1);
             await until('ordinary at the same place ' + i, () => !v.srcObject && v.readyState >= 2 && !v.seeking && Math.abs(v.currentTime - 4) < 0.1);
+            await sleep(200);
           }
         }
         return [v.paused, Math.abs(v.currentTime - 4) < 0.1];
