@@ -8025,6 +8025,20 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/bridge/core/attachments_loop_test.go",
+        "decl": "TestCleanupOfOldAnswersComesToAnEnd",
+        "ordinal": 2,
+        "text": "result 2 of os.ReadFile(calls)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/bridge/core/attachments_loop_test.go",
+        "decl": "TestCleanupOfOldAnswersComesToAnEnd",
+        "ordinal": 3,
+        "text": "result 2 of os.ReadDir(local)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/bridge/core/client_views.go",
         "decl": "ClientViews.connectOnce",
         "ordinal": 1,
@@ -14793,6 +14807,20 @@
         "decl": "RichService.cacheMedia",
         "ordinal": 2,
         "text": "result 2 of json.Marshal(map[string]any{\"action\": \"video\", \"path\": source})"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/bridge/core/attachments_loop_test.go",
+        "decl": "TestCleanupOfOldAnswersComesToAnEnd",
+        "ordinal": 2,
+        "text": "result 2 of os.ReadFile(calls)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/bridge/core/attachments_loop_test.go",
+        "decl": "TestCleanupOfOldAnswersComesToAnEnd",
+        "ordinal": 3,
+        "text": "result 2 of os.ReadDir(local)"
       },
       {
         "kind": "discarded-result",
@@ -34723,6 +34751,7 @@
       ],
       "github.com/kazuph/ikesu/internal/bridge/core": [
         "internal/bridge/core/attachments.go",
+        "internal/bridge/core/attachments_loop_test.go",
         "internal/bridge/core/client_views.go",
         "internal/bridge/core/core_test.go",
         "internal/bridge/core/daemon.go",
@@ -36783,6 +36812,7 @@
       ],
       "github.com/kazuph/ikesu/internal/bridge/core": [
         "internal/bridge/core/attachments.go",
+        "internal/bridge/core/attachments_loop_test.go",
         "internal/bridge/core/client_views.go",
         "internal/bridge/core/core_test.go",
         "internal/bridge/core/daemon.go",
