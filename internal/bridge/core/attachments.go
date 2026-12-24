@@ -513,6 +513,7 @@ type RichService struct {
 	cleanupTm   *time.Timer
 	nextCleanup int64
 	resolving   map[string]chan struct{}
+	cleaning    sync.Mutex
 }
 
 // NewRichService initializes a RichService.
@@ -890,9 +891,20 @@ func (r *RichService) Resolve(ctx context.Context, machineID, decisionID, status
 	if _, err := SafeID(decisionID); err != nil {
 		return err
 	}
+	return r.resolve(ctx, machineID, decisionID, status, nowMS, false)
+}
+
+// resolve does the work of Resolve. A retry leaves alone a record that is
+// being resolved or already is: queueing it again would schedule one more
+// cleanup, whose retries would find the next one, without end.
+func (r *RichService) resolve(ctx context.Context, machineID, decisionID, status string, nowMS int64, retry bool) error {
 	key := machineID + "/" + decisionID
 	r.mu.Lock()
 	prev := r.resolving[key]
+	if retry && prev != nil {
+		r.mu.Unlock()
+		return nil
+	}
 	done := make(chan struct{})
 	r.resolving[key] = done
 	r.mu.Unlock()
@@ -909,6 +921,12 @@ func (r *RichService) Resolve(ctx context.Context, machineID, decisionID, status
 		<-prev
 	}
 
+	if retry {
+		file := filepath.Join(r.Store.Root, "resolutions", machineID, decisionID, "resolution.json")
+		if _, err := os.Lstat(file); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+	}
 	rec, err := r.Store.QueueResolution(machineID, decisionID, status, nowMS)
 	if err != nil {
 		return err
@@ -944,7 +962,7 @@ func (r *RichService) RetryResolutions(ctx context.Context, machineFilter string
 		return
 	}
 	for _, rec := range recs {
-		if err := r.Resolve(ctx, rec.Machine, rec.ID, rec.Status, rec.Now); err != nil {
+		if err := r.resolve(ctx, rec.Machine, rec.ID, rec.Status, rec.Now, true); err != nil {
 			r.Log(fmt.Sprintf("添付の整理待ちを保持: %v", err))
 		}
 	}
@@ -959,6 +977,8 @@ func (r *RichService) Cleanup(ctx context.Context, machineID string) error {
 	if machineID != "local" {
 		filter = machineID
 	}
+	r.cleaning.Lock()
+	defer r.cleaning.Unlock()
 	r.RetryResolutions(ctx, filter)
 	nowMS := time.Now().UnixMilli()
 	retentionMS := RichRetentionDuration.Milliseconds()
