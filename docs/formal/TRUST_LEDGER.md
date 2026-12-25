@@ -701,7 +701,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/childenv | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/claudeteam | 0 | 2 | 1 | 3 | 2 | 1 | 3 |
 | github.com/kazuph/ikesu/internal/cli | 32 | 48 | 7 | 7 | 48 | 7 | 7 |
-| github.com/kazuph/ikesu/internal/client | 70 | 42 | 387 | 405 | 43 | 387 | 405 |
+| github.com/kazuph/ikesu/internal/client | 70 | 42 | 388 | 406 | 43 | 388 | 406 |
 | github.com/kazuph/ikesu/internal/config | 0 | 5 | 4 | 5 | 5 | 4 | 5 |
 | github.com/kazuph/ikesu/internal/copybuf | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/detect | 1 | 3 | 3 | 3 | 3 | 3 | 3 |
@@ -709,7 +709,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/distribution | 0 | 16 | 2 | 2 | 16 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/endpoint | 0 | 0 | 29 | 30 | 0 | 29 | 30 |
 | github.com/kazuph/ikesu/internal/filewatch | 0 | 0 | 3 | 4 | 0 | 3 | 4 |
-| github.com/kazuph/ikesu/internal/guard | 38 | 175 | 30 | 37 | 175 | 29 | 34 |
+| github.com/kazuph/ikesu/internal/guard | 38 | 177 | 30 | 37 | 177 | 29 | 34 |
 | github.com/kazuph/ikesu/internal/herdrimport | 0 | 6 | 0 | 0 | 6 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/input | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/kitty | 1 | 2 | 0 | 0 | 2 | 0 | 0 |
@@ -740,7 +740,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 833 | 961 | 861 | 1195 | 977 | 863 | 1200 |
+| 合計 | 833 | 963 | 862 | 1196 | 979 | 864 | 1201 |
 
 ## 有界全数検査 (1 件)
 

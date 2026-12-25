@@ -9482,6 +9482,20 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/guard/dangerous_grant_test.go",
+        "decl": "TestDangerousGrant",
+        "ordinal": 2,
+        "text": "result 3 of lineVerdict(Config{}, i, line)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/dangerous_grant_test.go",
+        "decl": "TestDangerousGrant",
+        "ordinal": 3,
+        "text": "result 3 of lineVerdict(Config{}, i, line)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/guard/direnv_parent_test.go",
         "decl": "TestTrustedDirenvLineShapes",
         "ordinal": 1,
@@ -16285,6 +16299,20 @@
         "decl": "TestCompareStatusesWindowsAndMalformed",
         "ordinal": 1,
         "text": "result 2 of json.Marshal(r)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/dangerous_grant_test.go",
+        "decl": "TestDangerousGrant",
+        "ordinal": 2,
+        "text": "result 3 of lineVerdict(Config{}, i, line)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/dangerous_grant_test.go",
+        "decl": "TestDangerousGrant",
+        "ordinal": 3,
+        "text": "result 3 of lineVerdict(Config{}, i, line)"
       },
       {
         "kind": "discarded-result",
@@ -23897,6 +23925,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestWorkspaceSearchFindsPaneAndSpaceNumbers",
+        "fingerprint": "1ab97f8f404309a4",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `searchFixture(t)` to `m` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestWorkspaceSearchHQCarriesGeneration",
         "fingerprint": "2f62a252ba702920",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `searchFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `mini` at \u003c位置\u003e",
@@ -30779,6 +30815,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestWorkspaceSearchFindsPaneAndSpaceNumbers",
+        "fingerprint": "1ab97f8f404309a4",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `searchFixture(t)` to `m` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestWorkspaceSearchHQCarriesGeneration",
         "fingerprint": "2f62a252ba702920",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `searchFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `mini` at \u003c位置\u003e",
@@ -35549,6 +35593,7 @@
         "internal/guard/coverage.go",
         "internal/guard/coverage_test.go",
         "internal/guard/danger_line_reason_test.go",
+        "internal/guard/dangerous_grant_test.go",
         "internal/guard/day_record_test.go",
         "internal/guard/day_scope.go",
         "internal/guard/day_scope_test.go",
@@ -37627,6 +37672,7 @@
         "internal/guard/coverage.go",
         "internal/guard/coverage_test.go",
         "internal/guard/danger_line_reason_test.go",
+        "internal/guard/dangerous_grant_test.go",
         "internal/guard/day_record_test.go",
         "internal/guard/day_scope.go",
         "internal/guard/day_scope_test.go",

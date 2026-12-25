@@ -147,6 +147,9 @@ func (s *Server) guardIdentity(req *api.Request) api.Response {
 		if ws := s.spaceWorkspace(p.PaneID); ws != nil && ws.Generation != "" {
 			result.WorkspaceID = fmtWorkspaceID(ws.ID)
 			result.WorkspaceGeneration = ws.Generation
+			if guardEntryArgv(req.PeerPID) == nil {
+				return api.Success(req.ID, result) // only the guard itself learns of the grants
+			}
 			result.SpaceGrants = s.workspaceGrants(result.WorkspaceID, result.WorkspaceGeneration, time.Now(), s.guardPaneEntered[s.app.State().PaneGeneration(n)])
 		}
 	}
