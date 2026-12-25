@@ -208,12 +208,13 @@ func checkDecideLeaf(t *testing.T, l decideLeaf) {
 	// 店長の決定）。通さない答えも含め、人に聞いた全部の葉で確かめる。
 	if r.Options != nil {
 		var want []string
+		danger := r.Tier < TierL1 || r.Tier > TierL2
 		switch {
-		case in.Classes > 0 && r.Tier == TierL3:
+		case in.Classes > 0 && danger:
 			want = []string{"approve", api.GuardSpace10m, api.GuardSpace20m, api.GuardSpace30m, "reject"}
 		case in.Classes > 0:
 			want = append(append([]string{"approve"}, api.GuardSpaceOptions...), "reject")
-		case r.Tier == TierL3:
+		case danger:
 			want = []string{"approve", "reject"}
 		default:
 			want = []string{"approve", "day_allow", "reject"}

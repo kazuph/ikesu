@@ -431,11 +431,8 @@ func TestGuardSpaceGrantRealBridgeRegistration(t *testing.T) {
 		t.Fatalf("registered bridge was lost on handoff: %v %s", err, out)
 	}
 
-	// l3Line is an L3 guard-boundary command: the guard offers only approve
-	// and reject there, no day permit and no space grant (L3 always asks,
-	// 2026-12-14). (Before 2026-12-14 a raw decision.create could add
-	// day_allow; the bridge's relay of option IDs is the same for every
-	// approve option.)
+	// l3Line is an L3 guard-boundary command: the guard offers no day permit
+	// there, and space grants of 30 minutes at most (owner, 2026-12-25).
 	seen := map[string]bool{}
 	var before api.DecisionListResult
 	s.rpc(api.MethodDecisionList, api.DecisionListParams{}, &before)
@@ -455,8 +452,9 @@ func TestGuardSpaceGrantRealBridgeRegistration(t *testing.T) {
 		}
 		return false
 	})
-	if slices.ContainsFunc(offered.Options, func(o api.DecisionOption) bool { return o.ID == "day_allow" }) || offered.GuardSpace != nil {
-		t.Fatalf("day_allow or a space grant offered on an L3 guard line: %+v", offered)
+	if slices.ContainsFunc(offered.Options, func(o api.DecisionOption) bool { return o.ID == "day_allow" }) || offered.GuardSpace == nil ||
+		!slices.Equal(optionIDs(offered.Options), append(append([]string{"approve"}, api.GuardSpaceShortOptions...), "reject")) {
+		t.Fatalf("options on an L3 guard line: %+v", offered)
 	}
 	if offered.Status == "pending" {
 		reject := "reject"
