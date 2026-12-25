@@ -136,7 +136,7 @@ func steadyTrapText(i Input, tree *syntax.File) bool {
 				}
 			}
 		case *syntax.ParamExp:
-			if n.Param == nil || !steadyVariable(n.Param.Value) || n.Excl || n.Index != nil || n.Names != 0 ||
+			if n.Param == nil || !steadyVariable(n.Param.Value) || n.Excl || n.Index != nil || n.Slice != nil || n.Names != 0 ||
 				n.Exp != nil && (n.Exp.Op == syntax.AssignUnset || n.Exp.Op == syntax.AssignUnsetOrNull) {
 				steady = false
 			}
@@ -473,7 +473,7 @@ const bashTrapWrapper = `trap() {
  _ikesu_guard_trap_deferred=
  # No line judged the traps of a startup file one by one: take them as ones
  # that change values.
- [[ ${_ikesu_guard_finalized-} == 1 ]] || _ikesu_guard_trap_unsteady=1
+ [[ ${_ikesu_guard_finalized-} == 1 || -n ${_ikesu_guard_trap_unsteady-} ]] || builtin readonly _ikesu_guard_trap_unsteady=1
  for _ikesu_guard_trap_sig in "$@"; do
   case "$_ikesu_guard_trap_sig" in
   [Dd][Ee][Bb][Uu][Gg]|[Ss][Ii][Gg][Dd][Ee][Bb][Uu][Gg]) builtin trap -- "$_ikesu_guard_trap_text" "$_ikesu_guard_trap_sig" || _ikesu_guard_trap_rc=$?; continue;;

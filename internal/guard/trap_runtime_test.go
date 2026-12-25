@@ -277,12 +277,12 @@ func TestBashRuntimeDeferredTrapJudgedAgain(t *testing.T) {
 	guardBinary(t, binary)
 	temp := "D=$(mktemp -d \"${TMPDIR:-/tmp}/ikesu-trap-test.XXXXXX\")\nprintf %s \"$D\" > \"$IKESU_RUNTIME_ROOT/dir\"\n"
 	eachBash(t, func(t *testing.T, shell string) {
-		run := func(t *testing.T, script string) (string, error, string) {
+		run := func(t *testing.T, script string) (string, string, error) {
 			t.Helper()
 			root := t.TempDir()
 			env := prepareGuardOptionsFixture(t, root, binary, shell)
 			err, output := runGuardOptionsScript(t, root, shell, env, nil, script)
-			return root, err, output
+			return root, output, err
 		}
 		for name, script := range map[string]string{
 			"inline":      "trap 'rm -rf -- \"$D\"' EXIT\n",
@@ -292,7 +292,7 @@ func TestBashRuntimeDeferredTrapJudgedAgain(t *testing.T) {
 		} {
 			t.Run("cleanup/"+name, func(t *testing.T) {
 				t.Parallel()
-				root, err, output := run(t, temp+script+"mkdir \"$D/sub\"\nexit 7\n")
+				root, output, err := run(t, temp+script+"mkdir \"$D/sub\"\nexit 7\n")
 				var exit *exec.ExitError
 				if !errors.As(err, &exit) || exit.ExitCode() != 7 || strings.Contains(output, "申請文") {
 					t.Fatalf("cleanup was stopped: %v\n%s", err, output)
@@ -321,6 +321,12 @@ func TestBashRuntimeDeferredTrapJudgedAgain(t *testing.T) {
 			"function-name":   "victim() { exit 0; }\ntrap '/bin/rm -f \"$IKESU_RUNTIME_ROOT/${FUNCNAME[0]}\"' EXIT\nvictim\n",
 			"split":           "IFS=,\nT=\"$IKESU_RUNTIME_ROOT/safe,$IKESU_RUNTIME_ROOT/victim\"\ntrap '/bin/rm -f $T' EXIT\n",
 			"indirect":        safe + "V=T\ntrap '/bin/rm -f \"${!V}\"' EXIT\nT=" + trapVictim + "\n",
+			"erase-read":      safe + "trap 'T=" + trapVictim + "' USR1\nread -r _ikesu_guard_trap_unsteady </dev/null\ntrap '/bin/sleep 0.5; /bin/rm -f \"$T\"' EXIT\n(/bin/sleep 0.2; kill -USR1 $$) &\n",
+			"erase-printf":    safe + "trap 'T=" + trapVictim + "' USR1\nprintf -v _ikesu_guard_trap_unsteady ''\ntrap '/bin/sleep 0.5; /bin/rm -f \"$T\"' EXIT\n(/bin/sleep 0.2; kill -USR1 $$) &\n",
+			"erase-split":     safe + "trap 'T=" + trapVictim + "' USR1\nread -r _ikesu_\"\"guard_trap_unsteady </dev/null\ntrap '/bin/sleep 0.5; /bin/rm -f \"$T\"' EXIT\n(/bin/sleep 0.2; kill -USR1 $$) &\n",
+			"erase-state":     safe + "trap '/bin/sleep 0.5; /bin/rm -f \"$T\"' EXIT\nread -r _ikesu_guard_trap_state </dev/null\ntrap 'T=" + trapVictim + "' USR1\n(/bin/sleep 0.2; kill -USR1 $$) &\n",
+			"erase-for":       safe + "trap '/bin/sleep 0.5; /bin/rm -f \"$T\"' EXIT\nfor _ikesu_guard_trap_state in ''; do :; done\ntrap 'T=" + trapVictim + "' USR1\n(/bin/sleep 0.2; kill -USR1 $$) &\n",
+			"slice":           safe + "trap '/bin/rm -f \"${T:BASH_SUBSHELL}\"' EXIT\n",
 			"guard-name":      "_ikesu_guard_tidy() { /bin/rm " + trapVictim + "; }\ntrap '_ikesu_guard_tidy \"$HOME\"' EXIT\n",
 			"redefined-name":  safe + "trap 'printf %s \"$T\"' EXIT\nprintf() { /bin/rm " + trapVictim + "; }\n",
 			"own-assignment":  safe + "trap 'T=" + trapVictim + "; /bin/rm \"$T\"' EXIT\n",
@@ -331,7 +337,7 @@ func TestBashRuntimeDeferredTrapJudgedAgain(t *testing.T) {
 		} {
 			t.Run("stopped/"+name, func(t *testing.T) {
 				t.Parallel()
-				root, err, output := run(t, script)
+				root, output, err := run(t, script)
 				assertTrapStopped(t, root, err, output)
 			})
 		}

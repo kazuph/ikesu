@@ -73,6 +73,8 @@ func (a *Assets) debugHook(shell string) string {
  _ikesu_guard_line="${_ikesu_guard_line%%%%"${_ikesu_guard_line##*[!$' \t\r\n']}"}"
  case "$_ikesu_guard_line" in *AI_GUARD_REQUEST_REASON*|*AI_GUARD_REQUEST_ENV_NAME*|*IKESU_GUARD_PARENT_REASON*) return 0;; esac
  [[ $_ikesu_guard_line == *"${_ikesu_guard_reason_name:-AI_GUARD_REQUEST_REASON}"* ]] && return 0
+ # read, printf -v or for can write the guard's own state without a $.
+ [[ $_ikesu_guard_line == *_ikesu_guard_* ]] && return 0
  _ikesu_guard_simple_form "$_ikesu_guard_line" && return 1
  # 包み関数をそのまま呼ぶだけの行は、包み関数の guard exec が同じ判定をする。
  # その行で止めたらシェルごと止めるよう、包み関数に知らせる（_ikesu_guard_plain_pending）。
@@ -129,9 +131,10 @@ _ikesu_guard_debug() {
 %s   %s guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" --trap-text "$_ikesu_guard_trap_text" --trap-state "${_ikesu_guard_trap_state-}${_ikesu_guard_trap_unsteady:+unsteady}" --function-names "$_ikesu_guard_function_names" --function-bodies "$_ikesu_guard_function_bodies" -- "$1"
   ) || case $? in
   # 10: allowed, and the trap this line registers is judged again when it runs.
-  10) _ikesu_guard_trap_deferred=1 _ikesu_guard_trap_state=deferred;;
-  # 11: allowed, and that trap may change values another one reads.
-  11) _ikesu_guard_trap_unsteady=1;;
+  10) _ikesu_guard_trap_deferred=1; [[ -n ${_ikesu_guard_trap_state-} ]] || builtin readonly _ikesu_guard_trap_state=deferred;;
+  # 11: allowed, and that trap may change values another one reads. Both
+  # marks stay for good: no later line can take them back.
+  11) [[ -n ${_ikesu_guard_trap_unsteady-} ]] || builtin readonly _ikesu_guard_trap_unsteady=1;;
   *) builtin kill -s KILL "$$"; exit 1;;
   esac
  fi
