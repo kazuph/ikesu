@@ -142,7 +142,9 @@ func (e *Error) Error() string {
 type Request struct {
 	PeerPID int `json:"-"`
 	// DesktopApp は、この接続の相手を Ikesu.app と確かめてあり、要求がその合言葉を付けていること。
-	DesktopApp   bool            `json:"-"`
+	DesktopApp bool `json:"-"`
+	// GuardWaits は、返事を待っている guard 自身からの要求で、選ばれた返事をそのまま返してよいこと。
+	GuardWaits   bool            `json:"-"`
 	ID           string          `json:"id"`
 	Method       string          `json:"method"`
 	Params       json.RawMessage `json:"params"`

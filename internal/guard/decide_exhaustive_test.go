@@ -20,7 +20,7 @@ import (
 
 // decideAnswerKinds は返事の種類。Approval は、選んだ id が出した選択肢の中の approve の役割の
 // ときだけ真（サーバーは選択肢に無い id を受け付けない）。
-var decideAnswerKinds = []string{"await-err", "await-err-created", "expired", "cancelled", "pending", "empty", "text", "approve", "day_allow", api.GuardSpace1h, api.GuardSpace3h, api.GuardSpace6h, api.GuardSpace12h, api.GuardSpace24h, "reject"}
+var decideAnswerKinds = []string{"await-err", "await-err-created", "expired", "cancelled", "pending", "empty", "text", "approve", "day_allow", api.GuardSpace10m, api.GuardSpace20m, api.GuardSpace30m, api.GuardSpace1h, api.GuardSpace3h, api.GuardSpace6h, api.GuardSpace12h, api.GuardSpace24h, "reject"}
 
 func decideAnswerOf(kind string, options []string) *decideAnswer {
 	switch kind {
@@ -204,10 +204,24 @@ func checkDecideLeaf(t *testing.T, l decideLeaf) {
 	if in.MarkerErr && r.Allow {
 		fail("marker error allowed")
 	}
-	// L3 は毎回聞く（2026-12-14 店長の決定）: L3 の確認の選択肢は承認と却下だけで、スペース許可も
-	// 1日許可も無い。通さない答えも含め、人に聞いた全部の葉で確かめる。
-	if r.Options != nil && r.Tier == TierL3 && !slices.Equal(r.Options, []string{"approve", "reject"}) {
-		fail("an L3 option set contains a grant (space grant or day_allow)")
+	// スペースの中の確認には必ず「任せる」を出し、L3 では30分までの長さだけにする（2026-12-25
+	// 店長の決定）。通さない答えも含め、人に聞いた全部の葉で確かめる。
+	if r.Options != nil {
+		var want []string
+		danger := r.Tier < TierL1 || r.Tier > TierL2
+		switch {
+		case in.Classes > 0 && danger:
+			want = []string{"approve", api.GuardSpace10m, api.GuardSpace20m, api.GuardSpace30m, "reject"}
+		case in.Classes > 0:
+			want = append(append([]string{"approve"}, api.GuardSpaceOptions...), "reject")
+		case danger:
+			want = []string{"approve", "reject"}
+		default:
+			want = []string{"approve", "day_allow", "reject"}
+		}
+		if !slices.Equal(r.Options, want) {
+			fail("wrong options for this tier")
+		}
 	}
 	if !r.Allow {
 		return
@@ -226,7 +240,7 @@ func checkDecideLeaf(t *testing.T, l decideLeaf) {
 			fail("asked a human without a valid request reason, server or timeout")
 		}
 		// P-b: 返事が無い・空・却下・文だけ・期限切れ・キャンセル・通信失敗では通さない。
-		if !approval || !slices.Contains([]string{"approve", "day_allow", api.GuardSpace1h, api.GuardSpace3h, api.GuardSpace6h, api.GuardSpace12h, api.GuardSpace24h}, l.answer) {
+		if !approval || !slices.Contains([]string{"approve", "day_allow", api.GuardSpace10m, api.GuardSpace20m, api.GuardSpace30m, api.GuardSpace1h, api.GuardSpace3h, api.GuardSpace6h, api.GuardSpace12h, api.GuardSpace24h}, l.answer) {
 			fail("allowed without an approval answer")
 		}
 		// 承認の選択肢は、出した選択肢の中のものだけ。
@@ -263,10 +277,6 @@ func checkDecideLeaf(t *testing.T, l decideLeaf) {
 			fail("l1-default outside L1 in a pane")
 		}
 	case "space-grant":
-		// L3 は、スペース許可があっても通さない（監査の P16 を 2026-12-14 に閉じた）。
-		if tier == TierL3 {
-			fail("L3 auto-allowed through a space grant")
-		}
 		if in.Space != factYes || in.SpaceImpact != factYes || in.SpaceRecorded != factYes {
 			fail("space-grant without a matching, counted and recorded grant")
 		}
@@ -353,16 +363,16 @@ func TestDecideExhaustive(t *testing.T) {
 			}
 		}
 	}
-	// 性質が空振りしていないこと: L3 で class のある確認（以前はスペース許可を出した組）と、
-	// L2 のスペース許可で通る道を、どちらも通っている。
-	if leaves == 0 || l3Space != 0 || l3Classes == 0 || l2Space == 0 {
+	// 性質が空振りしていないこと: L3 で class のある確認と、L3・L2 のスペース許可で通る道を、
+	// どれも通っている。
+	if leaves == 0 || l3Space == 0 || l3Classes == 0 || l2Space == 0 {
 		t.Fatalf("enumeration did not reach the expected paths: leaves=%d l3Space=%d l3Classes=%d l2Space=%d", leaves, l3Space, l3Classes, l2Space)
 	}
-	t.Logf("decide: %d answer paths, %d perturbation checks, %d L3 asks with grant classes (approve/reject only), %d L1/L2 asks allowed by a space grant, %v", leaves, perturbed, l3Classes, l2Space, time.Since(started))
+	t.Logf("decide: %d answer paths, %d perturbation checks, %d L3 asks with grant classes, %d L1/L2 asks allowed by a space grant, %v", leaves, perturbed, l3Classes, l2Space, time.Since(started))
 }
 
-// L3（と、L3 として扱う決められないティア）の確認の選択肢は承認と却下だけで、1日許可もスペース許可も
-// 無い。ティアと class の数の全部の組。
+// L3（と、L3 として扱う決められないティア）には、1日許可も、30分より長いスペース許可も出さない。
+// ティアと class の数の全部の組。
 func TestDecideOptionsNoGrantsAtL3(t *testing.T) {
 	for _, tier := range []int{-1, 0, 1, 2, 3, 4} {
 		for classes := 0; classes <= 3; classes++ {
@@ -374,8 +384,19 @@ func TestDecideOptionsNoGrantsAtL3(t *testing.T) {
 			if !slices.Equal(got, want) {
 				t.Fatalf("decideOptions(%d,%d)=%v, decisionOptions=%v", tier, classes, got, want)
 			}
-			if (tier < TierL1 || tier > TierL2) && !slices.Equal(got, []string{"approve", "reject"}) {
-				t.Fatalf("L3 offers a grant (day_allow or space grant): %v", got)
+			if tier < TierL1 || tier > TierL2 {
+				want := []string{"approve", "reject"}
+				if classes > 0 {
+					want = []string{"approve", "space_10m", "space_20m", "space_30m", "reject"}
+				}
+				if !slices.Equal(got, want) {
+					t.Fatalf("L3 options with %d classes: %v", classes, got)
+				}
+				for _, id := range got {
+					if api.GuardSpaceDuration(id) > 30*time.Minute {
+						t.Fatalf("L3 offers more than 30 minutes: %v", got)
+					}
+				}
 			}
 			if (tier == TierL1 || tier == TierL2) && slices.Contains(got, api.GuardSpace12h) != (classes > 0) {
 				t.Fatalf("L%d space grant options with %d classes: %v", tier, classes, got)
@@ -397,9 +418,9 @@ func TestDecideOptionsNoGrantsAtL3(t *testing.T) {
 }
 
 // スペース許可の照合（matchSpaceGrants）を、ask の並び（1〜3件・ティア・class）×許可（class・期限）の
-// 全部の組で流す。通すのは、L3 の ask が無く、L1 以外の ask の class が全部、期限内の同じ class の
-// 許可で覆われるときだけ（L2 の一時許可・1日許可は、この試験の状態のフォルダには無い）。行のティアは
-// ask の最大。L3 は許可があっても覆わない（L3 は毎回聞く。2026-12-14）。
+// 全部の組で流す。通すのは、L1 以外の ask の class が全部、期限内の同じ class の許可で覆われる
+// ときだけ（L2 の一時許可・1日許可は、この試験の状態のフォルダには無い）。行のティアは ask の最大。
+// L2 までの許可は、同じ規則の L3 の ask を覆わない（L3 用の許可は TestDangerousGrant で確かめる）。
 func TestMatchSpaceGrantsProduct(t *testing.T) {
 	root := t.TempDir()
 	now := time.Now()
@@ -480,7 +501,7 @@ func TestMatchSpaceGrantsProduct(t *testing.T) {
 						l3 := v
 						l3.Tier = lineTier
 						if got := matchSpaceGrants(root, i, l3, askClasses, now); len(got) != 0 {
-							t.Fatalf("L3 line (tier %d) matched space grants: asks=%v grants=%v matched=%v", lineTier, asks, grants, got)
+							t.Fatalf("L3 line (tier %d) matched long space grants: asks=%v grants=%v matched=%v", lineTier, asks, grants, got)
 						}
 					}
 					for _, g := range got {
@@ -498,7 +519,7 @@ func TestMatchSpaceGrantsProduct(t *testing.T) {
 
 // L1・L2 のスペース許可は 1・3・6・12・24時間の5つを1つの組（Group "space"）で出し、答える画面は
 // 「任せる」のボタン1つと時間のプルダウンにする（2026-12-16 店長の依頼）。先頭（1時間）が既定。
-// L3 には1つも出さない。
+// L3 は10・20・30分の3つ（2026-12-25 店長の決定）。
 func TestDecisionOptionsSpaceDurationGroup(t *testing.T) {
 	for _, tier := range []int{TierL1, TierL2} {
 		got := decisionOptions(Verdict{Tier: tier}, "http-write", "aws-profile.team-ro")
@@ -524,10 +545,16 @@ func TestDecisionOptionsSpaceDurationGroup(t *testing.T) {
 		}
 	}
 	for _, tier := range []int{-1, 0, TierL3, 4} {
-		for _, o := range decisionOptions(Verdict{Tier: tier}, "http-write") {
-			if o.Group != "" || api.GuardSpaceDuration(o.ID) != 0 {
-				t.Fatalf("tier %d offers a space grant: %+v", tier, o)
+		got := decisionOptions(Verdict{Tier: tier}, "l3.rm-paths")
+		var labels []string
+		for _, o := range got[1 : len(got)-1] {
+			if o.Group != api.GuardSpaceGroup || o.GroupLabel != "任せる（このスペースの rm-paths）" {
+				t.Fatalf("tier %d: %+v", tier, o)
 			}
+			labels = append(labels, o.ChoiceLabel())
+		}
+		if !slices.Equal(labels, []string{"10分", "20分", "30分"}) {
+			t.Fatalf("tier %d durations: %v", tier, labels)
 		}
 	}
 }

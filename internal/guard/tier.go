@@ -230,14 +230,11 @@ func loopbackURL(s string) bool {
 
 const awsEmulatorRule = "aws-emulator"
 
-// awsProfileOffer は、「任せる」を選べることを伝える文の始まり。
-const awsProfileOffer = "プロファイル "
-
 // awsAsk keeps profile-scoped approvals. A loopback endpoint does not
 // remove approval for operations that can also modify local state.
 func awsAsk(i Input) Verdict {
 	const reason = "AWSコマンドには承認が必要です。"
-	const emulatorReason = reason + "宛先は手元のエミュレーターですが、データや設定を変えうる操作のため、「任せる」は出さず毎回確認します。"
+	const emulatorReason = reason + "宛先は手元のエミュレーターですが、データや設定を変えうる操作です。"
 	if awsLoopback(i) {
 		ops, _ := targetArgs("aws", targetRuleFor("aws"), i.Args, func(string, string, bool) {})
 		if awsEmulatorRead(arg(ops, 0), arg(ops, 1)) {
@@ -254,10 +251,10 @@ func awsAsk(i Input) Verdict {
 	}
 	profile, why := awsSpaceProfile(i)
 	if why == "" {
-		profileReason := reason + awsProfileOffer + profile + " を指定しているため、このプロファイルに限って任せる（1・3・6・12・24時間から選ぶ）を選べます。"
+		profileReason := reason + "プロファイル " + profile + " を使います。"
 		return askAt("aws", profileReason, TierL2, DestAWSProfile).withGrantClass(awsProfileClass(profile))
 	}
-	return askAt("aws", reason+why+"ため、「任せる」は出さず毎回確認します。", TierL3, DestUnknown)
+	return askAt("aws", reason+why+"ため、影響する範囲を絞れません。", TierL3, DestUnknown)
 }
 
 // These reads report to stdout. Operations with output files (for example
