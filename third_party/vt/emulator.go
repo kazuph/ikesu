@@ -381,9 +381,9 @@ func (e *Emulator) Write(p []byte) (n int, err error) {
 	// survive until either the next printable character extends it or the
 	// write ends.
 	//
-	// A write that ends inside a character keeps the cluster: the rest of that
-	// character may extend it, such as a combining mark cut in two.
-	if len(e.grapheme) > 0 && e.parser.State() != parser.Utf8State {
+	// The exception is a cluster that joins whatever character follows it, when
+	// the write ends inside that character.
+	if len(e.grapheme) > 0 && (e.parser.State() != parser.Utf8State || !e.joinsNextCharacter()) {
 		e.flushGrapheme()
 	}
 	return len(p), nil
