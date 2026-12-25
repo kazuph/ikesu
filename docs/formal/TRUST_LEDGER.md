@@ -18,9 +18,9 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `32449b51028465296f33ed6cd457182d0398a53013236aa91723f42724e63c40`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
+基盤全体の SHA-256 は `156445f1ffc709eb88e84cf705c9732207e4a47e1201de2e8a946a13a8361df8`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
 
-- .github/workflows/ci.yml `c87fa333056545482619ea7f86a370fb2740e3eaf824c3c50b6ce4a245b846f6`
+- .github/workflows/ci.yml `8c1f486217390843240c77a5fe749767cf6d4f8917394fdcd3d31ea4f68ad74a`
 - .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
 - docs/formal/lean/Audit.lean `f64f877493d67b988b9d37e8f35d81f0544f0c07174bc512251fbedb9a901949`
 - docs/formal/lean/IkesuLayout.lean `9f0a209d249a66d8e6f047a209ffaad1b98f7c7b7d2bfd41be13cc6f7fd77128`
@@ -750,7 +750,7 @@ Go 1.27.5、スキーマ 2
 
 - github.com/kazuph/ikesu/internal/layout（テスト 11 ファイル） `89c57e143b30aa24b24aa5a2bb9e9b7c870030c8a2fb521d8ff6e9cde83bd69b`
 
-- github.com/kazuph/ikesu/internal/render（テスト 154 ファイル） `535419c4992142022030d32c9f3bd41c8918192cefb01bad97ea6389a19960bc`
+- github.com/kazuph/ikesu/internal/render（テスト 154 ファイル） `84fce0d33fdf372ba8049e4f6cdfcef8885725bf169967bec486f7f938f78307`
 
 - github.com/kazuph/ikesu/internal/tui（テスト 196 ファイル） `27e3e92c8736ddd2a44e2f9c88097eadbe73bbe3955efa926b38076a696eb7a6`
 

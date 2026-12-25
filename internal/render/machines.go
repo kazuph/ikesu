@@ -308,6 +308,7 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 			machineRowBackground(f, area.X, y, width)
 		} else if entry.resources != nil {
 			hit.Resources = true
+			hit.Row.Kind = RowBlank // the zero value is a space
 			entry.resources.draw(f, area.X, y, width)
 			machineRowBackground(f, area.X, y, width)
 		} else if entry.statusLine != "" {

@@ -174,6 +174,9 @@ func TestMachineResourcesUnderHeadings(t *testing.T) {
 				if number.MatchString(text) != hit.Resources {
 					t.Errorf("%s %d: %q is registered as the wrong kind of row", style, width, text)
 				}
+				if hit.Resources && hit.Row.isWorkspaceCard() {
+					t.Errorf("%s %d: %q is registered as a space", style, width, text)
+				}
 				if hit.Resources {
 					rows[hit.Machine] = append(rows[hit.Machine], text)
 					if y, ok := headings[hit.Machine]; !ok || hit.Rect.Y-y > 5 {
