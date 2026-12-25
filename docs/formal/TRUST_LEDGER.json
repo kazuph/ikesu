@@ -10316,6 +10316,13 @@
       {
         "kind": "discarded-result",
         "path": "internal/guard/shown_variables_test.go",
+        "decl": "TestVariablesCredentialArguments",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(p)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/shown_variables_test.go",
         "decl": "TestVariablesDoNotChangeJudgement",
         "ordinal": 2,
         "text": "result 3 of lineVerdict(Config{}, i, line)"
@@ -10325,6 +10332,13 @@
         "path": "internal/guard/shown_variables_test.go",
         "decl": "TestVariablesDoNotChangeJudgement",
         "ordinal": 3,
+        "text": "result 2 of json.Marshal(p)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/shown_variables_test.go",
+        "decl": "TestVariablesSecretAssignmentInCommand",
+        "ordinal": 2,
         "text": "result 2 of json.Marshal(p)"
       },
       {
@@ -17157,6 +17171,13 @@
       {
         "kind": "discarded-result",
         "path": "internal/guard/shown_variables_test.go",
+        "decl": "TestVariablesCredentialArguments",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(p)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/shown_variables_test.go",
         "decl": "TestVariablesDoNotChangeJudgement",
         "ordinal": 2,
         "text": "result 3 of lineVerdict(Config{}, i, line)"
@@ -17166,6 +17187,13 @@
         "path": "internal/guard/shown_variables_test.go",
         "decl": "TestVariablesDoNotChangeJudgement",
         "ordinal": 3,
+        "text": "result 2 of json.Marshal(p)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/shown_variables_test.go",
+        "decl": "TestVariablesSecretAssignmentInCommand",
+        "ordinal": 2,
         "text": "result 2 of json.Marshal(p)"
       },
       {
