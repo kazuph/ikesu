@@ -80,9 +80,9 @@ func TestReviewGuardRejectReasonWithDigitsL3(t *testing.T) {
 	}
 	id := pending.Decisions[0].DecisionID
 	s.send("\x02a")
-	// L3 は毎回聞く: 承認と却下の2つだけで、却下は2番。
+	// L3 は毎回聞く: 承認と却下の2つだけで、却下は2番。選択肢の「任せる（…）」は無く、出さない理由を書く。
 	s.waitFor("approval", 5*time.Second, func(tx string) bool {
-		return strings.Contains(tx, "1  承認") && !strings.Contains(tx, "1日許可") && !strings.Contains(tx, "任せる")
+		return strings.Contains(tx, "1  承認") && strings.Contains(tx, "2  却下") && !strings.Contains(tx, "1日許可") && !strings.Contains(tx, "任せる（") && strings.Contains(tx, "「任せる」は出さず")
 	})
 	s.send("212")
 	s.waitFor("reject reason", 5*time.Second, func(tx string) bool {
