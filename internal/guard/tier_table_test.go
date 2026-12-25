@@ -533,8 +533,8 @@ func TestAWSSpaceProfileTier(t *testing.T) {
 				if v.GrantClass != tc.tierRule {
 					t.Fatalf("%q class=%q want %q", tc.line, v.GrantClass, tc.tierRule)
 				}
-				if want := strings.TrimPrefix(tc.tierRule, "aws-profile."); !strings.Contains(v.Reason, "このプロファイルに限って") || !strings.Contains(v.Reason, want) {
-					t.Fatalf("%q reason %q does not name the profile and say the grant covers only it", tc.line, v.Reason)
+				if want := strings.TrimPrefix(tc.tierRule, "aws-profile."); !strings.Contains(v.Reason, "プロファイル "+want) || strings.Contains(v.Reason, "任せる") {
+					t.Fatalf("%q reason %q must name the profile, and must not tell the AI about 任せる", tc.line, v.Reason)
 				}
 			}
 		})
@@ -621,13 +621,13 @@ func TestAWSSpaceProfileGrantsPerProfile(t *testing.T) {
 	if _, classes, matched := judge(`aws --profile team-ro s3 ls; aws --profile ops.ro s3 ls`, teamGrant); len(classes) != 2 || len(matched) != 0 {
 		t.Fatalf("one profile's grant covered a line with two: classes=%v matched=%v", classes, matched)
 	}
-	// L3 の aws には、許可があっても出さず、覆わない。
+	// L3 の aws は、プロファイルの許可では覆わない。任せられるのは30分まで。
 	for _, line := range []string{`aws --profile team-ro s3 rm s3://b/k`, `AWS_PROFILE=other-ro aws --profile team-ro s3 ls`, `aws --profile team-ro configure list`} {
 		v, classes, matched := judge(line, teamGrant)
-		if v.Tier != TierL3 || len(classes) != 0 || len(matched) != 0 {
+		if v.Tier != TierL3 || !slices.Contains(classes, "l3.aws") || len(matched) != 0 {
 			t.Fatalf("%q: tier=%d classes=%v matched=%v", line, v.Tier, classes, matched)
 		}
-		if opts := decideOptions(v.Tier, len(classes)); slices.Contains(opts, api.GuardSpace12h) {
+		if opts := decideOptions(v.Tier, len(classes)); slices.Contains(opts, api.GuardSpace1h) || !slices.Contains(opts, api.GuardSpace30m) {
 			t.Fatalf("%q: L3 offered space grants %v", line, opts)
 		}
 	}

@@ -56,9 +56,9 @@ func decide(in decideInput) decideResult {
 		r.Decision, r.AllowedBy = "allow", "l1-default"
 		l1Default = true
 	}
-	// 4. スペース許可。L3 には効かせない（L3 は毎回聞く。2026-12-14 店長の決定。この変更の前に
-	// 記録した許可も同じ）。
-	if r.Decision == "ask" && !in.Record && r.Tier != TierL3 {
+	// 4. スペース許可（任せる）。L3 にも効く（2026-12-25 店長の決定）。L3 を覆えるのは L3 用の
+	// 短い許可だけで、それは matchSpaceGrants が確かめる。
+	if r.Decision == "ask" && !in.Record {
 		if in.Space == factUnknown {
 			return need(needSpace)
 		}
@@ -202,24 +202,29 @@ func decide(in decideInput) decideResult {
 	return r
 }
 
-// decideOptions は確認の選択肢の id（decisionOptions と同じ並び）。L3 は承認と却下だけ。
+// decideOptions は確認の選択肢の id（decisionOptions と同じ並び）。
 func decideOptions(tier, classes int) []string {
 	options := []string{"approve"}
-	if offersGrants(tier) {
-		// The space grants replace the day permit where they apply (they
-		// overlap and the day permit is broader); see decisionOptions.
-		if classes > 0 {
-			options = append(options, api.GuardSpaceOptions...)
-		} else {
-			options = append(options, "day_allow")
-		}
+	// The space grants replace the day permit where they apply (they
+	// overlap and the day permit is broader); see decisionOptions.
+	if classes > 0 {
+		options = append(options, spaceOptions(tier)...)
+	} else if longGrants(tier) {
+		options = append(options, "day_allow")
 	}
 	return append(options, "reject")
 }
 
-// offersGrants は、確認に1日許可・スペース許可の選択肢を出してよいティアか。L3 と、決められない
-// ティア（L3 として扱う）には出さない（L3 は毎回聞く。2026-12-14 店長の決定）。
-func offersGrants(tier int) bool {
+// spaceOptions は「任せる」で選べる長さ。L3 と、決められないティアは10・20・30分だけ。
+func spaceOptions(tier int) []string {
+	if longGrants(tier) {
+		return api.GuardSpaceOptions
+	}
+	return api.GuardSpaceShortOptions
+}
+
+// longGrants は、1時間以上任せてよい（1日許可も出してよい）ティアか。
+func longGrants(tier int) bool {
 	return tier == TierL1 || tier == TierL2
 }
 

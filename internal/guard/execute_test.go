@@ -204,7 +204,7 @@ func TestApprovalPresentation(t *testing.T) {
 			defer store.Close()
 			await := func(p api.DecisionCreateParams, timeout time.Duration) (api.Decision, error) {
 				want := "bash /tmp/rebuild_all.sh && printf '%s' done"
-				if p.Title != "実行確認: bash — 表示試験。L3（本番・元に戻せない・宛先や中身が不明・guard の変更のどれか）に当たるため、「任せる」は出さず毎回確認します。（規則: presentation-test）" {
+				if p.Title != "実行確認: bash — 表示試験（規則: presentation-test）" {
 					t.Errorf("title=%q", p.Title)
 				}
 				body := reason

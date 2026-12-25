@@ -1,10 +1,16 @@
 package api
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 const (
 	MethodGuardGrants   = "guard.grants"
 	GuardGrantsFilename = "guard-space-grants.json"
+	GuardSpace10m       = "space_10m"
+	GuardSpace20m       = "space_20m"
+	GuardSpace30m       = "space_30m"
 	GuardSpace1h        = "space_1h"
 	GuardSpace3h        = "space_3h"
 	GuardSpace6h        = "space_6h"
@@ -21,8 +27,45 @@ const (
 // space_12h and space_24h keep their IDs so answers from older UIs still work.
 var GuardSpaceOptions = []string{GuardSpace1h, GuardSpace3h, GuardSpace6h, GuardSpace12h, GuardSpace24h}
 
+// GuardSpaceShortOptions are the durations for a command that may be dangerous
+// (tier L3). Every approval offers 任せる; a dangerous one lasts at most
+// GuardSpaceShortMax (owner, 2026-12-25).
+var GuardSpaceShortOptions = []string{GuardSpace10m, GuardSpace20m, GuardSpace30m}
+
+const (
+	GuardSpaceShortMax = 30 * time.Minute
+	// guardShortClassPrefix marks the classes of dangerous commands, so a grant
+	// for the harmless ones (up to 24 hours) never covers them.
+	guardShortClassPrefix = "l3."
+)
+
+// GuardShortClass is the grant class of a dangerous command stopped by rule.
+func GuardShortClass(rule string) string {
+	class := guardShortClassPrefix + rule
+	if !GuardGrantClass(class) {
+		return guardShortClassPrefix + "other"
+	}
+	return class
+}
+
+// GuardSpaceDurationAllowed reports whether classes may be granted for that long.
+func GuardSpaceDurationAllowed(classes []string, duration time.Duration) bool {
+	for _, class := range classes {
+		if strings.HasPrefix(class, guardShortClassPrefix) && duration > GuardSpaceShortMax {
+			return false
+		}
+	}
+	return duration > 0
+}
+
 func GuardSpaceDuration(option string) time.Duration {
 	switch option {
+	case GuardSpace10m:
+		return 10 * time.Minute
+	case GuardSpace20m:
+		return 20 * time.Minute
+	case GuardSpace30m:
+		return 30 * time.Minute
 	case GuardSpace1h:
 		return time.Hour
 	case GuardSpace3h:
@@ -38,8 +81,8 @@ func GuardSpaceDuration(option string) time.Duration {
 }
 
 // GuardGrantClass validates a space-grant class/rule identifier shared by the
-// guard and its server. Self-protection rules ("guard-boundary") are never
-// eligible for space grants.
+// guard and its server. The self-protection rule ("guard-boundary") has no
+// class of its own name: it is granted only under a tier's prefix.
 func GuardGrantClass(class string) bool {
 	if len(class) == 0 || len(class) > 64 || class == "guard-boundary" {
 		return false
