@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "71e91a4b7bf14a709ac0af533d8628675486b6b2b36d9af982ccaf4e6ca4ed2c",
+      "sha256": "32449b51028465296f33ed6cd457182d0398a53013236aa91723f42724e63c40",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -398,6 +398,7 @@
         "third_party/vt/scrollback_styled_contract_test.go",
         "third_party/vt/scrollback_test.go",
         "third_party/vt/terminal.go",
+        "third_party/vt/testdata/fuzz/FuzzEmulatorChunking/4efe4407ac537b81",
         "third_party/vt/utf8.go",
         "third_party/vt/utf8_run_flat.go",
         "third_party/vt/utf8_run_legacy.go",
@@ -14208,7 +14209,7 @@
         "kind": "discarded-result",
         "path": "tests/guardmarker/claude_harness_test.go",
         "decl": "TestClaudeHarnessCommandsRunOutsideGuard",
-        "ordinal": 4,
+        "ordinal": 5,
         "text": "result 2 of os.ReadFile(logPath)"
       },
       {
@@ -20937,7 +20938,7 @@
         "kind": "discarded-result",
         "path": "tests/guardmarker/claude_harness_test.go",
         "decl": "TestClaudeHarnessCommandsRunOutsideGuard",
-        "ordinal": 4,
+        "ordinal": 5,
         "text": "result 2 of os.ReadFile(logPath)"
       },
       {
@@ -26788,8 +26789,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/screenprompt",
         "function": "ParseWithTextID",
-        "fingerprint": "6d9f640da27b7ef3",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `out` returned from `unglue()` in position 0 - \u003c位置\u003e: result 0 of `unglue()` sliced into via the assignment(s): - `unglue(...)` to `lines` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 11 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "d3c05b5d43bffa24",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `out` returned from `unglue()` in position 0 - \u003c位置\u003e: result 0 of `unglue()` sliced into via the assignment(s): - `unglue(...)` to `lines` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 12 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -33614,8 +33615,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/screenprompt",
         "function": "ParseWithTextID",
-        "fingerprint": "6d9f640da27b7ef3",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `out` returned from `unglue()` in position 0 - \u003c位置\u003e: result 0 of `unglue()` sliced into via the assignment(s): - `unglue(...)` to `lines` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 11 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "d3c05b5d43bffa24",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `out` returned from `unglue()` in position 0 - \u003c位置\u003e: result 0 of `unglue()` sliced into via the assignment(s): - `unglue(...)` to `lines` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 12 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -36009,6 +36010,7 @@
         "internal/screenprompt/codex_question.go",
         "internal/screenprompt/codex_question_test.go",
         "internal/screenprompt/history_test.go",
+        "internal/screenprompt/idle_report_test.go",
         "internal/screenprompt/mcp.go",
         "internal/screenprompt/mcp_test.go",
         "internal/screenprompt/multi_toggle_test.go",
@@ -38068,6 +38070,7 @@
         "internal/screenprompt/codex_question.go",
         "internal/screenprompt/codex_question_test.go",
         "internal/screenprompt/history_test.go",
+        "internal/screenprompt/idle_report_test.go",
         "internal/screenprompt/mcp.go",
         "internal/screenprompt/mcp_test.go",
         "internal/screenprompt/multi_toggle_test.go",
