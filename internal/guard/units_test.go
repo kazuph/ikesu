@@ -123,6 +123,7 @@ func TestCommandUnitsRedaction(t *testing.T) {
 }
 
 func TestCommandUnitsLineWideVerdictHasNoAskLine(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	// 前置きの引数を確定できない行は、行全体の判定（shell-line）で ask になる。どの行も ask にしない。
 	line := "nice -z ls && echo a"
@@ -142,6 +143,7 @@ func TestCommandUnitsLineWideVerdictHasNoAskLine(t *testing.T) {
 }
 
 func TestCommandUnitsUnjudgedAfterBlock(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	line := "echo a && git push --force origin main && echo b"
 	_, v, _ := lineVerdict(Config{}, i, line)
@@ -156,6 +158,7 @@ func TestCommandUnitsUnjudgedAfterBlock(t *testing.T) {
 }
 
 func TestCommandUnitsBestLineIsAsk(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	for _, line := range []string{
 		"echo a && /bin/rm /outside/victim",
@@ -185,6 +188,7 @@ func TestCommandUnitsBestLineIsAsk(t *testing.T) {
 }
 
 func TestCommandLabels(t *testing.T) {
+	t.Parallel()
 	for line, want := range map[string]string{
 		"git status": "読む", "git -C /x log": "読む", "git commit -m x": "書く", "git reset --hard": "消す", "git clean -fd": "消す", "git push": "外へ送る",
 		"sudo rm -rf x": "消す", "direnv exec . rm -rf x": "消す", "direnv exec /a git status": "読む", "env A=1 nice -n 5 cat x": "読む", "echo hi > out.txt": "書く", "echo hi 2>/dev/null": "読む",

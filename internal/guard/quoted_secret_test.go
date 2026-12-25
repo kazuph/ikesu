@@ -61,6 +61,7 @@ func fmtDecisionForSecretTest(title string, body *string, command string) string
 	return title + command
 }
 func TestSecretExecutionReceivesOriginalHelper(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("GUARD_SECRET_EXEC_HELPER") != "1" {
 		return
 	}
@@ -74,6 +75,7 @@ func TestSecretExecutionReceivesOriginalHelper(t *testing.T) {
 }
 
 func TestSecretShellWordRedirectionOrder(t *testing.T) {
+	t.Parallel()
 	line := `printf > 'PASSWORD=SECRET_HEAD_TESTONLY SECRET_TAIL_TESTONLY' '%s' 'TOKEN=SECRET_HEAD_TESTONLY SECRET_TAIL_TESTONLY'`
 	got := redact(line)
 	if strings.Contains(got, "SECRET_HEAD_TESTONLY") || strings.Contains(got, "SECRET_TAIL_TESTONLY") {

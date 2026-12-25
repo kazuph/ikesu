@@ -24,6 +24,7 @@ func TestExpandedEnvironmentSecretsUseVariableNamesInEverySurface(t *testing.T) 
 }
 
 func TestEnvironmentSecretDisplayDoesNotChangeVerdictOrExecuteBytes(t *testing.T) {
+	t.Parallel()
 	value := "opaque original bytes"
 	input := Input{Command: "curl", Args: []string{"-X", "POST", "https://example.test", "--data", value}, Env: map[string]string{"API_TOKEN": value}}
 	before, _ := json.Marshal(input)
@@ -39,6 +40,7 @@ func TestEnvironmentSecretDisplayDoesNotChangeVerdictOrExecuteBytes(t *testing.T
 }
 
 func TestEnvironmentSecretNameAndLengthBoundaries(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, value, want string }{
 		{"PUBLIC_VALUE", "abcdefgh", "abcdefgh"},
 		{"TOKEN", "abcdefg", "abcdefg"},

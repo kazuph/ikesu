@@ -43,6 +43,7 @@ func TestUnresolvedKeepsOutwardRules(t *testing.T) {
 }
 
 func TestUnresolvedLogIsBoundedAndDeduplicated(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	long := `echo x > $S/a.txt # ` + strings.Repeat("a", 2000)
 	for n := 0; n < 3; n++ {

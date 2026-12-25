@@ -136,6 +136,7 @@ func TestAuthorizeRecordsAsks(t *testing.T) {
 
 // 書き込めなくても判定の結果は変わらず、stderr に1行出るだけ。
 func TestAskRecordFailureKeepsVerdict(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	a := NewAssets(root, "p1", "/usr/bin/true", Config{})
 	env, err := a.Prepare([]string{"HOME=" + root, "PATH=/usr/bin:/bin", "IKESU_PANE_ID=p1", "IKESU_SOCKET_PATH=" + root + "/socket"}, root)

@@ -79,6 +79,7 @@ func TestRuntimeGenerationProcessHelper(t *testing.T) {
 }
 
 func TestRuntimeGenerationCrossProcessPublication(t *testing.T) {
+	t.Parallel()
 	i, a := scriptPane(t)
 	root := a.Root
 	old, err := StartupGeneration(i)

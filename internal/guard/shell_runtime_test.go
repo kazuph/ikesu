@@ -326,6 +326,7 @@ f
 }
 
 func TestShellRuntimeNounsetStartup(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	for _, tc := range []struct {
@@ -364,6 +365,7 @@ printf reached > "$IKESU_RUNTIME_ROOT/zshenv-result"
 }
 
 func TestBashRuntimeWrappedFailureRunsUserERR(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	for name, shell := range map[string]string{"system": "/bin/bash", "homebrew": "/opt/homebrew/bin/bash"} {
@@ -410,6 +412,7 @@ func TestBashRuntimeWrappedFailureRunsUserERR(t *testing.T) {
 }
 
 func TestBashRuntimeClearsInternalERR(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	for name, shell := range map[string]string{"system": "/bin/bash", "homebrew": "/opt/homebrew/bin/bash"} {
@@ -535,6 +538,7 @@ func assertGuardOptionsStopped(t *testing.T, root string, err error, output stri
 }
 
 func TestBashRuntimePipefailWithUnreadSnapshot(t *testing.T) {
+	t.Parallel()
 	for name, shell := range map[string]string{"system": "/bin/bash", "homebrew": "/opt/homebrew/bin/bash"} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := os.Stat(shell); err != nil {

@@ -12,6 +12,7 @@ import (
 )
 
 func TestSharedAgentGuardEnforcesToolShell(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	for _, tc := range []struct{ name, shell string }{{"codex", "/bin/zsh"}, {"pi", "/bin/bash"}, {"agy", "/bin/zsh"}, {"gemini", "/bin/bash"}, {"claude", "/bin/zsh"}} {

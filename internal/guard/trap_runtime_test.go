@@ -164,6 +164,7 @@ func TestBashRuntimeTruncatedBashEnv(t *testing.T) {
 // zsh ends the shell on a failed NAME:? expansion; an unset variable under
 // nounset only ends the user's file. Neither lets the script run unjudged.
 func TestZshRuntimeTruncatedStartup(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	dangerous := "/bin/rm " + trapVictim + "\nprintf after > \"$IKESU_RUNTIME_ROOT/after\"\n"
@@ -190,6 +191,7 @@ func TestZshRuntimeTruncatedStartup(t *testing.T) {
 // 3.2 reading the script from standard input cannot tell where the user's
 // file ends, so there its lines are judged and its trap … ERR line is asked.
 func TestBashRuntimeOrdinaryBashEnv(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	orig := `false || true
@@ -372,6 +374,7 @@ func filterLines(data []byte, drop string) [][]byte {
 
 // In Bash a TRAP<SIG> name is an ordinary function, not a trap.
 func TestBashRuntimeTrapNamedFunction(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	eachBash(t, func(t *testing.T, shell string) {
@@ -390,6 +393,7 @@ func TestBashRuntimeTrapNamedFunction(t *testing.T) {
 // registered, here or in a startup file. A function call cannot be judged then
 // and is asked.
 func TestZshRuntimeExitTrapJudged(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	for name, script := range map[string]string{
@@ -616,6 +620,7 @@ func TestBashRuntimeErrTrapUserFunctions(t *testing.T) {
 // Review 2, decision for zsh: TRAPDEBUG sees a definition, so the line that
 // defines, aliases or removes a name a registered trap calls is asked.
 func TestZshRuntimeTrapNameRedefined(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	for name, script := range map[string]string{
@@ -639,6 +644,7 @@ func TestZshRuntimeTrapNameRedefined(t *testing.T) {
 // they are registered, so an EXIT text does not run unjudged when the startup
 // ends the shell, and the check does not depend on IKESU_GUARD_SHELL_DIR.
 func TestZshRuntimeStartupTrapsBeforeExit(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	for name, tc := range map[string]struct{ zshenv, mode, script string }{
@@ -728,6 +734,7 @@ func TestBashRuntimeReturnTrapSkipsGuardFunctions(t *testing.T) {
 // trap -p, trap and trap -P show the ERR text the user registered, as a Bash
 // without the guard does, also inside a function without errtrace.
 func TestBashRuntimeErrTrapListing(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	orig := "trap 'printf err > /dev/null' ERR\n"
@@ -749,6 +756,7 @@ func TestBashRuntimeErrTrapListing(t *testing.T) {
 // zsh traps from .zshenv are judged once when the startup ends, as a
 // registration in the shell would be: ZERR, ERR, TRAPZERR and a function call.
 func TestZshRuntimeStartupErrTrapJudged(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	for name, zshenv := range map[string]string{

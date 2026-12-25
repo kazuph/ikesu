@@ -16,6 +16,7 @@ import (
 )
 
 func TestBashRuntimePIDStatusline(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	binary := filepath.Join(root, "ikesu")
 	guardBinary(t, binary)
