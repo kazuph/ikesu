@@ -13,14 +13,14 @@ import (
 )
 
 func (m *machineClient) approvalCanOpen(e *managedEndpoint) bool {
-	if e == nil || e.snapshot == nil || e.snapshot.State == nil || m.blurred || m.pending != nil {
+	if e == nil || e.snapshot == nil || e.snapshot.State == nil || m.blurred || m.pending != nil || m.search != nil || m.prune != nil || m.idle != nil {
 		return false
 	}
 	view := *e.snapshot
 	if m.forms != nil {
 		m.forms.Overlay(&view)
 	}
-	return view.Dialog == nil && view.Menu == nil && view.Help == nil && view.Settings == nil && view.Navigator == nil && view.Copy == nil && (view.ModeHint == "" || view.Prefix)
+	return !(view.State.Mobile() && view.MobileSwitcher) && view.Dialog == nil && view.Menu == nil && view.Help == nil && view.Settings == nil && view.Navigator == nil && view.Copy == nil && (view.ModeHint == "" || view.Prefix)
 }
 
 func (s *approvalState) overlay(in *render.Input) {

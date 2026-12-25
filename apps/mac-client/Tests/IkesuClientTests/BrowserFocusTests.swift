@@ -287,6 +287,51 @@ final class BrowserFocusTests: XCTestCase {
         XCTAssertEqual(h.terminalActions, [.nextTab])
     }
 
+    @MainActor
+    func testCommandWClosesATabOnlyWhileTheBrowserHasTheKeys() async throws {
+        let harness = try Harness()
+        harness.split.openURLInBrowser(try harness.page("one"), inNewTab: true)
+        harness.split.openURLInBrowser(try harness.page("two"), inNewTab: true)
+        XCTAssertEqual(harness.browser.browserTabCount, 2)
+
+        // Typing in the terminal: no tab closes and the browser stays open.
+        XCTAssertTrue(harness.window.makeFirstResponder(harness.terminalView))
+        XCTAssertFalse(harness.split.closeBrowserTabIfFocused())
+        XCTAssertEqual(harness.browser.browserTabCount, 2)
+        XCTAssertFalse(harness.split.isBrowserCollapsed)
+
+        // The address bar belongs to the browser too.
+        XCTAssertTrue(harness.window.makeFirstResponder(harness.browser.urlField))
+        XCTAssertTrue(harness.split.closeBrowserTabIfFocused())
+        XCTAssertEqual(harness.browser.browserTabCount, 1)
+
+        // The last tab closes the browser, which gives the keys to the terminal;
+        // one more ⌘W does nothing.
+        XCTAssertTrue(harness.window.makeFirstResponder(harness.browser.urlField))
+        XCTAssertTrue(harness.split.closeBrowserTabIfFocused())
+        XCTAssertTrue(harness.split.isBrowserCollapsed)
+        XCTAssertFalse(harness.split.closeBrowserTabIfFocused())
+    }
+
+    @MainActor
+    func testCommandWWorksWhileThePageDroppedTheKeys() async throws {
+        let harness = try Harness()
+        harness.split.openURLInBrowser(try harness.page("one"), inNewTab: true)
+        harness.split.openURLInBrowser(try harness.page("two"), inNewTab: true)
+        XCTAssertTrue(harness.window.makeFirstResponder(harness.browser.urlField))
+        harness.split.refreshFocusHighlight()
+        XCTAssertTrue(harness.window.makeFirstResponder(nil))
+        XCTAssertTrue(harness.split.closeBrowserTabIfFocused())
+        XCTAssertEqual(harness.browser.browserTabCount, 1)
+
+        // Dropped by the terminal, they are not the browser's.
+        XCTAssertTrue(harness.window.makeFirstResponder(harness.terminalView))
+        harness.split.refreshFocusHighlight()
+        XCTAssertTrue(harness.window.makeFirstResponder(nil))
+        XCTAssertFalse(harness.split.closeBrowserTabIfFocused())
+        XCTAssertEqual(harness.browser.browserTabCount, 1)
+    }
+
     func testFocusBorderPolicy() {
         for side in [PaneFocusSide.terminal, .browser, .none] {
             XCTAssertEqual(PaneFocusHighlightPolicy.highlighted(responderSide: side, browserVisible: true, windowIsKey: true), side)

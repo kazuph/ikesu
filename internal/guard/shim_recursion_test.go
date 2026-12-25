@@ -10,6 +10,7 @@ import (
 )
 
 func TestResolveRejectsRelocatedForwardingShims(t *testing.T) {
+	t.Parallel()
 	for _, binary := range []string{"ikesu", "herdr"} {
 		t.Run(binary, func(t *testing.T) {
 			root := t.TempDir()
@@ -52,6 +53,7 @@ func TestResolveRejectsRelocatedForwardingShims(t *testing.T) {
 // This helper runs only inside the bounded test subprocess. It simulates the
 // lost locator in Execute's input, while the enclosing shell retains its guard bin.
 func TestShimRecursionHelper(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("IKESU_TEST_EXEC_HELPER") != "1" {
 		return
 	}
@@ -97,6 +99,7 @@ func TestExecuteStopsDirectShimReentryButAllowsNestedCommands(t *testing.T) {
 }
 
 func TestWriterAndShimRecognizerShareForwardingShape(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for _, bin := range []string{"/odd place/ikesu", "/odd'place/herdr"} {
 		p := filepath.Join(root, "entry")

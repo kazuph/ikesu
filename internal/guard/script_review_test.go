@@ -7,6 +7,7 @@ import (
 )
 
 func TestScriptFileReviewReproductions(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	i.Env["TARGET"] = "/tmp/safe"
 	i.Env["PWD"] = "/tmp/safe"
@@ -34,6 +35,7 @@ func TestScriptFileReviewReproductions(t *testing.T) {
 	}
 }
 func TestScriptFileReviewBashIdentity(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	script := filepath.Join(i.Cwd, "program.sh")
 	os.WriteFile(script, []byte("read TARGET\n/bin/rm \"$TARGET\"\n"), 0600)
@@ -66,6 +68,7 @@ func TestScriptFileReviewBashIdentity(t *testing.T) {
 }
 
 func TestScriptFileReviewAdjacentPriority(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	pairs := []struct{ name, strong, weak, rule, want string }{
 		{"danger-over-unparseable", "rm /outside/victim\n", "source opaque\n", "rm-paths", "ask"},
@@ -97,6 +100,7 @@ func TestScriptFileReviewAdjacentPriority(t *testing.T) {
 	}
 }
 func TestScriptFileReviewNestedOptions(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	for _, tc := range []struct{ flags, want string }{
 		{"-p -c", "ask"}, {"-pc", "ask"}, {"-cp", "ask"}, {"--posix -c", "ask"}, {"-o NO_RCS -c", "ask"}, {"--unknown -c", "ask"},

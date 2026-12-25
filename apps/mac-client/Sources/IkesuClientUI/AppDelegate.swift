@@ -561,8 +561,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             keyWindow.performClose(sender)
             return
         }
-        LinkOpenLog.log("user.close_tab_or_collapse", ["source": .id("menu_cmd_w")])
-        splitVC.closeActiveBrowserTabOrCollapse()
+        let closed = splitVC.closeBrowserTabIfFocused()
+        LinkOpenLog.log(closed ? "user.close_tab_or_collapse" : "user.close_tab_ignored", ["source": .id("menu_cmd_w")])
     }
 
     @objc private func toggleBrowser(_ sender: Any?) {
