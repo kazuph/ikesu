@@ -39,12 +39,25 @@ func trapRegistrationCommands(i Input) ([]Input, error) {
 		return nil, nil
 	}
 	commands, err := trapActionCommands(i, args[0])
+	if !steadyTrap(i, args[0]) {
+		// It may change a value while a deferred text is running.
+		if i.TrapUnsteady != nil {
+			*i.TrapUnsteady = true
+		}
+		if i.HasDeferredTrap && err == nil {
+			err = fmt.Errorf("値を変えるトラップを、実行の直前に判定し直すトラップと一緒に使う形は承認が必要です")
+		}
+		return commands, err
+	}
 	if err == nil {
 		return commands, nil
 	}
 	if now, ok := deferredTrapCommands(i, args); ok {
 		*i.TrapDeferred = true
 		return now, nil
+	}
+	if i.TrapUnsteady != nil {
+		*i.TrapUnsteady = true // approved by a person, but not read in full
 	}
 	return commands, err
 }
@@ -53,19 +66,17 @@ func trapRegistrationCommands(i Input) ([]Input, error) {
 // trap wrapper has such a text judged again, with the values and functions of
 // that moment, right before it runs; the values may change until then. It is
 // refused where that second check is not certain: another shell, a DEBUG trap,
-// a trap from the startup files, or a text that changes variables itself.
+// a trap from the startup files, or a text that changes variables itself. It
+// is also refused next to a trap that changes values: a signal could run that
+// one between the second check and the last command of this text.
 func deferredTrapCommands(i Input, args []string) ([]Input, bool) {
-	if i.LineVia != "bash-debug" || !i.runtimeLine || i.trapBody || i.trapRegistration || i.scriptBody || i.evalDepth != 0 || i.TrapDeferred == nil {
+	if i.LineVia != "bash-debug" || !i.runtimeLine || i.trapBody || i.trapRegistration || i.scriptBody || i.evalDepth != 0 || i.TrapDeferred == nil || i.HasUnsteadyTrap {
 		return nil, false
 	}
 	for _, signal := range args[1:] {
 		if trapSignal(signal) == "DEBUG" {
 			return nil, false
 		}
-	}
-	tree, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(args[0]), "guard trap")
-	if err != nil || !steadyTrapText(i, tree) {
-		return nil, false
 	}
 	i.trapBody = true
 	i.evalDepth++
@@ -81,9 +92,30 @@ func deferredTrapCommands(i Input, args []string) ([]Input, bool) {
 	return commands, true
 }
 
+func steadyTrap(i Input, text string) bool {
+	tree, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(text), "guard trap")
+	return err == nil && steadyTrapText(i, tree)
+}
+
+// steadyVariable reports an ordinary named variable. Bash changes the others
+// by itself, so the check would see another value than the text does.
+func steadyVariable(name string) bool {
+	if name == "" || name == "_" || strings.Trim(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") != "" || name[0] >= '0' && name[0] <= '9' {
+		return false
+	}
+	for _, prefix := range []string{"BASH", "COMP_", "READLINE_", "EPOCH"} {
+		if strings.HasPrefix(name, prefix) {
+			return false
+		}
+	}
+	return !has([]string{"FUNCNAME", "LINENO", "PIPESTATUS", "RANDOM", "SRANDOM", "SECONDS", "DIRSTACK", "GROUPS", "HISTCMD",
+		"IFS", "OPTARG", "OPTIND", "SHELLOPTS", "SHLVL", "REPLY", "COPROC"}, name)
+}
+
 // steadyTrapText reports whether every variable the text reads still has its
 // current value when the text reaches it: nothing in it assigns, declares,
-// substitutes, changes folder, or runs code that cannot be read.
+// substitutes, changes folder, or runs code that cannot be read. An unquoted
+// variable is split by the IFS of that moment, which the check does not see.
 func steadyTrapText(i Input, tree *syntax.File) bool {
 	steady := true
 	own := i
@@ -97,8 +129,15 @@ func steadyTrapText(i Input, tree *syntax.File) bool {
 			if n.Background || n.Coprocess {
 				steady = false
 			}
+		case *syntax.Word:
+			for _, part := range n.Parts {
+				if _, unquoted := part.(*syntax.ParamExp); unquoted {
+					steady = false
+				}
+			}
 		case *syntax.ParamExp:
-			if n.Exp != nil && (n.Exp.Op == syntax.AssignUnset || n.Exp.Op == syntax.AssignUnsetOrNull) {
+			if n.Param == nil || !steadyVariable(n.Param.Value) || n.Excl || n.Index != nil || n.Names != 0 ||
+				n.Exp != nil && (n.Exp.Op == syntax.AssignUnset || n.Exp.Op == syntax.AssignUnsetOrNull) {
 				steady = false
 			}
 		case *syntax.BinaryTest:
@@ -432,6 +471,9 @@ const bashTrapWrapper = `trap() {
  [[ -z ${_ikesu_guard_trap_deferred-} ]] || builtin printf -v "_ikesu_guard_trap_again_$_ikesu_guard_trap_n" 1
  [[ -z ${_ikesu_guard_trap_deferred-} ]] || builtin readonly "_ikesu_guard_trap_again_$_ikesu_guard_trap_n"
  _ikesu_guard_trap_deferred=
+ # No line judged the traps of a startup file one by one: take them as ones
+ # that change values.
+ [[ ${_ikesu_guard_finalized-} == 1 ]] || _ikesu_guard_trap_unsteady=1
  for _ikesu_guard_trap_sig in "$@"; do
   case "$_ikesu_guard_trap_sig" in
   [Dd][Ee][Bb][Uu][Gg]|[Ss][Ii][Gg][Dd][Ee][Bb][Uu][Gg]) builtin trap -- "$_ikesu_guard_trap_text" "$_ikesu_guard_trap_sig" || _ikesu_guard_trap_rc=$?; continue;;

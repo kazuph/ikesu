@@ -94,6 +94,10 @@ func procArgsEnviron(pid int) (args, environ []string) {
 	for len(args) < argc && pos < len(buf) {
 		args = append(args, next())
 	}
+	// A program that shortens its title leaves NULs after argv.
+	for pos < len(buf) && buf[pos] == 0 {
+		pos++
+	}
 	// An empty string ends the environment; what follows is the kernel's own.
 	for pos < len(buf) && buf[pos] != 0 {
 		environ = append(environ, next())

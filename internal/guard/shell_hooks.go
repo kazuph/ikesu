@@ -126,10 +126,12 @@ _ikesu_guard_debug() {
     [[ ${#_ikesu_guard_function_bodies} -le 65536 ]] || _ikesu_guard_function_bodies=;;
    esac
    [[ ${2-} != force ]] || _ikesu_guard_trap_text=1
-%s   %s guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" --trap-text "$_ikesu_guard_trap_text" --function-names "$_ikesu_guard_function_names" --function-bodies "$_ikesu_guard_function_bodies" -- "$1"
+%s   %s guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" --trap-text "$_ikesu_guard_trap_text" --trap-state "${_ikesu_guard_trap_state-}${_ikesu_guard_trap_unsteady:+unsteady}" --function-names "$_ikesu_guard_function_names" --function-bodies "$_ikesu_guard_function_bodies" -- "$1"
   ) || case $? in
   # 10: allowed, and the trap this line registers is judged again when it runs.
-  10) _ikesu_guard_trap_deferred=1;;
+  10) _ikesu_guard_trap_deferred=1 _ikesu_guard_trap_state=deferred;;
+  # 11: allowed, and that trap may change values another one reads.
+  11) _ikesu_guard_trap_unsteady=1;;
   *) builtin kill -s KILL "$$"; exit 1;;
   esac
  fi

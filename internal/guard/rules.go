@@ -80,6 +80,11 @@ type Input struct {
 	// TrapDeferred is set when a trap was let through on its current values, so
 	// the shell must have the text judged again right before it runs.
 	TrapDeferred *bool `json:"-"`
+	// TrapUnsteady is set when the line registers a trap that may change values.
+	// HasDeferredTrap and HasUnsteadyTrap say the shell registered one before.
+	TrapUnsteady    *bool `json:"-"`
+	HasDeferredTrap bool  `json:"-"`
+	HasUnsteadyTrap bool  `json:"-"`
 	// ClaudeRoot returns the settings folder of the Claude Code process that is
 	// running this guard ("" when there is none). A line can change its own
 	// CLAUDE_CONFIG_DIR and HOME, so they do not say which settings are Claude's.

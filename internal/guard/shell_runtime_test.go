@@ -559,7 +559,7 @@ func testBashRuntimePipefailWithUnreadSnapshot(t *testing.T, shell string) {
 				t.Fatal(err)
 			}
 			startup := a.bashStartup(filepath.Dir(a.RuntimePath()))
-			right := a.identity() + " builtin exec " + quote(a.RuntimePath()) + ` guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" --trap-text "$_ikesu_guard_trap_text" --function-names "$_ikesu_guard_function_names" --function-bodies "$_ikesu_guard_function_bodies" -- "$1"`
+			right := a.identity() + " builtin exec " + quote(a.RuntimePath()) + ` guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" --trap-text "$_ikesu_guard_trap_text" --trap-state "${_ikesu_guard_trap_state-}${_ikesu_guard_trap_unsteady:+unsteady}" --function-names "$_ikesu_guard_function_names" --function-bodies "$_ikesu_guard_function_bodies" -- "$1"`
 			if strings.Count(startup, right) != 1 {
 				t.Fatal("could not locate snapshot consumer")
 			}
