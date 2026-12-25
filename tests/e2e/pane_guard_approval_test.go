@@ -30,6 +30,8 @@ func TestReviewGuardRejectReasonWithDigits(t *testing.T) {
 		t.Fatalf("decision origin: %+v", d)
 	}
 	id := pending.Decisions[0].DecisionID
+	// The key opens nothing until the screen knows of the decision.
+	s.waitFor("Answer badge", 5*time.Second, func(tx string) bool { return strings.Contains(tx, "Answer (") })
 	s.send("\x02a")
 	// スペースの許可（任せる。時間は1行の中で選ぶ）が出る確認では、役目の重なる1日許可は出ない。却下は3番。
 	s.waitFor("approval", 5*time.Second, func(tx string) bool { return strings.Contains(tx, "1  承認") && !strings.Contains(tx, "1日許可") })
@@ -79,6 +81,8 @@ func TestReviewGuardRejectReasonWithDigitsL3(t *testing.T) {
 		t.Fatalf("decision origin: %+v", d)
 	}
 	id := pending.Decisions[0].DecisionID
+	// The key opens nothing until the screen knows of the decision.
+	s.waitFor("Answer badge", 5*time.Second, func(tx string) bool { return strings.Contains(tx, "Answer (") })
 	s.send("\x02a")
 	// 任せるは1行にまとまり、却下は3番。1日許可は無い。
 	s.waitFor("approval", 5*time.Second, func(tx string) bool {

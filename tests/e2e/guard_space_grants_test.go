@@ -69,6 +69,8 @@ func TestGuardSpaceGrantAcrossHandoff(t *testing.T) {
 			}
 			return
 		}
+		// The key opens nothing until the screen knows of the decision.
+		s.waitFor("Answer badge", 5*time.Second, func(tx string) bool { return strings.Contains(tx, "Answer (") })
 		s.send("\x02a")
 		s.waitFor("space grant choices on the approval screen", 3*time.Second, func(text string) bool {
 			return strings.Contains(text, "任せる（このスペース") && (strings.Contains(text, "◀ 1時間 ▶") || strings.Contains(text, "◀ 10分 ▶"))
