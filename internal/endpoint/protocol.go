@@ -1,7 +1,10 @@
 // Package endpoint defines the display transport independently of the API.
 package endpoint
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 const OpenLinkMessage = "open_link"
 const CopyTextMessage = "copy_text"
@@ -70,9 +73,18 @@ const SidebarPanelToggle = "sidebar_panel_toggle"
 // between two rules, so a click lands on the same row on both ends.
 const SidebarPanelRules = "sidebar_panel_rules"
 
+// MachineResources advertises the CPU, memory, disk and GPU use a server
+// measures on its own machine. A display asks for it with a message of this
+// type while it draws the rows, and takes the request back when it stops. The
+// server answers with a message of this type for every measurement.
+const MachineResources = "machine_resources"
+
+// MachineResourcesInterval is the time between two measurements.
+const MachineResourcesInterval = 10 * time.Second
+
 func Current() Peer {
 	peer := Peer{Protocol: ProtocolVersion, Generation: Generation, MinGeneration: MinGeneration,
-		Methods: []string{"client_view", "input", "paste", "resize", "rendered", "preferences_error", "config_result", "visibility", "workspace_select", "workspace_select_generation", "workspace_menu", "workspace_new", "section_toggle", SidebarMenuLeft, "oyagoi_view", "oyagoi_check", "view_config", "machine_menu", "decision_answer", "sidebar_panel", "sidebar_continuous", RightSidebarPlugins, SidebarPanelRules, SidebarPanelToggle, CommandHints, "input_receipt", InputOrderMethod, "idle_panes", "idle_delete", PruneScan, PruneExec, PruneScanCancel, OpenLinkMessage, CopyTextMessage, CopySelectionMessage, Runaway, ViewActionMessage}}
+		Methods: []string{"client_view", "input", "paste", "resize", "rendered", "preferences_error", "config_result", "visibility", "workspace_select", "workspace_select_generation", "workspace_menu", "workspace_new", "section_toggle", SidebarMenuLeft, "oyagoi_view", "oyagoi_check", "view_config", "machine_menu", "decision_answer", "sidebar_panel", "sidebar_continuous", RightSidebarPlugins, SidebarPanelRules, SidebarPanelToggle, CommandHints, "input_receipt", InputOrderMethod, "idle_panes", "idle_delete", PruneScan, PruneExec, PruneScanCancel, OpenLinkMessage, CopyTextMessage, CopySelectionMessage, Runaway, ViewActionMessage, MachineResources}}
 	if ExperimentalFlatDiff {
 		peer.SurfaceCodecs = []string{FlatDiffCodec}
 	}
