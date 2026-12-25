@@ -132,6 +132,27 @@ func TestAnswerViewLetsYouLeaveAndKeepsTheDraft(t *testing.T) {
 	}
 	e.snapshot.Prefix = false
 
+	// The same after a second prefix key, which the server passes to the pane.
+	ctrlB := input.Event{Kind: input.KindKey, Key: uv.Key{Code: 'b', Mod: uv.ModCtrl}, Raw: []byte{2}}
+	send(ctrlB, ctrlB)
+	if m.leavesApproval(e, key('1', 0, "1")) {
+		t.Fatal("a key after a doubled prefix would reach the pane")
+	}
+	// And when the server did not start to wait (the prefix left a mode).
+	send(ctrlB)
+	h.until("the prefix handled", func() bool { return e.processedInput >= e.prefixInput && e.snapshot.Prefix })
+	if !m.leavesApproval(e, key('1', 0, "1")) {
+		t.Fatal("the key after a pending prefix must leave the view")
+	}
+	e.snapshot.Prefix = false
+	if m.leavesApproval(e, key('1', 0, "1")) {
+		t.Fatal("a key would reach the pane although the server waits for none")
+	}
+	send(ctrlB)
+	h.until("the prefix ended", func() bool { return e.processedInput >= e.connection.lastSentInput() && !e.snapshot.Prefix })
+	kept("prefix keys")
+	e.guardApproval.pause = time.Time{}
+
 	send(key(uv.KeyEnter, 0, ""))
 	h.until("answered", func() bool { return len(e.guardApproval.pending) == 0 })
 }

@@ -9,6 +9,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/kazuph/ikesu/internal/config"
+	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/input"
 )
 
@@ -38,10 +39,7 @@ func (m *machineClient) leavesApproval(e *managedEndpoint, event input.Event) bo
 	case input.KindMouseWheel:
 		return m.outsideApproval(e, event)
 	case input.KindKey:
-		// Only the client's own record of the prefix counts: the snapshot
-		// still shows it after the server has used it, and a key passed then
-		// would reach the program below.
-		if e.approvalPrefix {
+		if e.prefixPending() || prefixKey(e.snapshot.SidebarConfig, event.Key) {
 			return true
 		}
 		if event.Key.Mod == 0 && (event.Key.Code == uv.KeyF9 || event.Key.Code == uv.KeyF10) {
@@ -65,14 +63,35 @@ func (m *machineClient) leavesApproval(e *managedEndpoint, event input.Event) bo
 	return false
 }
 
-// shortcut reports whether ikesu itself uses the key: the prefix or an
-// action's direct key. A pane never sees such a key.
-func shortcut(cfg config.Config, key uv.Key) bool {
+// prefixPending reports whether the shown machine waits for the key after the
+// prefix. The snapshot alone is not enough: until the server has seen the keys
+// sent since, it shows an older state, and a key passed on by mistake would
+// reach the program in the pane. So the client's own record holds until the
+// server reports having handled the prefix key, and the snapshot after that.
+func (e *managedEndpoint) prefixPending() bool {
+	if !e.approvalPrefix {
+		return false
+	}
+	c := e.connection
+	if c == nil || !endpoint.Allows(c.writer.available, endpoint.InputReceiptGeneration, c.writer.methods, "input_receipt") || e.processedInput < e.prefixInput {
+		return true
+	}
+	return e.snapshot.Prefix
+}
+
+func prefixKey(cfg config.Config, key uv.Key) bool {
 	prefix := cfg.Keys.Prefix
 	if prefix == "" {
 		prefix = "ctrl+b"
 	}
-	if chord, err := config.ParseChord(prefix); err == nil && chord.Match(key, false) {
+	chord, err := config.ParseChord(prefix)
+	return err == nil && chord.Match(key, false)
+}
+
+// shortcut reports whether ikesu itself uses the key: the prefix or an
+// action's direct key. A pane never sees such a key.
+func shortcut(cfg config.Config, key uv.Key) bool {
+	if prefixKey(cfg, key) {
 		return true
 	}
 	for name := range config.ActionDefaults {
@@ -237,7 +256,8 @@ func (m *machineClient) approvalInputEvent(event input.Event) (bool, error) {
 		return false, nil
 	}
 	cfg := e.snapshot.SidebarConfig
-	prefix := e.approvalPrefix || e.snapshot.Prefix
+	pending := e.prefixPending()
+	prefix := pending || e.snapshot.Prefix
 	e.approvalPrefix = false
 	for _, spec := range cfg.ActionBindings("open_guard_approval") {
 		chord, err := config.ParseChord(spec)
@@ -259,12 +279,9 @@ func (m *machineClient) approvalInputEvent(event input.Event) (bool, error) {
 		state.openPane(fmt.Sprintf("p%d", e.snapshot.State.FocusedPane()))
 		return true, m.paint()
 	}
-	prefixSpec := cfg.Keys.Prefix
-	if prefixSpec == "" {
-		prefixSpec = "ctrl+b"
-	}
-	if chord, err := config.ParseChord(prefixSpec); err == nil && chord.Match(event.Key, false) {
-		e.approvalPrefix = true
+	// A second prefix key ends the wait: the server sends it to the pane.
+	if prefixKey(cfg, event.Key) && !pending && e.connection != nil {
+		e.approvalPrefix, e.prefixInput = true, e.connection.lastSentInput()+1
 	}
 	return false, nil
 }
