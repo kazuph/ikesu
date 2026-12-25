@@ -701,7 +701,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/childenv | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/claudeteam | 0 | 2 | 1 | 3 | 2 | 1 | 3 |
 | github.com/kazuph/ikesu/internal/cli | 32 | 48 | 7 | 7 | 48 | 7 | 7 |
-| github.com/kazuph/ikesu/internal/client | 70 | 42 | 382 | 397 | 43 | 382 | 397 |
+| github.com/kazuph/ikesu/internal/client | 70 | 42 | 383 | 398 | 43 | 383 | 398 |
 | github.com/kazuph/ikesu/internal/config | 0 | 5 | 4 | 5 | 5 | 4 | 5 |
 | github.com/kazuph/ikesu/internal/copybuf | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/detect | 1 | 3 | 3 | 3 | 3 | 3 | 3 |
@@ -725,7 +725,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/runtime | 38 | 41 | 43 | 75 | 42 | 43 | 75 |
 | github.com/kazuph/ikesu/internal/sandbox | 3 | 6 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 13 | 25 | 3 | 13 | 25 |
-| github.com/kazuph/ikesu/internal/server | 214 | 253 | 81 | 147 | 254 | 81 | 147 |
+| github.com/kazuph/ikesu/internal/server | 215 | 253 | 82 | 149 | 254 | 82 | 149 |
 | github.com/kazuph/ikesu/internal/session | 1 | 15 | 5 | 5 | 15 | 5 | 5 |
 | github.com/kazuph/ikesu/internal/sidebarplugin | 1 | 2 | 4 | 8 | 2 | 4 | 8 |
 | github.com/kazuph/ikesu/internal/snapshot | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
@@ -740,7 +740,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 832 | 961 | 855 | 1185 | 977 | 857 | 1190 |
+| 合計 | 833 | 961 | 857 | 1188 | 977 | 859 | 1193 |
 
 ## 有界全数検査 (1 件)
 
@@ -750,7 +750,7 @@ Go 1.27.5、スキーマ 2
 
 - github.com/kazuph/ikesu/internal/layout（テスト 11 ファイル） `89c57e143b30aa24b24aa5a2bb9e9b7c870030c8a2fb521d8ff6e9cde83bd69b`
 
-- github.com/kazuph/ikesu/internal/render（テスト 154 ファイル） `7bb7b762b6aa1325f09d161dff673ed286c3f16aa2324d1adf565d5d368163e7`
+- github.com/kazuph/ikesu/internal/render（テスト 154 ファイル） `f310ece8df1585f16f7429c8e3c39b5082e2288ada0dc5a7fe2bfc8a339f0ad7`
 
 - github.com/kazuph/ikesu/internal/tui（テスト 196 ファイル） `27e3e92c8736ddd2a44e2f9c88097eadbe73bbe3955efa926b38076a696eb7a6`
 

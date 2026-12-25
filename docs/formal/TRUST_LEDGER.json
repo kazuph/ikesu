@@ -5604,6 +5604,13 @@
         "kind": "discarded-error",
         "path": "internal/server/server.go",
         "decl": "Server.attach",
+        "ordinal": 10,
+        "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_section_invalid\"})"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/server.go",
+        "decl": "Server.attach",
         "ordinal": 2,
         "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_action_unsupported: visibility\", Peer: s.endpointPeer})"
       },
@@ -5626,35 +5633,35 @@
         "path": "internal/server/server.go",
         "decl": "Server.attach",
         "ordinal": 5,
-        "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_preferences_invalid\"})"
+        "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_resources_invalid\"})"
       },
       {
         "kind": "discarded-error",
         "path": "internal/server/server.go",
         "decl": "Server.attach",
         "ordinal": 6,
-        "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_visibility_invalid: missing visible state\"})"
+        "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_preferences_invalid\"})"
       },
       {
         "kind": "discarded-error",
         "path": "internal/server/server.go",
         "decl": "Server.attach",
         "ordinal": 7,
-        "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_section_invalid\"})"
+        "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_visibility_invalid: missing visible state\"})"
       },
       {
         "kind": "discarded-error",
         "path": "internal/server/server.go",
         "decl": "Server.attach",
         "ordinal": 8,
-        "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_panel_invalid\"})"
+        "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_section_invalid\"})"
       },
       {
         "kind": "discarded-error",
         "path": "internal/server/server.go",
         "decl": "Server.attach",
         "ordinal": 9,
-        "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_section_invalid\"})"
+        "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_panel_invalid\"})"
       },
       {
         "kind": "discarded-error",
@@ -22019,9 +22026,17 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/server",
         "function": "resourceState",
+        "fingerprint": "7ee0ec792d444aba",
+        "message": "may require checklocks annotation for send, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "resourceState",
         "fingerprint": "fdd83048eb3f8a14",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 1
+        "count": 2
       },
       {
         "analyzer": "checklocks",
@@ -22853,6 +22868,14 @@
         "function": "TestMachineReconnectHidesNewUntilFreshSnapshot",
         "fingerprint": "6d1b5a5dc0043589",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `attempt` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `m.endpoints[...]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestMachineResourcesAreMeasuredOnlyWhileDrawn",
+        "fingerprint": "0e2d7a4d5fcd40b0",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -28853,9 +28876,17 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/server",
         "function": "resourceState",
+        "fingerprint": "7ee0ec792d444aba",
+        "message": "may require checklocks annotation for send, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "resourceState",
         "fingerprint": "fdd83048eb3f8a14",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 1
+        "count": 2
       },
       {
         "analyzer": "checklocks",
@@ -29687,6 +29718,14 @@
         "function": "TestMachineReconnectHidesNewUntilFreshSnapshot",
         "fingerprint": "6d1b5a5dc0043589",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `attempt` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `m.endpoints[...]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestMachineResourcesAreMeasuredOnlyWhileDrawn",
+        "fingerprint": "0e2d7a4d5fcd40b0",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -39239,7 +39278,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/render": {
-      "sha256": "7bb7b762b6aa1325f09d161dff673ed286c3f16aa2324d1adf565d5d368163e7",
+      "sha256": "f310ece8df1585f16f7429c8e3c39b5082e2288ada0dc5a7fe2bfc8a339f0ad7",
       "files": [
         "internal/render/agent_priority_test.go",
         "internal/render/agent_ui_contract_test.go",
