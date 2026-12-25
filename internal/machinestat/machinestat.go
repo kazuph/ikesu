@@ -67,8 +67,8 @@ type cpuCounters struct{ busy, total uint64 }
 type Sampler struct {
 	prev   cpuCounters
 	prevAt time.Time
-	disk   probe[*Disk]
-	gpu    probe[[]GPU]
+	disk   Probe[*Disk]
+	gpu    Probe[[]GPU]
 	gpus   int // GPUs seen by the last successful query
 }
 
@@ -76,15 +76,18 @@ type Sampler struct {
 // system or the GPU driver does not answer.
 func (s *Sampler) Sample(ctx context.Context) Report {
 	r := Report{CPU: s.cpu(ctx), Memory: memoryPercent()}
-	r.Disk, _ = s.disk.get(ctx, diskTimeout, homeDisk)
-	if _, err := exec.LookPath(gpuCommand); err != nil {
-		s.gpus = 0
+	r.Disk, _ = s.disk.Get(ctx, diskTimeout, homeDisk)
+	gpus, ok := s.gpu.Get(ctx, gpuTimeout, func() []GPU { return queryGPUs(ctx) })
+	if ok && gpus == nil {
+		s.gpus = 0 // this machine has no NVIDIA tools
 		return r
 	}
-	gpus, ok := s.gpu.get(ctx, gpuTimeout, func() []GPU { return queryGPUs(ctx) })
-	if !ok || len(gpus) == 0 {
-		// The GPUs are still there; only their numbers are unknown.
-		r.GPUs = make([]GPU, max(1, s.gpus))
+	if len(gpus) == 0 {
+		// The GPUs are still there; only their numbers are unknown. Before
+		// the first answer it is not known whether there are any.
+		if ok || s.gpus > 0 {
+			r.GPUs = make([]GPU, max(1, s.gpus))
+		}
 		return r
 	}
 	s.gpus, r.GPUs = len(gpus), gpus
@@ -133,14 +136,14 @@ func percent(part, whole uint64) *int {
 	return &p
 }
 
-// probe runs a measurement that may hang. A run that misses its deadline is
+// Probe runs a measurement that may hang. A run that misses its deadline is
 // left alone, no second one is started beside it, and its late answer is
 // dropped because it describes the past.
-type probe[T any] struct {
+type Probe[T any] struct {
 	pending chan T
 }
 
-func (p *probe[T]) get(ctx context.Context, timeout time.Duration, measure func() T) (T, bool) {
+func (p *Probe[T]) Get(ctx context.Context, timeout time.Duration, measure func() T) (T, bool) {
 	var none T
 	if p.pending != nil {
 		select {
@@ -172,7 +175,12 @@ func homeDisk() *Disk {
 	return diskAt(dir)
 }
 
+// queryGPUs returns nil without NVIDIA tools, and an empty list when they
+// fail. Even looking for them can hang on a PATH that does not answer.
 func queryGPUs(ctx context.Context) []GPU {
+	if _, err := exec.LookPath(gpuCommand); err != nil {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, gpuTimeout)
 	defer cancel()
 	cmd := childenv.CommandContext(ctx, gpuCommand,
@@ -180,7 +188,7 @@ func queryGPUs(ctx context.Context) []GPU {
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	if err != nil {
-		return nil
+		return []GPU{}
 	}
 	return parseGPUs(string(out))
 }
@@ -188,7 +196,7 @@ func queryGPUs(ctx context.Context) []GPU {
 // parseGPUs reads one "use, used MiB, total MiB" line per GPU. A field the
 // driver does not support is a word such as "[N/A]".
 func parseGPUs(out string) []GPU {
-	var gpus []GPU
+	gpus := []GPU{}
 	for line := range strings.Lines(out) {
 		fields := strings.Split(strings.TrimSpace(line), ",")
 		if len(fields) != 3 {

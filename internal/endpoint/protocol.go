@@ -73,9 +73,10 @@ const SidebarPanelToggle = "sidebar_panel_toggle"
 // between two rules, so a click lands on the same row on both ends.
 const SidebarPanelRules = "sidebar_panel_rules"
 
-// MachineResources advertises that the display draws the CPU, memory, disk
-// and GPU use a server measures on its own machine, under the machine's
-// heading. The server sends a message of this type for every measurement.
+// MachineResources advertises the CPU, memory, disk and GPU use a server
+// measures on its own machine. A display asks for it with a message of this
+// type while it draws the rows, and takes the request back when it stops. The
+// server answers with a message of this type for every measurement.
 const MachineResources = "machine_resources"
 
 // MachineResourcesInterval is the time between two measurements.

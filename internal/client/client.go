@@ -48,6 +48,7 @@ const drainDelay = 100 * time.Millisecond
 type msg struct {
 	RunawayAlerts         []endpoint.RunawayAlert              `json:"runaway_alerts,omitempty"`
 	MachineResources      *machinestat.Report                  `json:"machine_resources,omitempty"`
+	WantResources         *bool                                `json:"want_resources,omitempty"`
 	RunawayAction         *endpoint.RunawayAction              `json:"runaway_action,omitempty"`
 	PruneRequest          uint64                               `json:"prune_request,omitempty"`
 	PruneScan             *endpoint.PruneScanResult            `json:"prune_scan,omitempty"`

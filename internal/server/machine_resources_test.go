@@ -39,11 +39,15 @@ func startResourcesServer(t *testing.T, script string) (dir, cfg string) {
 	return dir, cfg
 }
 
-func attachResources(t *testing.T, dir string, peer endpoint.Peer) *testConn {
+// attachResources connects a display; one that draws the rows asks for them.
+func attachResources(t *testing.T, dir string, draws bool) *testConn {
 	t.Helper()
 	c := dialClient(t, dir)
 	t.Cleanup(func() { c.conn.Close() })
-	c.send(t, clientMsg{Type: "hello", Peer: peer, Cols: 120, Rows: 30})
+	c.send(t, clientMsg{Type: "hello", Peer: endpoint.Current(), Cols: 120, Rows: 30})
+	if draws {
+		c.send(t, clientMsg{Type: endpoint.MachineResources, WantResources: &draws})
+	}
 	return c
 }
 
@@ -60,27 +64,25 @@ func nextResources(t *testing.T, c *testConn, what string, ready func(machinesta
 	}
 }
 
-// A display that draws them gets this machine's numbers, one that does not
-// gets none, and the config turns them off.
+// A display that draws the rows gets this machine's numbers, one that does
+// not gets none, and the config turns them off.
 func TestMachineResourcesReachDisplays(t *testing.T) {
 	if teststate.RunIsolatedParallel(t) {
 		return
 	}
 	teststate.Lock(t)
 	dir, cfg := startResourcesServer(t, "")
-	modern := attachResources(t, dir, endpoint.Current())
+	modern := attachResources(t, dir, true)
 	nextResources(t, modern, "the numbers", func(r machinestat.Report) bool {
 		return r.CPU != nil && r.Memory != nil && r.Disk != nil && !r.Off && len(r.Script) == 0
 	})
 
-	// A display that connects now is sent the last measurement at once.
-	peer := endpoint.Current()
-	peer.Methods = slices.DeleteFunc(peer.Methods, func(m string) bool { return m == endpoint.MachineResources })
-	old := attachResources(t, dir, peer)
-	old.send(t, clientMsg{Type: "oyagoi_check"})
-	old.readUntil(t, 5*time.Second, func(m clientMsg) bool {
+	// A display that asked would now be sent the last measurement at once.
+	single := attachResources(t, dir, false)
+	single.send(t, clientMsg{Type: "oyagoi_check"})
+	single.readUntil(t, 5*time.Second, func(m clientMsg) bool {
 		if m.Type == endpoint.MachineResources {
-			t.Fatal("a display that cannot draw the numbers got them")
+			t.Fatal("a display that does not draw the numbers got them")
 		}
 		return m.Type == "oyagoi_check_result"
 	})
@@ -91,7 +93,7 @@ func TestMachineResourcesReachDisplays(t *testing.T) {
 	apiOK(t, dir, api.MethodServerReloadConfig, api.EmptyParams{}, nil)
 	off := func(r machinestat.Report) bool { return r.Off }
 	nextResources(t, modern, "off", off)
-	nextResources(t, attachResources(t, dir, endpoint.Current()), "off for a later display", off)
+	nextResources(t, attachResources(t, dir, true), "off for a later display", off)
 }
 
 // The machine's own script replaces the numbers from the first message on.
@@ -101,7 +103,7 @@ func TestMachineScriptReplacesResources(t *testing.T) {
 	}
 	teststate.Lock(t)
 	dir, _ := startResourcesServer(t, "#!/bin/sh\necho 'queue 3'\n")
-	c := attachResources(t, dir, endpoint.Current())
+	c := attachResources(t, dir, true)
 	nextResources(t, c, "the script's line", func(r machinestat.Report) bool {
 		if r.CPU != nil {
 			t.Fatal("the numbers came before the script's line")
@@ -142,7 +144,7 @@ func TestResourceStateFollowsDisplays(t *testing.T) {
 	}
 	c := &clientConn{}
 	r.clients = map[*clientConn]bool{c: true}
-	r.last = &machinestat.Report{}
+	r.last, r.lastAt = &machinestat.Report{}, time.Now()
 	if wanted, measured := r.state(); !wanted || !measured {
 		t.Fatalf("with a display: wanted %v, measured %v", wanted, measured)
 	}

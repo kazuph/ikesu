@@ -77,3 +77,36 @@ func TestMachineResourcesFromRealServers(t *testing.T) {
 		})
 	})
 }
+
+// One machine alone has no rows, so its server is not asked to measure.
+func TestMachineResourcesAreMeasuredOnlyWhileDrawn(t *testing.T) {
+	t.Parallel()
+	h := newRightMachineHarness(t)
+	m := h.m
+	wanted := func() (n int) {
+		for _, e := range m.endpoints {
+			if e.connection.wantResources {
+				n++
+			}
+		}
+		return n
+	}
+	paint := func(want int, when string) {
+		t.Helper()
+		m.outputFence.Accept([]byte("\x1b[0n"))
+		if err := m.paint(); err != nil {
+			t.Fatal(err)
+		}
+		if got := wanted(); got != want {
+			t.Fatalf("%s: %d machines are measured, want %d", when, got, want)
+		}
+	}
+	paint(2, "two machines")
+	off := false
+	m.settings.config.UI.MachineResources = &off
+	paint(0, "turned off")
+	m.settings.config.UI.MachineResources = nil
+	paint(2, "turned on again")
+	m.order = []string{"local"}
+	paint(0, "Local alone")
+}

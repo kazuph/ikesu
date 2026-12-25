@@ -20,6 +20,31 @@ type machineResources struct {
 	at      time.Time // wall clock: it goes on while this computer sleeps
 }
 
+// requestResources asks the connected machines to measure while the sidebar
+// draws their rows, and to stop when it does not.
+func (m *machineClient) requestResources() {
+	active := m.endpoints[m.active]
+	drawn := len(m.sidebar.Groups) > 1 && m.resourcesEnabled() &&
+		active != nil && active.snapshot != nil && active.snapshot.State != nil && active.snapshot.State.SidebarArea().W > 0
+	for _, e := range m.endpoints {
+		c := e.connection
+		if c == nil || c.wantResources == drawn || !measuresResources(c) {
+			continue
+		}
+		if err := c.enqueue(msg{Type: endpoint.MachineResources, WantResources: &drawn}); err == nil {
+			c.wantResources = drawn
+		}
+	}
+}
+
+func (m *machineClient) resourcesEnabled() bool {
+	return m.settings == nil || m.settings.config == nil || m.settings.config.MachineResourcesEnabled()
+}
+
+func measuresResources(c *endpointConnection) bool {
+	return c.writer != nil && endpoint.Allows(c.writer.available, 1, c.writer.methods, endpoint.MachineResources)
+}
+
 // updateResources keeps a measurement and reports whether the sidebar changes.
 func (m *machineClient) updateResources(e *managedEndpoint, report *machinestat.Report, now time.Time) bool {
 	if report == nil {
@@ -34,9 +59,7 @@ func (m *machineClient) updateResources(e *managedEndpoint, report *machinestat.
 // that is not connected or whose server is too old to measure, and unknown
 // values until a measurement arrives or after they stop coming.
 func (m *machineClient) resourcesShown(e *managedEndpoint, now time.Time) *render.MachineResources {
-	if e == nil || e.connection == nil || e.connection.writer == nil || e.status != "online" ||
-		m.settings != nil && m.settings.config != nil && !m.settings.config.MachineResourcesEnabled() ||
-		!endpoint.Allows(e.connection.writer.available, 1, e.connection.writer.methods, endpoint.MachineResources) {
+	if e == nil || e.connection == nil || e.status != "online" || !m.resourcesEnabled() || !measuresResources(e.connection) {
 		return nil
 	}
 	r := e.resources

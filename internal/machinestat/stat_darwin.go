@@ -3,7 +3,6 @@
 package machinestat
 
 import (
-	"os"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -99,6 +98,12 @@ func memoryPercent() *int {
 	if !hostStatistics(hostVMInfo64, vm[:]) {
 		return nil
 	}
+	// The kernel counts its own pages. An amd64 process on Apple silicon is
+	// told a smaller size by os.Getpagesize and hw.pagesize.
+	size, err := unix.SysctlUint32("vm.pagesize")
+	if err != nil {
+		return nil
+	}
 	pages := uint64(vm[vmActive]) + uint64(vm[vmWired]) + uint64(vm[vmCompressor])
-	return percent(pages*uint64(os.Getpagesize()), total)
+	return percent(pages*uint64(size), total)
 }

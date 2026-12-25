@@ -22,6 +22,7 @@ type resourceState struct {
 	off     bool
 	clients map[*clientConn]bool
 	last    *machinestat.Report // nil until measured for the current displays
+	lastAt  time.Time           // wall clock: it goes on while the machine sleeps
 	wake    chan struct{}
 }
 
@@ -41,6 +42,9 @@ func (r *resourceState) subscribe(c *clientConn) {
 	}
 	r.clients[c] = true
 	last := r.last
+	if age := time.Now().Round(0).Sub(r.lastAt); age < 0 || age > 2*endpoint.MachineResourcesInterval {
+		last = nil // the display would take it for a new one
+	}
 	if r.off {
 		last = &machinestat.Report{Off: true}
 	}
@@ -82,7 +86,7 @@ func (r *resourceState) publish(report machinestat.Report) {
 	r.mu.Lock()
 	var clients []*clientConn
 	if !r.off {
-		r.last = &report
+		r.last, r.lastAt = &report, time.Now().Round(0)
 		clients = r.list()
 	}
 	r.mu.Unlock()
@@ -116,8 +120,20 @@ func (r *resourceState) state() (wanted, measured bool) {
 	return wanted, r.last != nil
 }
 
+// scriptScanTimeout bounds the search for the machine's own scripts.
+const scriptScanTimeout = 2 * time.Second
+
+// resourceProbes live as long as the server, so that a disk, a GPU or a
+// folder that does not answer is asked once, not once per display.
+type resourceProbes struct {
+	sampler machinestat.Sampler
+	scan    machinestat.Probe[[]sidebarplugin.Item]
+	items   machinestat.Probe[[]sidebarplugin.Item]
+}
+
 // resourceLoop measures this machine until the server ends.
 func (s *Server) resourceLoop() {
+	var probes resourceProbes
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() {
@@ -126,7 +142,7 @@ func (s *Server) resourceLoop() {
 	}()
 	for ctx.Err() == nil {
 		if wanted, _ := s.resources.state(); wanted {
-			s.measureResources(ctx)
+			s.measureResources(ctx, &probes)
 			continue
 		}
 		select {
@@ -137,7 +153,7 @@ func (s *Server) resourceLoop() {
 }
 
 // measureResources measures while a display wants it.
-func (s *Server) measureResources(ctx context.Context) {
+func (s *Server) measureResources(ctx context.Context, probes *resourceProbes) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	changed := make(chan struct{}, 1)
@@ -147,17 +163,18 @@ func (s *Server) measureResources(ctx context.Context) {
 		default:
 		}
 	}}
-	scripts.Scan()
-	go scripts.Run(ctx)
-	var sampler machinestat.Sampler
+	items, running := probes.scan.Get(ctx, scriptScanTimeout, scripts.Scan)
+	if running {
+		go scripts.Run(ctx)
+	}
 	for {
-		items := scripts.Items()
+		started := time.Now()
 		if len(items) == 0 {
-			s.resources.publish(sampler.Sample(ctx))
+			s.resources.publish(probes.sampler.Sample(ctx))
 		} else if report, ready := scriptReport(items); ready {
 			s.resources.publish(report)
 		}
-		next := time.NewTimer(endpoint.MachineResourcesInterval)
+		next := time.NewTimer(max(time.Second, endpoint.MachineResourcesInterval-time.Since(started)))
 		for waiting := true; waiting; {
 			select {
 			case <-ctx.Done():
@@ -177,6 +194,10 @@ func (s *Server) measureResources(ctx context.Context) {
 			}
 		}
 		next.Stop()
+		if running {
+			// A rescan holds the runner while it reads the folder.
+			items, _ = probes.items.Get(ctx, scriptScanTimeout, scripts.Items)
+		}
 	}
 }
 

@@ -92,6 +92,7 @@ type Runner struct {
 	next    map[string]time.Time
 	every   map[string]time.Duration
 	files   map[string]os.FileInfo
+	scanned time.Time
 }
 
 // maxOutput is how much of a script's output is kept; the rest is read and dropped
@@ -118,9 +119,13 @@ func MachineDir(configPath string) string {
 	return filepath.Join(filepath.Dir(configPath), "plugins", "machine")
 }
 
-// Scan reads the folder now, so that Items lists its scripts before Run
-// has started them.
-func (r *Runner) Scan() { r.scan(time.Now()) }
+// Scan reads the folder before Run, which then waits for its next scan, and
+// lists the scripts it found.
+func (r *Runner) Scan() []Item {
+	r.scanned = time.Now()
+	r.scan(r.scanned)
+	return r.Items()
+}
 
 // Items returns the current results sorted by order, then file name.
 func (r *Runner) Items() []Item {
@@ -147,7 +152,7 @@ func (r *Runner) Items() []Item {
 func (r *Runner) Run(ctx context.Context) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
-	lastScan := time.Time{}
+	lastScan := r.scanned
 	for {
 		now := time.Now()
 		if now.Sub(lastScan) >= scanInterval {

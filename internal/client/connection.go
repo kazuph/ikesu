@@ -36,12 +36,14 @@ type endpointConnection struct {
 	snapshots endpoint.SnapshotDecoder
 	sentInput uint64
 	order     *inputOrder // shared numbering across reconnects; nil without InputOrderMethod
-	queueMu   sync.Mutex
-	queue     []msg
-	writeErr  error
-	wake      chan struct{}
-	changed   chan struct{}
-	boot      string
+	// wantResources is whether the server was asked to measure its machine.
+	wantResources bool
+	queueMu       sync.Mutex
+	queue         []msg
+	writeErr      error
+	wake          chan struct{}
+	changed       chan struct{}
+	boot          string
 
 	// Owned by the machine supervisor after the connection is published.
 	remoteProbeAt      time.Time

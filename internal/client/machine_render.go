@@ -168,6 +168,7 @@ func (m *machineClient) paint() error {
 		}
 		m.sidebar.Groups = append(m.sidebar.Groups, group)
 	}
+	m.requestResources()
 	m.sidebar.ConnectionBlinkTime = time.Now()
 	m.koiClock.ApplyFrame(&in, m.koiInput, &m.sidebar, m.sidebar.ConnectionBlinkTime, tui.FossilExpiry())
 

@@ -49,6 +49,7 @@ import (
 type clientMsg struct {
 	RunawayAlerts         []endpoint.RunawayAlert              `json:"runaway_alerts,omitempty"`
 	MachineResources      *machinestat.Report                  `json:"machine_resources,omitempty"`
+	WantResources         *bool                                `json:"want_resources,omitempty"`
 	RunawayAction         *endpoint.RunawayAction              `json:"runaway_action,omitempty"`
 	PruneRequest          uint64                               `json:"prune_request,omitempty"`
 	PruneScan             *endpoint.PruneScanResult            `json:"prune_scan,omitempty"`
@@ -1212,10 +1213,6 @@ func (s *Server) attach(conn net.Conn) {
 		if c.runawayCapable && len(s.runaway.alerts) > 0 {
 			c.post(clientMsg{Type: endpoint.RunawayAlerts, RunawayAlerts: s.runaway.list()})
 		}
-		if endpoint.Allows(available, 1, hello.Methods, endpoint.MachineResources) &&
-			endpoint.Allows(available, 1, s.endpointPeer.Methods, endpoint.MachineResources) {
-			s.resources.subscribe(c)
-		}
 		c.viewer.SetBrowserBeside(hello.Terminal != nil && hello.Terminal.DesktopApp)
 		c.viewer.SetContinuousSidebarRows(endpoint.Allows(available, 1, hello.Methods, "sidebar_continuous"))
 		c.viewer.SetRightSidebarPlugins(endpoint.Allows(available, 1, hello.Methods, endpoint.RightSidebarPlugins) &&
@@ -1300,6 +1297,19 @@ func (s *Server) attach(conn net.Conn) {
 			continue
 		}
 		switch m.Type {
+		case endpoint.MachineResources:
+			if m.WantResources == nil || !endpoint.Allows(available, 1, hello.Methods, endpoint.MachineResources) {
+				_ = c.send(clientMsg{Type: "error", Reason: "endpoint_resources_invalid"})
+				continue
+			}
+			if !*m.WantResources {
+				s.resources.unsubscribe(c)
+				continue
+			}
+			s.resources.subscribe(c)
+			if !s.displayClientAttached(c) {
+				s.resources.unsubscribe(c) // dropped in the meantime
+			}
 		case endpoint.Runaway:
 			s.app.Do(func() {
 				reply := clientMsg{Type: "runaway_result", RunawayAction: m.RunawayAction}

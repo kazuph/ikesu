@@ -109,17 +109,28 @@ func TestFailingGPUQueryIsUnknown(t *testing.T) {
 	}
 }
 
+// Without the tools there is no GPU row, also after they were removed.
+func TestNoGPURowWithoutTools(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	s := Sampler{gpus: 2}
+	for range 2 {
+		if r := s.Sample(t.Context()); r.GPUs != nil {
+			t.Fatalf("GPUs = %+v without %s", r.GPUs, gpuCommand)
+		}
+	}
+}
+
 // A measurement that hangs costs one timeout, is not started twice, and its
 // late answer is never shown.
 func TestProbeDropsLateAnswers(t *testing.T) {
-	var p probe[int]
+	var p Probe[int]
 	release := make(chan struct{})
 	runs := 0
 	hang := func() int { runs++; <-release; return 1 }
-	if _, ok := p.get(t.Context(), time.Millisecond, hang); ok {
+	if _, ok := p.Get(t.Context(), time.Millisecond, hang); ok {
 		t.Fatal("a hanging measurement answered")
 	}
-	if _, ok := p.get(t.Context(), time.Hour, hang); ok {
+	if _, ok := p.Get(t.Context(), time.Hour, hang); ok {
 		t.Fatal("a second measurement ran beside a hanging one")
 	}
 	pending := p.pending
@@ -127,7 +138,7 @@ func TestProbeDropsLateAnswers(t *testing.T) {
 	for len(pending) == 0 {
 		time.Sleep(time.Millisecond)
 	}
-	if v, ok := p.get(t.Context(), time.Hour, func() int { return 2 }); !ok || v != 2 {
+	if v, ok := p.Get(t.Context(), time.Hour, func() int { return 2 }); !ok || v != 2 {
 		t.Fatalf("after the hang got %d, %v; want the new answer 2", v, ok)
 	}
 	if runs != 1 {
@@ -135,7 +146,7 @@ func TestProbeDropsLateAnswers(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, ok := p.get(ctx, time.Hour, func() int { select {} }); ok {
+	if _, ok := p.Get(ctx, time.Hour, func() int { select {} }); ok {
 		t.Fatal("a cancelled measurement answered")
 	}
 }
