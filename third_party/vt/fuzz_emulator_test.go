@@ -154,6 +154,8 @@ func fuzzWrite(t *testing.T, w0, h0 uint8, data, resizes []byte) {
 // character of a write is visible at once: TestLastCharacterIsFlushedWhen
 // TheWriteEnds), and no ASCII character extends the cluster before it, so
 // these are exactly the cuts at which the screen cannot depend on chunking.
+// In broken UTF-8 the ASCII byte can be taken as the rest of a character cut
+// short; the cluster before it is then kept for the next write.
 func FuzzEmulatorChunking(f *testing.F) {
 	for _, seed := range fuzzSeeds {
 		f.Add(uint8(40), uint8(10), []byte(seed), []byte{1, 5, 9}, []byte{})
