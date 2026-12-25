@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -60,6 +61,48 @@ func TestLastCharacterIsFlushedWhenTheWriteEnds(t *testing.T) {
 	for x, want := range []string{"h", "i"} {
 		if cell := term.CellAt(x, 0); cell == nil || cell.Content != want {
 			t.Errorf("cell %d: got %v, want %q", x, cell, want)
+		}
+	}
+}
+
+// A write can end inside a character. A cluster that joins whatever comes next
+// waits for the rest, so the screen is the same as with one write, for whole
+// and for broken UTF-8.
+func TestPrependWaitsForACharacterCutByTheWriteEnd(t *testing.T) {
+	for name, input := range map[string]string{
+		"digit":           "\u06dd\u0661x",
+		"broken sequence": "\u06dd\xdb0x",
+		"after a kanji":   "\u754c\u06dd\xdb0x",
+	} {
+		for cut := 1; cut < len(input); cut++ {
+			if utf8.RuneStart(input[cut]) && input[cut] >= utf8.RuneSelf {
+				continue // between two whole characters the write end still flushes
+			}
+			whole, pieces := newTestTerminal(t, 10, 1), newTestTerminal(t, 10, 1)
+			whole.WriteString(input)
+			pieces.WriteString(input[:cut])
+			pieces.WriteString(input[cut:])
+			if a, b := whole.CursorPosition(), pieces.CursorPosition(); a != b {
+				t.Errorf("%s cut at %d: cursor %v in one write, %v in pieces", name, cut, a, b)
+			}
+			for x := range 5 {
+				a, b := whole.CellAt(x, 0), pieces.CellAt(x, 0)
+				if (a == nil) != (b == nil) || a != nil && a.Content != b.Content {
+					t.Errorf("%s cut at %d: cell %d is %v in one write, %v in pieces", name, cut, x, a, b)
+				}
+			}
+		}
+	}
+}
+
+// Any other complete character is on the screen when the write ends, also when
+// the first bytes of the next one came with it.
+func TestCompleteCharacterIsShownBeforeACutOne(t *testing.T) {
+	for _, first := range []string{"7", "\u754c", "e\u0301"} {
+		term := newTestTerminal(t, 10, 1)
+		term.WriteString(first + "\u754c"[:1])
+		if cell := term.CellAt(0, 0); cell == nil || cell.Content != first {
+			t.Errorf("%q followed by a cut character: got %v", first, cell)
 		}
 	}
 }

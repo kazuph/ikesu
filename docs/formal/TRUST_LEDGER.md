@@ -18,7 +18,7 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `71e91a4b7bf14a709ac0af533d8628675486b6b2b36d9af982ccaf4e6ca4ed2c`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
+基盤全体の SHA-256 は `32449b51028465296f33ed6cd457182d0398a53013236aa91723f42724e63c40`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
 
 - .github/workflows/ci.yml `c87fa333056545482619ea7f86a370fb2740e3eaf824c3c50b6ce4a245b846f6`
 - .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
@@ -440,6 +440,7 @@ Go 1.27.5、スキーマ 2
 - third_party/vt/scrollback_styled_contract_test.go
 - third_party/vt/scrollback_test.go
 - third_party/vt/terminal.go
+- third_party/vt/testdata/fuzz/FuzzEmulatorChunking/4efe4407ac537b81
 - third_party/vt/utf8.go
 - third_party/vt/utf8_run_flat.go
 - third_party/vt/utf8_run_legacy.go
@@ -673,9 +674,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 60 パッケージ（テスト構成を含む）、1937 ファイル。
+- linux/amd64 の解析対象は 60 パッケージ（テスト構成を含む）、1938 ファイル。
 
-- darwin/arm64 の解析対象は 60 パッケージ（テスト構成を含む）、1945 ファイル。
+- darwin/arm64 の解析対象は 60 パッケージ（テスト構成を含む）、1946 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 

@@ -380,7 +380,10 @@ func (e *Emulator) Write(p []byte) (n int, err error) {
 	// sequence handler flushes on its own way in, so a cluster only has to
 	// survive until either the next printable character extends it or the
 	// write ends.
-	if len(e.grapheme) > 0 {
+	//
+	// The exception is a cluster that joins whatever character follows it, when
+	// the write ends inside that character.
+	if len(e.grapheme) > 0 && (e.parser.State() != parser.Utf8State || !e.joinsNextCharacter()) {
 		e.flushGrapheme()
 	}
 	return len(p), nil
