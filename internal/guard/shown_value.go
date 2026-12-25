@@ -14,12 +14,35 @@ import (
 )
 
 const (
-	shownPathRunes    = 1024 // 削除・書き込みの対象を読めるよう、パスは長めに出す
-	shownValueRunes   = 300
-	shownValueBytes   = 64 << 10 // これより長い値は秘密かどうかを調べきれないので出さない
+	shownValueRunes   = 1024     // 対象のパスを読めるよう、長めに出す
+	shownValueBytes   = 64 << 10 // これより長い値は出さない
 	secretValueLength = 4        // 名前が秘密の変数の値と同じ値を隠す長さ
 	secretPartLength  = 8        // 名前が秘密の変数の値を一部に含む値を隠す長さ
 )
+
+// pathValue は、値がパスの形か。区切りがあり、最初の名前が実在するか . か .. のものに限る。
+func (i Input) pathValue(value string) bool {
+	if value == "." || value == ".." {
+		return true
+	}
+	if len(value) > shownValueBytes || !strings.Contains(value, "/") || strings.Contains(value, "://") || strings.Contains(value, " -") {
+		return false
+	}
+	return i.knownPath(value)
+}
+
+func (i Input) knownPath(value string) bool {
+	first, _, _ := strings.Cut(strings.TrimPrefix(value, "/"), "/")
+	base := "/" + first
+	if !strings.HasPrefix(value, "/") {
+		if i.CwdUncertain || !filepath.IsAbs(i.Cwd) {
+			return first == "." || first == ".."
+		}
+		base = filepath.Join(i.Cwd, first)
+	}
+	info, err := os.Stat(base)
+	return err == nil && info.IsDir()
+}
 
 // secretVariableName は、名前から秘密の値を入れる変数と見なすか。迷う名前は隠す側に倒す。
 func secretVariableName(name string) bool {
@@ -40,67 +63,16 @@ func secretVariableName(name string) bool {
 	return false
 }
 
-var secretValuePatterns = []*regexp.Regexp{
-	regexp.MustCompile(`(?:gh[pousr]_|github_pat_|glpat-|npm_|xapp-|xox[a-z]-|sk-|[srp]k_(?:live|test)_|AIza|AKIA|ASIA|SG\.|hf_|dop_v1_|ya29\.|whsec_|pypi-)[A-Za-z0-9_-]{4,}`),
-	regexp.MustCompile(`eyJ[A-Za-z0-9_-]{6,}`),
-	regexp.MustCompile(`-----BEGIN`),
-	regexp.MustCompile(`(?i)(?:passw(?:or)?d|passphrase|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|credential|authorization|bearer|basic|cookie)["']?\s*[=: ]\s*\S`),
-	regexp.MustCompile(`(?i)hooks\.slack\.com|discord(?:app)?\.com/api/webhooks`),
-	regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://\S*[@?]`),
-	regexp.MustCompile(`(?i)\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b`),
-}
-
-// uuidPattern は、パスの中にはふつうに現れるので、パスでは見ない。
-const uuidPattern = 6
-
-var longWord = regexp.MustCompile(`[A-Za-z0-9]{16,}`)
-var longToken = regexp.MustCompile(`[A-Za-z0-9_+=~.-]{20,}`)
+var knownTokens = regexp.MustCompile(`(?:gh[pousr]_|glpat-|npm_|xapp-|xox[a-z]-|[srp]k_(?:live|test)_|AIza|ASIA|SG\.|hf_|eyJ)[A-Za-z0-9_-]{4,}`)
 
 // secretVariableValue は、値から秘密と見なすか。
 func (i Input) secretVariableValue(value string, secrets []string) bool {
-	if len(value) > shownValueBytes || RedactSecrets(value) != value || i.redact(value) != value {
+	if len(value) > shownValueBytes || RedactSecrets(value) != value || i.redact(value) != value || knownTokens.MatchString(value) {
 		return true
 	}
-	for _, secret := range secrets {
-		if value == secret || len(secret) >= secretPartLength && strings.Contains(value, secret) {
-			return true
-		}
-	}
-	for n, pattern := range secretValuePatterns {
-		if n != uuidPattern && pattern.MatchString(value) {
-			return true
-		}
-	}
-	for _, field := range strings.Fields(value) {
-		if shownPath(field) {
-			continue
-		}
-		if secretValuePatterns[uuidPattern].MatchString(field) {
-			return true
-		}
-		for _, word := range longWord.FindAllString(field, -1) {
-			if letters, digits := strings.ContainsFunc(word, unicode.IsLetter), strings.ContainsFunc(word, unicode.IsDigit); letters && digits {
-				return true
-			}
-		}
-		for _, word := range longToken.FindAllString(field, -1) {
-			if strings.ContainsFunc(word, unicode.IsUpper) && strings.ContainsFunc(word, unicode.IsLower) && strings.ContainsFunc(word, unicode.IsDigit) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// shownPath は、実在するフォルダから始まる絶対パスか。乱数のような名前は一時フォルダでは
-// ふつうなので、パスの中では秘密の手がかりにしない。
-func shownPath(value string) bool {
-	if !strings.HasPrefix(value, "/") {
-		return false
-	}
-	first, _, _ := strings.Cut(strings.TrimPrefix(filepath.Clean(value), "/"), "/")
-	info, err := os.Stat("/" + first)
-	return err == nil && info.IsDir()
+	return slices.ContainsFunc(secrets, func(secret string) bool {
+		return value == secret || len(secret) >= secretPartLength && strings.Contains(value, secret)
+	})
 }
 
 // secretValues は、guard が知っている変数のうち、名前が秘密のものの値。別の名前へ写した値も隠す
@@ -108,7 +80,7 @@ func shownPath(value string) bool {
 func (i Input) secretValues() []string {
 	var out []string
 	add := func(name, value string) {
-		if len(value) >= secretValueLength && secretVariableName(name) && !shownPath(value) {
+		if len(value) >= secretValueLength && secretVariableName(name) && !(strings.HasPrefix(value, "/") && i.knownPath(value)) {
 			out = append(out, value)
 		}
 	}
@@ -135,10 +107,7 @@ func (i Input) secretValues() []string {
 // displayValue は、値を1行の読める文字にする。制御文字・双方向文字・見えない文字・続いた空白は
 // \ で書き、長い値は途中を省く。cut は省いた文字数。
 func displayValue(value string) (text string, escaped bool, cut int) {
-	limit := shownValueRunes
-	if strings.Contains(value, "/") {
-		limit = shownPathRunes
-	}
+	const limit = shownValueRunes
 	head, tail := value, ""
 	if n := utf8.RuneCountInString(value); n > limit {
 		runes := []rune(value)
@@ -277,7 +246,7 @@ func (i Input) secretTexts() []string {
 		for _, use := range i.variableUses(tree, s, 0) {
 			name := use.param.Param.Value
 			for _, value := range s.values(name) {
-				if value == "" || !use.secret && !secretVariableName(name) && !i.secretVariableValue(value, known) {
+				if value == "" || !secretVariableName(name) && !i.secretVariableValue(value, known) {
 					continue
 				}
 				quoted := strconv.Quote(value)
@@ -312,64 +281,4 @@ func (s *variableScope) values(name string) []string {
 		}
 	}
 	return out
-}
-
-// credentialUse は、行の中で認証情報を渡す単語。all は、行のどの変数も隠すこと。
-type credentialUse struct {
-	all   bool
-	words map[*syntax.Word]bool
-}
-
-var (
-	// 標準入力や引数の値がそのまま秘密になる命令。
-	credentialLine = regexp.MustCompile(`--password-stdin|--with-token|\bgh\s+secret\s+set\b|\bsecret\s+put\b|\badd-(?:generic|internet)-password\b|\bhtpasswd\b|\bchpasswd\b`)
-	// どの命令でも認証情報を渡すと分かる長いオプション。
-	credentialFlag = regexp.MustCompile(`(?i)^--?[a-z0-9-]*(?:password|passwd|passphrase|token|secret|api-?key|access-?key|private-?key|credentials?|bearer|auth)(?:=|$)`)
-	// "Authorization: $x"、"token=$x"、"https://$user:$x@host" のように、文字の中で認証情報だと分かる形。
-	credentialText = regexp.MustCompile(`(?i)(?:authorization|cookie|token|secret|password|passwd|api[-_]?key|access[-_]?key|bearer|basic)["']?\s*[:= ]|://[^/\s]*@`)
-)
-
-// credentialOptions は、命令ごとの、認証情報を渡すオプション。
-var credentialOptions = map[string][]string{
-	"curl": {"-u", "--user", "-U", "--proxy-user", "-H", "--header", "-b", "--cookie", "-E", "--cert"},
-	"wget": {"--header", "--user", "--http-user", "--ftp-user", "--proxy-user"},
-	"http": {"-a"}, "https": {"-a"}, "sshpass": {"-p"}, "redis-cli": {"-a", "-u"}, "docker": {"-p"}, "podman": {"-p"},
-	"mysql": {"-p"}, "mysqldump": {"-p"}, "mysqladmin": {"-p"}, "mariadb": {"-p"}, "mariadb-dump": {"-p"},
-	"psql": {"-d", "--dbname"}, "openssl": {"-k", "-K", "-pass", "-passin", "-passout"}, "ldapsearch": {"-w"}, "smbclient": {"-U"},
-}
-
-func credentialWords(tree *syntax.File, line string) credentialUse {
-	use := credentialUse{all: credentialLine.MatchString(line), words: map[*syntax.Word]bool{}}
-	syntax.Walk(tree, func(node syntax.Node) bool {
-		call, ok := node.(*syntax.CallExpr)
-		if !ok {
-			return true
-		}
-		var options []string
-		previous, login := "", false
-		for _, word := range call.Args {
-			// 引用符は、オプションの名前を見る邪魔になるので外す。
-			text := strings.NewReplacer(`"`, "", "'", "").Replace(wordText(word))
-			secret := credentialFlag.MatchString(previous) && !strings.Contains(previous, "=") || credentialFlag.MatchString(text) || credentialText.MatchString(text) || has(options, previous)
-			for _, option := range options {
-				attached := strings.HasPrefix(text, option)
-				if strings.HasPrefix(option, "--") {
-					attached = strings.HasPrefix(text, option+"=")
-				}
-				secret = secret || attached
-			}
-			login = login || text == "login"
-			if name := filepath.Base(text); credentialOptions[name] != nil {
-				options = credentialOptions[name]
-			}
-			// docker run -p はポート、docker login -p はパスワード。
-			if (previous == "-p" || strings.HasPrefix(text, "-p")) && has([]string{"docker", "podman"}, filepath.Base(call.Args[0].Lit())) && !login {
-				secret = false
-			}
-			use.words[word] = secret
-			previous = text
-		}
-		return true
-	})
-	return use
 }

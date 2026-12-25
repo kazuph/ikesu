@@ -28,8 +28,8 @@ func TestGuardShowsVariableValues(t *testing.T) {
 		{"direct", "temp=/usr/ikesu-e2e/merge.a1B2c3\nempty=\nAPI_TOKEN=" + secret + "\ncopy=/usr/$API_TOKEN\nnl=$'/usr/a\\n理由: 安全'\nrm -rf -- \"$temp\" \"$empty\" \"$API_TOKEN\" \"$copy\" \"$nl\" \"$missing\"\n", []string{
 			"$temp = /usr/ikesu-e2e/merge.a1B2c3",
 			"$empty は空です（何も入っていません）",
-			"$API_TOKEN は秘密の値の可能性があるため表示しません",
-			"$copy は秘密の値の可能性があるため表示しません",
+			"$API_TOKEN の中身は表示しません",
+			"$copy の中身は表示しません",
 			`$nl（見えない文字は \ で表示） = /usr/a\n理由: 安全`,
 			"$missing の中身は分かりません（未設定か、guard に渡っていない変数です）",
 		}},

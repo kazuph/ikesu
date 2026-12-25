@@ -3,6 +3,7 @@ package guard
 import (
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -13,7 +14,8 @@ import (
 )
 
 // 承認画面に、確認対象の行が読む変数の中身を出す。表示だけに使い、判定・承認の鍵・記録には使わない。
-// 値を出すのは、guard がその時点の値を知っている変数だけ。推測の値は出さない。
+// 値を出すのは、ファイルの操作の対象に使い、guard がその時点の値を知っていて、値がパスの形の変数だけ。
+// 認証情報の渡し方は命令ごとに違い、隠すものを全部は並べられないので、ほかは出さない。
 
 const (
 	shownVariablesMax = 12 // 1行に出す変数の数
@@ -68,33 +70,18 @@ type variableChanges struct {
 	functions [][2]int // 関数の本文。呼ばれるまでに値が変わりうる
 }
 
+// variableBuiltins は、引数で名指しした変数や、どれか分からない変数を変えうる命令。
+var variableBuiltins = []string{"eval", "source", ".", "exec", "emulate", "enable", "alias", "autoload", "zparseopts", "vared", "read", "readarray", "mapfile", "getopts", "wait", "unset", "let", "typeset", "declare", "local", "export", "readonly", "integer", "float", "set", "unsetenv", "setenv"}
+
 func lineVariableChanges(i Input, tree *syntax.File) variableChanges {
 	c := variableChanges{names: map[string]bool{}}
-	declared := map[string]bool{}
-	syntax.Walk(tree, func(node syntax.Node) bool {
-		if f, ok := node.(*syntax.FuncDecl); ok {
-			declared[f.Name.Value] = true
-		}
-		return true
-	})
 	opaque := func(n syntax.Node) { c.opaque = append(c.opaque, int(n.End().Offset())) }
-	target := func(n syntax.Node, e syntax.ArithmExpr) {
-		word, ok := e.(*syntax.Word)
-		if !ok {
-			opaque(n)
-			return
-		}
-		name, _, _ := strings.Cut(wordText(word), "[")
-		if syntax.ValidName(name) {
-			c.names[name] = true
-		} else {
-			opaque(n)
-		}
-	}
 	syntax.Walk(tree, func(node syntax.Node) bool {
 		switch n := node.(type) {
 		case *syntax.FuncDecl:
+			// 行の中で作った関数は、どこで呼ばれるか追わない。
 			c.functions = append(c.functions, [2]int{int(n.Pos().Offset()), int(n.End().Offset())})
+			opaque(n)
 		case *syntax.WhileClause:
 			c.loops = true
 		case *syntax.ForClause:
@@ -106,86 +93,43 @@ func lineVariableChanges(i Input, tree *syntax.File) variableChanges {
 			for _, a := range n.Args {
 				if a.Name != nil {
 					c.names[a.Name.Value] = true
-				} else if a.Value != nil {
-					if text, ok := claudeLiteral(a.Value); !ok || !strings.HasPrefix(text, "-") && !strings.HasPrefix(text, "+") {
-						opaque(n)
-					}
-				}
-			}
-		case *syntax.CoprocClause:
-			opaque(n)
-		case *syntax.ParamExp:
-			if n.Exp != nil && n.Param != nil && (n.Exp.Op == syntax.AssignUnset || n.Exp.Op == syntax.AssignUnsetOrNull) {
-				if n.Excl {
+				} else if text, ok := claudeLiteral(a.Value); !ok || !strings.HasPrefix(text, "-") {
 					opaque(n)
 				}
+			}
+		case *syntax.CoprocClause, *syntax.ArithmExp, *syntax.ArithmCmd, *syntax.LetClause:
+			opaque(n)
+		case *syntax.ParamExp:
+			if n.Exp != nil && (n.Exp.Op == syntax.AssignUnset || n.Exp.Op == syntax.AssignUnsetOrNull) {
+				opaque(n)
 				c.names[n.Param.Value] = true
-			}
-		case *syntax.BinaryArithm:
-			if strings.HasSuffix(n.Op.String(), "=") && !has([]string{"==", "!=", "<=", ">="}, n.Op.String()) {
-				target(n, n.X)
-			}
-		case *syntax.UnaryArithm:
-			if n.Op == syntax.Inc || n.Op == syntax.Dec {
-				target(n, n.X)
 			}
 		case *syntax.CallExpr:
 			if len(n.Args) == 0 {
 				for _, a := range n.Assigns {
-					if a.Name != nil {
-						c.names[a.Name.Value] = true
-					}
+					c.names[a.Name.Value] = true
 				}
 				return true
 			}
 			words := n.Args
 			name, ok := claudeLiteral(words[0])
-			for ok && len(words) > 1 && has([]string{"builtin", "command"}, name) {
+			for ok && len(words) > 1 && (name == "builtin" || name == "command") {
 				words = words[1:]
 				name, ok = claudeLiteral(words[0])
 			}
 			switch {
-			case !ok || declared[name] || i.shellFunctions[name]:
+			case !ok || i.shellFunctions[name] || has(variableBuiltins, name):
 				opaque(n)
-			case has([]string{"eval", "source", ".", "exec", "builtin", "command", "emulate", "enable", "alias", "autoload", "zparseopts", "vared"}, name):
-				opaque(n)
-			case has([]string{"cd", "pushd", "popd", "chdir"}, name):
-				for _, v := range []string{"PWD", "OLDPWD", "DIRSTACK"} {
-					c.names[v] = true
-				}
-			case name == "trap":
-				// 終了時のトラップは、この行の残りの命令より後に動く。
-				last, literal := claudeLiteral(words[len(words)-1])
-				if len(words) > 2 && (len(words) != 3 || !literal || !has([]string{"EXIT", "0"}, trapSignal(last))) {
+			case name == "printf" || name == "print":
+				if len(words) > 1 && strings.HasPrefix(wordText(words[1]), "-") {
 					opaque(n)
 				}
-			case has([]string{"read", "readarray", "mapfile", "getopts", "printf", "print", "wait", "unset", "let", "typeset", "declare", "local", "export", "readonly", "integer", "float", "set", "unsetenv", "setenv"}, name):
-				if name == "getopts" {
-					c.names["OPTIND"], c.names["OPTARG"] = true, true
-				}
-				if has([]string{"read", "readarray", "mapfile"}, name) {
-					c.names["REPLY"], c.names["MAPFILE"] = true, true
-				}
-				for k, w := range words[1:] {
-					text, literal := claudeLiteral(w)
-					if has([]string{"printf", "print", "wait", "set"}, name) {
-						// 表示する値は変数でもよい。書き込み先（-v・-p の次か、続けて書いた形）だけを見る。
-						before, _ := claudeLiteral(words[k])
-						if before != "-v" && before != "-p" && !strings.HasPrefix(text, "-v") && !strings.HasPrefix(text, "-p") {
-							continue
-						}
-					}
-					if !literal {
-						opaque(n)
-						continue
-					}
-					text, _, _ = strings.Cut(strings.TrimLeft(text, "-+"), "=")
-					text, _, _ = strings.Cut(text, "[")
-					if syntax.ValidName(text) {
-						c.names[text] = true
-						// -vNAME や -aNAME のように続けて書いた形。
-						c.names[text[1:]] = true
-					}
+			case has([]string{"cd", "pushd", "popd", "chdir"}, name):
+				c.names["PWD"], c.names["OLDPWD"] = true, true
+			case name == "trap":
+				// 終了時のトラップは、この行の残りの命令より後に動く。
+				if last := trapSignal(wordText(words[len(words)-1])); len(words) != 3 || last != "EXIT" && last != "0" {
+					opaque(n)
 				}
 			}
 		}
@@ -201,6 +145,8 @@ type variableValue struct {
 	unknown  string
 	note     string
 }
+
+const withheld = " の中身は表示しません"
 
 const (
 	unknownChanges   = "この行の中で値が変わる変数です"
@@ -287,23 +233,19 @@ type variableUse struct {
 	param  *syntax.ParamExp
 	scope  *variableScope // トラップの本文なら、その本文
 	at     int            // scope の中での位置
-	target bool           // 削除・書き込みの対象に使う
-	secret bool           // 認証情報を渡す引数に使う（名前と値がふつうでも隠す）
+	target bool           // 削除・移動・コピー・書き込みなど、ファイルの操作の対象に使う
 }
 
 // variableUses は、tree が読む変数を集める。shift は、scope の行の中での tree の始まり。
 func (i Input) variableUses(tree *syntax.File, scope *variableScope, shift int) []variableUse {
 	var uses []variableUse
 	targets := map[syntax.Node]bool{}
-	credentials := credentialWords(tree, scope.line)
 	syntax.Walk(tree, func(node syntax.Node) bool {
 		switch n := node.(type) {
 		case *syntax.Stmt:
-			if label := unitLabel(n); label == "消す" || label == "書く" {
-				if call, ok := n.Cmd.(*syntax.CallExpr); ok {
-					for _, w := range call.Args {
-						targets[w] = true
-					}
+			if call, ok := n.Cmd.(*syntax.CallExpr); ok {
+				for _, w := range fileOperands(call) {
+					targets[w] = true
 				}
 			}
 			for _, r := range n.Redirs {
@@ -316,7 +258,7 @@ func (i Input) variableUses(tree *syntax.File, scope *variableScope, shift int) 
 			syntax.Walk(n, func(inner syntax.Node) bool {
 				if p, ok := inner.(*syntax.ParamExp); ok && p.Param != nil {
 					offset := int(p.Pos().Offset())
-					uses = append(uses, variableUse{offset: offset, param: p, scope: scope, at: shift + offset, target: target, secret: credentials.all || credentials.words[n]})
+					uses = append(uses, variableUse{offset: offset, param: p, scope: scope, at: shift + offset, target: target})
 				}
 				return true
 			})
@@ -324,7 +266,7 @@ func (i Input) variableUses(tree *syntax.File, scope *variableScope, shift int) 
 		case *syntax.ParamExp:
 			if n.Param != nil {
 				offset := int(n.Pos().Offset())
-				uses = append(uses, variableUse{offset: offset, param: n, scope: scope, at: shift + offset, secret: credentials.all})
+				uses = append(uses, variableUse{offset: offset, param: n, scope: scope, at: shift + offset})
 			}
 		case *syntax.CallExpr:
 			if len(n.Args) < 3 || n.Args[0].Lit() != "trap" {
@@ -352,16 +294,6 @@ func (i Input) variableUses(tree *syntax.File, scope *variableScope, shift int) 
 		}
 		return true
 	})
-	// 1か所で認証情報に使う変数は、同じ行のほかの場所でも隠す。
-	secret := map[string]bool{}
-	for _, use := range uses {
-		if use.secret {
-			secret[use.param.Param.Value] = true
-		}
-	}
-	for n := range uses {
-		uses[n].secret = secret[uses[n].param.Param.Value]
-	}
 	return uses
 }
 
@@ -416,12 +348,15 @@ func (i Input) variableLines(uses []variableUse) []string {
 	secrets := i.secretValues()
 	var lines []string
 	seen := map[string]bool{}
-	names, omitted, count := map[string]bool{}, map[string]bool{}, map[string]int{}
+	names, omitted, elements := map[string]bool{}, map[string]bool{}, map[string]int{}
 	for _, use := range uses {
 		name := use.param.Param.Value
 		if !names[name] && len(names) >= shownVariablesMax {
 			omitted[name] = true
 			continue
+		}
+		if names[name] && !use.target {
+			continue // 対象として出した変数を、ほかの引数で「表示しません」と重ねて書かない
 		}
 		names[name] = true
 		for _, line := range i.useLines(use, secrets) {
@@ -429,12 +364,16 @@ func (i Input) variableLines(uses []variableUse) []string {
 				continue
 			}
 			seen[line] = true
-			// 1つずつ番号で読む配列も、要素の数を抑える（最後の1行は、省いた知らせ）。
-			if count[name]++; count[name] <= shownElementsMax+1 {
-				lines = append(lines, line)
-			} else if count[name] == shownElementsMax+2 {
-				lines = append(lines, "$"+name+" の残りの要素は省きました")
+			// 1つずつ番号で読む配列も、要素の数を抑える。
+			if use.param.Index != nil && wordIndex(use.param) != "@" && wordIndex(use.param) != "*" {
+				if elements[name]++; elements[name] == shownElementsMax+1 {
+					lines = append(lines, "$"+name+" の残りの要素は省きました")
+				}
+				if elements[name] > shownElementsMax {
+					continue
+				}
 			}
+			lines = append(lines, line)
 		}
 	}
 	if len(omitted) > 0 {
@@ -445,15 +384,15 @@ func (i Input) variableLines(uses []variableUse) []string {
 
 func (i Input) useLines(use variableUse, secrets []string) []string {
 	p, name := use.param, use.param.Param.Value
+	if !use.target {
+		return []string{"$" + name + withheld}
+	}
 	if p.Excl {
 		return []string{unknownLine("${!"+name+"}", "別の変数を指す書き方です")}
 	}
 	v := use.scope.lookup(name, use.at)
 	if v.unknown != "" {
 		return []string{unknownLine("$"+name, v.unknown)}
-	}
-	if use.secret && (v.value != "" || len(v.elements) > 0) {
-		return []string{"$" + name + " は認証情報の引数に使うため表示しません"}
 	}
 	if v.elements == nil {
 		return []string{i.valueLine("$"+name, name, v.value, v.note, secrets)}
@@ -463,11 +402,7 @@ func (i Input) useLines(use variableUse, secrets []string) []string {
 	}
 	index := "0" // $a は ${a[0]} と同じ
 	if p.Index != nil {
-		word, ok := p.Index.(*syntax.Word)
-		if !ok {
-			return []string{unknownLine("$"+name, "配列のどの要素かを確かめられません")}
-		}
-		index = wordText(word)
+		index = wordIndex(p)
 	}
 	if index != "@" && index != "*" {
 		n, err := strconv.Atoi(index)
@@ -492,6 +427,30 @@ func (i Input) useLines(use variableUse, secrets []string) []string {
 		lines = append(lines, fmt.Sprintf("$%s はほかに %d 個の要素があります", name, len(keys)-shownElementsMax))
 	}
 	return lines
+}
+
+// wordIndex は、配列の添字に書いた文字（式なら空）。
+func wordIndex(p *syntax.ParamExp) string {
+	word, ok := p.Index.(*syntax.Word)
+	if !ok {
+		return ""
+	}
+	return wordText(word)
+}
+
+// fileOperands は、ファイルを消す・動かす・書く命令の引数（命令の名前より後ろの単語）。
+func fileOperands(call *syntax.CallExpr) []*syntax.Word {
+	for n, w := range call.Args {
+		name := filepath.Base(w.Lit())
+		label := commandLabels[name]
+		if label == "消す" || label == "書く" || name == "find" && unitLabel(&syntax.Stmt{Cmd: call}) == "消す" {
+			return call.Args[n+1:]
+		}
+		if text := w.Lit(); !labelPrefixes[name] && !strings.HasPrefix(text, "-") && !strings.Contains(wordText(w), "=") {
+			return nil // 前に置けるのは sudo・env とその指定だけ
+		}
+	}
+	return nil
 }
 
 // variableCallSource は、変数を読む命令の、行に書かれたままの文字。展開した引数には、行の途中で
@@ -527,8 +486,8 @@ func (i Input) valueLine(shown, name, value, note string, secrets []string) stri
 	if value == "" {
 		return withNotes() + " は空です（何も入っていません）"
 	}
-	if secretVariableName(name) || i.secretVariableValue(value, secrets) {
-		return withNotes() + " は秘密の値の可能性があるため表示しません"
+	if !i.pathValue(value) || secretVariableName(name) || i.secretVariableValue(value, secrets) {
+		return shown + withheld
 	}
 	text, escaped, cut := displayValue(value)
 	if cut > 0 {
