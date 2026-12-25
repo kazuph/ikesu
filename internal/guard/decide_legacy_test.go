@@ -67,7 +67,7 @@ func authorizeLegacy(_ Config, root string, i Input, via string, errOut io.Write
 			v.spaceGrants = grants
 			impact, ok := spaceGrantImpact(i, v)
 			if !ok {
-				fmt.Fprintln(errOut, "❌ 実行を停止しました: スペース許可の対象が変わりました")
+				fmt.Fprintln(errOut, "❌ 実行を停止しました: 対象の範囲を確かめられません")
 				return false
 			}
 			v.spaceImpact = impact.text()
@@ -197,7 +197,7 @@ func authorizeLegacy(_ Config, root string, i Input, via string, errOut io.Write
 	}
 	impact, counted := countImpact()
 	if !counted {
-		fmt.Fprintln(errOut, "❌ 実行を停止しました: スペース許可の対象が変わりました")
+		fmt.Fprintln(errOut, "❌ 実行を停止しました: 対象の範囲を確かめられません")
 		return false
 	}
 	if text := impact.text(); text != "" {
@@ -215,7 +215,7 @@ func authorizeLegacy(_ Config, root string, i Input, via string, errOut io.Write
 		}
 		body += scriptsText(impact.scripts)
 	}
-	d, e := await(api.DecisionCreateParams{Kind: "command_guard", Title: approvalTitle(i, v), Body: &body, AllowText: true, GuardExecution: approvedInvocationClaim(i), GuardExecutions: lineApprovalClaims(i), Origin: &api.DecisionOrigin{OutsidePane: m.OutsidePane, PaneID: m.Pane, Agent: m.Agent, Cwd: i.redact(i.Cwd), Command: i.redact(command), TargetCommand: targetCommand, Reason: i.redact(reason), GuardRule: v.Rule, GuardReason: i.redact(v.Reason), NoGrantReason: noGrantReason(v), CommandUnits: i.commandUnits(command)}, Options: decisionOptions(v, classes...), GuardGrantClasses: classes, TimeoutMS: &ms}, timeout)
+	d, e := await(api.DecisionCreateParams{Kind: "command_guard", Title: approvalTitle(i, v), Body: &body, AllowText: true, GuardExecution: approvedInvocationClaim(i), GuardExecutions: lineApprovalClaims(i), Origin: &api.DecisionOrigin{OutsidePane: m.OutsidePane, PaneID: m.Pane, Agent: m.Agent, Cwd: i.redact(i.Cwd), Command: i.redact(command), TargetCommand: targetCommand, Reason: i.redact(reason), GuardRule: v.Rule, GuardReason: i.redact(v.Reason), NoGrantReason: noGrantReason(classes), CommandUnits: i.commandUnits(command)}, Options: decisionOptions(v, classes...), GuardGrantClasses: classes, TimeoutMS: &ms}, timeout)
 	if e != nil {
 		if d.DecisionID != "" {
 			// 判断待ちは作れた（人の画面に出た可能性がある）が、返事を待つ間に通信が切れた。
@@ -256,7 +256,7 @@ func authorizeLegacy(_ Config, root string, i Input, via string, errOut io.Write
 	if d.IsApproval() {
 		changed := impact.changed()
 		if now, ok := countImpact(); !ok {
-			changed = append(changed, "スペース許可の対象範囲")
+			changed = append(changed, "対象の範囲")
 		} else {
 			changed = append(changed, impact.added(now)...)
 		}

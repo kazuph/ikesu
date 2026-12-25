@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -153,7 +154,7 @@ func selfConn(t *testing.T) net.Conn {
 }
 
 // 2026-12-24: Ikesu.app の窓で押した承認（1日許可を含む）は、ペイン・job の外からなら受ける。
-// スペース許可は、今までどおり画面と登録済みブリッジからだけ受ける。
+// スペース許可も受ける（2026-12-25）。ただし、本物の guard が作った判断待ちに限る。
 func TestGuardDesktopAppApproves(t *testing.T) {
 	f := newApproverFixture(t)
 	store, err := f.s.db()
@@ -184,7 +185,8 @@ func TestGuardDesktopAppApproves(t *testing.T) {
 		}
 	}
 	for name, err := range map[string]*api.Error{
-		"space grant":       answer(f.detached, "space_1h", true),
+		"unproved grant":    answer(f.detached, "space_1h", false),
+		"grant in a pane":   answer(f.child, "space_1h", true),
 		"unproved approval": answer(f.detached, "approve", false),
 		"app in a pane":     answer(f.child, "approve", true),
 		"orphan of a pane":  answer(f.orphan, "approve", true),
@@ -192,6 +194,40 @@ func TestGuardDesktopAppApproves(t *testing.T) {
 		if err == nil || err.Code != "permission_denied" {
 			t.Fatalf("%s accepted: %+v", name, err)
 		}
+	}
+	// The app may delegate; this raw decision has no authenticated space.
+	if err := answer(f.detached, "space_1h", true); err == nil || err.Code != api.ErrInvalidRequest {
+		t.Fatalf("a grant without an authenticated space: %+v", err)
+	}
+}
+
+// ペインの中からは、任せる選択肢も、任せる返事をしたことも見えない（2026-12-25 店長の決定）。
+func TestGuardDelegationHiddenFromPanes(t *testing.T) {
+	f := newApproverFixture(t)
+	option := api.GuardSpace20m
+	d := api.Decision{Kind: "command_guard", Status: "pending", GuardSpace: &api.GuardSpaceDecision{Classes: []string{"l3.rm-paths"}}, Options: []api.DecisionOption{
+		{ID: "approve", Role: "approve"}, {ID: option, Label: "20分任せる", Role: "approve"}, {ID: "reject", Role: "reject"}}}
+	answered := d
+	answered.Status, answered.Answer = "answered", &api.DecisionAnswer{OptionID: &option}
+	for name, tc := range map[string]struct {
+		peer   int
+		hidden bool
+	}{"a pane": {f.child, true}, "an orphan of a pane": {f.orphan, true}, "outside": {f.detached, false}} {
+		for _, in := range []api.Decision{d, answered} {
+			got := f.s.guardDecisionForPeer(in, tc.peer)
+			env := f.s.guardEventForPeer(api.EventEnvelope{Event: "decision_resolved", Data: api.MarshalParams(in)}, tc.peer)
+			for _, text := range []string{string(api.MarshalParams(got)), string(env.Data)} {
+				if strings.Contains(text, "space_") == tc.hidden || strings.Contains(text, "任せる") == tc.hidden || strings.Contains(text, "l3.") == tc.hidden {
+					t.Fatalf("%s sees %s", name, text)
+				}
+			}
+			if in.Answer != nil && !got.IsApproval() {
+				t.Fatalf("%s no longer sees the approval: %+v", name, got)
+			}
+		}
+	}
+	if *answered.Answer.OptionID != option {
+		t.Fatal("the stored answer changed")
 	}
 }
 

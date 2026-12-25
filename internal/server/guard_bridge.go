@@ -184,15 +184,33 @@ func withoutDayAllow(options []api.DecisionOption) []api.DecisionOption {
 	return slices.DeleteFunc(slices.Clone(options), func(o api.DecisionOption) bool { return o.ID == "day_allow" })
 }
 
+// guardDecisionForPeer は、ペイン・job の中から見た判断待ちでは、任せる選択肢と、任せる返事を
+// したことを見せない（AI には、承認されたことだけが分かる。2026-12-25 店長の決定）。
 func (s *Server) guardDecisionForPeer(d api.Decision, peer int) api.Decision {
-	if d.Kind == "command_guard" && d.Status == "pending" && slices.ContainsFunc(d.Options, isSpaceOption) && !s.guardBridgeMatches(peer) {
-		return withoutSpaceOptions(d)
+	if d.Kind != "command_guard" || !slices.ContainsFunc(d.Options, isSpaceOption) || s.guardBridgeMatches(peer) {
+		return d
 	}
-	return d
+	// The guard that waits for this answer runs in the pane too.
+	if g := d.GuardSpace; g != nil && g.Owner > 1 && guardAncestors(peer)[g.Owner] == g.ProcessStart {
+		return d
+	}
+	if prov, err := s.guardProvenance(peer); err == nil && prov.pane == 0 && !prov.inJob {
+		return d
+	}
+	if a := d.Answer; a != nil && a.OptionID != nil && api.GuardSpaceDuration(*a.OptionID) > 0 {
+		answer, approve := *a, "approve"
+		answer.OptionID = &approve
+		if len(answer.OptionIDs) > 0 {
+			answer.OptionIDs = []string{approve}
+		}
+		d.Answer = &answer
+	}
+	d.GuardSpace = nil
+	return withoutSpaceOptions(d)
 }
 
 func (s *Server) guardEventForPeer(env api.EventEnvelope, peer int) api.EventEnvelope {
-	if env.Event == "decision_created" {
+	if strings.HasPrefix(env.Event, "decision_") {
 		var d api.Decision
 		if json.Unmarshal(env.Data, &d) == nil && d.Kind == "command_guard" {
 			env.Data = api.MarshalParams(s.guardDecisionForPeer(d, peer))

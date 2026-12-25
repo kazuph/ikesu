@@ -28,58 +28,77 @@ func spaceAsks(i Input, v Verdict) []spaceAsk {
 	return []spaceAsk{makeSpaceAsk(i, v, grantKey{v.TempKey, v.DayKey})}
 }
 
-// spaceClasses は、確認でスペース許可を出せる class。L3 の行（L3 の ask を1つでも含む行）には
-// 出さない（L3 は毎回聞く。2026-12-14 店長の決定）。
+// spaceNeed は、行を任せるのに要る許可の1つ。ask が nil なら、行全体のティアの分。
+type spaceNeed struct {
+	class string
+	ask   *spaceAsk
+}
+
+// spaceNeeds は、行の ask を全部任せるのに要る許可。L1 は聞かないので要らない。L3 の ask は、
+// 規則ごとの短い許可（最長30分）の class にして、L2 までの長い許可では通さない。
+func spaceNeeds(i Input, v Verdict) []spaceNeed {
+	var needs []spaceNeed
+	danger := false
+	asks := spaceAsks(i, v)
+	for k := range asks {
+		ask := &asks[k]
+		switch ask.tier {
+		case TierL1:
+			continue
+		case TierL2:
+			class := ask.class
+			if class == "" {
+				class = ask.rule
+			}
+			if !api.GuardGrantClass(class) {
+				class = "l2." + class
+			}
+			needs = append(needs, spaceNeed{class, ask})
+		default:
+			danger = true
+			needs = append(needs, spaceNeed{api.GuardShortClass(ask.rule), ask})
+		}
+	}
+	// 行のティアだけが L3 のとき（個々の ask では言い表せない理由）も、短い許可を求める。
+	if !danger && v.effectiveTier() == TierL3 {
+		needs = append(needs, spaceNeed{api.GuardShortClass(v.tierRuleName()), nil})
+	}
+	return needs
+}
+
+// spaceClasses は、確認で出すスペース許可（任せる）の class。どの確認にも出す（2026-12-25
+// 店長の決定）。スペースを確かめられないとき（ペインの外など）だけは、任せる先が無いので出せない。
 func spaceClasses(i Input, v Verdict, m Marker) []string {
 	identity := i.SpaceIdentity
 	if m.OutsidePane || identity == nil || !identity.Match ||
-		identity.WorkspaceID == "" || identity.WorkspaceGeneration == "" || !offersGrants(v.Tier) {
+		identity.WorkspaceID == "" || identity.WorkspaceGeneration == "" {
 		return nil
 	}
 	var classes []string
-	for _, ask := range spaceAsks(i, v) {
-		if ask.tier == TierL1 {
-			continue
-		}
-		if ask.tier == TierL3 {
+	for _, need := range spaceNeeds(i, v) {
+		if !api.GuardGrantClass(need.class) {
 			return nil
 		}
-		class := ask.class
-		if class == "" {
-			class = ask.rule
-		}
-		if !api.GuardGrantClass(class) {
-			return nil
-		}
-		if !slices.Contains(classes, class) {
-			classes = append(classes, class)
+		if !slices.Contains(classes, need.class) {
+			classes = append(classes, need.class)
 		}
 	}
 	slices.Sort(classes)
 	return classes
 }
 
-// matchSpaceGrants は、行の ask を全部覆うスペース許可。L3 の行・L3 の ask は、許可があっても
-// 覆わない（L3 は毎回聞く。この変更の前に記録した許可も L3 には効かせない）。
+// matchSpaceGrants は、行の ask を全部覆うスペース許可。L3 の ask を覆うのは、L3 用の class の
+// 許可（最長30分）だけで、L2 までの許可や、以前に記録した許可は覆わない。
 func matchSpaceGrants(root string, i Input, v Verdict, classes []string, now time.Time) []api.GuardSpaceGrant {
-	if len(classes) == 0 || !offersGrants(v.Tier) {
+	if len(classes) == 0 {
 		return nil
 	}
 	var grants []api.GuardSpaceGrant
 	seen := map[string]bool{}
-	for _, ask := range spaceAsks(i, v) {
-		if ask.tier == TierL1 {
-			continue
-		}
-		if ask.tier == TierL3 {
-			return nil
-		}
-		class := ask.class
-		if class == "" {
-			class = ask.rule
-		}
+	for _, need := range spaceNeeds(i, v) {
+		class, ask := need.class, need.ask
 		index := slices.IndexFunc(i.SpaceIdentity.SpaceGrants, func(g api.GuardSpaceGrant) bool {
-			return g.Class == class && g.Expires.After(now)
+			return g.Class == class && g.Expires.After(now) && api.GuardSpaceDurationAllowed([]string{class}, g.Expires.Sub(now))
 		})
 		if index != -1 {
 			if !seen[class] {
@@ -88,7 +107,7 @@ func matchSpaceGrants(root string, i Input, v Verdict, classes []string, now tim
 			}
 			continue
 		}
-		if ask.tier == TierL2 {
+		if ask != nil && ask.tier == TierL2 {
 			individual := Verdict{Decision: "ask", Tier: TierL2, TempKey: ask.key.Temp, DayKey: ask.key.Day}
 			if applyGrants(root, individual, now).Decision == "allow" {
 				continue
@@ -105,7 +124,7 @@ func matchSpaceGrants(root string, i Input, v Verdict, classes []string, now tim
 func spaceGrantImpact(i Input, v Verdict) (commandImpact, bool) {
 	var impact commandImpact
 	for _, ask := range spaceAsks(i, v) {
-		if ask.class != "rm" && ask.class != "mv" {
+		if ask.tier == TierL3 || ask.class != "rm" && ask.class != "mv" {
 			continue
 		}
 		input := ask.input

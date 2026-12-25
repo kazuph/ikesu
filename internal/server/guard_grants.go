@@ -95,7 +95,7 @@ func (s *Server) loadGuardGrants() error {
 			}
 			meta := d.GuardSpace
 			duration := api.GuardSpaceDuration(*d.Answer.OptionID)
-			if duration > 0 && meta.WorkspaceID == g.WorkspaceID && meta.WorkspaceGeneration == g.WorkspaceGeneration &&
+			if api.GuardSpaceDurationAllowed(meta.Classes, duration) && meta.WorkspaceID == g.WorkspaceID && meta.WorkspaceGeneration == g.WorkspaceGeneration &&
 				slices.Contains(meta.Classes, g.Class) && g.Expires.Equal(time.UnixMilli(d.Answer.AnsweredUnixMS).Add(duration)) {
 				g.Created = time.UnixMilli(d.Answer.AnsweredUnixMS).UTC()
 				active = append(active, g)
@@ -288,6 +288,9 @@ func (s *Server) answerGuardDecision(store *dispatch.Store, before api.Decision,
 	projected.Status, projected.Answer = "answered", &answer
 	if !projected.IsApproval() || len(answer.OptionIDs) > 1 {
 		return api.Decision{}, &api.Error{Code: api.ErrInvalidRequest, Message: "space grant requires an approval option"}
+	}
+	if before.GuardSpace != nil && !api.GuardSpaceDurationAllowed(before.GuardSpace.Classes, duration) {
+		return api.Decision{}, &api.Error{Code: api.ErrInvalidRequest, Message: "this command cannot be granted for that long"}
 	}
 	if err := s.guardAnswerSpace(before, answer, duration); err != nil {
 		return api.Decision{}, err

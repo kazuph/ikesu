@@ -322,8 +322,8 @@ func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientCon
 				s.mu.Lock()
 				attached := display != nil && s.clients[display]
 				s.mu.Unlock()
-				if !(attached && matchingExecutable(req.PeerPID, s.executable)) && !s.guardBridgeMatches(req.PeerPID) {
-					return api.Failure(req.ID, "permission_denied", "space grants require an attached display or a registered bridge")
+				if !(attached && matchingExecutable(req.PeerPID, s.executable)) && !req.DesktopApp && !signed && !s.guardBridgeMatches(req.PeerPID) {
+					return api.Failure(req.ID, "permission_denied", "space grants require an attached display, Ikesu.app or a registered bridge")
 				}
 			}
 		}
@@ -456,7 +456,7 @@ func (s *Server) serveDecisionWait(ctx context.Context, conn net.Conn, req *api.
 		var resp api.Response
 		var changed, stopped <-chan struct{}
 		if !s.app.DoContext(ctx, func() {
-			resp = s.decisionRequest(&api.Request{ID: req.ID, Method: api.MethodDecisionGet, Params: api.MarshalParams(api.DecisionTargetParams{DecisionID: p.DecisionID})})
+			resp = s.decisionRequest(&api.Request{ID: req.ID, Method: api.MethodDecisionGet, PeerPID: req.PeerPID, Params: api.MarshalParams(api.DecisionTargetParams{DecisionID: p.DecisionID})})
 			changed = s.decisions.changed
 			stopped = s.decisions.stopped
 		}) {
@@ -491,7 +491,7 @@ func (s *Server) serveDecisionWait(ctx context.Context, conn net.Conn, req *api.
 			continue
 		case <-timeout:
 			if !s.app.DoContext(ctx, func() {
-				resp = s.decisionRequest(&api.Request{ID: req.ID, Method: api.MethodDecisionGet, Params: api.MarshalParams(api.DecisionTargetParams{DecisionID: p.DecisionID})})
+				resp = s.decisionRequest(&api.Request{ID: req.ID, Method: api.MethodDecisionGet, PeerPID: req.PeerPID, Params: api.MarshalParams(api.DecisionTargetParams{DecisionID: p.DecisionID})})
 			}) {
 				return
 			}
