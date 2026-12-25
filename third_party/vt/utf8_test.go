@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -60,6 +61,35 @@ func TestLastCharacterIsFlushedWhenTheWriteEnds(t *testing.T) {
 	for x, want := range []string{"h", "i"} {
 		if cell := term.CellAt(x, 0); cell == nil || cell.Content != want {
 			t.Errorf("cell %d: got %v, want %q", x, cell, want)
+		}
+	}
+}
+
+// A write can end inside a character. The cluster before it waits for the rest,
+// so the screen is the same as with one write, for whole and for broken UTF-8.
+func TestClusterWaitsForACharacterCutByTheWriteEnd(t *testing.T) {
+	for name, input := range map[string]string{
+		"combining mark":  "e\u0301x",
+		"kana voicing":    "\u304b\u3099x",
+		"broken sequence": "\u06dd\xdb0x",
+	} {
+		for cut := 1; cut < len(input); cut++ {
+			if utf8.RuneStart(input[cut]) && input[cut] >= 0x80 {
+				continue // between two whole characters the write end still flushes
+			}
+			whole, pieces := newTestTerminal(t, 10, 1), newTestTerminal(t, 10, 1)
+			whole.WriteString(input)
+			pieces.WriteString(input[:cut])
+			pieces.WriteString(input[cut:])
+			if a, b := whole.CursorPosition(), pieces.CursorPosition(); a != b {
+				t.Errorf("%s cut at %d: cursor %v in one write, %v in pieces", name, cut, a, b)
+			}
+			for x := range 4 {
+				a, b := whole.CellAt(x, 0), pieces.CellAt(x, 0)
+				if (a == nil) != (b == nil) || a != nil && a.Content != b.Content {
+					t.Errorf("%s cut at %d: cell %d is %v in one write, %v in pieces", name, cut, x, a, b)
+				}
+			}
 		}
 	}
 }
