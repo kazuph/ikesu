@@ -11540,6 +11540,87 @@
       "configs": [
         "linux/amd64"
       ]
+    },
+    {
+      "id": "MACHINE-RESOURCES",
+      "area": "診断",
+      "packages": [
+        "internal/machinestat",
+        "internal/server",
+        "internal/client",
+        "internal/render"
+      ],
+      "entry": [
+        "internal/machinestat.(*Sampler).Sample"
+      ],
+      "state_change": "自分のマシンの CPU・メモリ・ディスク・GPU の使用状況を読み、対応する画面へ送る（読むだけで、マシンの状態は変えない）",
+      "properties": [
+        "測れない値は不明とし、前の値を残さない",
+        "応答しない計測を重ねて始めず、遅れて届いた答えを使わない",
+        "対応しない画面には送らず、設定で消した後の計測は届かない",
+        "計測が途絶えるか接続し直したら、画面は前の数字を出さない",
+        "桁が変わっても、数字の位置と行数は変わらない"
+      ],
+      "class": "tested",
+      "evidence": [
+        {
+          "kind": "go-test",
+          "ref": "internal/machinestat.TestSampleMeasuresThisMachine"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/machinestat.TestFirstCPUMeasurementWaitsForNewCounters"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/machinestat.TestFailingGPUQueryIsUnknown"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/machinestat.TestProbeDropsLateAnswers"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/server.TestMachineResourcesReachDisplays"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/server.TestMachineScriptReplacesResources"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/server.TestResourceStateFollowsDisplays"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/client.TestMachineResourcesAreNeverOld"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/client.TestMachineResourcesFromRealServers"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/render.TestMachineResourceRowsKeepTheirPlaces"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/render.TestUnknownMachineResourcesShowNoNumbers"
+        },
+        {
+          "kind": "ci",
+          "ref": "test"
+        }
+      ],
+      "limits": [
+        "darwin の Mach の呼び出しは CI の go テストでは走らず、mini で試す",
+        "internal/server・internal/client の試験は CI ではなく mini でのみ走る",
+        "NVIDIA の実機の値は自動の試験では確かめない（nvidia-smi の出力を真似た試験だけ）"
+      ],
+      "residual_risk": "nvidia-smi の出力の形や Mach の構造体の並びが変わると、値が不明になるか誤る。検出は mini の試験と目視に頼る",
+      "configs": [
+        "linux/amd64"
+      ]
     }
   ],
   "exclusions": [

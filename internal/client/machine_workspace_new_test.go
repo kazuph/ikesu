@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/kazuph/ikesu/internal/endpoint"
@@ -40,7 +41,8 @@ func TestOnlineMachineNewButtonRequestsWorkspace(t *testing.T) {
 		if err := m.input(mouseEvent(t, click)); err != nil {
 			t.Fatal(err)
 		}
-		q := remote.connection.queue
+		// The paint also asked the machine to measure itself.
+		q := slices.DeleteFunc(slices.Clone(remote.connection.queue), func(m msg) bool { return m.Type == endpoint.MachineResources })
 		if len(q) != 2 || q[0].Type != "resize" || q[1].Type != "workspace_new" {
 			t.Fatalf("new button did not request a remote workspace: %+v", q)
 		}
