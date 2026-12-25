@@ -698,8 +698,8 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         return BrowserPaneViewController.keysDropped(in: window)
     }
 
-    /// ⌘W. Someone typing in the terminal means another thing by it, so only a
-    /// focused browser loses a tab; from the terminal nothing closes.
+    /// ⌘W. Someone typing in the terminal did not mean to close a page, so only
+    /// a focused browser loses a tab; from the terminal nothing happens.
     @discardableResult
     func closeBrowserTabIfFocused() -> Bool {
         guard browserHoldsKeys else { return false }
