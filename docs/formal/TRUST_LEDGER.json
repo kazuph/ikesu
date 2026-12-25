@@ -494,6 +494,13 @@
       "text": "b7435f0e31172836c581d7cc2e2d5267f60654036156f4d65ffa71d03c3e2d44"
     },
     {
+      "kind": "assembly",
+      "path": "internal/machinestat/stat_darwin.s",
+      "decl": "",
+      "ordinal": 0,
+      "text": "f6816dce8a01b5d4f4e64dc0a16629745ed8cb7cf47c93f463cad7e2d37a37b6"
+    },
+    {
       "kind": "cgo-directive",
       "path": "internal/approver/keychain_darwin.go",
       "decl": "(package)",
@@ -534,6 +541,20 @@
       "decl": "(package)",
       "ordinal": 6,
       "text": "go:cgo_import_dynamic ikesu_approver_CFRelease CFRelease \"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation\""
+    },
+    {
+      "kind": "cgo-directive",
+      "path": "internal/machinestat/stat_darwin.go",
+      "decl": "(package)",
+      "ordinal": 1,
+      "text": "go:cgo_import_dynamic ikesu_machinestat_mach_host_self mach_host_self \"/usr/lib/libSystem.B.dylib\""
+    },
+    {
+      "kind": "cgo-directive",
+      "path": "internal/machinestat/stat_darwin.go",
+      "decl": "(package)",
+      "ordinal": 2,
+      "text": "go:cgo_import_dynamic ikesu_machinestat_host_statistics64 host_statistics64 \"/usr/lib/libSystem.B.dylib\""
     },
     {
       "kind": "golangci-exclusion",
@@ -744,6 +765,13 @@
       "decl": "syscall_syscall9",
       "ordinal": 1,
       "text": "go:linkname syscall_syscall9 syscall.syscall9"
+    },
+    {
+      "kind": "linkname",
+      "path": "internal/machinestat/stat_darwin.go",
+      "decl": "syscall_syscall6",
+      "ordinal": 1,
+      "text": "go:linkname syscall_syscall6 syscall.syscall6"
     },
     {
       "kind": "nolint",
@@ -1321,6 +1349,13 @@
     },
     {
       "kind": "unsafe-import",
+      "path": "internal/machinestat/stat_darwin.go",
+      "decl": "import",
+      "ordinal": 1,
+      "text": "\"unsafe\""
+    },
+    {
+      "kind": "unsafe-import",
       "path": "internal/monitor/process_darwin.go",
       "decl": "import",
       "ordinal": 1,
@@ -1549,6 +1584,20 @@
       "decl": "PeerIdentityOf",
       "ordinal": 4,
       "text": "unsafe.Sizeof SAFETY: 返却されたバイト数を固定長配列の実サイズと比較してから PID と世代を読む。\nerrno != 0 || size != uint32(unsafe.Sizeof(token)) || int(token[5]) != pid || token[7] == 0"
+    },
+    {
+      "kind": "unsafe-use",
+      "path": "internal/machinestat/stat_darwin.go",
+      "decl": "hostStatistics",
+      "ordinal": 1,
+      "text": "unsafe.Pointer SAFETY: a non-empty array whose length in 32-bit words is passed as count.\nstatus, _, _ := syscall_syscall6(hostStatistics64Addr, hostPort(), flavor, uintptr(unsafe.Pointer(\u0026words[0])), uintptr(unsafe.Pointer(\u0026count)), 0, 0)"
+    },
+    {
+      "kind": "unsafe-use",
+      "path": "internal/machinestat/stat_darwin.go",
+      "decl": "hostStatistics",
+      "ordinal": 2,
+      "text": "unsafe.Pointer SAFETY: a live uint32 the synchronous call reads and updates.\nstatus, _, _ := syscall_syscall6(hostStatistics64Addr, hostPort(), flavor, uintptr(unsafe.Pointer(\u0026words[0])), uintptr(unsafe.Pointer(\u0026count)), 0, 0)"
     },
     {
       "kind": "unsafe-use",
@@ -2987,14 +3036,14 @@
         "path": "internal/client/machine_connections.go",
         "decl": "machineClient.event",
         "ordinal": 13,
-        "text": "e.connection.enqueue(msg{Type: \"rendered\", Rendered: regions, FocusEpoch: e.epoch})"
+        "text": "m.paint()"
       },
       {
         "kind": "discarded-error",
         "path": "internal/client/machine_connections.go",
         "decl": "machineClient.event",
         "ordinal": 14,
-        "text": "m.paint()"
+        "text": "e.connection.enqueue(msg{Type: \"rendered\", Rendered: regions, FocusEpoch: e.epoch})"
       },
       {
         "kind": "discarded-error",
@@ -3008,14 +3057,14 @@
         "path": "internal/client/machine_connections.go",
         "decl": "machineClient.event",
         "ordinal": 16,
-        "text": "e.connection.enqueue(msg{Type: \"preferences_error\", Reason: err.Error()})"
+        "text": "m.paint()"
       },
       {
         "kind": "discarded-error",
         "path": "internal/client/machine_connections.go",
         "decl": "machineClient.event",
         "ordinal": 17,
-        "text": "m.paint()"
+        "text": "e.connection.enqueue(msg{Type: \"preferences_error\", Reason: err.Error()})"
       },
       {
         "kind": "discarded-error",
@@ -3050,6 +3099,13 @@
         "path": "internal/client/machine_connections.go",
         "decl": "machineClient.event",
         "ordinal": 21,
+        "text": "m.paint()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/client/machine_connections.go",
+        "decl": "machineClient.event",
+        "ordinal": 22,
         "text": "m.paint()"
       },
       {
@@ -10578,6 +10634,20 @@
         "decl": "TestManagedSSHPrivateConfigPreservesUserKeepaliveAndCleansUp",
         "ordinal": 1,
         "text": "result 2 of os.ReadFile(path)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/machinestat/stat_darwin.go",
+        "decl": "hostPort",
+        "ordinal": 2,
+        "text": "result 3 of syscall_syscall6(machHostSelfAddr, 0, 0, 0, 0, 0, 0)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/machinestat/stat_darwin.go",
+        "decl": "hostStatistics",
+        "ordinal": 2,
+        "text": "result 3 of syscall_syscall6(hostStatistics64Addr, hostPort(), flavor, uintptr(unsafe.Pointer(\u0026words[0])), uintptr(unsafe.Pointer(\u0026count)), 0, 0)"
       },
       {
         "kind": "discarded-result",
@@ -21515,6 +21585,22 @@
       },
       {
         "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/machinestat",
+        "function": "cpuTicks",
+        "fingerprint": "07e170cd8fa0db32",
+        "message": "may require checklocks annotation for Mutex, used with lock held 92% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/machinestat",
+        "function": "cpuTicks",
+        "fingerprint": "3430fa889e46af9d",
+        "message": "may require checklocks annotation for Mutex, used with lock held 100% of the time",
+        "count": 2
+      },
+      {
+        "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/plugin",
         "function": "Engine",
         "fingerprint": "e687595ba8401d71",
@@ -21926,6 +22012,14 @@
         "package": "github.com/kazuph/ikesu/internal/server",
         "function": "peerPoller",
         "fingerprint": "be7861276e30890d",
+        "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "resourceState",
+        "fingerprint": "fdd83048eb3f8a14",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
         "count": 1
       },
@@ -25988,6 +26082,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/render",
+        "function": "TestBusyGPUIsMarkedAlone",
+        "fingerprint": "7574d820202a9920",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `gpuItems()` in position 0 - \u003c位置\u003e: result 0 of `gpuItems()` sliced into",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/render",
         "function": "TestCommandHintsDrawnOnCardsAndHeadings",
         "fingerprint": "ab00c1133ccfcd3f",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `lines` returned from `sidebarText()` in position 0 - \u003c位置\u003e: result 0 of `sidebarText()` sliced into via the assignment(s): - `sidebarText(...)` to `plain` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
@@ -28744,6 +28846,14 @@
         "package": "github.com/kazuph/ikesu/internal/server",
         "function": "peerPoller",
         "fingerprint": "be7861276e30890d",
+        "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "resourceState",
+        "fingerprint": "fdd83048eb3f8a14",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
         "count": 1
       },
@@ -32814,6 +32924,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/render",
+        "function": "TestBusyGPUIsMarkedAlone",
+        "fingerprint": "7574d820202a9920",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `gpuItems()` in position 0 - \u003c位置\u003e: result 0 of `gpuItems()` sliced into",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/render",
         "function": "TestCommandHintsDrawnOnCardsAndHeadings",
         "fingerprint": "ab00c1133ccfcd3f",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `lines` returned from `sidebarText()` in position 0 - \u003c位置\u003e: result 0 of `sidebarText()` sliced into via the assignment(s): - `sidebarText(...)` to `plain` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
@@ -35035,6 +35153,8 @@
         "internal/client/machine_render.go",
         "internal/client/machine_render_error_test.go",
         "internal/client/machine_resize_test.go",
+        "internal/client/machine_resources.go",
+        "internal/client/machine_resources_test.go",
         "internal/client/machine_right.go",
         "internal/client/machine_right_test.go",
         "internal/client/machine_selection.go",
@@ -35560,6 +35680,12 @@
         "internal/machine/sync_progress_test.go",
         "internal/machine/upgrade.go"
       ],
+      "github.com/kazuph/ikesu/internal/machinestat": [
+        "internal/machinestat/disk.go",
+        "internal/machinestat/machinestat.go",
+        "internal/machinestat/machinestat_test.go",
+        "internal/machinestat/stat_darwin.go"
+      ],
       "github.com/kazuph/ikesu/internal/model": [
         "internal/model/apply.go",
         "internal/model/apply_layout_replace_test.go",
@@ -35746,6 +35872,8 @@
         "internal/render/koi_vertical_test.go",
         "internal/render/machine_collapse_test.go",
         "internal/render/machine_grouping_test.go",
+        "internal/render/machine_resources.go",
+        "internal/render/machine_resources_test.go",
         "internal/render/machine_right.go",
         "internal/render/machine_right_rule_row_test.go",
         "internal/render/machine_sidebar_balance_test.go",
@@ -36195,6 +36323,8 @@
         "internal/server/letta_packet_test.go",
         "internal/server/listeners.go",
         "internal/server/loop_stall.go",
+        "internal/server/machine_resources.go",
+        "internal/server/machine_resources_test.go",
         "internal/server/mail.go",
         "internal/server/mail_ack_shutdown_test.go",
         "internal/server/mail_agent_gate_test.go",
@@ -37102,6 +37232,8 @@
         "internal/client/machine_render.go",
         "internal/client/machine_render_error_test.go",
         "internal/client/machine_resize_test.go",
+        "internal/client/machine_resources.go",
+        "internal/client/machine_resources_test.go",
         "internal/client/machine_right.go",
         "internal/client/machine_right_test.go",
         "internal/client/machine_selection.go",
@@ -37621,6 +37753,13 @@
         "internal/machine/sync_progress_test.go",
         "internal/machine/upgrade.go"
       ],
+      "github.com/kazuph/ikesu/internal/machinestat": [
+        "internal/machinestat/disk.go",
+        "internal/machinestat/machinestat.go",
+        "internal/machinestat/machinestat_test.go",
+        "internal/machinestat/stat_linux.go",
+        "internal/machinestat/stat_linux_test.go"
+      ],
       "github.com/kazuph/ikesu/internal/model": [
         "internal/model/apply.go",
         "internal/model/apply_layout_replace_test.go",
@@ -37806,6 +37945,8 @@
         "internal/render/koi_vertical_test.go",
         "internal/render/machine_collapse_test.go",
         "internal/render/machine_grouping_test.go",
+        "internal/render/machine_resources.go",
+        "internal/render/machine_resources_test.go",
         "internal/render/machine_right.go",
         "internal/render/machine_right_rule_row_test.go",
         "internal/render/machine_sidebar_balance_test.go",
@@ -38255,6 +38396,8 @@
         "internal/server/letta_packet_test.go",
         "internal/server/listeners.go",
         "internal/server/loop_stall.go",
+        "internal/server/machine_resources.go",
+        "internal/server/machine_resources_test.go",
         "internal/server/mail.go",
         "internal/server/mail_ack_shutdown_test.go",
         "internal/server/mail_agent_gate_test.go",
@@ -39096,7 +39239,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/render": {
-      "sha256": "ae52950f19924e2d54d955f719625f9b73b2e8b0a4b3f416e32b38adc0b4673d",
+      "sha256": "535419c4992142022030d32c9f3bd41c8918192cefb01bad97ea6389a19960bc",
       "files": [
         "internal/render/agent_priority_test.go",
         "internal/render/agent_ui_contract_test.go",
@@ -39158,6 +39301,7 @@
         "internal/render/koi_vertical_test.go",
         "internal/render/machine_collapse_test.go",
         "internal/render/machine_grouping_test.go",
+        "internal/render/machine_resources_test.go",
         "internal/render/machine_right_rule_row_test.go",
         "internal/render/machine_sidebar_balance_test.go",
         "internal/render/machine_sidebar_modes_test.go",
