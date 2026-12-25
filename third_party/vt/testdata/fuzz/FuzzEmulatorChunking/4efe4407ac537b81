@@ -1,0 +1,6 @@
+go test fuzz v1
+byte('\x03')
+byte('h')
+[]byte("\u06dd\xdb0")
+[]byte("\x03")
+[]byte("0")
