@@ -750,7 +750,7 @@ Go 1.27.5、スキーマ 2
 
 - github.com/kazuph/ikesu/internal/layout（テスト 11 ファイル） `89c57e143b30aa24b24aa5a2bb9e9b7c870030c8a2fb521d8ff6e9cde83bd69b`
 
-- github.com/kazuph/ikesu/internal/render（テスト 154 ファイル） `84fce0d33fdf372ba8049e4f6cdfcef8885725bf169967bec486f7f938f78307`
+- github.com/kazuph/ikesu/internal/render（テスト 154 ファイル） `7bb7b762b6aa1325f09d161dff673ed286c3f16aa2324d1adf565d5d368163e7`
 
 - github.com/kazuph/ikesu/internal/tui（テスト 196 ファイル） `27e3e92c8736ddd2a44e2f9c88097eadbe73bbe3955efa926b38076a696eb7a6`
 
