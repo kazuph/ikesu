@@ -59,7 +59,7 @@ func TestReviewGuardRejectReasonWithDigits(t *testing.T) {
 	}
 }
 
-// L3 の確認は承認・却下の2択。数字を含む理由を打って却下する。
+// L3 の確認は承認・任せる（10・20・30分）・却下。数字を含む理由を打って却下する。
 func TestReviewGuardRejectReasonWithDigitsL3(t *testing.T) {
 	if runIsolatedParallel(t) {
 		return
@@ -80,13 +80,13 @@ func TestReviewGuardRejectReasonWithDigitsL3(t *testing.T) {
 	}
 	id := pending.Decisions[0].DecisionID
 	s.send("\x02a")
-	// L3 は毎回聞く: 承認と却下の2つだけで、却下は2番。選択肢の「任せる（…）」は無く、出さない理由を書く。
+	// 任せるは1行にまとまり、却下は3番。1日許可は無い。
 	s.waitFor("approval", 5*time.Second, func(tx string) bool {
-		return strings.Contains(tx, "1  承認") && strings.Contains(tx, "2  却下") && !strings.Contains(tx, "1日許可") && !strings.Contains(tx, "任せる（") && strings.Contains(tx, "「任せる」は出さず")
+		return strings.Contains(tx, "1  承認") && strings.Contains(tx, "2  任せる（") && strings.Contains(tx, "◀ 10分 ▶") && strings.Contains(tx, "3  却下") && !strings.Contains(tx, "1日許可")
 	})
-	s.send("212")
+	s.send("312")
 	s.waitFor("reject reason", 5*time.Second, func(tx string) bool {
-		return strings.Contains(tx, "reject note 12") && strings.Contains(tx, "2  却下")
+		return strings.Contains(tx, "reject note 12") && strings.Contains(tx, "3  却下")
 	})
 	if dir := os.Getenv("PANE_REVIEW_EVIDENCE"); dir != "" {
 		if err := os.WriteFile(filepath.Join(dir, "reject-reason-l3.txt"), []byte(s.text()), 0600); err != nil {
