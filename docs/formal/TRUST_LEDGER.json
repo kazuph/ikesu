@@ -36692,6 +36692,7 @@
         "tests/e2e/cleanup_test.go",
         "tests/e2e/client_upgrade_faults_darwin_test.go",
         "tests/e2e/client_upgrade_test.go",
+        "tests/e2e/client_version_row_test.go",
         "tests/e2e/close_space_test.go",
         "tests/e2e/config_nested_test.go",
         "tests/e2e/config_onboarding_test.go",
@@ -38749,6 +38750,7 @@
         "tests/e2e/brew_guard_test.go",
         "tests/e2e/cleanup_test.go",
         "tests/e2e/client_upgrade_test.go",
+        "tests/e2e/client_version_row_test.go",
         "tests/e2e/close_space_test.go",
         "tests/e2e/config_nested_test.go",
         "tests/e2e/config_onboarding_test.go",
@@ -39091,7 +39093,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/render": {
-      "sha256": "eb274d1ecfa454687a2441d5837da85ea4335f4bc96b3b4174985eef8d5250dc",
+      "sha256": "ae52950f19924e2d54d955f719625f9b73b2e8b0a4b3f416e32b38adc0b4673d",
       "files": [
         "internal/render/agent_priority_test.go",
         "internal/render/agent_ui_contract_test.go",
