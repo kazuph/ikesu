@@ -1,69 +1,99 @@
 package render
 
 import (
-	"github.com/kazuph/ikesu/internal/teststate"
 	"strings"
 	"testing"
+
+	"github.com/kazuph/ikesu/internal/teststate"
 )
 
-func TestClientVersionGapAndButtons(t *testing.T) {
+func TestClientVersionOnMenuRow(t *testing.T) {
 	if teststate.RunIsolatedParallel(t) {
 		return
 	}
-	for cols := 40; cols <= 160; cols++ {
-		for _, notice := range []bool{false, true} {
-			base := Compose(Input{State: testState(cols, 24)})
-			out := ComposeClient(Input{State: testState(cols, 24)}, nil, "0.1.0", notice)
-			bar := base.ActionBar
-			text := screenText(t, out, cols, 24)
-			left, right := bar.Copy.X+bar.Copy.W, bar.Cycle.X
-			fits := !notice && bar.Area.H > 0 && bar.Copy.W > 0 && bar.Cycle.W > 0 && right-left >= len("ikesu v0.1.0")+2
-			footer := SidebarFooter(testState(cols, 24))
-			inFooter := !notice && !fits && bar.Preset.W > 0 && footer.W >= len("ikesu v0.1.0")+2
-			if strings.Contains(text, "ikesu v0.1.0") != (fits || inFooter) || out.ActionBar != bar {
-				t.Fatalf("cols=%d notice=%v: visibility or hit regions changed", cols, notice)
+	// The longer version is one cell too wide for some sidebars even when short.
+	for _, version := range []string{"0.1.0", "0.10.1234"} {
+		testClientVersionOnMenuRow(t, version)
+	}
+}
+
+func testClientVersionOnMenuRow(t *testing.T, version string) {
+	t.Helper()
+	full, short := "ikesu v"+version, "v"+version
+	tooNarrow := false
+	for width := 18; width <= 40; width++ {
+		for _, tc := range []struct {
+			name                               string
+			serverUI, right, legacy, collapsed bool
+			mobile, notice, copied             bool
+		}{
+			{name: "standalone"},
+			{name: "server", serverUI: true},
+			{name: "menu on the right", serverUI: true, right: true},
+			{name: "legacy controls", serverUI: true, legacy: true},
+			{name: "legacy notice", serverUI: true, legacy: true, notice: true},
+			{name: "notice", serverUI: true, notice: true},
+			{name: "copied", serverUI: true, copied: true},
+			{name: "collapsed", serverUI: true, collapsed: true},
+			{name: "mobile", serverUI: true, mobile: true},
+		} {
+			input := func() Input {
+				s := testState(120, 24)
+				s.SidebarSize, s.SidebarVisible = width, !tc.collapsed
+				if tc.mobile {
+					s.MobileWidthThreshold = s.Cols
+				}
+				in := Input{State: s, ServerUI: tc.serverUI, SidebarMenuRight: tc.right, LegacySidebarControls: tc.legacy}
+				if tc.copied {
+					in.Copied = "copied 2 lines"
+				}
+				return in
 			}
-			if inFooter && !strings.Contains(frameLine(out.Frame, footer.Y), "ikesu v0.1.0") {
-				t.Fatalf("cols=%d: version is outside the former footer", cols)
+			base := ComposeClient(input(), nil, "", tc.notice)
+			out := ComposeClient(input(), nil, version, tc.notice)
+			if out.ActionBar != base.ActionBar {
+				t.Fatalf("%s width=%d: action bar moved", tc.name, width)
 			}
-			if !fits && !inFooter && screenText(t, base, cols, 24) != text {
-				t.Fatalf("cols=%d: hidden version changed frame", cols)
+
+			// Cells between the control (and its gap) and the right edge.
+			start, end := 7, width-1
+			if tc.legacy {
+				start = 9
 			}
-			if fits {
-				x := -1
-				for col := left; col < right; col++ {
-					if out.Frame.Cell(col, bar.Area.Y).Content == "i" {
-						x = col
-						break
+			if tc.right {
+				start, end = 0, width-1-len("[menu]")-1
+			}
+			if !tc.serverUI {
+				end -= 2
+			}
+			want := ""
+			if !tc.collapsed && !tc.mobile && !tc.copied && !(tc.legacy && tc.notice) {
+				if len(full) <= end-start {
+					want = full
+				} else if len(short) <= end-start {
+					want = short
+				} else if len(short) == end-start+1 {
+					tooNarrow = true
+				}
+			}
+			for y := 0; y < base.Frame.H; y++ {
+				for x := 0; x < base.Frame.W; x++ {
+					got, old := out.Frame.Cell(x, y), base.Frame.Cell(x, y)
+					if i := x - (end - len(want)); y == base.Frame.H-1 && i >= 0 && i < len(want) {
+						if strings.TrimSpace(old.Content) != "" {
+							t.Fatalf("%s width=%d: version covers %q at %d", tc.name, width, old.Content, x)
+						}
+						if got.Content != want[i:i+1] || got.Style.Fg != out.Frame.Palette.Dim || got.Style.Bg != old.Style.Bg {
+							t.Fatalf("%s width=%d: cell %d = %+v, want dim %q", tc.name, width, x, got, want[i:i+1])
+						}
+					} else if got.Content != old.Content || !got.Style.Equal(&old.Style) {
+						t.Fatalf("%s width=%d: cell %d,%d changed from %q to %q", tc.name, width, x, y, old.Content, got.Content)
 					}
-				}
-				l, r := x-left, right-x-len("ikesu v0.1.0")
-				if l < 1 || r < 1 || l-r > 1 || r-l > 1 {
-					t.Fatalf("margins %d,%d", l, r)
-				}
-				if out.Frame.Cell(x, bar.Area.Y).Style.Fg != out.Frame.Palette.Dim {
-					t.Fatal("version is not dim")
 				}
 			}
 		}
 	}
-}
-
-func TestClientVersionPreservesAbsentBar(t *testing.T) {
-	for _, size := range [][2]int{{160, 1}, {160, 2}, {20, 24}, {160, 24}} {
-		for _, empty := range []bool{false, true} {
-			state := testState(size[0], size[1])
-			if empty {
-				state.Workspaces = nil
-			}
-			base := Compose(Input{State: state})
-			out := ComposeClient(Input{State: state}, nil, "0.1.0", false)
-			if base.ActionBar != out.ActionBar {
-				t.Fatal("bar geometry changed")
-			}
-			if base.ActionBar.Area.H == 0 && screenText(t, base, size[0], size[1]) != screenText(t, out, size[0], size[1]) {
-				t.Fatal("absent bar changed")
-			}
-		}
+	if version != "0.1.0" && !tooNarrow {
+		t.Fatal("no sidebar was one cell too narrow for the short version")
 	}
 }
