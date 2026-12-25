@@ -68,6 +68,8 @@ type DecisionOrigin struct {
 	// GuardRule・GuardReason は guard が ask にした規則と判定理由（申請文の Reason とは別）。
 	GuardRule   string `json:"guard_rule,omitempty"`
 	GuardReason string `json:"guard_reason,omitempty"`
+	// NoGrantReason は「任せる」を選べない理由。GuardReason がもう言っているときは空。
+	NoGrantReason string `json:"no_grant_reason,omitempty"`
 	// CommandUnits は表示用コマンド（Command）を最上位の && || ; | 改行で区切った行ごとの判定。
 	// 無いときは今までどおり Command と TargetCommand だけで表示する。
 	CommandUnits []CommandUnit `json:"command_units,omitempty"`

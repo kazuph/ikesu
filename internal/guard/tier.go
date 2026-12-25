@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"net/url"
 	"path/filepath"
@@ -87,6 +88,9 @@ func (t *tierInfo) merge(o tierInfo) { t.take(o.tier, o.dest, o.rule) }
 
 func (v Verdict) withTier(t tierInfo) Verdict {
 	if v.Decision == "ask" && t.tier > 0 {
+		if v.ownTier == 0 {
+			v.ownTier = v.effectiveTier()
+		}
 		v.Tier, v.Dest, v.TierRule = t.tier, t.dest, t.rule
 	}
 	return v
@@ -226,29 +230,34 @@ func loopbackURL(s string) bool {
 
 const awsEmulatorRule = "aws-emulator"
 
+// awsProfileOffer は、「任せる」を選べることを伝える文の始まり。
+const awsProfileOffer = "プロファイル "
+
 // awsAsk keeps profile-scoped approvals. A loopback endpoint does not
 // remove approval for operations that can also modify local state.
 func awsAsk(i Input) Verdict {
 	const reason = "AWSコマンドには承認が必要です。"
+	const emulatorReason = reason + "宛先は手元のエミュレーターですが、データや設定を変えうる操作のため、「任せる」は出さず毎回確認します。"
 	if awsLoopback(i) {
 		ops, _ := targetArgs("aws", targetRuleFor("aws"), i.Args, func(string, string, bool) {})
 		if awsEmulatorRead(arg(ops, 0), arg(ops, 1)) {
 			for _, word := range i.Args {
-				if awsIrreversible(word) || word == "--cli-auto-prompt" {
-					return askAt("aws", reason, TierL3, DestEmulator)
+				if awsIrreversibleOp(word) != "" || word == "--cli-auto-prompt" {
+					return askAt("aws", emulatorReason, TierL3, DestEmulator)
 				}
 			}
 			verdict := result("allow", awsEmulatorRule, "AWS の明示エンドポイントはプロキシを使わないループバックです。")
 			verdict.Dest = DestEmulator
 			return verdict
 		}
-		return askAt("aws", reason, TierL3, DestEmulator)
+		return askAt("aws", emulatorReason, TierL3, DestEmulator)
 	}
-	if profile, ok := awsSpaceProfile(i); ok {
-		profileReason := reason + "プロファイル " + profile + " を指定しているため、このプロファイルに限って任せる（1・3・6・12・24時間から選ぶ）を選べます。"
+	profile, why := awsSpaceProfile(i)
+	if why == "" {
+		profileReason := reason + awsProfileOffer + profile + " を指定しているため、このプロファイルに限って任せる（1・3・6・12・24時間から選ぶ）を選べます。"
 		return askAt("aws", profileReason, TierL2, DestAWSProfile).withGrantClass(awsProfileClass(profile))
 	}
-	return askAt("aws", reason, TierL3, DestUnknown)
+	return askAt("aws", reason+why+"ため、「任せる」は出さず毎回確認します。", TierL3, DestUnknown)
 }
 
 // These reads report to stdout. Operations with output files (for example
@@ -318,83 +327,97 @@ func awsProfileEnvName(name string) bool {
 }
 
 // awsSpaceProfile は、aws のコマンドが使うプロファイルが1つに決まると確かめられたとき、
-// その名前を返す。次を全部満たすときだけ。決められないときは false（L3 のまま）。
+// その名前と空の理由を返す。次を全部満たすときだけ。決められないときは、承認画面に出す理由
+// （「…ため」に続く形）を返す（L3 のまま）。
 //   - そのコマンド自身の引数に --profile NAME か --profile=NAME がちょうど1つある。--profile の
 //     省略形（--prof など。aws は argparse の前置きの省略を受け付ける）は1つも無い。値は確定している。
 //   - --endpoint-url もその省略形も無い。サブコマンド configure（プロファイルを書き換えられる）でない。
-//   - 消す・止める操作（awsIrreversible）でない。戻せない操作は、任せたプロファイルでも毎回聞く。
+//   - 消す・止める操作（awsIrreversibleOp）でない。戻せない操作は、任せたプロファイルでも毎回聞く。
 //   - 引数・前置きの代入に未確定のものが無い。
 //   - プロファイルの定義の場所・使うプロファイル・鍵を変える環境変数（awsProfileEnv・HOME）が、
 //     コマンドの環境に空でない値で入っていない。行の中でそれを変えうる形（代入・export・source・eval・
 //     関数・cd など）も無い（awsEnvUncertain）。
-func awsSpaceProfile(i Input) (string, bool) {
-	if i.Unresolved || i.UnresolvedArg || i.awsEnvUncertain {
-		return "", false
+func awsSpaceProfile(i Input) (profile, why string) {
+	if i.awsEnvUncertain {
+		return "", "同じ行に、AWS の接続先や認証を変えうる処理（環境変数の設定・cd・関数など）がある"
+	}
+	if i.Unresolved || i.UnresolvedArg {
+		return "", "実行するまで中身が決まらない引数（変数やコマンドの結果）がある"
 	}
 	const flag = "--profile"
 	const endpoint = "--endpoint-url"
-	profile, found := "", false
+	const unclear = "--profile の指定が1つに決まらない"
+	found := false
 	args := i.Args
 	for n := 0; n < len(args); n++ {
 		name, value, joined := strings.Cut(args[n], "=")
-		if i.unknownValue(args[n]) || strings.EqualFold(args[n], "configure") {
-			return "", false
+		if i.unknownValue(args[n]) {
+			return "", "実行するまで中身が決まらない引数（変数やコマンドの結果）がある"
 		}
-		if strings.HasPrefix(name, "--") && (name != flag && strings.HasPrefix(flag, name) || strings.HasPrefix(endpoint, name)) {
-			return "", false
+		if strings.EqualFold(args[n], "configure") {
+			return "", "configure はプロファイルの設定を書き換えられる"
+		}
+		if name == "--" {
+			return "", "「--」があり、どこまでがオプションか決まらない"
+		}
+		if strings.HasPrefix(name, "--") && strings.HasPrefix(endpoint, name) {
+			return "", "--endpoint-url で接続先を変えている"
+		}
+		if strings.HasPrefix(name, "--") && name != flag && strings.HasPrefix(flag, name) {
+			return "", unclear
 		}
 		if name != flag {
-			if awsIrreversible(args[n]) {
-				return "", false
+			if op := awsIrreversibleOp(args[n]); op != "" {
+				return "", "元に戻せない操作（" + op + "）の可能性がある"
 			}
 			continue
 		}
 		if found {
-			return "", false
+			return "", unclear
 		}
 		if !joined {
 			if n+1 >= len(args) {
-				return "", false
+				return "", unclear
 			}
 			n++
 			value = args[n]
 		}
 		if i.unknownValue(value) {
-			return "", false
+			return "", unclear
 		}
 		profile, found = value, true
 	}
 	if !found || profile == "" {
-		return "", false
+		return "", "--profile の指定が無い"
 	}
-	for name, value := range i.Env {
-		if value != "" && awsProfileEnvName(name) && name != "HOME" {
-			return "", false
+	for _, name := range slices.Sorted(maps.Keys(i.Env)) {
+		if i.Env[name] != "" && awsProfileEnvName(name) && name != "HOME" {
+			return "", "環境変数 " + name + " が、使うプロファイルや接続先を変えうる"
 		}
 	}
-	return profile, true
+	return profile, ""
 }
 
 // awsIrreversibleOps は、戻せない aws の操作名の前置き（delete-table・terminate-instances など）。
 var awsIrreversibleOps = []string{"delete", "terminate", "remove", "purge", "deregister", "destroy"}
 
-// awsIrreversible は、aws の引数が戻せない操作に見えるか。操作名の前置き（awsIrreversibleOps）・
+// awsIrreversibleOp は、aws の引数が戻せない操作に見えるとき、当たった語（引数の全体ではない）を返す。操作名の前置き（awsIrreversibleOps）・
 // s3 の rm・rb・mv（mv は元を消す）・sync などの --delete。値の中の語（テーブル名 delete-me など）
 // でも当たるが、そのときは毎回聞く側に倒す。
-func awsIrreversible(arg string) bool {
+func awsIrreversibleOp(arg string) string {
 	lower := strings.ToLower(arg)
 	if lower == "rm" || lower == "rb" || lower == "mv" || lower == "--delete" {
-		return true
+		return lower
 	}
 	if strings.HasPrefix(lower, "-") {
-		return false
+		return ""
 	}
 	for _, op := range awsIrreversibleOps {
 		if strings.HasPrefix(lower, op) {
-			return true
+			return op
 		}
 	}
-	return false
+	return ""
 }
 
 // awsEnvChangingCommands は、今のシェルの変数・環境を変えうる組み込みと、中身を読まずに

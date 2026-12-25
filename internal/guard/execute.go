@@ -122,8 +122,37 @@ func approvalTitle(i Input, v Verdict) string {
 		}
 	}
 	reason := strings.NewReplacer("\r", " ", "\n", " ").Replace(v.Reason)
+	if note := noGrantReason(v); note != "" {
+		if v.Rule == "aws" {
+			reason, _, _ = strings.Cut(reason, awsProfileOffer) // 「任せる」を選べるとは言わない
+		}
+		if reason != "" && !strings.HasSuffix(reason, "。") {
+			reason += "。"
+		}
+		reason += note
+	}
 	title := "実行確認: " + i.redact(filepath.Base(name)) + " — " + i.redact(reason) + "（規則: " + i.redact(v.Rule) + "）"
 	return title
+}
+
+// noGrantReason は、L3 の承認画面に「任せる」も1日許可も出ない理由。判定理由がもう言っているときと、
+// L3 でないときは空。
+func noGrantReason(v Verdict) string {
+	const always = "ため、「任せる」は出さず毎回確認します。"
+	if v.Tier != TierL3 {
+		return ""
+	}
+	switch {
+	case v.ownTier != 0 && v.ownTier < TierL3:
+		return "同じ行に毎回確認する内容（規則 " + v.tierRuleName() + "）がある" + always
+	case strings.HasSuffix(v.Reason, always):
+		return ""
+	case v.Dest == DestProd:
+		return "本番に影響する可能性がある" + always
+	case v.Dest == DestUnknown:
+		return "宛先が開発用だと確かめられない" + always
+	}
+	return "L3（本番・元に戻せない・宛先や中身が不明・guard の変更のどれか）に当たる" + always
 }
 
 // Await is backed by the existing decision API. It never runs a command.
@@ -449,7 +478,7 @@ func askHuman(c Config, i Input, m Marker, v Verdict, classes []string, reason s
 		body += scriptsText(impact.scripts)
 	}
 	var e error
-	*d, e = await(api.DecisionCreateParams{Kind: "command_guard", Title: approvalTitle(i, v), Body: &body, AllowText: true, GuardExecution: approvedInvocationClaim(i), GuardExecutions: lineApprovalClaims(i), Origin: &api.DecisionOrigin{OutsidePane: m.OutsidePane, PaneID: m.Pane, Agent: m.Agent, Cwd: i.redact(i.Cwd), Command: i.redact(command), TargetCommand: targetCommand, Reason: i.redact(reason), GuardRule: v.Rule, GuardReason: i.redact(v.Reason), CommandUnits: i.commandUnits(command)}, Options: decisionOptions(v, classes...), GuardGrantClasses: classes, TimeoutMS: &ms}, timeout)
+	*d, e = await(api.DecisionCreateParams{Kind: "command_guard", Title: approvalTitle(i, v), Body: &body, AllowText: true, GuardExecution: approvedInvocationClaim(i), GuardExecutions: lineApprovalClaims(i), Origin: &api.DecisionOrigin{OutsidePane: m.OutsidePane, PaneID: m.Pane, Agent: m.Agent, Cwd: i.redact(i.Cwd), Command: i.redact(command), TargetCommand: targetCommand, Reason: i.redact(reason), GuardRule: v.Rule, GuardReason: i.redact(v.Reason), NoGrantReason: noGrantReason(v), CommandUnits: i.commandUnits(command)}, Options: decisionOptions(v, classes...), GuardGrantClasses: classes, TimeoutMS: &ms}, timeout)
 	if e != nil {
 		return &decideAnswer{AwaitErr: true, Created: d.DecisionID != ""}, e
 	}

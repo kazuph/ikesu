@@ -17,6 +17,15 @@ const claudeBashTooOld = `{ case "${BASH_VERSINFO-}" in '2'|'3') \builtin printf
 const claudeGitBody = "if ! 'typeset' -f 'git' >/dev/null 2>&1 && ! 'alias' 'git' >/dev/null 2>&1 && ( 'eval' 'function git { '\\''local'\\'' _cc_skip= _cc_word; for _cc_word in ${1+\"$@\"}; do if [ -n \"$_cc_skip\" ]; then _cc_skip=; continue; fi; case \"$_cc_word\" in -C|-c|--attr-source|--shallow-file|--git-dir|--separate-git-dir|--work-tree|--namespace|--super-prefix|--config-env) _cc_skip=1 ;; -*) ;; grep) '\\''/usr/bin/env'\\'' LC_ALL=C '\\''git'\\'' ${1+\"$@\"}; '\\''return'\\'' ;; *) break ;; esac; done; '\\''command'\\'' '\\''git'\\'' ${1+\"$@\"}; }' ) >/dev/null 2>&1; then 'eval' 'function git { '\\''local'\\'' _cc_skip= _cc_word; for _cc_word in ${1+\"$@\"}; do if [ -n \"$_cc_skip\" ]; then _cc_skip=; continue; fi; case \"$_cc_word\" in -C|-c|--attr-source|--shallow-file|--git-dir|--separate-git-dir|--work-tree|--namespace|--super-prefix|--config-env) _cc_skip=1 ;; -*) ;; grep) '\\''/usr/bin/env'\\'' LC_ALL=C '\\''git'\\'' ${1+\"$@\"}; '\\''return'\\'' ;; *) break ;; esac; done; '\\''command'\\'' '\\''git'\\'' ${1+\"$@\"}; }'; fi"
 const claudeGitBlock = `{ 'eval' 'if ! '\''typeset'\'' -f '\''git'\'' >/dev/null 2>&1 && ! '\''alias'\'' '\''git'\'' >/dev/null 2>&1 && ( '\''eval'\'' '\''function git { '\''\'\'''\''local'\''\'\'''\'' _cc_skip= _cc_word; for _cc_word in ${1+"$@"}; do if [ -n "$_cc_skip" ]; then _cc_skip=; continue; fi; case "$_cc_word" in -C|-c|--attr-source|--shallow-file|--git-dir|--separate-git-dir|--work-tree|--namespace|--super-prefix|--config-env) _cc_skip=1 ;; -*) ;; grep) '\''\'\'''\''/usr/bin/env'\''\'\'''\'' LC_ALL=C '\''\'\'''\''git'\''\'\'''\'' ${1+"$@"}; '\''\'\'''\''return'\''\'\'''\'' ;; *) break ;; esac; done; '\''\'\'''\''command'\''\'\'''\'' '\''\'\'''\''git'\''\'\'''\'' ${1+"$@"}; }'\'' ) >/dev/null 2>&1; then '\''eval'\'' '\''function git { '\''\'\'''\''local'\''\'\'''\'' _cc_skip= _cc_word; for _cc_word in ${1+"$@"}; do if [ -n "$_cc_skip" ]; then _cc_skip=; continue; fi; case "$_cc_word" in -C|-c|--attr-source|--shallow-file|--git-dir|--separate-git-dir|--work-tree|--namespace|--super-prefix|--config-env) _cc_skip=1 ;; -*) ;; grep) '\''\'\'''\''/usr/bin/env'\''\'\'''\'' LC_ALL=C '\''\'\'''\''git'\''\'\'''\'' ${1+"$@"}; '\''\'\'''\''return'\''\'\'''\'' ;; *) break ;; esac; done; '\''\'\'''\''command'\''\'\'''\'' '\''\'\'''\''git'\''\'\'''\'' ${1+"$@"}; }'\''; fi' 2>/dev/null || 'true'; } && `
 
+// claudeReturnTo is the text Claude Code puts before the shell prefix call to go
+// back to the folder of its last command (observed 2026-12-25). It is compared
+// as a whole and changes nothing but the working directory.
+const claudeReturnTo = `${BASH_VERSINFO+false}${ZSH_VERSION+false} || { \builtin [ "$PWD" = "${__CLAUDE_CC_RETURN_TO-}" ] || \builtin [ ! -d "${__CLAUDE_CC_RETURN_TO-}" ] || \builtin cd -P -- "$__CLAUDE_CC_RETURN_TO" >/dev/null || \builtin exit 126; \builtin unset -v __CLAUDE_CC_RETURN_TO; }; `
+
+// claudeRmGuard is the block Claude Code 2.1.358 adds to put its own rm wrapper
+// first on PATH (observed 2026-12-25). IKESU_RM_DIR is <config>/rm-guard/<id>.
+const claudeRmGuard = `{ { \builtin test -x IKESU_RM_DIR/rm && PATH="/bin:${PATH-}" IKESU_RM_DIR/rm -f >/dev/null && \builtin test -x /bin/sh && \builtin export PATH=IKESU_RM_DIR"${PATH:+:$PATH}" && \builtin shopt -s checkhash; } 2>/dev/null || :; }`
+
 const claudeWhich = `{ \builtin unalias -- 'which'; \builtin unset -f -- 'which'; } >/dev/null 2>&1 || true && `
 
 var claudeShellOptionBlocks = []string{
@@ -43,7 +52,7 @@ func canonicalClaudeBootstraps() map[string]bool {
 				for _, optBlock := range claudeShellOptionBlocks {
 					for _, withWhich := range []bool{false, true} {
 						for _, withGit := range []bool{false, true} {
-							for _, withDevNull := range []bool{true, false} {
+							for _, tail := range []struct{ rmGuard, devNull bool }{{false, true}, {false, false}, {true, true}, {true, false}} {
 								var b strings.Builder
 								if withSource {
 									b.WriteString("source IKESU_SNAPSHOT 2>/dev/null || true && ")
@@ -60,8 +69,11 @@ func canonicalClaudeBootstraps() map[string]bool {
 								if withGit {
 									b.WriteString(claudeGitBlock)
 								}
+								if tail.rmGuard {
+									b.WriteString("IKESU_RM_GUARD && ")
+								}
 								b.WriteString("eval IKESU_PAYLOAD")
-								if withDevNull {
+								if tail.devNull {
 									b.WriteString(" < /dev/null")
 								}
 								b.WriteString(" && pwd -P >| IKESU_CWD")
@@ -89,6 +101,13 @@ func canonicalClaudeBootstraps() map[string]bool {
 func ClaudePrefixLine(i Input, line string) string {
 	tree, err := syntax.NewParser().Parse(strings.NewReader(line), "claude prefix")
 	if err != nil {
+		return line
+	}
+	config := i.Env["CLAUDE_CONFIG_DIR"]
+	if config == "" {
+		config = filepath.Join(i.Env["HOME"], ".claude")
+	}
+	if !foldClaudeRmGuard(tree, line, config) {
 		return line
 	}
 	var snapshot, payload, cwd string
@@ -143,10 +162,6 @@ func ClaudePrefixLine(i Input, line string) string {
 	if counts["source"] > 1 || counts["eval"] != 1 || counts["pwd"] != 1 {
 		return line
 	}
-	config := i.Env["CLAUDE_CONFIG_DIR"]
-	if config == "" {
-		config = filepath.Join(i.Env["HOME"], ".claude")
-	}
 	if counts["source"] == 1 && (!filepath.IsAbs(config) || filepath.Dir(snapshot) != filepath.Join(config, "shell-snapshots") || !strings.HasPrefix(filepath.Base(snapshot), "snapshot-zsh-") || !strings.HasSuffix(snapshot, ".sh")) {
 		return line
 	}
@@ -164,6 +179,73 @@ func ClaudePrefixLine(i Input, line string) string {
 		return payload
 	}
 	return line
+}
+
+// foldClaudeRmGuard replaces the top-level claudeRmGuard block of the bootstrap
+// with the IKESU_RM_GUARD placeholder the canonical forms use. It reports false
+// when the line cannot be a known bootstrap: the placeholder is already there,
+// or the block appears twice.
+func foldClaudeRmGuard(tree *syntax.File, line, config string) bool {
+	found, valid := 0, true
+	syntax.Walk(tree, func(n syntax.Node) bool {
+		stmt, ok := n.(*syntax.Stmt)
+		if !ok {
+			return true
+		}
+		if call, ok := stmt.Cmd.(*syntax.CallExpr); ok && len(call.Args) > 0 && call.Args[0].Lit() == "IKESU_RM_GUARD" {
+			valid = false
+		}
+		if _, ok := stmt.Cmd.(*syntax.Block); !ok || !claudeRmGuardBlock(line[stmt.Pos().Offset():stmt.End().Offset()], config) {
+			return true
+		}
+		found++
+		stmt.Cmd = &syntax.CallExpr{Args: []*syntax.Word{claudeWord("IKESU_RM_GUARD")}}
+		return false
+	})
+	return valid && found <= 1
+}
+
+// claudeRmGuardBlock reports whether text is exactly claudeRmGuard for a folder
+// <config>/rm-guard/<32 hex digits> that holds nothing but rm. The folder goes
+// first on PATH, so any other file there could stand in for a judged command.
+// A missing folder is fine: the block then leaves PATH alone.
+func claudeRmGuardBlock(text, config string) bool {
+	_, rest, ok := strings.Cut(text, "test -x ")
+	if !ok {
+		return false
+	}
+	file, _, ok := strings.Cut(rest, " ")
+	dir, isRm := strings.CutSuffix(file, "/rm")
+	id := filepath.Base(dir)
+	// dir is raw shell text: only the one plain spelling of the folder will do,
+	// since "$(cmd)/.." would run cmd and still name the same folder.
+	if !ok || !isRm || !claudeRmGuardID(id) || dir != filepath.Join(config, "rm-guard", id) || !plainShellPath(dir) {
+		return false
+	}
+	if text != strings.ReplaceAll(claudeRmGuard, "IKESU_RM_DIR", dir) {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return os.IsNotExist(err)
+	}
+	for _, entry := range entries {
+		if entry.Name() != "rm" || !entry.Type().IsRegular() {
+			return false
+		}
+	}
+	return true
+}
+
+// plainShellPath reports an absolute path that a shell reads as is, unquoted.
+func plainShellPath(path string) bool {
+	return filepath.IsAbs(path) && strings.IndexFunc(path, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-", r))
+	}) < 0
+}
+
+func claudeRmGuardID(id string) bool {
+	return len(id) == 32 && strings.Trim(id, "0123456789abcdef") == ""
 }
 
 func paneClaudePrefix(i Input) (string, bool) {
@@ -246,6 +328,7 @@ func trustedClaudePrefixCall(i Input, line string) bool {
 	if !strings.Contains(line, "/claude-prefix") {
 		return false
 	}
+	line = strings.TrimPrefix(line, claudeReturnTo)
 	tree, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(line), "claude prefix call")
 	if err != nil || len(tree.Stmts) != 1 {
 		return false
