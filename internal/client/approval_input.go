@@ -2,6 +2,7 @@ package client
 
 import (
 	"fmt"
+	"strings"
 	"unicode/utf8"
 
 	uv "github.com/charmbracelet/ultraviolet"
@@ -10,13 +11,93 @@ import (
 	"github.com/kazuph/ikesu/internal/input"
 )
 
+// leavesApproval reports whether an event is not for the open answer view: a
+// pointer outside it and its pane, the prefix and the key after it, and the
+// other shortcuts of ikesu. The person must be able to go to another space
+// without answering (2026-12-25); the view keeps its draft meanwhile.
+func (m *machineClient) leavesApproval(e *managedEndpoint, event input.Event) bool {
+	state := &e.guardApproval
+	if state.painted != state.open || m.regions == nil {
+		return false
+	}
+	switch event.Kind {
+	case input.KindMouseClick:
+		state.outside = m.outsideApproval(e, event)
+		return state.outside
+	case input.KindMouseRelease:
+		// It belongs to its press, wherever the pointer went.
+		outside := state.outside
+		state.outside = false
+		return outside
+	case input.KindMouseMotion:
+		return state.outside || m.outsideApproval(e, event)
+	case input.KindMouseWheel:
+		return m.outsideApproval(e, event)
+	case input.KindKey:
+		if e.approvalPrefix || e.snapshot.Prefix {
+			return true
+		}
+		cfg := e.snapshot.SidebarConfig
+		prefix := cfg.Keys.Prefix
+		if prefix == "" {
+			prefix = "ctrl+b"
+		}
+		if chord, err := config.ParseChord(prefix); err == nil && chord.Match(event.Key, false) {
+			return true
+		}
+		if event.Key.Mod == 0 && (event.Key.Code == uv.KeyF9 || event.Key.Code == uv.KeyF10) {
+			// The phone's space keys (see phoneSpaceKey).
+			return m.settings != nil && m.settings.config != nil && m.settings.config.UI.NativeMenus
+		}
+		if event.Key.Mod&(uv.ModCtrl|uv.ModAlt|uv.ModSuper|uv.ModHyper) == 0 {
+			return false // typed text, and the keys of the view itself
+		}
+		for name := range config.ActionDefaults {
+			if name == "remote_image_paste" || strings.HasPrefix(name, "navigate_") {
+				continue // these reach the pane, or work only in a mode
+			}
+			bindings := cfg.ActionBindings(name)
+			if name == "workspace_search" {
+				bindings = cfg.WorkspaceSearchBindings()
+			}
+			for _, spec := range bindings {
+				if chord, err := config.ParseChord(spec); err == nil && chord.Match(event.Key, false) {
+					return true
+				}
+			}
+		}
+	case input.KindPaste, input.KindKeyRelease, input.KindFocus, input.KindBlur, input.KindUnknown, input.KindTerminalReport:
+	}
+	return false
+}
+
+// outsideApproval reports whether the pointer is off the view and off the
+// pane it covers, so a click cannot reach the program that waits below it.
+func (m *machineClient) outsideApproval(e *managedEndpoint, event input.Event) bool {
+	x, y := event.Mouse.X, event.Mouse.Y
+	if r := m.regions.ApprovalRect; contains(r.X, r.Y, r.W, r.H, x, y) {
+		return false
+	}
+	d := e.guardApproval.current()
+	if d == nil {
+		return true
+	}
+	pane, _ := approvalPaneID(d.Origin.PaneID)
+	for _, p := range e.snapshot.State.DisplayPaneRects() {
+		if p.ID == pane && contains(p.Rect.X, p.Rect.Y, p.Rect.W, p.Rect.H, x, y) {
+			return false
+		}
+	}
+	return true
+}
+
 func (m *machineClient) approvalInputEvent(event input.Event) (bool, error) {
 	e := m.endpoints[m.active]
 	if e == nil || e.snapshot == nil || e.snapshot.State == nil {
 		return false, nil
 	}
 	state := &e.guardApproval
-	if decision := state.current(); decision != nil {
+	if decision := state.current(); decision != nil && !m.leavesApproval(e, event) {
 		if state.painted != state.open {
 			if event.Kind == input.KindKey || event.Kind == input.KindPaste {
 				state.dismiss()

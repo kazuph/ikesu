@@ -473,7 +473,7 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 		_ = m.paint()
 	case "decision_answer_result":
 		if message.Reason != "" {
-			e.guardApproval.waiting = false
+			e.guardApproval.failed()
 			m.notify(message.Reason)
 			_ = m.paint()
 		}
@@ -502,7 +502,7 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 			}
 		}
 		if message.snapshot.Dialog != nil || message.snapshot.Menu != nil || message.snapshot.Help != nil || message.snapshot.Settings != nil || message.snapshot.Navigator != nil {
-			e.guardApproval.dismiss()
+			e.guardApproval.hide()
 		}
 		if event.id == m.active && m.approvalCanOpen(e) {
 			e.guardApproval.focus(fmt.Sprintf("p%d", message.snapshot.State.FocusedPane()))
