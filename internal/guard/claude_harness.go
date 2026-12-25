@@ -114,7 +114,12 @@ type claudeHookCommand struct {
 // an unguarded launch and leaves an audit record. Anything else is unchanged.
 func PrepareClaudeHarness(root string, i Input, line string) (Input, bool) {
 	m, active, err := ReadMarker(i)
-	if err != nil || !active || m.Agent != "claude" || !ClaudeHarnessCommand(i, line) {
+	if err != nil || !active || !ClaudeHarnessCommand(i, line) {
+		return i, false
+	}
+	// Another agent's pane has no Claude Code hooks of its own. Outside a pane
+	// the agent is not known.
+	if m.Agent != "" && m.Agent != "claude" {
 		return i, false
 	}
 	i.Env = EnvMap(environment(i.Env))
