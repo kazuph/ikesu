@@ -72,7 +72,7 @@ func (m *machineClient) dragInput(event input.Event) error {
 			onOtherMachine = true
 			continue
 		}
-		if hit.Header || hit.IsHeaderButton() {
+		if hit.Header || hit.Resources || hit.IsHeaderButton() {
 			continue
 		}
 		matched = hit
@@ -161,7 +161,7 @@ func (m *machineClient) snapSidebarDropHit(machineID string, x, y int) *render.M
 	minY, maxY := 1<<30, -1
 	for i := range m.sidebar.Hits {
 		h := &m.sidebar.Hits[i]
-		if h.Machine != machineID || h.Right || h.Header || h.IsHeaderButton() {
+		if h.Machine != machineID || h.Right || h.Header || h.Resources || h.IsHeaderButton() {
 			continue
 		}
 		if x >= h.Rect.X && x < h.Rect.X+h.Rect.W {

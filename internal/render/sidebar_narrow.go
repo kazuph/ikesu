@@ -142,7 +142,7 @@ func (m *MachineSidebar) draw(f *Frame, in Input) {
 		}
 		rows := map[int]SidebarRow{}
 		for _, hit := range vm.Hits {
-			if hit.Right == right && !hit.Header && !hit.IsHeaderButton() && !hit.Rule && !hit.Check {
+			if hit.Right == right && !hit.Header && !hit.Resources && !hit.IsHeaderButton() && !hit.Rule && !hit.Check {
 				rows[hit.Rect.Y] = hit.Row
 			}
 		}
@@ -152,7 +152,7 @@ func (m *MachineSidebar) draw(f *Frame, in Input) {
 			// right heading needs its actual width to fit the fold glyph
 			// and status icon when their usual padding would be clipped.
 			// The check lines are drawn for the actual width as well.
-			if hit.Right == right && (!right && (hit.Header || hit.Check || len(m.Groups) > 1 && hit.Row.Kind == RowSection) || right && hit.Fold && hit.Rect.W < 4) {
+			if hit.Right == right && (!right && (hit.Header || hit.Resources || hit.Check || len(m.Groups) > 1 && hit.Row.Kind == RowSection) || right && hit.Fold && hit.Rect.W < 4) {
 				keepRows[hit.Rect.Y] = true
 			}
 		}

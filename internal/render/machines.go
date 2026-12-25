@@ -55,8 +55,11 @@ type MachineHit struct {
 	Row       SidebarRow
 	Rect      layout.Rect
 	// SectionNew is the visible [new] button within a group heading.
-	SectionNew    layout.Rect
-	Header, New   bool
+	SectionNew  layout.Rect
+	Header, New bool
+	// Resources marks a row of numbers under a machine's heading. A click on
+	// it does what a click on the heading does.
+	Resources     bool
 	Connect       bool
 	Disconnect    bool
 	Right         bool
@@ -304,7 +307,7 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 			f.Text(area.X, y, label, uv.Style{Fg: f.Palette.Dim}, area.X+width)
 			machineRowBackground(f, area.X, y, width)
 		} else if entry.resources != nil {
-			hit.Header = true
+			hit.Resources = true
 			entry.resources.draw(f, area.X, y, width)
 			machineRowBackground(f, area.X, y, width)
 		} else if entry.statusLine != "" {

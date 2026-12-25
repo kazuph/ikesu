@@ -59,7 +59,8 @@ func hostStatistics(flavor uintptr, words []uint32) bool {
 }
 
 // cpuTicks widens the kernel's 32-bit counters, which wrap after some months
-// of one busy core, so that a wrap does not lose a measurement.
+// of one busy core, so that a wrap does not lose a measurement. A counter
+// that steps back a little counts as unchanged.
 var cpuTicks struct {
 	sync.Mutex
 	last [hostCPULoadInfoCount]uint32
@@ -75,7 +76,9 @@ func readCPU() (cpuCounters, bool) {
 	defer cpuTicks.Unlock()
 	var c cpuCounters
 	for i, n := range now {
-		cpuTicks.sum[i] += uint64(n - cpuTicks.last[i])
+		if step := n - cpuTicks.last[i]; step < 1<<31 {
+			cpuTicks.sum[i] += uint64(step)
+		}
 		cpuTicks.last[i] = n
 		c.total += cpuTicks.sum[i]
 		if i != 2 { // idle

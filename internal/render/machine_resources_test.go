@@ -167,11 +167,14 @@ func TestMachineResourcesUnderHeadings(t *testing.T) {
 				headings["local"] = 0 // the list's own title stands for Local
 			}
 			for _, hit := range m.Hits {
-				if hit.Right || !hit.Header {
+				if hit.Right || !hit.Header && !hit.Resources {
 					continue
 				}
 				text := strings.TrimRight(machineSidebarBalanceLine(f, hit.Rect.X, hit.Rect.Y, hit.Rect.W), " ")
-				if number.MatchString(text) {
+				if number.MatchString(text) != hit.Resources {
+					t.Errorf("%s %d: %q is registered as the wrong kind of row", style, width, text)
+				}
+				if hit.Resources {
 					rows[hit.Machine] = append(rows[hit.Machine], text)
 					if y, ok := headings[hit.Machine]; !ok || hit.Rect.Y-y > 5 {
 						t.Errorf("%s %d: %q is not under its heading", style, width, text)

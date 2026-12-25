@@ -47,8 +47,11 @@ const MaxScriptLines = 4
 
 const (
 	// cpuPrime is the span of the first CPU measurement, which has no
-	// earlier counters to compare with.
-	cpuPrime = 500 * time.Millisecond
+	// earlier counters to compare with. macOS may answer several queries
+	// with the same cached counters, so it goes on, up to cpuPrimeLimit,
+	// until they change.
+	cpuPrime      = 500 * time.Millisecond
+	cpuPrimeLimit = 3 * time.Second
 	// cpuMaxSpan is the oldest counters worth comparing with. Older ones
 	// would average over a time nobody was looking at.
 	cpuMaxSpan  = time.Minute
@@ -88,21 +91,25 @@ func (s *Sampler) Sample(ctx context.Context) Report {
 	return r
 }
 
-func (s *Sampler) cpu(ctx context.Context) *int {
-	now, ok := readCPU()
+func (s *Sampler) cpu(ctx context.Context) *int { return s.cpuFrom(ctx, readCPU) }
+
+func (s *Sampler) cpuFrom(ctx context.Context, read func() (cpuCounters, bool)) *int {
+	now, ok := read()
 	if !ok {
 		s.prevAt = time.Time{}
 		return nil
 	}
 	if s.prevAt.IsZero() || time.Since(s.prevAt) > cpuMaxSpan {
 		s.prev = now
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(cpuPrime):
-		}
-		if now, ok = readCPU(); !ok {
-			return nil
+		for start := time.Now(); now.total == s.prev.total && time.Since(start) < cpuPrimeLimit; {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(cpuPrime):
+			}
+			if now, ok = read(); !ok {
+				return nil
+			}
 		}
 	}
 	use := cpuPercent(s.prev, now)

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -45,6 +46,29 @@ func TestCPUPercent(t *testing.T) {
 			t.Errorf("cpuPercent(%v, %v) = %d, want %d", tc.prev, tc.now, got, tc.want)
 		}
 	}
+}
+
+// The first measurement waits until the system answers with new counters.
+func TestFirstCPUMeasurementWaitsForNewCounters(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		answers := []cpuCounters{{100, 1000}, {100, 1000}, {100, 1000}, {150, 1100}}
+		read := func() (cpuCounters, bool) {
+			c := answers[0]
+			if len(answers) > 1 {
+				answers = answers[1:]
+			}
+			return c, true
+		}
+		var s Sampler
+		if got := value(s.cpuFrom(t.Context(), read)); got != 50 {
+			t.Fatalf("CPU = %d%%, want 50%%", got)
+		}
+		answers = []cpuCounters{{1, 1}}
+		start := time.Now()
+		if got := new(Sampler).cpuFrom(t.Context(), read); got != nil || time.Since(start) > cpuPrimeLimit+cpuPrime {
+			t.Fatalf("counters that never change gave %d%% after %v", value(got), time.Since(start))
+		}
+	})
 }
 
 func TestParseGPUs(t *testing.T) {
