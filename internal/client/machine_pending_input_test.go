@@ -179,6 +179,10 @@ func TestPendingMachineKeysFollowDestinationRenderedAck(t *testing.T) {
 		if err := decoder.Decode(&message); err != nil {
 			t.Fatal(err)
 		}
+		if message.Type == endpoint.MachineResources {
+			i-- // the paint also asked the machine to measure itself
+			continue
+		}
 		if message.Type == "rendered" {
 			seenAck = true
 		}

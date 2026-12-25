@@ -160,6 +160,7 @@ func (m *machineClient) paint() error {
 	}
 	for _, id := range m.displayMachineOrder() {
 		group := m.endpoints[id].machineGroup(id)
+		group.Resources = m.resourcesShown(m.endpoints[id], time.Now())
 		if id == "local" && group.Input != nil && len(m.playing) > 0 {
 			local := *group.Input
 			local.BrowserPlaying = m.playing
@@ -167,6 +168,7 @@ func (m *machineClient) paint() error {
 		}
 		m.sidebar.Groups = append(m.sidebar.Groups, group)
 	}
+	m.requestResources()
 	m.sidebar.ConnectionBlinkTime = time.Now()
 	m.koiClock.ApplyFrame(&in, m.koiInput, &m.sidebar, m.sidebar.ConnectionBlinkTime, tui.FossilExpiry())
 

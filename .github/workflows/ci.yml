@@ -84,6 +84,8 @@ jobs:
             ./internal/distribution ./internal/snapshot ./internal/cli ./internal/sandbox ./cmd/ikesu \
             ./internal/session ./internal/machine ./internal/weblink ./internal/render \
             ./internal/assure/... ./internal/teststate
+      - name: race tests (machine measurements)
+        run: go test -race -count=1 ./internal/machinestat
 
   guard:
     # The command guard is the permission boundary; its whole suite runs here,

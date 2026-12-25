@@ -55,6 +55,10 @@ func sidebarContinuousTwoServersEveryCell(t *testing.T, right, upperHalf bool) {
 	h := newRightMachineHarness(t)
 	m := h.m
 	m.settings.config.UI.MachineSidebarStyle = "bands"
+	// The machine numbers take more rows in a narrower list, which moves the
+	// rows below them. TestMachineResourcesUnderHeadings covers their widths.
+	resources := false
+	m.settings.config.UI.MachineResources = &resources
 	h.modes(0, 0, 240, 60)
 	type row struct {
 		Machine       string
