@@ -18,15 +18,17 @@ import (
 type AskRecord struct {
 	SpaceGrants     []api.GuardSpaceGrant `json:"space_grants,omitempty"`
 	SpaceGrantHours int                   `json:"space_grant_hours,omitempty"`
-	Impact          string                `json:"impact,omitempty"`
-	TS              string                `json:"ts"`
-	TSEpoch         int64                 `json:"ts_epoch"`
-	DecisionID      string                `json:"decision_id,omitempty"`
-	Rule            string                `json:"rule"`
-	Reason          string                `json:"reason,omitempty"`
-	Command         string                `json:"command"`
-	Units           []AskUnit             `json:"units,omitempty"`
-	Cwd             string                `json:"cwd,omitempty"`
+	// 1時間より短い許可の長さ（分）。
+	SpaceGrantMinutes int       `json:"space_grant_minutes,omitempty"`
+	Impact            string    `json:"impact,omitempty"`
+	TS                string    `json:"ts"`
+	TSEpoch           int64     `json:"ts_epoch"`
+	DecisionID        string    `json:"decision_id,omitempty"`
+	Rule              string    `json:"rule"`
+	Reason            string    `json:"reason,omitempty"`
+	Command           string    `json:"command"`
+	Units             []AskUnit `json:"units,omitempty"`
+	Cwd               string    `json:"cwd,omitempty"`
 	// Repo は cwd を含むリポジトリ。リポジトリの外なら空で、この版からは空でも項目を書く。
 	Repo       string `json:"repo"`
 	PaneID     string `json:"pane_id,omitempty"`

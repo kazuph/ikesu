@@ -625,7 +625,13 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 			own.RawLine = ""
 			key := grantKey{Temp: temporaryKey(c, own), Day: "day:" + physical(command.Cwd)}
 			grants = append(grants, key)
-			asks = append(asks, makeSpaceAsk(command, v, key))
+			ask := makeSpaceAsk(command, v, key)
+			if command.scriptResult != nil && ask.tier == TierL3 {
+				// One verdict stands for the whole file, so its rule would name
+				// too little: what is delegated is running dangerous scripts.
+				ask.rule = "shell-script"
+			}
+			asks = append(asks, ask)
 		}
 		if blocksRun(v.Decision) && !blocksRun(best.Decision) || best.Decision == "allow" && (v.Decision == "ask" || v.Rule == awsEmulatorRule) {
 			i, best = command, v

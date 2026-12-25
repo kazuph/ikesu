@@ -197,7 +197,11 @@ func DecisionAsk(d api.Decision) (AskRecord, bool) {
 		case d.IsApproval() && api.GuardSpaceDuration(choice) > 0 && d.GuardSpace != nil:
 			duration := api.GuardSpaceDuration(choice)
 			r.Outcome, r.Tier, r.AllowedBy = OutcomeSpaceGrant, TierL3, "approve"
-			r.SpaceGrantHours = int(duration / time.Hour)
+			if duration < time.Hour {
+				r.SpaceGrantMinutes = int(duration / time.Minute)
+			} else {
+				r.SpaceGrantHours = int(duration / time.Hour)
+			}
 			r.Workspace = d.GuardSpace.WorkspaceID
 			for _, class := range d.GuardSpace.Classes {
 				r.SpaceGrants = append(r.SpaceGrants, api.GuardSpaceGrant{Class: class, Expires: time.UnixMilli(end).Add(duration).UTC()})
