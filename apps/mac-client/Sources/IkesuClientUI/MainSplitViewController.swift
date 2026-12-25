@@ -689,6 +689,24 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         onManualLayoutChanged?(isBrowserOnLeft, isBrowserCollapsed)
     }
 
+    /// Whether the keys belong to the browser: it holds them, or AppKit dropped
+    /// them on the window while its page changed and it is taking them back.
+    private var browserHoldsKeys: Bool {
+        guard !isBrowserCollapsed else { return false }
+        if responderSide == .browser { return true }
+        guard lastKeySide == .browser, let window = view.window else { return false }
+        return BrowserPaneViewController.keysDropped(in: window)
+    }
+
+    /// ⌘W. Someone typing in the terminal means another thing by it, so only a
+    /// focused browser loses a tab; from the terminal nothing closes.
+    @discardableResult
+    func closeBrowserTabIfFocused() -> Bool {
+        guard browserHoldsKeys else { return false }
+        closeActiveBrowserTabOrCollapse()
+        return true
+    }
+
     func closeActiveBrowserTabOrCollapse() {
         guard !isBrowserCollapsed else { return }
         if !browserPane.closeActiveBrowserTab() {
