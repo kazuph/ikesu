@@ -59,7 +59,8 @@ func (s *variableScope) analyze() {
 }
 
 // variableChanges は、行の中で変わりうる変数。names は名前が分かるもの、opaque は、どの変数を
-// 変えるか分からない命令の終わりの位置（その命令自身の引数は、動く前に展開される）。loops は繰り返しがあること（後ろの命令が前の読み取りに効く）。
+// 変えるか分からない命令の終わりの位置（その命令自身の引数は、動く前に展開される）。loops は、
+// 繰り返しがあること（後ろの命令が前の読み取りに効く）。
 type variableChanges struct {
 	names     map[string]bool
 	opaque    []int

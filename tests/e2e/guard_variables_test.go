@@ -47,18 +47,32 @@ func TestGuardShowsVariableValues(t *testing.T) {
 			s.waitFor("runner ready", 5*time.Second, func(tx string) bool { return strings.Contains(tx, "READY_WAIT") })
 			s.rpc(api.MethodPaneReportAgent, api.PaneReportAgentParams{PaneID: "p1", Source: "variables-test", Agent: "codex", State: "idle"}, nil)
 			s.send("go\r")
-			var pending api.DecisionListResult
-			s.waitFor("decision", 10*time.Second, func(string) bool {
-				s.rpc(api.MethodDecisionList, api.DecisionListParams{Status: "pending"}, &pending)
-				return len(pending.Decisions) == 1
-			})
-			d := pending.Decisions[0]
+			var d api.Decision
+			waitDecision := func(what, except string) {
+				s.waitFor(what, 10*time.Second, func(string) bool {
+					var pending api.DecisionListResult
+					s.rpc(api.MethodDecisionList, api.DecisionListParams{Status: "pending"}, &pending)
+					if len(pending.Decisions) != 1 || pending.Decisions[0].DecisionID == except {
+						return false
+					}
+					d = pending.Decisions[0]
+					return true
+				})
+			}
+			waitDecision("decision", "")
+			if d.Origin != nil && d.Origin.GuardRule == "shell-script" {
+				// 最初はスクリプト全体の確認。承認すると、動いた行ごとの確認が出る。
+				if out, err := s.cliTTY("decision", "answer", d.DecisionID, "approve"); err != nil {
+					t.Fatal(out, err)
+				}
+				waitDecision("line decision", d.DecisionID)
+			}
 			if d.Origin == nil || len(d.Origin.CommandUnits) != 1 || !slices.Equal(d.Origin.CommandUnits[0].Variables, tc.want) {
 				t.Fatalf("variables: %+v", d.Origin)
 			}
 			s.send("\x02a")
 			s.waitFor("approval", 5*time.Second, func(tx string) bool { return strings.Contains(tx, "$temp") && strings.Contains(tx, "確認対象") })
-			if dir := os.Getenv("IKESU_VARIABLES_EVIDENCE"); dir != "" {
+			if dir := os.Getenv("GUARD_VARIABLES_EVIDENCE"); dir != "" {
 				data, err := json.MarshalIndent(d, "", " ")
 				if err != nil {
 					t.Fatal(err)
