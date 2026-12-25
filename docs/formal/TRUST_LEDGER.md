@@ -725,7 +725,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/runtime | 38 | 41 | 43 | 75 | 42 | 43 | 75 |
 | github.com/kazuph/ikesu/internal/sandbox | 3 | 6 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 13 | 25 | 3 | 13 | 25 |
-| github.com/kazuph/ikesu/internal/server | 215 | 253 | 82 | 149 | 254 | 82 | 149 |
+| github.com/kazuph/ikesu/internal/server | 215 | 253 | 83 | 150 | 254 | 83 | 150 |
 | github.com/kazuph/ikesu/internal/session | 1 | 15 | 5 | 5 | 15 | 5 | 5 |
 | github.com/kazuph/ikesu/internal/sidebarplugin | 1 | 2 | 4 | 8 | 2 | 4 | 8 |
 | github.com/kazuph/ikesu/internal/snapshot | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
@@ -740,7 +740,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 833 | 963 | 858 | 1189 | 979 | 860 | 1194 |
+| 合計 | 833 | 963 | 859 | 1190 | 979 | 861 | 1195 |
 
 ## 有界全数検査 (1 件)
 
