@@ -151,7 +151,12 @@ func TestAnswerViewLetsYouLeaveAndKeepsTheDraft(t *testing.T) {
 	send(ctrlB)
 	h.until("the prefix ended", func() bool { return e.processedInput >= e.connection.lastSentInput() && !e.snapshot.Prefix })
 	kept("prefix keys")
-	e.guardApproval.pause = time.Time{}
+
+	// Asked for by its key, the view takes the next key at once.
+	send(ctrlB, key('a', 0, "a"), key('c', 0, "c"))
+	if s := &e.guardApproval; s.open != decision || s.selected != "reject" || s.reason != "abc" {
+		t.Fatalf("a key right after opening: open=%q selected=%q reason=%q", s.open, s.selected, s.reason)
+	}
 
 	send(key(uv.KeyEnter, 0, ""))
 	h.until("answered", func() bool { return len(e.guardApproval.pending) == 0 })

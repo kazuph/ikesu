@@ -220,11 +220,14 @@ func (s *approvalState) openDeadline(focused string, lastInput time.Time) time.T
 	return time.Time{}
 }
 
+// openPane opens the pane's view at the person's request, so the keys after it
+// are meant for the view and it takes them at once.
 func (s *approvalState) openPane(pane string) {
 	for _, d := range s.pending {
 		if d.Origin.PaneID == pane {
 			s.leave()
 			s.show(d.DecisionID)
+			s.returned = false
 			return
 		}
 	}
