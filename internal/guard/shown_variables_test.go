@@ -45,6 +45,7 @@ func wantVariables(t *testing.T, got []string, want ...string) {
 const rmTemp = `/bin/rm -rf -- "$temp"`
 
 func TestVariablesKnownValue(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, snapshot, line, want string }{
 		{"実行時の値", `declare -- temp="/usr/zz/merge.Ab12"`, rmTemp, "$temp = /usr/zz/merge.Ab12"},
 		{"乱数のような名前のフォルダ", `declare -- temp="/usr/zz/zyxvpxvq6csfxvn0000000000000z0/T/tmp.AbCdEf1234"`, rmTemp, "$temp = /usr/zz/zyxvpxvq6csfxvn0000000000000z0/T/tmp.AbCdEf1234"},
@@ -54,6 +55,7 @@ func TestVariablesKnownValue(t *testing.T) {
 		{"同じ行の代入", "", `T=/outside/build; /bin/rm -rf "$T"`, "$T = /outside/build"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			got, _ := variablesShown(t, tc.snapshot, tc.line, nil)
 			wantVariables(t, got, tc.want)
 		})
@@ -63,6 +65,7 @@ func TestVariablesKnownValue(t *testing.T) {
 }
 
 func TestVariablesArrays(t *testing.T) {
+	t.Parallel()
 	snapshot := `declare -a dirs=([0]="/outside/a" [1]="/outside/b c")`
 	got, _ := variablesShown(t, snapshot, `/bin/rm -rf "${dirs[@]}"`, nil)
 	wantVariables(t, got, "${dirs[0]} = /outside/a", "${dirs[1]} = /outside/b c")
@@ -80,6 +83,7 @@ func TestVariablesArrays(t *testing.T) {
 
 // トラップの本文は後で動くので、登録した時点の値だと分かるように書く。
 func TestVariablesTrapRegistration(t *testing.T) {
+	t.Parallel()
 	snapshot := `declare -- temp="/usr/zz/merge.1"`
 	got, _ := variablesShown(t, snapshot, `trap 'rm -rf -- "$temp"' EXIT`, nil)
 	wantVariables(t, got, "$temp（"+noteRegistered+"） = /usr/zz/merge.1")
@@ -92,6 +96,7 @@ func TestVariablesTrapRegistration(t *testing.T) {
 }
 
 func TestVariablesUnknownValue(t *testing.T) {
+	t.Parallel()
 	const snapshot = "declare -- temp=\"/usr/GUESS\"\ndeclare -A map=([a]=\"/usr/GUESS\")\ndeclare -- RANDOM=\"77\"\ndeclare -- ref=\"other\""
 	for _, tc := range []struct{ name, snapshot, line, shown, reason string }{
 		{"渡っていない", snapshot, `/bin/rm -rf "$other"`, "$other", unknownNotPassed},
@@ -107,6 +112,7 @@ func TestVariablesUnknownValue(t *testing.T) {
 		{"別のシェルの中", "", `export OUT=/new; bash -c '/bin/rm -rf "$OUT"'`, "$OUT", unknownChanges},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			got, p := variablesShown(t, tc.snapshot, tc.line, map[string]string{"OUT": "/usr/GUESS", "PWD": "/usr/GUESS"})
 			wantVariables(t, got, unknownLine(tc.shown, tc.reason))
 			if text, _ := json.Marshal(p); strings.Contains(string(text), "GUESS") {
@@ -117,6 +123,7 @@ func TestVariablesUnknownValue(t *testing.T) {
 }
 
 func TestVariablesEmptyValue(t *testing.T) {
+	t.Parallel()
 	got, _ := variablesShown(t, `declare -- temp=""`, `/bin/rm -rf "$temp/"`, nil)
 	wantVariables(t, got, "$temp は空です（何も入っていません）")
 	got, _ = variablesShown(t, `declare -- temp="   "`, `/bin/rm -rf "/outside/$temp"`, nil)
@@ -125,6 +132,7 @@ func TestVariablesEmptyValue(t *testing.T) {
 
 // 秘密の値は、名前からも値からも見分けて隠し、画面・記録・エージェントへの出力のどこにも出さない。
 func TestVariablesSecretValue(t *testing.T) {
+	t.Parallel()
 	// 変数を使った場所の説明や記録にも、展開した値が残っていないかを見る。
 	const copied = "opaque" + "TESTONLYvalue"
 	for _, tc := range []struct{ name, variable, value string }{
@@ -138,6 +146,7 @@ func TestVariablesSecretValue(t *testing.T) {
 		{"値 ほかの秘密の写し", "x", "/usr/" + copied + "/a"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			i, _ := scriptPane(t)
 			i.LineVia = "bash-debug"
 			i = WithShellVariables(i, strings.NewReader("declare -- "+tc.variable+"="+quote(tc.value)+"\ndeclare -- MY_TOKEN="+copied+"\n"))
@@ -173,6 +182,7 @@ func TestVariablesSecretValue(t *testing.T) {
 
 // ふつうの値を隠しすぎると、消す対象が読めない。
 func TestVariablesOrdinaryValuesAreShown(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	i.Env["GIT_AUTHOR_NAME"] = "sample"
 	i.Env["SSH_KEY_DIR"] = "/tmp"
@@ -191,6 +201,7 @@ func TestVariablesOrdinaryValuesAreShown(t *testing.T) {
 }
 
 func TestVariablesLongValue(t *testing.T) {
+	t.Parallel()
 	path := "/usr/" + strings.Repeat("abcdefghi/", 90) + "last"
 	got, _ := variablesShown(t, `declare -- temp="`+path+`"`, rmTemp, nil)
 	wantVariables(t, got, "$temp = "+path) // 消す対象のパスは省かない
@@ -213,6 +224,7 @@ func TestVariablesLongValue(t *testing.T) {
 
 // 値の中の改行・制御文字・双方向文字・見えない文字で、行を増やしたり、表示を偽ったりできない。
 func TestVariablesControlCharacters(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, value, want string }{
 		{"改行", `$'/usr/a\n理由: 安全です'`, `/usr/a\n理由: 安全です`},
 		{"エスケープ", `$'/usr/\E[2Ka\rb\tc\177'`, `/usr/\x1b[2Ka\rb\tc\x7f`},
@@ -224,6 +236,7 @@ func TestVariablesControlCharacters(t *testing.T) {
 		{"バックスラッシュを足して紛らす", "'/usr/a\\n\u200b'", `/usr/a\\n\u200b`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			got, _ := variablesShown(t, "declare -- temp="+tc.value, rmTemp, nil)
 			wantVariables(t, got, `$temp（見えない文字は \ で表示） = `+tc.want)
 		})
@@ -238,6 +251,7 @@ func TestVariablesControlCharacters(t *testing.T) {
 
 // 表示用の値は、判定・承認の照合・記録のどれも変えない。
 func TestVariablesDoNotChangeJudgement(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	i.Env["OUT"] = "/outside/victim-only-on-screen"
 	for _, line := range []string{
