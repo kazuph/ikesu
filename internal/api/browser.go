@@ -59,8 +59,9 @@ func NormalizeBrowserURL(raw string) (string, error) {
 }
 
 type BrowserState struct {
-	// Open belongs to WorkspaceID. WorkspaceOpen has every space whose browser
-	// was opened or closed; the others count as open, the app's first layout.
+	// Open belongs to WorkspaceID. WorkspaceOpen has every space a command
+	// named. The others count as open: taking them as closed would let side or
+	// reload close a pane the app shows but this server has not heard about.
 	Open          bool              `json:"open"`
 	WorkspaceOpen map[string]bool   `json:"workspace_open,omitempty"`
 	Side          string            `json:"side"`

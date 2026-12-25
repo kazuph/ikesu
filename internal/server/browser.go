@@ -114,7 +114,7 @@ func (h *browserHub) handoffSnapshot() *api.BrowserState {
 
 // restoreHandoff takes over the previous server's state. One from before
 // 0.4.381 kept a single open value for all spaces; for a space that was given
-// a page, openSpaces (recorded for the terminal screens) has the real one.
+// a page, openSpaces (recorded for the terminal screens) is the best guess.
 func (h *browserHub) restoreHandoff(st *api.BrowserState, openSpaces map[int]bool) {
 	if st == nil {
 		return
