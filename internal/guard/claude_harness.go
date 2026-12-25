@@ -23,14 +23,29 @@ func ClaudeHarnessCommand(i Input, line string) bool {
 	return false
 }
 
-func claudeHarnessCommands(i Input) []string {
-	config := i.Env["CLAUDE_CONFIG_DIR"]
-	if config == "" {
-		if i.Env["HOME"] == "" {
-			return nil
-		}
-		config = filepath.Join(i.Env["HOME"], ".claude")
+// claudeConfigDir is the settings folder of the running Claude Code. The
+// guard's own environment is used only where no ClaudeRoot was supplied.
+func claudeConfigDir(i Input) string {
+	if i.ClaudeRoot != nil {
+		return i.ClaudeRoot()
 	}
+	return ClaudeConfigDir(i.Env)
+}
+
+// ClaudeConfigDir is where a Claude Code process with this environment keeps
+// its settings, or "" when that cannot be told.
+func ClaudeConfigDir(env map[string]string) string {
+	if dir := env["CLAUDE_CONFIG_DIR"]; dir != "" {
+		return dir
+	}
+	if env["HOME"] == "" {
+		return ""
+	}
+	return filepath.Join(env["HOME"], ".claude")
+}
+
+func claudeHarnessCommands(i Input) []string {
+	config := claudeConfigDir(i)
 	if !filepath.IsAbs(config) {
 		return nil
 	}
@@ -100,6 +115,11 @@ type claudeHookCommand struct {
 func PrepareClaudeHarness(root string, i Input, line string) (Input, bool) {
 	m, active, err := ReadMarker(i)
 	if err != nil || !active || !ClaudeHarnessCommand(i, line) {
+		return i, false
+	}
+	// Another agent's pane has no Claude Code hooks of its own. Outside a pane
+	// the agent is not known.
+	if m.Agent != "" && m.Agent != "claude" {
 		return i, false
 	}
 	i.Env = EnvMap(environment(i.Env))

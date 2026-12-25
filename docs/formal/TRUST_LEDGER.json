@@ -14209,7 +14209,7 @@
         "kind": "discarded-result",
         "path": "tests/guardmarker/claude_harness_test.go",
         "decl": "TestClaudeHarnessCommandsRunOutsideGuard",
-        "ordinal": 4,
+        "ordinal": 5,
         "text": "result 2 of os.ReadFile(logPath)"
       },
       {
@@ -20938,7 +20938,7 @@
         "kind": "discarded-result",
         "path": "tests/guardmarker/claude_harness_test.go",
         "decl": "TestClaudeHarnessCommandsRunOutsideGuard",
-        "ordinal": 4,
+        "ordinal": 5,
         "text": "result 2 of os.ReadFile(logPath)"
       },
       {
