@@ -36,7 +36,7 @@ func readCollapseView(t *testing.T, h *rightMachineHarness) collapseView {
 	view := collapseView{localRows: map[int]string{}, rows: map[int]string{}}
 	found := false
 	for _, hit := range m.sidebar.Hits {
-		if hit.Right {
+		if hit.Right || hit.Resources { // a folded machine keeps its numbers
 			continue
 		}
 		view.rows[hit.Rect.Y] = text(hit.Rect.Y)

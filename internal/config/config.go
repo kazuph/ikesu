@@ -106,6 +106,7 @@ type Config struct {
 		OpaqueBackground              bool          `toml:"opaque_background"`
 		TransparentSidebarCards       bool          `toml:"transparent_sidebar_cards"`
 		MachineSidebarStyle           string        `toml:"machine_sidebar_style"`
+		MachineResources              *bool         `toml:"machine_resources"`
 		WorkspacePanelDensity         string        `toml:"workspace_panel_density"`
 		AgentPanelScope               string        `toml:"agent_panel_scope"`
 		AgentPanelSort                string        `toml:"agent_panel_sort"`
@@ -272,6 +273,12 @@ func (c Config) SidebarPluginsEnabled() bool {
 		return *c.UI.SidebarPlugins.Enabled
 	}
 	return !c.isV2()
+}
+
+// MachineResourcesEnabled reports whether machine headings show CPU, memory,
+// disk and GPU use. It is on unless the config turns it off.
+func (c Config) MachineResourcesEnabled() bool {
+	return c.UI.MachineResources == nil || *c.UI.MachineResources
 }
 
 func (c Config) ClaudeTeamsEnabled() bool {

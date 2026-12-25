@@ -431,6 +431,10 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 	case endpoint.RunawayAlerts:
 		e.runawayAlerts = message.RunawayAlerts
 		_ = m.paint()
+	case endpoint.MachineResources:
+		if m.updateResources(e, message.MachineResources, time.Now()) {
+			_ = m.paint()
+		}
 	case "runaway_result":
 		if message.RunawayAction != nil {
 			switch message.RunawayAction.Kind {

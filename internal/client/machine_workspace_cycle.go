@@ -125,7 +125,9 @@ func (m *machineClient) stopSidebar() (render.MachineSidebar, render.Input) {
 	}
 	for _, id := range m.displayMachineOrder() {
 		if e := m.endpoints[id]; e != nil {
-			sidebar.Groups = append(sidebar.Groups, e.machineGroup(id))
+			group := e.machineGroup(id)
+			group.Resources = m.resourcesShown(e, time.Now())
+			sidebar.Groups = append(sidebar.Groups, group)
 		}
 	}
 	var active render.Input
