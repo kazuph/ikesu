@@ -10567,6 +10567,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/guard/written_secrets_test.go",
+        "decl": "TestWrittenSecretsStayOutOfEverySurface",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(p)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/herdrimport/import_test.go",
         "decl": "TestExactSupplementAndConflict",
         "ordinal": 1,
@@ -17384,6 +17391,13 @@
         "decl": "TestCurlBodyOptionsAndAbbreviations",
         "ordinal": 2,
         "text": "result 3 of lineVerdict(Config{}, i, tc.line)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/written_secrets_test.go",
+        "decl": "TestWrittenSecretsStayOutOfEverySurface",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(p)"
       },
       {
         "kind": "discarded-result",
@@ -25725,6 +25739,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/guard",
+        "function": "Input.writtenPath",
+        "fingerprint": "982026f5ad500d59",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `IsDir()` via the assignment(s): - `os.Stat(...)` to `info` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/guard",
         "function": "TestApprovalKeysAndSuppression",
         "fingerprint": "5a545dae38a6458c",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `Mode()` via the assignment(s): - `os.Stat(f)` to `st` at \u003c位置\u003e",
@@ -32591,6 +32613,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/guard",
+        "function": "Input.writtenPath",
+        "fingerprint": "982026f5ad500d59",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `IsDir()` via the assignment(s): - `os.Stat(...)` to `info` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/guard",
         "function": "TestApprovalKeysAndSuppression",
         "fingerprint": "5a545dae38a6458c",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `Mode()` via the assignment(s): - `os.Stat(f)` to `st` at \u003c位置\u003e",
@@ -35675,7 +35705,9 @@
         "internal/guard/wide_scan.go",
         "internal/guard/wide_scan_test.go",
         "internal/guard/worktree_curl_test.go",
-        "internal/guard/worktree_glob_test.go"
+        "internal/guard/worktree_glob_test.go",
+        "internal/guard/written_secrets.go",
+        "internal/guard/written_secrets_test.go"
       ],
       "github.com/kazuph/ikesu/internal/guard_test": [
         "internal/guard/handoff_test.go",
@@ -37749,7 +37781,9 @@
         "internal/guard/wide_scan.go",
         "internal/guard/wide_scan_test.go",
         "internal/guard/worktree_curl_test.go",
-        "internal/guard/worktree_glob_test.go"
+        "internal/guard/worktree_glob_test.go",
+        "internal/guard/written_secrets.go",
+        "internal/guard/written_secrets_test.go"
       ],
       "github.com/kazuph/ikesu/internal/guard_test": [
         "internal/guard/handoff_test.go",
