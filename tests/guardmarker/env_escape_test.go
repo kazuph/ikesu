@@ -58,7 +58,7 @@ func TestBashToolEnvironmentEscapeKeepsScriptGuard(t *testing.T) {
 			defer os.Remove(cwdFile)
 			command := strings.NewReplacer("SCRIPT", shellQuote(script), "HOMEDIR", shellQuote(home)).Replace(payload)
 			line := fmt.Sprintf(`{ shopt -u extglob || setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL; } >/dev/null 2>&1 || true && { \builtin unalias -- 'unsetenv'; \builtin unset -f -- 'unsetenv'; } >/dev/null 2>&1 || true && eval %s < /dev/null && pwd -P >| %s`, shellQuote(command), shellQuote(cwdFile))
-			c := exec.Command(filepath.Join(a.Root, "guard", "shell", a.Pane, "claude-prefix"), line)
+			c := underClaude(t, filepath.Join(a.Root, "guard", "shell", a.Pane, "claude-prefix"), line)
 			c.Env = a.PrepareClaude(env)
 			c.Dir = home
 			b, _ := c.CombinedOutput()
