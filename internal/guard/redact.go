@@ -176,7 +176,21 @@ func redactArgument(arg string) string {
 		}
 		return arg[:loc[1]] + "***"
 	}
+	if name, value, ok := strings.Cut(arg, "="); ok && hiddenAssignment(name, value) {
+		return name + "=***"
+	}
 	return arg
+}
+
+// hiddenAssignment は、名前が秘密の変数へ、値をじかに書いた代入か。変数の中身の表示と同じ名前の
+// 決まりを使う。パスと、ほかの変数を読むだけの値は隠さない。中でコマンドを動かす値も、承認する人が
+// 見落とさないよう隠さない。
+func hiddenAssignment(name, value string) bool {
+	value = strings.Trim(value, "\"'")
+	if strings.Contains(value, "`") || strings.Contains(value, "$(") || strings.Contains(value, "<(") || strings.Contains(value, ">(") {
+		return false
+	}
+	return value != "" && syntax.ValidName(name) && secretVariableName(name) && !strings.HasPrefix(value, "$") && !shownPath(value)
 }
 
 func redact(text string) string {
@@ -186,6 +200,10 @@ func redact(text string) string {
 	var spans []secretSpan
 	if tree != nil {
 		syntax.Walk(tree, func(node syntax.Node) bool {
+			if a, ok := node.(*syntax.Assign); ok && a.Name != nil && a.Value != nil && hiddenAssignment(a.Name.Value, wordText(a.Value)) {
+				spans = append(spans, secretSpan{int(a.Value.Pos().Offset()), int(a.Value.End().Offset())})
+				return false
+			}
 			word, ok := node.(*syntax.Word)
 			if !ok {
 				return true

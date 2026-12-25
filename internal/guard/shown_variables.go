@@ -288,12 +288,14 @@ type variableUse struct {
 	scope  *variableScope // トラップの本文なら、その本文
 	at     int            // scope の中での位置
 	target bool           // 削除・書き込みの対象に使う
+	secret bool           // 認証情報を渡す引数に使う（名前と値がふつうでも隠す）
 }
 
 // variableUses は、tree が読む変数を集める。shift は、scope の行の中での tree の始まり。
 func (i Input) variableUses(tree *syntax.File, scope *variableScope, shift int) []variableUse {
 	var uses []variableUse
 	targets := map[syntax.Node]bool{}
+	credentials := credentialWords(tree, scope.line)
 	syntax.Walk(tree, func(node syntax.Node) bool {
 		switch n := node.(type) {
 		case *syntax.Stmt:
@@ -314,7 +316,7 @@ func (i Input) variableUses(tree *syntax.File, scope *variableScope, shift int) 
 			syntax.Walk(n, func(inner syntax.Node) bool {
 				if p, ok := inner.(*syntax.ParamExp); ok && p.Param != nil {
 					offset := int(p.Pos().Offset())
-					uses = append(uses, variableUse{offset: offset, param: p, scope: scope, at: shift + offset, target: target})
+					uses = append(uses, variableUse{offset: offset, param: p, scope: scope, at: shift + offset, target: target, secret: credentials.all || credentials.words[n]})
 				}
 				return true
 			})
@@ -322,7 +324,7 @@ func (i Input) variableUses(tree *syntax.File, scope *variableScope, shift int) 
 		case *syntax.ParamExp:
 			if n.Param != nil {
 				offset := int(n.Pos().Offset())
-				uses = append(uses, variableUse{offset: offset, param: n, scope: scope, at: shift + offset})
+				uses = append(uses, variableUse{offset: offset, param: n, scope: scope, at: shift + offset, secret: credentials.all})
 			}
 		case *syntax.CallExpr:
 			if len(n.Args) < 3 || n.Args[0].Lit() != "trap" {
@@ -350,6 +352,16 @@ func (i Input) variableUses(tree *syntax.File, scope *variableScope, shift int) 
 		}
 		return true
 	})
+	// 1か所で認証情報に使う変数は、同じ行のほかの場所でも隠す。
+	secret := map[string]bool{}
+	for _, use := range uses {
+		if use.secret {
+			secret[use.param.Param.Value] = true
+		}
+	}
+	for n := range uses {
+		uses[n].secret = secret[uses[n].param.Param.Value]
+	}
 	return uses
 }
 
@@ -387,12 +399,7 @@ func (i Input) showVariables(command string, units []api.CommandUnit) []string {
 	}
 	perUnit := make([][]variableUse, len(units))
 	for _, use := range uses {
-		n := 0
-		for k, u := range raw {
-			if u.start <= use.offset {
-				n = k
-			}
-		}
+		n := max(sort.Search(len(raw), func(k int) bool { return raw[k].start > use.offset })-1, 0)
 		perUnit[n] = append(perUnit[n], use)
 	}
 	for n := range units {
@@ -409,7 +416,7 @@ func (i Input) variableLines(uses []variableUse) []string {
 	secrets := i.secretValues()
 	var lines []string
 	seen := map[string]bool{}
-	names, omitted := map[string]bool{}, map[string]bool{}
+	names, omitted, count := map[string]bool{}, map[string]bool{}, map[string]int{}
 	for _, use := range uses {
 		name := use.param.Param.Value
 		if !names[name] && len(names) >= shownVariablesMax {
@@ -418,9 +425,15 @@ func (i Input) variableLines(uses []variableUse) []string {
 		}
 		names[name] = true
 		for _, line := range i.useLines(use, secrets) {
-			if !seen[line] {
-				seen[line] = true
+			if seen[line] {
+				continue
+			}
+			seen[line] = true
+			// 1つずつ番号で読む配列も、要素の数を抑える（最後の1行は、省いた知らせ）。
+			if count[name]++; count[name] <= shownElementsMax+1 {
 				lines = append(lines, line)
+			} else if count[name] == shownElementsMax+2 {
+				lines = append(lines, "$"+name+" の残りの要素は省きました")
 			}
 		}
 	}
@@ -439,6 +452,9 @@ func (i Input) useLines(use variableUse, secrets []string) []string {
 	if v.unknown != "" {
 		return []string{unknownLine("$"+name, v.unknown)}
 	}
+	if use.secret && (v.value != "" || len(v.elements) > 0) {
+		return []string{"$" + name + " は認証情報の引数に使うため表示しません"}
+	}
 	if v.elements == nil {
 		return []string{i.valueLine("$"+name, name, v.value, v.note, secrets)}
 	}
@@ -455,11 +471,9 @@ func (i Input) useLines(use variableUse, secrets []string) []string {
 	}
 	if index != "@" && index != "*" {
 		n, err := strconv.Atoi(index)
-		if err != nil {
+		if err != nil || strconv.Itoa(n) != index {
+			// Bash は 010 を8進数の8と読むなど、10進数と違う読み方をする。
 			return []string{unknownLine("$"+name, "配列のどの要素かを確かめられません")}
-		}
-		if n < 0 && len(v.elements) > 0 {
-			n += slices.Max(slices.Collect(maps.Keys(v.elements))) + 1 // 負の番号は後ろから数える
 		}
 		if _, ok := v.elements[n]; !ok {
 			return []string{unknownLine("${"+name+"["+index+"]}", "その番号の要素がありません")}

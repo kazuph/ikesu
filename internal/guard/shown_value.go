@@ -277,7 +277,7 @@ func (i Input) secretTexts() []string {
 		for _, use := range i.variableUses(tree, s, 0) {
 			name := use.param.Param.Value
 			for _, value := range s.values(name) {
-				if value == "" || !secretVariableName(name) && !i.secretVariableValue(value, known) {
+				if value == "" || !use.secret && !secretVariableName(name) && !i.secretVariableValue(value, known) {
 					continue
 				}
 				quoted := strconv.Quote(value)
@@ -312,4 +312,64 @@ func (s *variableScope) values(name string) []string {
 		}
 	}
 	return out
+}
+
+// credentialUse は、行の中で認証情報を渡す単語。all は、行のどの変数も隠すこと。
+type credentialUse struct {
+	all   bool
+	words map[*syntax.Word]bool
+}
+
+var (
+	// 標準入力や引数の値がそのまま秘密になる命令。
+	credentialLine = regexp.MustCompile(`--password-stdin|--with-token|\bgh\s+secret\s+set\b|\bsecret\s+put\b|\badd-(?:generic|internet)-password\b|\bhtpasswd\b|\bchpasswd\b`)
+	// どの命令でも認証情報を渡すと分かる長いオプション。
+	credentialFlag = regexp.MustCompile(`(?i)^--?[a-z0-9-]*(?:password|passwd|passphrase|token|secret|api-?key|access-?key|private-?key|credentials?|bearer|auth)(?:=|$)`)
+	// "Authorization: $x"、"token=$x"、"https://$user:$x@host" のように、文字の中で認証情報だと分かる形。
+	credentialText = regexp.MustCompile(`(?i)(?:authorization|cookie|token|secret|password|passwd|api[-_]?key|access[-_]?key|bearer|basic)["']?\s*[:= ]|://[^/\s]*@`)
+)
+
+// credentialOptions は、命令ごとの、認証情報を渡すオプション。
+var credentialOptions = map[string][]string{
+	"curl": {"-u", "--user", "-U", "--proxy-user", "-H", "--header", "-b", "--cookie", "-E", "--cert"},
+	"wget": {"--header", "--user", "--http-user", "--ftp-user", "--proxy-user"},
+	"http": {"-a"}, "https": {"-a"}, "sshpass": {"-p"}, "redis-cli": {"-a", "-u"}, "docker": {"-p"}, "podman": {"-p"},
+	"mysql": {"-p"}, "mysqldump": {"-p"}, "mysqladmin": {"-p"}, "mariadb": {"-p"}, "mariadb-dump": {"-p"},
+	"psql": {"-d", "--dbname"}, "openssl": {"-k", "-K", "-pass", "-passin", "-passout"}, "ldapsearch": {"-w"}, "smbclient": {"-U"},
+}
+
+func credentialWords(tree *syntax.File, line string) credentialUse {
+	use := credentialUse{all: credentialLine.MatchString(line), words: map[*syntax.Word]bool{}}
+	syntax.Walk(tree, func(node syntax.Node) bool {
+		call, ok := node.(*syntax.CallExpr)
+		if !ok {
+			return true
+		}
+		var options []string
+		previous, login := "", false
+		for _, word := range call.Args {
+			// 引用符は、オプションの名前を見る邪魔になるので外す。
+			text := strings.NewReplacer(`"`, "", "'", "").Replace(wordText(word))
+			secret := credentialFlag.MatchString(previous) && !strings.Contains(previous, "=") || credentialFlag.MatchString(text) || credentialText.MatchString(text) || has(options, previous)
+			for _, option := range options {
+				attached := strings.HasPrefix(text, option)
+				if strings.HasPrefix(option, "--") {
+					attached = strings.HasPrefix(text, option+"=")
+				}
+				secret = secret || attached
+			}
+			login = login || text == "login"
+			if name := filepath.Base(text); credentialOptions[name] != nil {
+				options = credentialOptions[name]
+			}
+			// docker run -p はポート、docker login -p はパスワード。
+			if (previous == "-p" || strings.HasPrefix(text, "-p")) && has([]string{"docker", "podman"}, filepath.Base(call.Args[0].Lit())) && !login {
+				secret = false
+			}
+			use.words[word] = secret
+			previous = text
+		}
+		return true
+	})
+	return use
 }

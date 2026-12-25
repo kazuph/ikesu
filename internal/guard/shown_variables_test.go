@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // variablesShown は、line の承認画面に出る変数の行を全部返す。snapshot が空でなければ、Bash の
@@ -71,12 +72,23 @@ func TestVariablesArrays(t *testing.T) {
 	wantVariables(t, got, "${dirs[0]} = /outside/a", "${dirs[1]} = /outside/b c")
 	got, _ = variablesShown(t, snapshot, `/bin/rm -rf "${dirs[1]}"`, nil)
 	wantVariables(t, got, "${dirs[1]} = /outside/b c")
+	// Bash は 010 を8番と読む。違う対象を見せるより、分からないと書く。
+	got, _ = variablesShown(t, `declare -a e=([8]="/outside/archive" [10]="/outside/scratch")`, `/bin/rm -rf "${e[010]}" "${e[10]}"`, nil)
+	wantVariables(t, got, unknownLine("$e", "配列のどの要素かを確かめられません"), "${e[10]} = /outside/scratch")
 	many := "declare -a d=("
 	for n := range 14 {
 		many += fmt.Sprintf(`[%d]="/outside/%d" `, n, n)
 	}
 	got, _ = variablesShown(t, many+")", `/bin/rm -rf "${d[@]}"`, nil)
 	if len(got) != shownElementsMax+1 || got[shownElementsMax] != "$d はほかに 4 個の要素があります" {
+		t.Errorf("%q", got)
+	}
+	each := "/bin/rm -rf"
+	for n := range 14 {
+		each += fmt.Sprintf(` "${d[%d]}"`, n)
+	}
+	got, _ = variablesShown(t, many+")", each, nil)
+	if len(got) != shownElementsMax+2 || got[shownElementsMax+1] != "$d の残りの要素は省きました" {
 		t.Errorf("%q", got)
 	}
 }
@@ -177,6 +189,74 @@ func TestVariablesSecretValue(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// 名前も値もふつうに見える変数でも、認証情報を渡す引数に使うなら隠す。
+func TestVariablesCredentialArguments(t *testing.T) {
+	t.Parallel()
+	const hidden = "$login は認証情報の引数に使うため表示しません"
+	for _, tc := range []struct{ line, want string }{
+		{`curl -X POST --user "$login" https://api.example.test`, hidden},
+		{`curl -X POST -u"$login" https://api.example.test`, hidden},
+		{`curl -X POST -H "X-Any: $login" https://api.example.test`, hidden},
+		{`curl -X POST "https://$login@api.example.test/x"`, hidden},
+		{`curl -X POST https://api.example.test -d "token=$login"`, hidden},
+		{`npm publish --auth-token "$login"`, hidden},
+		{`npm publish --tag "$login"`, "$login = demo:violet"},
+		{`/bin/rm -rf -- "/outside/$login"`, "$login = demo:violet"},
+	} {
+		t.Run(tc.line, func(t *testing.T) {
+			t.Parallel()
+			got, p := variablesShown(t, `declare -- login="demo:violet"`, tc.line, nil)
+			wantVariables(t, got, tc.want)
+			if text, _ := json.Marshal(p); tc.want == hidden && strings.Contains(string(text), "violet") {
+				t.Errorf("認証情報が出た: %s", text)
+			}
+		})
+	}
+	// docker run -p はポートなので隠さない。
+	for line, want := range map[string]bool{`docker run -p "$x"`: false, `docker login -p "$x"`: true, `mkdir -p "$x"`: false, `mysql -p"$x"`: true, `echo "$x" | docker login --password-stdin`: true} {
+		tree, err := syntax.NewParser().Parse(strings.NewReader(line), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		uses := Input{}.variableUses(tree, &variableScope{line: line}, 0)
+		if len(uses) != 1 || uses[0].secret != want {
+			t.Errorf("%s: %+v", line, uses)
+		}
+	}
+}
+
+// 変数の欄で隠す値は、代入を書いたコマンドの本文からも、記録からも隠す。
+func TestVariablesSecretAssignmentInCommand(t *testing.T) {
+	t.Parallel()
+	i, _ := scriptPane(t)
+	i.Env["AI_GUARD_REQUEST_REASON"] = unitsReason
+	root := t.TempDir()
+	var out strings.Builder
+	var screen []byte
+	AuthorizeLine(Config{}, root, i, `CARD_PIN=462877; /bin/rm -rf "/outside/$CARD_PIN"`, &out, func(p api.DecisionCreateParams, _ time.Duration) (api.Decision, error) {
+		screen, _ = json.Marshal(p)
+		return api.Decision{Status: "cancelled", DecisionID: "d1"}, nil
+	})
+	asks, askErr := os.ReadFile(AsksPath(root))
+	log, logErr := os.ReadFile(filepath.Join(root, "guard", "decisions.jsonl"))
+	if len(screen) == 0 || askErr != nil || logErr != nil {
+		t.Fatal(string(screen), askErr, logErr)
+	}
+	for where, text := range map[string]string{"画面": string(screen), "asks.jsonl": string(asks), "decisions.jsonl": string(log), "出力": out.String()} {
+		if strings.Contains(text, "462877") {
+			t.Errorf("%s に秘密の値が出た: %s", where, text)
+		}
+	}
+	for in, want := range map[string]string{
+		`CARD_PIN=462877 run`: `CARD_PIN=*** run`, `export CARD_PIN="4 6"`: `export CARD_PIN=***`, `env CARD_PIN=462877 run`: `env *** run`,
+		`CARD_PIN=$(rm -rf /outside)`: `CARD_PIN=$(rm -rf /outside)`, `CARD_PIN=$OTHER`: `CARD_PIN=$OTHER`, `CERT_DIR=/usr/share`: `CERT_DIR=/usr/share`, `OUT=462877`: `OUT=462877`,
+	} {
+		if got := redact(in); got != want {
+			t.Errorf("%s: got %s want %s", in, got, want)
+		}
 	}
 }
 
