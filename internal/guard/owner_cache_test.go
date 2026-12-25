@@ -143,6 +143,7 @@ func TestOwnerVerdictLocalConfigCannotSpoofLogin(t *testing.T) {
 
 // Claude のペインなどが通る行の入口でも、覚えた結果で push を聞かずに通す。main は今までどおり止める。
 func TestAuthorizeLineUsesRememberedOrganizationPush(t *testing.T) {
+	t.Parallel()
 	root, i, bin := ownerFixture(t, "git@github.com:org/app.git")
 	if v := ownerVerdict(i, "org/app", "push"); v.Decision != "allow" {
 		t.Fatalf("first: %+v", v)
@@ -186,6 +187,7 @@ func TestGitPushJudgesTheURLItPushesTo(t *testing.T) {
 
 // 行の中の PATH= で偽の gh を前に置いても、判定はペインを開いたときの PATH の gh で行う。
 func TestAuthorizeLineProbesWithPanePATH(t *testing.T) {
+	t.Parallel()
 	root, i, bin := ownerFixture(t, "git@github.com:victim/repo.git")
 	fake := t.TempDir()
 	if e := os.WriteFile(filepath.Join(fake, "gh"), []byte("#!/bin/sh\ncase \"$*\" in *owner.type*) echo Organization;; *permissions.push*) echo true;; *) echo kazuph;; esac\n"), 0o755); e != nil {
@@ -237,6 +239,7 @@ func TestLocalGitHubUserReadsHostsFile(t *testing.T) {
 
 // push の引数の書き方を変えても、main・強制・他人のリポの判定をすり抜けない。
 func TestGitPushArgumentFormsCannotSlipPast(t *testing.T) {
+	t.Parallel()
 	_, i, _ := ownerFixture(t, "git@github.com:org/app.git")
 	for line, want := range map[string]string{
 		"git push -- origin main":                                                              "block",

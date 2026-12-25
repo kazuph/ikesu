@@ -64,6 +64,7 @@ func TestRequestReasonCancellationHint(t *testing.T) {
 
 // Exercise actual persisted decisions through the guard's Await dependency.
 func TestDecisionAnswerFeedback(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, option, text, status, want string
 		allowed                          bool

@@ -7,6 +7,7 @@ import (
 )
 
 func TestExpandedEnvironmentSecretsUseVariableNamesInEverySurface(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"OPENAI_API_TOKEN", "api_key", "BUILD_SECRET", "PASSWORD", "DbPass", "ApiAuth", "CREDENTIAL", "CookieValue", "SessionValue"} {
 		value := "unstructured-value-without-a-known-prefix"
 		p, feedback, record := presentationFixture(t, "curl", []string{"-X", "POST", "https://example.test", "-H", "Authorization: Bearer " + value, "--data", value}, "", map[string]string{key: value})

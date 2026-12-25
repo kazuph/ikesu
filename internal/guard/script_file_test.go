@@ -85,6 +85,7 @@ func TestScriptFileInvocationTable(t *testing.T) {
 	}
 }
 func TestScriptFileRuntimeProof(t *testing.T) {
+	t.Parallel()
 	for _, test := range []string{"valid", "absent", "fake", "other-pane", "unreadable", "record", "claude"} {
 		t.Run(test, func(t *testing.T) {
 			i, a := scriptPane(t)
@@ -268,6 +269,7 @@ func TestScriptFileDoesNotUseInnerGrantInAuthorizeLine(t *testing.T) {
 }
 
 func TestScriptFileAggregateOrder(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	// Permutations exercise actual parsing/policy, including unknown expansion
 	// and an opaque delegated program. Hard blocks must always win.

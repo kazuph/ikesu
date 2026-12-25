@@ -50,6 +50,7 @@ func TestPlainWrappedNamesLeaveOutDelegation(t *testing.T) {
 // 近道に入れる名前は、行の判定と実行時の判定（guard exec）が同じ答えを出す名前でなければならない。
 // 同じ引数で両方を比べる（env を外す理由の確認も兼ねる）。
 func TestPlainWrappedNamesJudgeTheSameAsLine(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if e := os.WriteFile(filepath.Join(root, "evil.sh"), []byte("rm -rf /outside/plain-victim\n"), 0600); e != nil {
 		t.Fatal(e)
@@ -64,21 +65,24 @@ func TestPlainWrappedNamesJudgeTheSameAsLine(t *testing.T) {
 	// zsh の近道は deploy・publish を含む行を外すので、その語を含む行は zsh では比べない。
 	bashLine := WithShellVariables(i, strings.NewReader(""))
 	for _, name := range a.plainWrappedNames() {
-		for _, args := range argsList {
-			line := strings.TrimSpace(name + " " + strings.Join(args, " "))
-			own := i
-			own.Command, own.Args = name, args
-			exec := Evaluate(c, own)
-			for _, lineInput := range []Input{bashLine, i} {
-				if !lineInput.runtimeLine && hasDangerWord(c, Input{RawLine: line}) {
-					continue
-				}
-				_, byLine, _ := lineVerdict(c, lineInput, line)
-				if exec.Decision != byLine.Decision || exec.Decision == "ask" && exec.Tier != byLine.Tier {
-					t.Errorf("%q (runtime=%v): 実行時 %s(%s,%v) と行 %s(%s,%v) が違う", line, lineInput.runtimeLine, exec.Decision, exec.Rule, exec.Tier, byLine.Decision, byLine.Rule, byLine.Tier)
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for _, args := range argsList {
+				line := strings.TrimSpace(name + " " + strings.Join(args, " "))
+				own := i
+				own.Command, own.Args = name, args
+				exec := Evaluate(c, own)
+				for _, lineInput := range []Input{bashLine, i} {
+					if !lineInput.runtimeLine && hasDangerWord(c, Input{RawLine: line}) {
+						continue
+					}
+					_, byLine, _ := lineVerdict(c, lineInput, line)
+					if exec.Decision != byLine.Decision || exec.Decision == "ask" && exec.Tier != byLine.Tier {
+						t.Errorf("%q (runtime=%v): 実行時 %s(%s,%v) と行 %s(%s,%v) が違う", line, lineInput.runtimeLine, exec.Decision, exec.Rule, exec.Tier, byLine.Decision, byLine.Rule, byLine.Tier)
+					}
 				}
 			}
-		}
+		})
 	}
 	// 外した名前は、違う答えになる例がある（だから近道から外している）。
 	for _, line := range []string{"env sh ./evil.sh", "nice /bin/rm -rf /outside/x"} {

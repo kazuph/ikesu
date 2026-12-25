@@ -35,6 +35,7 @@ func readAskLines(t *testing.T, root string) []AskRecord {
 
 // 承認・却下・期限切れ・申請文なし・サーバーなしが asks.jsonl に1件ずつ残り、秘密は伏せられる。
 func TestAuthorizeRecordsAsks(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, reason, option, text, status, outcome string
 		noAwait                                     bool

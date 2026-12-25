@@ -274,6 +274,7 @@ func TestAuditTierTable(t *testing.T) {
 
 // 一時許可は、行の中の ask 全部に有効な許可があるときだけ当てる。
 func TestTemporaryGrantMustCoverEveryAskInLine(t *testing.T) {
+	t.Parallel()
 	root, env := tierAuthorizeRoot(t)
 	reason := "外向きの確認を行うため"
 	key := func(cmd string, args ...string) string {
@@ -421,6 +422,7 @@ func TestAuditExcludesL1AllowFromTotalsAndBundles(t *testing.T) {
 
 // ペインの中・申請文なしでも、未確定の削除・未確定のコマンド名は deploy/publish の語で L1 にならず通らない。
 func TestUnresolvedDeleteWithDangerWordIsNotAutoAllowed(t *testing.T) {
+	t.Parallel()
 	root, env := tierAuthorizeRoot(t)
 	for _, line := range []string{
 		`rm -rf "$X" # deploy`,

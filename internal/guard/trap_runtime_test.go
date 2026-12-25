@@ -126,6 +126,7 @@ func assertVictimKept(t *testing.T, root, output string) {
 // 1. A user BASH_ENV cut short by an expansion error, or by its own set -u,
 // still leaves every line of the script, -c string and standard input judged.
 func TestBashRuntimeTruncatedBashEnv(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	dangerous := "/bin/rm " + trapVictim + "\nprintf after > \"$IKESU_RUNTIME_ROOT/after\"\n"
@@ -243,6 +244,7 @@ printf 'safe ran\n' > "$IKESU_RUNTIME_ROOT/result"
 // 3. An EXIT text is judged when it is registered; the shell runs it itself.
 // A text whose commands or arguments may change before it runs is asked.
 func TestBashRuntimeExitTrapJudged(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	eachBash(t, func(t *testing.T, shell string) {
@@ -273,6 +275,7 @@ func TestBashRuntimeExitTrapJudged(t *testing.T) {
 // the same script in a Bash without the guard. The paths are literal: a text
 // whose values may change before it runs is asked instead.
 func TestBashRuntimeExitTrapKeepsBehavior(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	eachBash(t, func(t *testing.T, shell string) {
@@ -463,6 +466,7 @@ func TestZshRuntimeExitTrapJudged(t *testing.T) {
 // This takes longer than 5 seconds: a rejection ends the shell, so each of the
 // 27 cases per Bash needs its own shell. They run in parallel.
 func TestBashRuntimeStartupErrReturnTrapsJudged(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	eachBash(t, func(t *testing.T, shell string) {
@@ -534,6 +538,7 @@ func assertTrapStopped(t *testing.T, root string, err error, output string) {
 // trap whose names are defined differently when it runs is judged again then:
 // a builtin shadowed by a function, or the same for another signal.
 func TestBashRuntimeTrapNameRedefined(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	eachBash(t, func(t *testing.T, shell string) {
@@ -560,6 +565,7 @@ func TestBashRuntimeTrapNameRedefined(t *testing.T) {
 // the startup can end the shell: by an exit in that file, by a cut with no
 // script after it, or by a rejected -c string.
 func TestBashRuntimeStartupTrapsBeforeExit(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	eachBash(t, func(t *testing.T, shell string) {
@@ -585,6 +591,7 @@ func TestBashRuntimeStartupTrapsBeforeExit(t *testing.T) {
 // events, and the startup wraps it again even when the user's BASH_ENV
 // removed or replaced the trap wrapper.
 func TestBashRuntimeErrTrapUserFunctions(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	eachBash(t, func(t *testing.T, shell string) {
@@ -655,6 +662,7 @@ func TestZshRuntimeStartupTrapsBeforeExit(t *testing.T) {
 // A user BASH_ENV that sets the guard's own startup flag is stopped there,
 // so its EXIT trap cannot skip the judgment the end of the startup gives it.
 func TestBashRuntimeStartupFlagForged(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	eachBash(t, func(t *testing.T, shell string) {
@@ -680,6 +688,7 @@ func TestBashRuntimeStartupFlagForged(t *testing.T) {
 // The guard's own functions return without running the user's RETURN trap;
 // the user's functions do, also after a cut-short BASH_ENV.
 func TestBashRuntimeReturnTrapSkipsGuardFunctions(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	record := "trap 'printf \"%s\\n\" \"${FUNCNAME[0]}\" >> \"$IKESU_RUNTIME_ROOT/returns\"' RETURN\n"
@@ -772,6 +781,7 @@ func TestZshRuntimeStartupErrTrapJudged(t *testing.T) {
 // 6. Calling a forwarding function directly is judged like any other line, and
 // a user's own function with a wrapper's name gets no skip.
 func TestShellRuntimeDirectWrapperCall(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	script := "_ikesu_guard_command /bin/rm " + trapVictim + "\nprintf after > \"$IKESU_RUNTIME_ROOT/after\"\n"

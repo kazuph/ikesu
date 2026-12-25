@@ -12,6 +12,7 @@ import (
 )
 
 func TestSecretArgvBoundariesSurviveRealShell(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{"SECRET_HEAD_TESTONLY SECRET_TAIL_TESTONLY", "SECRET_HEAD_TESTONLY\tSECRET_TAIL_TESTONLY", "SECRET_HEAD_TESTONLY\nSECRET_TAIL_TESTONLY", "SECRET_HEAD_TESTONLY\"' SECRET_TAIL_TESTONLY"} {
 		argv := []string{"curl", "-X", "POST", "https://example.test", "-F", "PASSWORD=" + value}
 		var quoted []string

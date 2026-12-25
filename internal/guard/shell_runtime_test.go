@@ -54,6 +54,7 @@ func TestShellRuntimeHelper(t *testing.T) {
 // Bash under the guard, for each of two Bash versions. The cases already run
 // in parallel; the runner's parallel limit is what bounds the time.
 func TestBashRuntimeSnapshotAndFailureStops(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	for name, shell := range map[string]string{"system": "/bin/bash", "homebrew": "/opt/homebrew/bin/bash"} {
@@ -264,6 +265,7 @@ printf after > "$IKESU_RUNTIME_ROOT/after"
 `
 
 func TestBashRuntimeShellOptions(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	const safeScript = `x=1
