@@ -52,7 +52,9 @@ func screenTerminalSize(t *testing.T, name, agent string, cols, rows int) (*Serv
 	s.initDecisionHub()
 	s.app.SetQuitHook(s.stopDecisions)
 	done := make(chan struct{})
-	go func() { s.app.Run(); close(done) }()
+	// A t.Fatal inside s.app.Do ends the loop goroutine without returning from
+	// Run. The deferred close keeps the cleanup from waiting for it forever.
+	go func() { defer close(done); s.app.Run() }()
 	t.Cleanup(func() {
 		s.app.Stop()
 		<-done

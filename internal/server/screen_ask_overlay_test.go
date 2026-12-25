@@ -67,3 +67,21 @@ func TestAskAttentionDoesNotReadNumberedReportAsPrompt(t *testing.T) {
 		t.Fatalf("decisions = %d, want only the ask %q", len(all), askID)
 	}
 }
+
+// 質問に答えた直後は、画面を読んだ時刻の都合で「質問が出ている」という古い観測が残る事がある。
+// その間に番号付きの報告が出ても、入力欄が見えている画面からは判断待ちを作らない。
+func TestIdleReportIsNotReadWhileThePaneStillCountsAsBlocked(t *testing.T) {
+	teststate.Lock(t)
+	s, p, _ := screenTerminal(t, "claude-single", "claude")
+	paintScreen(p, idleReportWithNumberedList)
+	scanScreen(s)
+	scanScreen(s)
+	s.app.Do(func() {
+		if got := s.app.PaneAgentStatusKey(1); got != "blocked" {
+			t.Errorf("pane status = %q, want blocked", got)
+		}
+		if s.screenPrompts.watches[1] != nil {
+			t.Error("an idle report was read as a prompt")
+		}
+	})
+}
