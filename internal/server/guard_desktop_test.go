@@ -243,17 +243,27 @@ func TestGuardDelegationHiddenFromPanes(t *testing.T) {
 	if _, err := store.AnswerDecision(api.DecisionAnswerParams{DecisionID: stored.DecisionID, OptionID: &option, Responder: "test"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	for method, params := range map[string]any{
-		api.MethodDecisionGet:   api.DecisionTargetParams{DecisionID: stored.DecisionID},
-		api.MethodDecisionReach: api.DecisionReachParams{DecisionID: stored.DecisionID, Channel: "slack", State: "shown"},
-		api.MethodDecisionList:  api.DecisionListParams{},
-		api.MethodGuardGrants:   api.GuardGrantsParams{},
+	// 0 is a peer the kernel could not name; it is treated as one in a pane.
+	for _, tc := range []struct {
+		method string
+		peer   int
+		params any
+	}{
+		{api.MethodDecisionGet, f.child, api.DecisionTargetParams{DecisionID: stored.DecisionID}},
+		{api.MethodDecisionGet, 0, api.DecisionTargetParams{DecisionID: stored.DecisionID}},
+		{api.MethodDecisionReach, f.child, api.DecisionReachParams{DecisionID: stored.DecisionID, Channel: "slack", State: "shown"}},
+		{api.MethodDecisionList, f.child, api.DecisionListParams{}},
+		{api.MethodDecisionList, 0, api.DecisionListParams{}},
+		{api.MethodGuardGrants, f.child, api.GuardGrantsParams{}},
+		{api.MethodGuardGrants, f.child, api.GuardGrantsParams{RevokeAll: true}},
+		{api.MethodGuardGrants, f.child, api.GuardGrantsParams{Workspace: "s1", Class: "zzz"}},
 	} {
+		method := tc.method
 		var resp api.Response
-		req := &api.Request{ID: "x", Method: method, PeerPID: f.child, Params: api.MarshalParams(params)}
+		req := &api.Request{ID: "x", Method: method, PeerPID: tc.peer, Params: api.MarshalParams(tc.params)}
 		f.do(func() {
 			if method == api.MethodGuardGrants {
-				resp = f.s.guardGrantsRequest(req)
+				resp = f.s.guardGrantsForPeer(req)
 			} else {
 				resp = f.s.decisionRequestFromDisplay(req, nil)
 			}
@@ -261,6 +271,14 @@ func TestGuardDelegationHiddenFromPanes(t *testing.T) {
 		if method == api.MethodGuardGrants && (resp.Err == nil || resp.Err.Code != "permission_denied") || strings.Contains(string(resp.Result), "space_") || strings.Contains(string(resp.Result), "l3.") {
 			t.Fatalf("a pane learns of the delegation from %s: %s %+v", method, resp.Result, resp.Err)
 		}
+	}
+	// The same over decision.wait, whose answer goes straight to the connection.
+	near, far := connPair(t)
+	go f.s.serveDecisionWait(t.Context(), far, &api.Request{ID: "w", Method: api.MethodDecisionWait, PeerPID: f.child,
+		Params: api.MarshalParams(api.DecisionWaitParams{DecisionID: stored.DecisionID})})
+	waited, err := api.ReadResponse(bufio.NewReader(near))
+	if err != nil || waited.Err != nil || strings.Contains(string(waited.Result), "space_") || !strings.Contains(string(waited.Result), `"approve"`) {
+		t.Fatalf("a pane learns of the delegation from decision.wait: %s %+v %v", waited.Result, waited.Err, err)
 	}
 	if *answered.Answer.OptionID != option {
 		t.Fatal("the stored answer changed")

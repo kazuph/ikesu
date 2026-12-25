@@ -278,10 +278,8 @@ func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientCon
 		for i := range ds {
 			ds[i] = s.withLateDelivery(ds[i])
 		}
-		if req.PeerPID != 0 { // 0 is the server asking for itself
-			for i := range ds {
-				ds[i] = s.guardDecisionForPeer(ds[i], req.PeerPID)
-			}
+		for i := range ds {
+			ds[i] = s.guardDecisionForPeer(ds[i], req.PeerPID)
 		}
 		return api.Success(req.ID, api.DecisionListResult{Type: "decision_list", Decisions: ds})
 	case api.MethodDecisionAnswer:
@@ -434,7 +432,7 @@ func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientCon
 			_ = s.expireDecisions(store)
 		}
 		d = s.withLateDelivery(d)
-		if req.PeerPID != 0 { // 0 is the server asking for itself
+		if !req.GuardWaits {
 			d = s.guardDecisionForPeer(d, req.PeerPID)
 		}
 		return decisionResult(req.ID, d)
@@ -452,6 +450,9 @@ func (s *Server) serveDecisionWait(ctx context.Context, conn net.Conn, req *api.
 		_ = api.WriteResponse(conn, api.Failure(req.ID, api.ErrInvalidRequest, timeoutMSTooLarge))
 		return
 	}
+	// Decided once, when the request arrives: the process may become another
+	// program while it waits.
+	guardWaits := guardEntryArgv(req.PeerPID) != nil
 	done := make(chan struct{})
 	go func() { _, _ = io.Copy(io.Discard, conn); close(done) }()
 	var timeout <-chan time.Time
@@ -464,7 +465,7 @@ func (s *Server) serveDecisionWait(ctx context.Context, conn net.Conn, req *api.
 		var resp api.Response
 		var changed, stopped <-chan struct{}
 		if !s.app.DoContext(ctx, func() {
-			resp = s.decisionRequest(&api.Request{ID: req.ID, Method: api.MethodDecisionGet, PeerPID: req.PeerPID, Params: api.MarshalParams(api.DecisionTargetParams{DecisionID: p.DecisionID})})
+			resp = s.decisionRequest(&api.Request{ID: req.ID, Method: api.MethodDecisionGet, PeerPID: req.PeerPID, GuardWaits: guardWaits, Params: api.MarshalParams(api.DecisionTargetParams{DecisionID: p.DecisionID})})
 			changed = s.decisions.changed
 			stopped = s.decisions.stopped
 		}) {
@@ -499,7 +500,7 @@ func (s *Server) serveDecisionWait(ctx context.Context, conn net.Conn, req *api.
 			continue
 		case <-timeout:
 			if !s.app.DoContext(ctx, func() {
-				resp = s.decisionRequest(&api.Request{ID: req.ID, Method: api.MethodDecisionGet, PeerPID: req.PeerPID, Params: api.MarshalParams(api.DecisionTargetParams{DecisionID: p.DecisionID})})
+				resp = s.decisionRequest(&api.Request{ID: req.ID, Method: api.MethodDecisionGet, PeerPID: req.PeerPID, GuardWaits: guardWaits, Params: api.MarshalParams(api.DecisionTargetParams{DecisionID: p.DecisionID})})
 			}) {
 				return
 			}

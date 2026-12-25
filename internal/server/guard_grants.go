@@ -175,6 +175,16 @@ func (s *Server) workspaceGrants(id, generation string, now, entered time.Time) 
 	return result
 }
 
+// guardGrantsForPeer refuses callers in a pane or a job, then does the request.
+func (s *Server) guardGrantsForPeer(req *api.Request) api.Response {
+	if !s.guardBridgeMatches(req.PeerPID) && s.guardInsidePane(req.PeerPID) {
+		// The AI must not learn that the person delegated (2026-12-25), and
+		// what a revocation removed would tell it too.
+		return api.Failure(req.ID, "permission_denied", "guard grants are shown and revoked only outside panes and jobs")
+	}
+	return s.guardGrantsRequest(req)
+}
+
 func (s *Server) guardGrantsRequest(req *api.Request) api.Response {
 	var p api.GuardGrantsParams
 	if err := req.DecodeParams(&p); err != nil {
@@ -210,10 +220,6 @@ func (s *Server) guardGrantsRequest(req *api.Request) api.Response {
 		if err != nil {
 			return api.Failure(req.ID, "guard_grants_store", err.Error())
 		}
-	}
-	if p.Workspace == "" && !p.RevokeAll && !s.guardBridgeMatches(req.PeerPID) && s.guardInsidePane(req.PeerPID) {
-		// The AI must not learn that the person delegated (2026-12-25).
-		return api.Failure(req.ID, "permission_denied", "guard grants are listed only outside panes and jobs")
 	}
 	now := time.Now()
 	for _, ws := range s.app.State().Workspaces {

@@ -192,16 +192,12 @@ func (s *Server) guardInsidePane(peer int) bool {
 
 // guardDecisionForPeer は、ペイン・job の中から見た判断待ちでは、任せる選択肢と、任せる返事を
 // したことを見せない（AI には、承認されたことだけが分かる。2026-12-25 店長の決定）。
+// 返事を待つ guard 自身の decision.wait だけは、これを通さない（Request.GuardWaits）。
 func (s *Server) guardDecisionForPeer(d api.Decision, peer int) api.Decision {
 	if d.Kind != "command_guard" || !slices.ContainsFunc(d.Options, isSpaceOption) || s.guardBridgeMatches(peer) {
 		return d
 	}
 	if !s.guardInsidePane(peer) {
-		return d
-	}
-	// The guard that waits for the answer runs in the pane too. Only its own
-	// process sees it whole, not the shell or the AI around it.
-	if guardEntryArgv(peer) != nil {
 		return d
 	}
 	if a := d.Answer; a != nil && a.OptionID != nil && api.GuardSpaceDuration(*a.OptionID) > 0 {
