@@ -34,7 +34,7 @@ func (m *machineClient) updateResources(e *managedEndpoint, report *machinestat.
 // that is not connected or whose server is too old to measure, and unknown
 // values until a measurement arrives or after they stop coming.
 func (m *machineClient) resourcesShown(e *managedEndpoint, now time.Time) *render.MachineResources {
-	if e == nil || e.connection == nil || e.status != "online" ||
+	if e == nil || e.connection == nil || e.connection.writer == nil || e.status != "online" ||
 		m.settings != nil && m.settings.config != nil && !m.settings.config.MachineResourcesEnabled() ||
 		!endpoint.Allows(e.connection.writer.available, 1, e.connection.writer.methods, endpoint.MachineResources) {
 		return nil
