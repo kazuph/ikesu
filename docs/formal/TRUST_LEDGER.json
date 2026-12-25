@@ -22330,16 +22330,16 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestAnswerViewLetsYouLeaveAndKeepsTheDraft",
-        "fingerprint": "60430f3ae62553cb",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `guardApproval` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `h.m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "fingerprint": "842cd79236b0c276",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `guardApproval` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `h.m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 3 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestAnswerViewLetsYouLeaveAndKeepsTheDraft",
-        "fingerprint": "680336422cc9eacf",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `h.m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "bdd05da78876bbfc",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `h.m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 5 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -24433,6 +24433,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.leavesApproval",
+        "fingerprint": "9240572ef384630f",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; passed as arg `e` to `leavesApproval()` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `h.m.endpoints[...]` to `e` at \u003c位置\u003e - \u003c位置\u003e: function parameter `e` accessed field `snapshot` (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 4
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.legacyLocal",
         "fingerprint": "35712bb40c9f20f8",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -24498,8 +24506,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.paint",
-        "fingerprint": "d1818ad0cf6c6528",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `guardApproval` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 9 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "d46c97b51918082b",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `guardApproval` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 8 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -29204,16 +29212,16 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestAnswerViewLetsYouLeaveAndKeepsTheDraft",
-        "fingerprint": "60430f3ae62553cb",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `guardApproval` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `h.m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "fingerprint": "842cd79236b0c276",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `guardApproval` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `h.m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 3 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestAnswerViewLetsYouLeaveAndKeepsTheDraft",
-        "fingerprint": "680336422cc9eacf",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `h.m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "bdd05da78876bbfc",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `h.m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 5 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -31307,6 +31315,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.leavesApproval",
+        "fingerprint": "9240572ef384630f",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; passed as arg `e` to `leavesApproval()` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `h.m.endpoints[...]` to `e` at \u003c位置\u003e - \u003c位置\u003e: function parameter `e` accessed field `snapshot` (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 4
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.legacyLocal",
         "fingerprint": "35712bb40c9f20f8",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -31372,8 +31388,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.paint",
-        "fingerprint": "d1818ad0cf6c6528",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `guardApproval` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 9 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "d46c97b51918082b",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `guardApproval` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 8 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
