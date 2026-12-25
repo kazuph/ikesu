@@ -52,13 +52,25 @@ func procName(pid int) string {
 // procArgs parses KERN_PROCARGS2: int32 argc, NUL-terminated exec path
 // (followed by NUL padding), then argv[0..argc-1] as NUL-terminated strings.
 func procArgs(pid int) []string {
+	args, _ := procArgsEnviron(pid)
+	return args
+}
+
+// procEnviron reads the strings after argv in the same buffer. The kernel
+// leaves them out for programs it protects, such as /bin/sh.
+func procEnviron(pid int) []string {
+	_, environ := procArgsEnviron(pid)
+	return environ
+}
+
+func procArgsEnviron(pid int) (args, environ []string) {
 	buf, err := unix.SysctlRaw("kern.procargs2", pid)
 	if err != nil || len(buf) < 8 {
-		return nil
+		return nil, nil
 	}
 	argc := int(binary.LittleEndian.Uint32(buf))
 	if argc <= 0 || argc > 4096 {
-		return nil
+		return nil, nil
 	}
 	pos := 4
 	// Skip the executable path.
@@ -70,16 +82,23 @@ func procArgs(pid int) []string {
 	for pos < len(buf) && buf[pos] == 0 {
 		pos++
 	}
-	args := make([]string, 0, argc)
-	for len(args) < argc && pos < len(buf) {
+	next := func() string {
 		start := pos
 		for pos < len(buf) && buf[pos] != 0 {
 			pos++
 		}
-		args = append(args, string(buf[start:pos]))
 		pos++
+		return string(buf[start:min(pos-1, len(buf))])
 	}
-	return args
+	args = make([]string, 0, argc)
+	for len(args) < argc && pos < len(buf) {
+		args = append(args, next())
+	}
+	// An empty string ends the environment; what follows is the kernel's own.
+	for pos < len(buf) && buf[pos] != 0 {
+		environ = append(environ, next())
+	}
+	return args, environ
 }
 
 // procCwd uses proc_info(PROC_PIDVNODEPATHINFO): the returned

@@ -117,11 +117,21 @@ _ikesu_guard_debug() {
    builtin trap - ERR
    set +o functrace
    # A trap text, or a line that may register one, is judged knowing which
-   # names are shell functions. Both values only add checks.
-   case "${2-}:$1" in force:*|*trap*) builtin export IKESU_GUARD_SHELL_FUNCTIONS="$(_ikesu_guard_user_functions)";; esac
-   [[ ${2-} != force ]] || builtin export IKESU_GUARD_TRAP_BODY=1
-%s   %s guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" -- "$1"
-  ) || { builtin kill -s KILL "$$"; exit 1; }
+   # names are shell functions and what they do. These go as arguments, which
+   # no line of the script can preset or make read-only. Very long ones are left out.
+   _ikesu_guard_function_names= _ikesu_guard_function_bodies= _ikesu_guard_trap_text=
+   case "${2-}:$1" in force:*|*trap*)
+    _ikesu_guard_function_names=$(_ikesu_guard_user_functions)
+    [[ -z $_ikesu_guard_function_names ]] || _ikesu_guard_function_bodies=$(IFS=$' \t\n'; builtin declare -f -- $_ikesu_guard_function_names 2>/dev/null)
+    [[ ${#_ikesu_guard_function_bodies} -le 65536 ]] || _ikesu_guard_function_bodies=;;
+   esac
+   [[ ${2-} != force ]] || _ikesu_guard_trap_text=1
+%s   %s guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" --trap-text "$_ikesu_guard_trap_text" --function-names "$_ikesu_guard_function_names" --function-bodies "$_ikesu_guard_function_bodies" -- "$1"
+  ) || case $? in
+  # 10: allowed, and the trap this line registers is judged again when it runs.
+  10) _ikesu_guard_trap_deferred=1;;
+  *) builtin kill -s KILL "$$"; exit 1;;
+  esac
  fi
  return 0
 }
@@ -149,7 +159,7 @@ _ikesu_guard_trap_check() {
  # the trap. The record and the definitions taken then are read-only.
  case $- in *k*) builtin set +k;; esac
  local _ikesu_guard_debug_busy=1
- local IFS=$' \t\n' _ikesu_guard_trap_ref="_ikesu_guard_trap_body_$1" _ikesu_guard_trap_defs="_ikesu_guard_trap_defs_$1" _ikesu_guard_trap_names="_ikesu_guard_trap_names_$1" _ikesu_guard_trap_early="_ikesu_guard_trap_early_$1"
+ local IFS=$' \t\n' _ikesu_guard_trap_ref="_ikesu_guard_trap_body_$1" _ikesu_guard_trap_defs="_ikesu_guard_trap_defs_$1" _ikesu_guard_trap_names="_ikesu_guard_trap_names_$1" _ikesu_guard_trap_early="_ikesu_guard_trap_early_$1" _ikesu_guard_trap_again="_ikesu_guard_trap_again_$1"
  builtin printf -v "_ikesu_guard_trap_saved_$1" '%%s' "${3:-0}"
  # RETURN also runs when a guard function returns and when source leaves
  # a startup file. Those are not the user's returns.
@@ -166,9 +176,10 @@ _ikesu_guard_trap_check() {
   return 0
  fi
  # Other texts were judged when registered. They are judged again when a
- # name they call is defined differently now, or when the startup registered
- # them and has not judged them yet.
- if [[ -n ${!_ikesu_guard_trap_early-} && ${_ikesu_guard_finalized-} != 1 ]] || [[ "$(_ikesu_guard_trap_defs_of ${!_ikesu_guard_trap_names-})" != "${!_ikesu_guard_trap_defs-}" ]]; then
+ # name they call is defined differently now, when the startup registered
+ # them and has not judged them yet, or when they were let through on the
+ # values of that moment.
+ if [[ -n ${!_ikesu_guard_trap_again-} ]] || [[ -n ${!_ikesu_guard_trap_early-} && ${_ikesu_guard_finalized-} != 1 ]] || [[ "$(_ikesu_guard_trap_defs_of ${!_ikesu_guard_trap_names-})" != "${!_ikesu_guard_trap_defs-}" ]]; then
   _ikesu_guard_debug "${!_ikesu_guard_trap_ref-}" force
  fi
  return 0

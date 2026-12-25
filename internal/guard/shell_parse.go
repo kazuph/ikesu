@@ -229,8 +229,16 @@ func lineCommands(i Input, line string) ([]Input, error) {
 				setError(errSpaceTrap)
 			}
 		}
+		if i.trapBody && strings.HasPrefix(unwrapped.Command, "_ikesu_guard_") {
+			// Left out of the function list, so its body cannot be read.
+			setError(fmt.Errorf("トラップから guard の内部の名前を呼ぶ形は承認が必要です"))
+		}
 		if i.trapBody && i.shellFunctions[unwrapped.Command] {
-			setError(fmt.Errorf("トラップから利用者の関数を呼ぶ形は承認が必要です"))
+			nested, e := trapFunctionCommands(i, tree, unwrapped.Command)
+			commands = append(commands, nested...)
+			if e != nil {
+				setError(e)
+			}
 		}
 		if unwrapped.Command == "trap" {
 			if next.Command != unwrapped.Command {

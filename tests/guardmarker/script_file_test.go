@@ -73,7 +73,7 @@ func TestScriptFileRealEntries(t *testing.T) {
 						defer os.Remove(cwdFile)
 						line = fmt.Sprintf(`source %s 2>/dev/null || true && { shopt -u extglob || setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL; } >/dev/null 2>&1 || true && { \builtin unalias -- 'unsetenv'; \builtin unset -f -- 'unsetenv'; } >/dev/null 2>&1 || true && eval %s < /dev/null && pwd -P >| %s`, shellQuote(snapshot), shellQuote(line), shellQuote(cwdFile))
 					}
-					c = exec.Command(binary, "guard", "claude-prefix", "--", line)
+					c = underClaude(t, binary, "guard", "claude-prefix", "--", line)
 					env = a.PrepareClaude(env)
 				} else {
 					c = exec.Command("/bin/bash", "-c", line)
@@ -170,7 +170,7 @@ func TestScriptFileAfterLiteralCd(t *testing.T) {
 						line = strings.Replace(line, "&& /bin/bash render.sh", "&& AI_GUARD_REQUEST_REASON='描画する' /bin/bash render.sh", 1)
 					}
 					env = append(env, "SHELL=/bin/zsh")
-					c = exec.Command(binary, "guard", "claude-prefix", "--", line)
+					c = underClaude(t, binary, "guard", "claude-prefix", "--", line)
 					env = a.PrepareClaude(env)
 				} else {
 					c = exec.Command("/bin/bash", "-c", line)

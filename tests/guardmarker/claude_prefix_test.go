@@ -106,7 +106,7 @@ func TestClaudePrefixBeforeSnapshotEval(t *testing.T) {
 						}
 						launchEnv = append(append([]string(nil), env...), "CLAUDE_CODE_SHELL_PREFIX="+prefix)
 					}
-					c := exec.Command(filepath.Join(a.Root, "guard", "shell", a.Pane, "claude-prefix"), actualLine)
+					c := underClaude(t, filepath.Join(a.Root, "guard", "shell", a.Pane, "claude-prefix"), actualLine)
 					c.Env = a.PrepareClaude(launchEnv)
 					c.Dir = home
 					b, e := c.CombinedOutput()

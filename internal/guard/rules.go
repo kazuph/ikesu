@@ -64,11 +64,26 @@ type Input struct {
 	VerifiedOutside        *Marker                   `json:"-"`
 	ApprovedInvocation     func(string, string) bool `json:"-"`
 	// RevokeApproval は、承認のあとで中身が変わった判断待ち（id）の承認をサーバーで無効にする。
-	RevokeApproval       func(string) bool       `json:"-"`
-	ShellParentDirenv    func() (string, string) `json:"-"`
-	runtimeLine          bool
-	trapRegistration     bool
-	trapBody             bool
+	RevokeApproval    func(string) bool       `json:"-"`
+	ShellParentDirenv func() (string, string) `json:"-"`
+	runtimeLine       bool
+	trapRegistration  bool
+	trapBody          bool
+	// TrapText says the line is a trap text about to run. FunctionNames and
+	// FunctionBodies list the shell's own functions (declare -F and -f) for a
+	// line that may register or run a trap. Bash's hook passes all three as
+	// arguments: a script can preset, or make read-only, any variable.
+	TrapText       bool   `json:"-"`
+	FunctionNames  string `json:"-"`
+	FunctionBodies string `json:"-"`
+	trapFunctions  map[string]string
+	// TrapDeferred is set when a trap was let through on its current values, so
+	// the shell must have the text judged again right before it runs.
+	TrapDeferred *bool `json:"-"`
+	// ClaudeRoot returns the settings folder of the Claude Code process that is
+	// running this guard ("" when there is none). A line can change its own
+	// CLAUDE_CONFIG_DIR and HOME, so they do not say which settings are Claude's.
+	ClaudeRoot           func() string `json:"-"`
 	shellFunctions       map[string]bool
 	trapNames            map[string]bool
 	evalDepth            int

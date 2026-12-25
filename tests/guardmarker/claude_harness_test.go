@@ -76,8 +76,13 @@ func TestClaudeHarnessCommandsRunOutsideGuard(t *testing.T) {
 	writeJSON(filepath.Join(config, "plugins", "installed_plugins.json"), map[string]any{"version": 2, "plugins": map[string]any{"demo@market": []any{map[string]any{"installPath": plugin}}}})
 
 	logPath := filepath.Join(a.Root, "guard", "decisions.jsonl")
+	self, e := os.Executable()
+	if e != nil {
+		t.Fatal(e)
+	}
+	prefix := filepath.Join(a.Root, "guard", "shell", a.Pane, "claude-prefix")
 	runIn := func(dir, line, stdin string, extra ...string) (string, error) {
-		c := exec.Command(filepath.Join(a.Root, "guard", "shell", a.Pane, "claude-prefix"), line)
+		c := underClaude(t, prefix, line)
 		c.Env = append(a.PrepareClaude(env), extra...)
 		c.Dir = dir
 		c.Stdin = strings.NewReader(stdin)
@@ -118,6 +123,44 @@ func TestClaudeHarnessCommandsRunOutsideGuard(t *testing.T) {
 		b, e := os.ReadFile(logPath)
 		if e != nil || strings.Count(string(b), `"rule":"claude-harness"`) != 3 || ask() != 0 {
 			t.Fatal(e, string(b))
+		}
+	})
+	// A line can point its own environment at settings it wrote. The settings of
+	// the Claude Code that started it still decide, and without one none do.
+	t.Run("guarded settings from the line's own environment", func(t *testing.T) {
+		fake := filepath.Join(home, "fake")
+		if e := os.MkdirAll(filepath.Join(fake, ".claude"), 0700); e != nil {
+			t.Fatal(e)
+		}
+		if e := os.MkdirAll(lock, 0700); e != nil {
+			t.Fatal(e)
+		}
+		line := "rmdir " + shellQuote(lock)
+		settings := map[string]any{"statusLine": map[string]any{"type": "command", "command": line}}
+		writeJSON(filepath.Join(fake, "settings.json"), settings)
+		writeJSON(filepath.Join(fake, ".claude", "settings.json"), settings)
+		inner := []string{prefix, line}
+		for name, argv := range map[string][]string{
+			"config folder":  append([]string{"claude", "/usr/bin/env", "CLAUDE_CONFIG_DIR=" + fake}, inner...),
+			"home":           append([]string{"claude", "/usr/bin/env", "HOME=" + fake}, inner...),
+			"another claude": append([]string{"claude", "/usr/bin/env", "CLAUDE_CONFIG_DIR=" + fake, "/bin/bash", "-c", `exec -a claude "$@"`, "x", self}, inner...),
+			"no claude":      append([]string{"not-an-agent", "/usr/bin/env", "CLAUDE_CONFIG_DIR=" + fake}, inner...),
+		} {
+			c := exec.Command(self, argv[1:]...)
+			if name == "no claude" {
+				c = exec.Command(argv[1], argv[2:]...)
+			} else {
+				c.Args[0] = argv[0]
+			}
+			c.Env, c.Dir = a.PrepareClaude(env), home
+			before := ask()
+			out, e := c.CombinedOutput()
+			if _, statErr := os.Stat(lock); e == nil || statErr != nil || ask() <= before {
+				t.Fatalf("%s: ran outside the guard: %v %v\n%s", name, e, statErr, out)
+			}
+		}
+		if e := os.Remove(lock); e != nil {
+			t.Fatal(e)
 		}
 	})
 	// A project's .claude/settings*.json is in the tree the agent edits. Its

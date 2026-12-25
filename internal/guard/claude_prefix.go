@@ -103,10 +103,7 @@ func ClaudePrefixLine(i Input, line string) string {
 	if err != nil {
 		return line
 	}
-	config := i.Env["CLAUDE_CONFIG_DIR"]
-	if config == "" {
-		config = filepath.Join(i.Env["HOME"], ".claude")
-	}
+	config := claudeConfigDir(i)
 	if !foldClaudeRmGuard(tree, line, config) {
 		return line
 	}

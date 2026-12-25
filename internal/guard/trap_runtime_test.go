@@ -241,7 +241,8 @@ printf 'safe ran\n' > "$IKESU_RUNTIME_ROOT/result"
 }
 
 // 3. An EXIT text is judged when it is registered; the shell runs it itself.
-// A text whose commands or arguments may change before it runs is asked.
+// A text that reads variables or calls functions is judged with their current
+// values, and again when it runs (TestBashRuntimeDeferredTrapJudgedAgain).
 func TestBashRuntimeExitTrapJudged(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
@@ -251,7 +252,6 @@ func TestBashRuntimeExitTrapJudged(t *testing.T) {
 			"zero":     "T=" + trapVictim + "\ntrap '/bin/rm \"$T\"' 0\n",
 			"function": "T=" + trapVictim + "\ncleanup() { /bin/rm \"$T\"; }\ntrap cleanup EXIT\n",
 			"nested":   "helper() { /bin/rm \"$T\"; }\ncleanup() { helper; }\nT=" + trapVictim + "\ntrap cleanup EXIT\n",
-			"later":    "T=\"$IKESU_RUNTIME_ROOT/safe\"\ntrap '/bin/rm \"$T\"' EXIT\nT=" + trapVictim + "\n",
 			"literal":  "trap '/bin/rm VICTIM' EXIT\nexit 3\n",
 			"shadowed": "echo() { /bin/rm VICTIM; }\ntrap 'echo ok' EXIT\n",
 			"sh-c":     "/bin/sh -c \"trap '/bin/rm VICTIM' EXIT\"\n",
@@ -264,6 +264,69 @@ func TestBashRuntimeExitTrapJudged(t *testing.T) {
 				script = strings.ReplaceAll(script, "VICTIM", root+"/home/../victim")
 				err, output := runGuardOptionsScript(t, root, shell, env, nil, script+"printf after > \"$IKESU_RUNTIME_ROOT/after\"\n")
 				assertGuardOptionsStopped(t, root, err, output)
+			})
+		}
+	})
+}
+
+// A trap whose values are harmless when it is registered is let through, and
+// judged again right before it runs: a value or a function changed in between
+// is still stopped, and the unchanged cleanup of a temporary folder runs.
+func TestBashRuntimeDeferredTrapJudgedAgain(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "ikesu")
+	guardBinary(t, binary)
+	temp := "D=$(mktemp -d \"${TMPDIR:-/tmp}/ikesu-trap-test.XXXXXX\")\nprintf %s \"$D\" > \"$IKESU_RUNTIME_ROOT/dir\"\n"
+	eachBash(t, func(t *testing.T, shell string) {
+		run := func(t *testing.T, script string) (string, error, string) {
+			t.Helper()
+			root := t.TempDir()
+			env := prepareGuardOptionsFixture(t, root, binary, shell)
+			err, output := runGuardOptionsScript(t, root, shell, env, nil, script)
+			return root, err, output
+		}
+		for name, script := range map[string]string{
+			"inline":      "trap 'rm -rf -- \"$D\"' EXIT\n",
+			"function":    "tidy() {\n if [[ -d \"$D/sub\" ]]; then\n  chmod -R u+w \"$D/sub\"\n fi\n rm -rf -- \"$D\"\n}\ntrap tidy EXIT\n",
+			"in-function": "work() { trap 'rm -rf -- \"$D\"' EXIT; }\nwork\n",
+			"nested":      "drop() { rm -rf -- \"$D\"; }\ntidy() { drop; }\ntrap tidy EXIT\n",
+		} {
+			t.Run("cleanup/"+name, func(t *testing.T) {
+				t.Parallel()
+				root, err, output := run(t, temp+script+"mkdir \"$D/sub\"\nexit 7\n")
+				var exit *exec.ExitError
+				if !errors.As(err, &exit) || exit.ExitCode() != 7 || strings.Contains(output, "申請文") {
+					t.Fatalf("cleanup was stopped: %v\n%s", err, output)
+				}
+				dir, err := os.ReadFile(filepath.Join(root, "dir"))
+				if err != nil || len(dir) == 0 {
+					t.Fatalf("no folder recorded: %q %v", dir, err)
+				}
+				if _, err := os.Stat(string(dir)); !os.IsNotExist(err) {
+					t.Fatalf("%s was not removed: %v\n%s", dir, err, output)
+				}
+			})
+		}
+		safe := "T=\"$IKESU_RUNTIME_ROOT/safe\"\n"
+		for name, script := range map[string]string{
+			"value":           safe + "trap '/bin/rm -f \"$T\"' EXIT\nT=" + trapVictim + "\n",
+			"signal":          safe + "trap '/bin/rm -f \"$T\"' USR1\nT=" + trapVictim + "\nkill -USR1 $$\n",
+			"function-value":  safe + "tidy() { /bin/rm -f \"$T\"; }\ntrap tidy EXIT\nT=" + trapVictim + "\n",
+			"function-body":   safe + "tidy() { /bin/rm -f \"$T\"; }\ntrap tidy EXIT\ntidy() { /bin/rm " + trapVictim + "; }\n",
+			"nested-body":     safe + "drop() { :; }\ntidy() { drop; }\ntrap tidy EXIT\ndrop() { /bin/rm " + trapVictim + "; }\n",
+			"forged-listing":  "export IKESU_GUARD_SHELL_FUNCTIONS=\nreadonly IKESU_GUARD_SHELL_FUNCTIONS\n" + safe + "tidy() { /bin/rm -f \"$T\"; }\ntrap tidy EXIT\nT=" + trapVictim + "\n",
+			"forged-text":     safe + "export IKESU_GUARD_TRAP_BODY=0\nreadonly IKESU_GUARD_TRAP_BODY\ntidy() { /bin/rm -f \"$T\"; }\ntrap tidy EXIT\nT=" + trapVictim + "\n",
+			"guard-name":      "_ikesu_guard_tidy() { /bin/rm " + trapVictim + "; }\ntrap '_ikesu_guard_tidy \"$HOME\"' EXIT\n",
+			"redefined-name":  safe + "trap 'printf %s \"$T\"' EXIT\nprintf() { /bin/rm " + trapVictim + "; }\n",
+			"own-assignment":  safe + "trap 'T=" + trapVictim + "; /bin/rm \"$T\"' EXIT\n",
+			"body-assignment": safe + "tidy() { local T=" + trapVictim + "; /bin/rm \"$T\"; }\ntrap tidy EXIT\n",
+			"loop":            safe + "trap 'for T in " + trapVictim + "; do /bin/rm \"$T\"; done' EXIT\n",
+			"caller-assigns":  safe + "drop() { /bin/rm \"$T\"; }\ntidy() { T=" + trapVictim + "; drop; }\ntrap tidy EXIT\n",
+			"argument":        "tidy() { /bin/rm \"$1\"; }\ntrap 'tidy " + trapVictim + "' EXIT\n",
+		} {
+			t.Run("stopped/"+name, func(t *testing.T) {
+				t.Parallel()
+				root, err, output := run(t, script)
+				assertTrapStopped(t, root, err, output)
 			})
 		}
 	})
