@@ -177,7 +177,7 @@ func TestImpactChangedAfterSnapshot(t *testing.T) {
 
 // 承認画面に影響が添えられ、承認のあとで対象が変わっていたら実行しない。
 func TestAuthorizeRmImpactBoundToApproval(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it relies on real time or a per-user limit that other tests would disturb.
 	root, env := tierAuthorizeRoot(t)
 	// .. を含む rm は確認になる。
 	work := t.TempDir()
@@ -229,7 +229,7 @@ func TestAuthorizeRmImpactBoundToApproval(t *testing.T) {
 
 // 実行時の見張り（行の判定）でも、変数を展開した後の対象を数える。
 func TestAuthorizeLineRmImpactUsesExpandedArgs(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it relies on real time or a per-user limit that other tests would disturb.
 	root, env := tierAuthorizeRoot(t)
 	work := t.TempDir()
 	if err := os.Mkdir(filepath.Join(work, "x"), 0o755); err != nil {

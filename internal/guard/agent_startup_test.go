@@ -62,7 +62,7 @@ exec `+tc.shell+` -c '/bin/rm "$IKESU_RUNTIME_ROOT/home/../victim"; touch after'
 }
 
 func TestSharedAgentStartup(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it relies on real time or a per-user limit that other tests would disturb.
 	d := t.TempDir()
 	bin := filepath.Join(d, ".local/bin")
 	if err := os.MkdirAll(bin, 0700); err != nil {

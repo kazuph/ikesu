@@ -70,7 +70,7 @@ func quietAssetsWithExecutable(t *testing.T) (*Assets, string) {
 // Agents run the ikesu CLI constantly; each run only updates the executable's
 // access time. That must not force the full integrity read on every pane.
 func TestExecutableAccessTimeDoesNotForceIntegrityRead(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it relies on real time or a per-user limit that other tests would disturb.
 	a, exe := quietAssetsWithExecutable(t)
 	before := a.intactChecks
 	for n := 0; n < 5; n++ {

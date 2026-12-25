@@ -61,7 +61,7 @@ func TestAssetObserveRepairsChangesBeforeRegistration(t *testing.T) {
 }
 
 func TestAssetSyncAvoidsUnchangedChecks(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it relies on real time or a per-user limit that other tests would disturb.
 	root := t.TempDir()
 	a := NewAssets(root, "p_1", "/usr/bin/true", Config{Targets: []string{"git"}})
 	if _, err := a.Prepare([]string{"HOME=" + root, "PATH=/usr/bin:/bin", "IKESU_PANE_ID=p1"}, root); err != nil {
