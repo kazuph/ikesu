@@ -9489,6 +9489,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/guard/dangerous_grant_test.go",
+        "decl": "TestDangerousGrant",
+        "ordinal": 3,
+        "text": "result 3 of lineVerdict(Config{}, i, line)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/guard/direnv_parent_test.go",
         "decl": "TestTrustedDirenvLineShapes",
         "ordinal": 1,
@@ -16298,6 +16305,13 @@
         "path": "internal/guard/dangerous_grant_test.go",
         "decl": "TestDangerousGrant",
         "ordinal": 2,
+        "text": "result 3 of lineVerdict(Config{}, i, line)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/dangerous_grant_test.go",
+        "decl": "TestDangerousGrant",
+        "ordinal": 3,
         "text": "result 3 of lineVerdict(Config{}, i, line)"
       },
       {
