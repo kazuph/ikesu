@@ -31,6 +31,7 @@ import (
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/machine"
+	"github.com/kazuph/ikesu/internal/machinestat"
 	"github.com/kazuph/ikesu/internal/platform"
 	"github.com/kazuph/ikesu/internal/render"
 	"github.com/kazuph/ikesu/internal/tui"
@@ -46,6 +47,7 @@ const drainDelay = 100 * time.Millisecond
 // msg is one JSON line on the client socket (see internal/server).
 type msg struct {
 	RunawayAlerts         []endpoint.RunawayAlert              `json:"runaway_alerts,omitempty"`
+	MachineResources      *machinestat.Report                  `json:"machine_resources,omitempty"`
 	RunawayAction         *endpoint.RunawayAction              `json:"runaway_action,omitempty"`
 	PruneRequest          uint64                               `json:"prune_request,omitempty"`
 	PruneScan             *endpoint.PruneScanResult            `json:"prune_scan,omitempty"`
@@ -251,7 +253,7 @@ func pump(conn net.Conn, in, out *os.File, leave func(), settings *localSettings
 	w := &writer{conn: conn}
 	peer := endpoint.Current()
 	peer.Methods = slices.DeleteFunc(peer.Methods, func(method string) bool {
-		return method == endpoint.Runaway || method == endpoint.CopyTextMessage || method == endpoint.CopySelectionMessage
+		return method == endpoint.Runaway || method == endpoint.MachineResources || method == endpoint.CopyTextMessage || method == endpoint.CopySelectionMessage
 	})
 	if err := w.send(msg{Terminal: endpoint.LocalTerminal(), Peer: peer, Type: "hello", Cols: ws.Cols, Rows: ws.Rows, Xpixel: ws.Xpixel, Ypixel: ws.Ypixel, Config: settings.config, ConfigWarning: settings.warning, Preferences: settings.preferences}); err != nil {
 		leave()

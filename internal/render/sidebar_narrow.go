@@ -116,6 +116,7 @@ func (m *MachineSidebar) draw(f *Frame, in Input) {
 	// The final column is the border. Both passes use the visible warning
 	// layout so the reference crop preserves the row coordinates of m.Hits.
 	stallLines := m.leftStallLines(in.State.SidebarArea().W - 1)
+	m.layoutResources(in.State)
 	m.drawExpanded(f, in, stallLines)
 	if len(m.Groups) == 1 && m.Oyagoi == nil {
 		return

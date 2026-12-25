@@ -28,6 +28,7 @@ import (
 	"github.com/kazuph/ikesu/internal/filewatch"
 	"github.com/kazuph/ikesu/internal/guard"
 	"github.com/kazuph/ikesu/internal/latency"
+	"github.com/kazuph/ikesu/internal/machinestat"
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/plugin"
 	"github.com/kazuph/ikesu/internal/render"
@@ -47,6 +48,7 @@ import (
 //	{"type":"input","data":"<base64>"}|{"type":"resize","cols":N,"rows":M}
 type clientMsg struct {
 	RunawayAlerts         []endpoint.RunawayAlert              `json:"runaway_alerts,omitempty"`
+	MachineResources      *machinestat.Report                  `json:"machine_resources,omitempty"`
 	RunawayAction         *endpoint.RunawayAction              `json:"runaway_action,omitempty"`
 	PruneRequest          uint64                               `json:"prune_request,omitempty"`
 	PruneScan             *endpoint.PruneScanResult            `json:"prune_scan,omitempty"`
@@ -110,6 +112,7 @@ type clientMsg struct {
 // Server is one running session.
 type Server struct {
 	runaway             runawayState
+	resources           resourceState
 	stall               stallMonitor
 	receiptClock        graphicsReceiptClock
 	trace               *latency.Trace
@@ -398,6 +401,12 @@ func queuedSize(m clientMsg) int {
 	size := len(m.Data) + len(m.Reason) + len(m.Type) + 64
 	if a := m.RunawayAction; a != nil {
 		size += 64 + 6*(len(a.ID)+len(a.Kind))
+	}
+	if r := m.MachineResources; r != nil {
+		size += 256 + 128*len(r.GPUs)
+		for _, line := range r.Script {
+			size += 16 + 6*len(line)
+		}
 	}
 	for _, a := range m.RunawayAlerts {
 		// Count fixed JSON keys and scalars plus the worst-case JSON
@@ -732,8 +741,11 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 	s.app.SetPruneJobCwds(s.pruneJobCwds)
 	s.app.SetWorkspaceTokenSource(s.workspaceTokens)
 	s.runaway.config = make(chan config.RunawaySettings, 1)
+	s.resources.wake = make(chan struct{}, 1)
+	s.resources.off = !s.cfg.MachineResourcesEnabled()
 	s.app.SetConfigChanged(func(c config.Config) {
 		s.configureRunaway(c.RunawaySettings())
+		s.resources.configure(c.MachineResourcesEnabled())
 		s.screenPromptConfig(c)
 	})
 	s.app.SetPaneMetadataSource(s.paneMetadataView)
@@ -850,6 +862,7 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 		_ = imported.Control.SetDeadline(time.Time{})
 	}
 	go s.runawayLoop(runawaySettings)
+	go s.resourceLoop()
 	// Persist the start time assigned to panes from older session data.
 	s.markSessionDirty()
 	s.mailWG.Add(1)
@@ -1056,6 +1069,7 @@ func (s *Server) dropConnAsync(c *clientConn) <-chan struct{} {
 
 func (s *Server) unlinkConn(c *clientConn) {
 	s.mu.Lock()
+	s.resources.unsubscribe(c)
 	wasAttached := s.clients[c]
 	delete(s.clients, c)
 	if s.client == c {
@@ -1197,6 +1211,10 @@ func (s *Server) attach(conn net.Conn) {
 			endpoint.Allows(available, 1, s.endpointPeer.Methods, endpoint.Runaway)
 		if c.runawayCapable && len(s.runaway.alerts) > 0 {
 			c.post(clientMsg{Type: endpoint.RunawayAlerts, RunawayAlerts: s.runaway.list()})
+		}
+		if endpoint.Allows(available, 1, hello.Methods, endpoint.MachineResources) &&
+			endpoint.Allows(available, 1, s.endpointPeer.Methods, endpoint.MachineResources) {
+			s.resources.subscribe(c)
 		}
 		c.viewer.SetBrowserBeside(hello.Terminal != nil && hello.Terminal.DesktopApp)
 		c.viewer.SetContinuousSidebarRows(endpoint.Allows(available, 1, hello.Methods, "sidebar_continuous"))

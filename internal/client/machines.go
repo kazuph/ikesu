@@ -31,6 +31,7 @@ type managedEndpoint struct {
 	snapshotFromPreviousEndpoint bool
 
 	runawayAlerts    []endpoint.RunawayAlert
+	resources        machineResources
 	oyagoiProjection *oyagoiProjection
 	oyagoiCheck      *oyagoiSelection
 	guardApproval    approvalState
@@ -543,6 +544,7 @@ func (m *machineClient) nextDeadline() time.Time {
 			include(e.connection.remoteProbeAt)
 		}
 		include(e.retry.next)
+		include(m.resourcesDeadline(e))
 		include(e.upgradeRetryAt)
 		if id != "local" {
 			include(e.autoDisconnectDeadline(autoDisconnectAfter))

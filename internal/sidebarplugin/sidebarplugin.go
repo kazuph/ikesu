@@ -112,6 +112,16 @@ func Dir(configPath string) string {
 	return filepath.Join(filepath.Dir(configPath), "plugins", "sidebar")
 }
 
+// MachineDir holds the scripts whose output replaces the numbers under this
+// machine's heading.
+func MachineDir(configPath string) string {
+	return filepath.Join(filepath.Dir(configPath), "plugins", "machine")
+}
+
+// Scan reads the folder now, so that Items lists its scripts before Run
+// has started them.
+func (r *Runner) Scan() { r.scan(time.Now()) }
+
 // Items returns the current results sorted by order, then file name.
 func (r *Runner) Items() []Item {
 	r.mu.Lock()

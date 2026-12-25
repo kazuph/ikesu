@@ -160,6 +160,7 @@ func (m *machineClient) paint() error {
 	}
 	for _, id := range m.displayMachineOrder() {
 		group := m.endpoints[id].machineGroup(id)
+		group.Resources = m.resourcesShown(m.endpoints[id], time.Now())
 		if id == "local" && group.Input != nil && len(m.playing) > 0 {
 			local := *group.Input
 			local.BrowserPlaying = m.playing

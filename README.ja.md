@@ -108,6 +108,18 @@ cp examples/sidebar-plugins/resources.1m.sh examples/sidebar-plugins/weather.10m
 chmod +x ~/.config/ikesu/plugins/sidebar/*
 ```
 
+## マシンの空き具合
+
+サイドバーに2台以上のマシンがあると、接続済みの各マシンの見出しの下に、CPU とメモリの使用率、ディスクの空き容量を表示します。NVIDIA の GPU があるマシンでは、GPU と VRAM の使用率も1枚ずつ表示します。インストールや設定は不要です。取れない値は `--` と表示します。
+
+- 別の内容を出したいマシンには、`~/.config/ikesu/plugins/machine/<名前>.<数字><単位>[.<拡張子>]` に実行可能なスクリプトを置きます。出力の先頭4行までが、数字の代わりに表示されます。
+- 表示を消すには、次のように設定します。
+
+```toml
+[ui]
+machine_resources = false
+```
+
 ## 錦鯉の池
 
 右のサイドバーのエージェント一覧の下に空きがあると、サイドバーの背景のまま錦鯉が泳ぎます。鯉1匹がエージェント1体を表します。
