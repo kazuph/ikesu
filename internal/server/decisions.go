@@ -278,6 +278,11 @@ func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientCon
 		for i := range ds {
 			ds[i] = s.withLateDelivery(ds[i])
 		}
+		if req.PeerPID != 0 { // 0 is the server asking for itself
+			for i := range ds {
+				ds[i] = s.guardDecisionForPeer(ds[i], req.PeerPID)
+			}
+		}
 		return api.Success(req.ID, api.DecisionListResult{Type: "decision_list", Decisions: ds})
 	case api.MethodDecisionAnswer:
 		var p api.DecisionAnswerParams
@@ -409,7 +414,7 @@ func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientCon
 			s.decisions.changed = make(chan struct{})
 			s.pushDecisionProjection()
 		}
-		return decisionResult(req.ID, s.withLateDelivery(d))
+		return decisionResult(req.ID, s.guardDecisionForPeer(s.withLateDelivery(d), req.PeerPID))
 	case api.MethodDecisionGet, api.MethodDecisionCancel:
 		var p api.DecisionTargetParams
 		if err := req.DecodeParams(&p); err != nil {
@@ -429,6 +434,9 @@ func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientCon
 			_ = s.expireDecisions(store)
 		}
 		d = s.withLateDelivery(d)
+		if req.PeerPID != 0 { // 0 is the server asking for itself
+			d = s.guardDecisionForPeer(d, req.PeerPID)
+		}
 		return decisionResult(req.ID, d)
 	}
 	return api.Failure(req.ID, api.ErrUnknownMethod, "unknown decision method")

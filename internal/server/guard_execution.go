@@ -76,6 +76,35 @@ func (s *Server) storeGuardExecution(id string, binding guardExecutionBinding) {
 	s.decisions.guardBindings[id] = binding
 }
 
+// guardEntryArgv は、peer がこの ikesu 自身の guard の入口（exec・line・claude-prefix）なら、その
+// argv。違えば nil。実行ファイルと argv はカーネルから読む。
+func guardEntryArgv(peer int) []string {
+	if peer <= 1 {
+		return nil
+	}
+	executable, err := guard.ApprovalExecutable(peer)
+	if err != nil {
+		return nil
+	}
+	actual, err := os.Stat(executable)
+	if err != nil {
+		return nil
+	}
+	ownPath, err := os.Executable()
+	if err != nil {
+		return nil
+	}
+	own, err := os.Stat(ownPath)
+	if err != nil || !os.SameFile(actual, own) {
+		return nil
+	}
+	argv := guardArgv(guardProcArgs(peer))
+	if len(argv) < 3 || argv[1] != "guard" || (argv[2] != "claude-prefix" && argv[2] != "line" && argv[2] != "exec") {
+		return nil
+	}
+	return argv
+}
+
 func guardExecutionOrigin(peer int, params api.DecisionCreateParams) guardExecutionBinding {
 	// claim の無い確認も束にする（承認のあとで中身が変わったとき、その確認の「1日許可」で
 	// サーバーが書いた許可を消せるように）。claim が無い束は、何も通さない。
@@ -100,24 +129,8 @@ func guardExecutionOrigin(peer int, params api.DecisionCreateParams) guardExecut
 	}
 	// A raw decision.create request cannot supply a binding. The kernel peer
 	// must be this actual CLI binary running a guard entry point.
-	executable, err := guard.ApprovalExecutable(peer)
-	if err != nil {
-		return guardExecutionBinding{}
-	}
-	actual, err := os.Stat(executable)
-	if err != nil {
-		return guardExecutionBinding{}
-	}
-	ownPath, err := os.Executable()
-	if err != nil {
-		return guardExecutionBinding{}
-	}
-	own, err := os.Stat(ownPath)
-	if err != nil || !os.SameFile(actual, own) {
-		return guardExecutionBinding{}
-	}
-	argv := guardArgv(guardProcArgs(peer))
-	if len(argv) < 3 || argv[1] != "guard" || (argv[2] != "claude-prefix" && argv[2] != "line" && argv[2] != "exec") {
+	argv := guardEntryArgv(peer)
+	if argv == nil {
 		return guardExecutionBinding{}
 	}
 	parent, identity, err := guard.ApprovalProcess(peer)

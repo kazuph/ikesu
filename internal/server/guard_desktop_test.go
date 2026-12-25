@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
+	"github.com/kazuph/ikesu/internal/guard"
 	"github.com/kazuph/ikesu/internal/latency"
 	"github.com/kazuph/ikesu/internal/teststate"
 )
@@ -205,8 +206,13 @@ func TestGuardDesktopAppApproves(t *testing.T) {
 func TestGuardDelegationHiddenFromPanes(t *testing.T) {
 	f := newApproverFixture(t)
 	option := api.GuardSpace20m
-	d := api.Decision{Kind: "command_guard", Status: "pending", GuardSpace: &api.GuardSpaceDecision{Classes: []string{"l3.rm-paths"}}, Options: []api.DecisionOption{
-		{ID: "approve", Role: "approve"}, {ID: option, Label: "20分任せる", Role: "approve"}, {ID: "reject", Role: "reject"}}}
+	_, start, err := guard.ApprovalProcess(f.child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Even the shell that owns the decision (the AI's own) sees an approval.
+	d := api.Decision{Kind: "command_guard", Status: "pending", GuardSpace: &api.GuardSpaceDecision{Classes: []string{"l3.rm-paths"}, Owner: f.child, ProcessStart: start}, Options: []api.DecisionOption{
+		{ID: "approve", Label: "承認", Role: "approve"}, {ID: option, Label: "20分任せる", Role: "approve"}, {ID: "reject", Label: "却下", Role: "reject"}}}
 	answered := d
 	answered.Status, answered.Answer = "answered", &api.DecisionAnswer{OptionID: &option}
 	for name, tc := range map[string]struct {
@@ -224,6 +230,36 @@ func TestGuardDelegationHiddenFromPanes(t *testing.T) {
 			if in.Answer != nil && !got.IsApproval() {
 				t.Fatalf("%s no longer sees the approval: %+v", name, got)
 			}
+		}
+	}
+	store, err := f.s.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := store.CreateDecision(api.DecisionCreateParams{Kind: "command_guard", Title: "試験", Origin: &api.DecisionOrigin{PaneID: "p1"}, GuardSpace: d.GuardSpace, Options: d.Options}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AnswerDecision(api.DecisionAnswerParams{DecisionID: stored.DecisionID, OptionID: &option, Responder: "test"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for method, params := range map[string]any{
+		api.MethodDecisionGet:   api.DecisionTargetParams{DecisionID: stored.DecisionID},
+		api.MethodDecisionReach: api.DecisionReachParams{DecisionID: stored.DecisionID, Channel: "slack", State: "shown"},
+		api.MethodDecisionList:  api.DecisionListParams{},
+		api.MethodGuardGrants:   api.GuardGrantsParams{},
+	} {
+		var resp api.Response
+		req := &api.Request{ID: "x", Method: method, PeerPID: f.child, Params: api.MarshalParams(params)}
+		f.do(func() {
+			if method == api.MethodGuardGrants {
+				resp = f.s.guardGrantsRequest(req)
+			} else {
+				resp = f.s.decisionRequestFromDisplay(req, nil)
+			}
+		})
+		if method == api.MethodGuardGrants && (resp.Err == nil || resp.Err.Code != "permission_denied") || strings.Contains(string(resp.Result), "space_") || strings.Contains(string(resp.Result), "l3.") {
+			t.Fatalf("a pane learns of the delegation from %s: %s %+v", method, resp.Result, resp.Err)
 		}
 	}
 	if *answered.Answer.OptionID != option {

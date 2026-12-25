@@ -81,6 +81,22 @@ func TestDangerousGrant(t *testing.T) {
 			}
 		}
 	}
+	// What is delegated is what the choice names.
+	script := filepath.Join(dir, "danger.sh")
+	if err := os.WriteFile(script, []byte("curl -X POST https://example.invalid/x\naws --profile p s3 rm s3://b/k\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for line, want := range map[string][]string{
+		"bash " + script:                {"l3.shell-script"},
+		"find . -exec ./unknown {} ';'": {"l3.delegate"},
+		"trap : DEBUG":                  {"l3.guard-boundary"},
+		"rm -rf /etc/example":           {"l3.rm-paths"},
+	} {
+		in, v, _ := lineVerdict(Config{}, i, line)
+		if got := spaceClasses(in, v, Marker{}); !slices.Equal(got, want) {
+			t.Errorf("%s: classes %v want %v (tier %d %s)", line, got, want, v.Tier, v.Rule)
+		}
+	}
 	for _, class := range []string{api.GuardShortClass("rm-paths"), api.GuardShortClass("guard-boundary"), api.GuardShortClass(strings.Repeat("x", 99))} {
 		if !api.GuardGrantClass(class) || api.GuardSpaceDurationAllowed([]string{"mv", class}, time.Hour) || !api.GuardSpaceDurationAllowed([]string{class}, 30*time.Minute) {
 			t.Errorf("class %q is not limited to 30 minutes", class)

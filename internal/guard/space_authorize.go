@@ -18,7 +18,11 @@ type spaceAsk struct {
 func makeSpaceAsk(i Input, v Verdict, key grantKey) spaceAsk {
 	// Input itself can point at the line verdict through the judgement.
 	i.judgement = nil
-	return spaceAsk{tier: v.effectiveTier(), rule: v.Rule, class: v.GrantClass, key: key, input: i}
+	rule := v.Rule
+	if v.effectiveTier() == TierL3 {
+		rule = v.tierRuleName() // what makes it dangerous, not what was asked first
+	}
+	return spaceAsk{tier: v.effectiveTier(), rule: rule, class: v.GrantClass, key: key, input: i}
 }
 
 func spaceAsks(i Input, v Verdict) []spaceAsk {
@@ -56,7 +60,13 @@ func spaceNeeds(i Input, v Verdict) []spaceNeed {
 			needs = append(needs, spaceNeed{class, ask})
 		default:
 			danger = true
-			needs = append(needs, spaceNeed{api.GuardShortClass(ask.rule), ask})
+			rule := ask.rule
+			if rule == "guard-boundary" && ask.class != "" {
+				// Running a program through another (find -exec, xargs) must not
+				// also delegate changes to the guard itself.
+				rule = ask.class
+			}
+			needs = append(needs, spaceNeed{api.GuardShortClass(rule), ask})
 		}
 	}
 	// 行のティアだけが L3 のとき（個々の ask では言い表せない理由）も、短い許可を求める。

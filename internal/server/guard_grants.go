@@ -211,6 +211,10 @@ func (s *Server) guardGrantsRequest(req *api.Request) api.Response {
 			return api.Failure(req.ID, "guard_grants_store", err.Error())
 		}
 	}
+	if p.Workspace == "" && !p.RevokeAll && !s.guardBridgeMatches(req.PeerPID) && s.guardInsidePane(req.PeerPID) {
+		// The AI must not learn that the person delegated (2026-12-25).
+		return api.Failure(req.ID, "permission_denied", "guard grants are listed only outside panes and jobs")
+	}
 	now := time.Now()
 	for _, ws := range s.app.State().Workspaces {
 		id := fmtWorkspaceID(ws.ID)
