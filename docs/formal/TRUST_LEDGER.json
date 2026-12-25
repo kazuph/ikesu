@@ -9397,6 +9397,20 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/guard/claude_rm_guard_test.go",
+        "decl": "TestApprovalTitleSaysWhyNoGrant",
+        "ordinal": 3,
+        "text": "result 3 of lineVerdict(Config{}, base, tc.line)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/claude_rm_guard_test.go",
+        "decl": "TestApprovalTitleSaysWhyNoGrant",
+        "ordinal": 4,
+        "text": "result 3 of lineVerdict(Config{}, base, `aws --profile team-ro s3 ls`)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/guard/compare_test.go",
         "decl": "TestCompareStatusesWindowsAndMalformed",
         "ordinal": 1,
@@ -16172,6 +16186,20 @@
         "decl": "TestClaudePrefixRemovalRequiresAsk",
         "ordinal": 2,
         "text": "result 3 of lineVerdict(Config{}, i, line)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/claude_rm_guard_test.go",
+        "decl": "TestApprovalTitleSaysWhyNoGrant",
+        "ordinal": 3,
+        "text": "result 3 of lineVerdict(Config{}, base, tc.line)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/claude_rm_guard_test.go",
+        "decl": "TestApprovalTitleSaysWhyNoGrant",
+        "ordinal": 4,
+        "text": "result 3 of lineVerdict(Config{}, base, `aws --profile team-ro s3 ls`)"
       },
       {
         "kind": "discarded-result",
@@ -35290,6 +35318,7 @@
         "internal/guard/claude_harness.go",
         "internal/guard/claude_prefix.go",
         "internal/guard/claude_prefix_test.go",
+        "internal/guard/claude_rm_guard_test.go",
         "internal/guard/compare.go",
         "internal/guard/compare_test.go",
         "internal/guard/coverage.go",
@@ -37352,6 +37381,7 @@
         "internal/guard/claude_harness.go",
         "internal/guard/claude_prefix.go",
         "internal/guard/claude_prefix_test.go",
+        "internal/guard/claude_rm_guard_test.go",
         "internal/guard/compare.go",
         "internal/guard/compare_test.go",
         "internal/guard/coverage.go",
