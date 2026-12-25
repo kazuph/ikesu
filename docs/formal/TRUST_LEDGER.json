@@ -27213,6 +27213,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "TestBrowserHandoffKeepsEachSpaceOpenState",
+        "fingerprint": "c8db940d59531a1d",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `handoffSnapshot()` in position 0 - \u003c位置\u003e: result 0 of `handoffSnapshot()` accessed field `WorkspaceURLs` via the assignment(s): - `hub.handoffSnapshot()` to `snap` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
         "function": "TestEndpointPresentationUpdateRequiresGenerationTwo",
         "fingerprint": "d338568a86ee02fb",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `got` returned from `readUntilResult()` in position 0 - \u003c位置\u003e: result 0 of `readUntilResult()` returned from `readUntil()` in position 0 via the assignment(s): - `c.readUntilResult(...)` to `got` at \u003c位置\u003e - \u003c位置\u003e: result 0 of `readUntil()` sliced into via the assignment(s): - `c.readUntil(...)` to `messages` at \u003c位置\u003e",
@@ -34111,6 +34119,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "TestBrowserHandoffKeepsEachSpaceOpenState",
+        "fingerprint": "c8db940d59531a1d",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `handoffSnapshot()` in position 0 - \u003c位置\u003e: result 0 of `handoffSnapshot()` accessed field `WorkspaceURLs` via the assignment(s): - `hub.handoffSnapshot()` to `snap` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
         "function": "TestEndpointPresentationUpdateRequiresGenerationTwo",
         "fingerprint": "d338568a86ee02fb",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `got` returned from `readUntilResult()` in position 0 - \u003c位置\u003e: result 0 of `readUntilResult()` returned from `readUntil()` in position 0 via the assignment(s): - `c.readUntilResult(...)` to `got` at \u003c位置\u003e - \u003c位置\u003e: result 0 of `readUntil()` sliced into via the assignment(s): - `c.readUntil(...)` to `messages` at \u003c位置\u003e",
@@ -39390,7 +39406,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/render": {
-      "sha256": "f310ece8df1585f16f7429c8e3c39b5082e2288ada0dc5a7fe2bfc8a339f0ad7",
+      "sha256": "b11045ea988bfcfbbd18a6b66ce0efa2a8f8b61b205c4dabea33a96eb4018d68",
       "files": [
         "internal/render/agent_priority_test.go",
         "internal/render/agent_ui_contract_test.go",
