@@ -11,7 +11,16 @@ func TestClientVersionOnMenuRow(t *testing.T) {
 	if teststate.RunIsolatedParallel(t) {
 		return
 	}
-	const full, short = "ikesu v0.1.0", "v0.1.0"
+	// The longer version is one cell too wide for some sidebars even when short.
+	for _, version := range []string{"0.1.0", "0.10.1234"} {
+		testClientVersionOnMenuRow(t, version)
+	}
+}
+
+func testClientVersionOnMenuRow(t *testing.T, version string) {
+	t.Helper()
+	full, short := "ikesu v"+version, "v"+version
+	tooNarrow := false
 	for width := 18; width <= 40; width++ {
 		for _, tc := range []struct {
 			name                               string
@@ -41,7 +50,7 @@ func TestClientVersionOnMenuRow(t *testing.T) {
 				return in
 			}
 			base := ComposeClient(input(), nil, "", tc.notice)
-			out := ComposeClient(input(), nil, "0.1.0", tc.notice)
+			out := ComposeClient(input(), nil, version, tc.notice)
 			if out.ActionBar != base.ActionBar {
 				t.Fatalf("%s width=%d: action bar moved", tc.name, width)
 			}
@@ -63,6 +72,8 @@ func TestClientVersionOnMenuRow(t *testing.T) {
 					want = full
 				} else if len(short) <= end-start {
 					want = short
+				} else if len(short) == end-start+1 {
+					tooNarrow = true
 				}
 			}
 			for y := 0; y < base.Frame.H; y++ {
@@ -81,5 +92,8 @@ func TestClientVersionOnMenuRow(t *testing.T) {
 				}
 			}
 		}
+	}
+	if version != "0.1.0" && !tooNarrow {
+		t.Fatal("no sidebar was one cell too narrow for the short version")
 	}
 }
