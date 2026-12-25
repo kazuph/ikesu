@@ -181,7 +181,7 @@ func (s *Server) dispatchContext(ctx context.Context, req *api.Request) (respons
 			case api.MethodGuardIdentity:
 				resp = s.guardIdentity(req)
 			case api.MethodGuardGrants:
-				resp = s.guardGrantsRequest(req)
+				resp = s.guardGrantsForPeer(req)
 			case api.MethodGuardBridgeEnsure:
 				resp = s.guardBridgeEnsure(req)
 			}

@@ -681,9 +681,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1949 ファイル。
+- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1950 ファイル。
 
-- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、1956 ファイル。
+- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、1957 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -709,7 +709,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/distribution | 0 | 16 | 2 | 2 | 16 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/endpoint | 0 | 0 | 29 | 30 | 0 | 29 | 30 |
 | github.com/kazuph/ikesu/internal/filewatch | 0 | 0 | 3 | 4 | 0 | 3 | 4 |
-| github.com/kazuph/ikesu/internal/guard | 38 | 175 | 30 | 37 | 175 | 29 | 34 |
+| github.com/kazuph/ikesu/internal/guard | 38 | 177 | 30 | 37 | 177 | 29 | 34 |
 | github.com/kazuph/ikesu/internal/herdrimport | 0 | 6 | 0 | 0 | 6 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/input | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/kitty | 1 | 2 | 0 | 0 | 2 | 0 | 0 |
@@ -740,7 +740,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 833 | 961 | 858 | 1189 | 977 | 860 | 1194 |
+| 合計 | 833 | 963 | 858 | 1189 | 979 | 860 | 1194 |
 
 ## 有界全数検査 (1 件)
 
