@@ -10316,13 +10316,6 @@
       {
         "kind": "discarded-result",
         "path": "internal/guard/shown_variables_test.go",
-        "decl": "TestVariablesCredentialArguments",
-        "ordinal": 1,
-        "text": "result 2 of json.Marshal(p)"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/guard/shown_variables_test.go",
         "decl": "TestVariablesDoNotChangeJudgement",
         "ordinal": 2,
         "text": "result 3 of lineVerdict(Config{}, i, line)"
@@ -10332,13 +10325,6 @@
         "path": "internal/guard/shown_variables_test.go",
         "decl": "TestVariablesDoNotChangeJudgement",
         "ordinal": 3,
-        "text": "result 2 of json.Marshal(p)"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/guard/shown_variables_test.go",
-        "decl": "TestVariablesSecretAssignmentInCommand",
-        "ordinal": 2,
         "text": "result 2 of json.Marshal(p)"
       },
       {
@@ -17171,13 +17157,6 @@
       {
         "kind": "discarded-result",
         "path": "internal/guard/shown_variables_test.go",
-        "decl": "TestVariablesCredentialArguments",
-        "ordinal": 1,
-        "text": "result 2 of json.Marshal(p)"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/guard/shown_variables_test.go",
         "decl": "TestVariablesDoNotChangeJudgement",
         "ordinal": 2,
         "text": "result 3 of lineVerdict(Config{}, i, line)"
@@ -17187,13 +17166,6 @@
         "path": "internal/guard/shown_variables_test.go",
         "decl": "TestVariablesDoNotChangeJudgement",
         "ordinal": 3,
-        "text": "result 2 of json.Marshal(p)"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/guard/shown_variables_test.go",
-        "decl": "TestVariablesSecretAssignmentInCommand",
-        "ordinal": 2,
         "text": "result 2 of json.Marshal(p)"
       },
       {
@@ -25787,6 +25759,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/guard",
+        "function": "Input.knownPath",
+        "fingerprint": "273848cfc85a2d99",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `IsDir()` via the assignment(s): - `os.Stat(...)` to `info` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/guard",
         "function": "TestApprovalKeysAndSuppression",
         "fingerprint": "5a545dae38a6458c",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `Mode()` via the assignment(s): - `os.Stat(f)` to `st` at \u003c位置\u003e",
@@ -25934,14 +25914,6 @@
         "function": "scriptsText",
         "fingerprint": "50cf7a33eca8bcfb",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` sliced into via the assignment(s): - `nil` to `lines` at \u003c位置\u003e",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/guard",
-        "function": "shownPath",
-        "fingerprint": "616a04a315b5e8a5",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `IsDir()` via the assignment(s): - `os.Stat(...)` to `info` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -32653,6 +32625,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/guard",
+        "function": "Input.knownPath",
+        "fingerprint": "273848cfc85a2d99",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `IsDir()` via the assignment(s): - `os.Stat(...)` to `info` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/guard",
         "function": "TestApprovalKeysAndSuppression",
         "fingerprint": "5a545dae38a6458c",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `Mode()` via the assignment(s): - `os.Stat(f)` to `st` at \u003c位置\u003e",
@@ -32800,14 +32780,6 @@
         "function": "scriptsText",
         "fingerprint": "50cf7a33eca8bcfb",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` sliced into via the assignment(s): - `nil` to `lines` at \u003c位置\u003e",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/guard",
-        "function": "shownPath",
-        "fingerprint": "616a04a315b5e8a5",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `IsDir()` via the assignment(s): - `os.Stat(...)` to `info` at \u003c位置\u003e",
         "count": 1
       },
       {
