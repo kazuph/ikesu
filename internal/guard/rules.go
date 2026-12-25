@@ -133,6 +133,7 @@ type Verdict struct {
 	Dest        string `json:"-"`
 	TierRule    string `json:"-"`
 	AllowedBy   string `json:"-"`
+	ownTier     int    // 行の最大のティアに合わせる前の、この判定だけのティア（合わせていなければ 0）
 	GrantClass  string `json:"-"`
 	spaceAsks   []spaceAsk
 	spaceGrants []api.GuardSpaceGrant

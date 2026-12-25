@@ -65,6 +65,13 @@ func TestClaudeRmGuardBootstrap(t *testing.T) {
 		"short id":         strings.ReplaceAll(good, rmGuardTestID, "0123"),
 		"not hex":          strings.ReplaceAll(good, rmGuardTestID, strings.Repeat("z", 32)),
 		"parent folder":    strings.ReplaceAll(good, dir, dir+"/.."),
+		"dot dot inside":   strings.ReplaceAll(good, "/rm-guard/", "/rm-guard/x/../"),
+		"double slash":     strings.ReplaceAll(good, "/rm-guard/", "/rm-guard//"),
+		"substitution":     strings.ReplaceAll(good, "/rm-guard/", "/rm-guard/$(id)/../"),
+		"backquote":        strings.ReplaceAll(good, "/rm-guard/", "/rm-guard/`id`/../"),
+		"variable":         strings.ReplaceAll(good, "/rm-guard/", "/rm-guard/${X}/../"),
+		"front":            strings.ReplaceAll(good, dir, "/$(id)/.."+dir),
+		"separator":        strings.ReplaceAll(good, "/rm-guard/", "/rm-guard/x;id;:/../"),
 		"PATH elsewhere":   strings.Replace(good, "export PATH="+dir, "export PATH=/tmp/bin", 1),
 		"another variable": strings.Replace(good, "export PATH=", "export AWS_PROFILE=", 1),
 		"extra in block":   strings.Replace(good, "shopt -s checkhash;", "shopt -s checkhash; export AWS_PROFILE=x;", 1),
@@ -78,6 +85,16 @@ func TestClaudeRmGuardBootstrap(t *testing.T) {
 		}
 		if got := ClaudePrefixLine(base, line); got != line {
 			t.Errorf("%s: accepted: %q", name, got)
+		}
+	}
+	// Shell syntax in the configured folder name is not taken as a plain path.
+	for _, name := range []string{"/tmp/$(id)", "/tmp/a;id", "/tmp/a b", "relative"} {
+		in := base
+		in.Env = EnvMap(environment(base.Env))
+		in.Env["CLAUDE_CONFIG_DIR"] = name
+		line := rmGuardBootstrap(filepath.Join(name, "rm-guard", rmGuardTestID), payload, false)
+		if got := ClaudePrefixLine(in, line); got != line {
+			t.Errorf("config %q accepted: %q", name, got)
 		}
 	}
 	// Anything else in the folder would come before the real command on PATH.
@@ -156,13 +173,17 @@ func TestApprovalTitleSaysWhyNoGrant(t *testing.T) {
 		{`aws --profile team-ro configure list`, "configure は"},
 		{`aws --profile team-ro --endpoint-url https://s3.example.com s3 ls`, "--endpoint-url で接続先を変えている"},
 		{`aws --version`, "--profile の指定が無い"},
-		{`aws --profile team-ro s3 ls; aws --profile team-ro s3 rb s3://b`, "同じ行に、毎回確認する別の AWS コマンドがある"},
+		{`aws --profile team-ro s3 ls; aws --profile team-ro s3 rb s3://b`, "同じ行に毎回確認する内容（規則 aws）がある"},
+		{`aws --profile team-ro s3 ls; rm -rf "$X"`, "同じ行に毎回確認する内容（規則 rm-paths）がある"},
+		{`rm -rf "$X"; sudo ls`, "必要です。L3（"},
+		{`aws --profile team-ro s3 cp -- a b`, "「--」があり"},
+		{`aws --profile team-ro s3 ls remove_x=1`, "元に戻せない操作（remove）"},
 		{`npx wrangler deploy --env production`, "本番に影響する可能性がある"},
 		{`npx wrangler deploy --env live`, "宛先が開発用だと確かめられない"},
 	} {
 		i, v, _ := lineVerdict(Config{}, base, tc.line)
 		title := approvalTitle(i, v)
-		if v.Tier != TierL3 || !strings.Contains(title, tc.want) || !strings.Contains(title, "「任せる」は出さず毎回確認します。") || strings.Contains(title, "を選べます") {
+		if v.Tier != TierL3 || !strings.Contains(title, tc.want) || !strings.Contains(title, "「任せる」は出さず毎回確認します。") || strings.Contains(title, "を選べます") || strings.Count(title, "（規則: ") != 1 || strings.Count(title, "毎回確認します。") != 1 {
 			t.Errorf("%q tier=%d title=%q want %q", tc.line, v.Tier, title, tc.want)
 		}
 	}

@@ -156,6 +156,9 @@ func (s *approvalState) overlay(in *render.Input) {
 		add(" reason "+d.Origin.Explanation, "reason", 8, false)
 	} else if d.Kind == "command_guard" && len(d.Origin.CommandUnits) > 0 {
 		addCommandUnits(add, d.Origin, width)
+		if d.Origin.NoGrantReason != "" {
+			add(" "+d.Origin.NoGrantReason, "warning", 0, false)
+		}
 		blank()
 		if d.Body != nil {
 			add(" reason "+*d.Body, "reason", 8, false)

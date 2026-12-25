@@ -216,7 +216,10 @@ func claudeRmGuardBlock(text, config string) bool {
 	}
 	file, _, ok := strings.Cut(rest, " ")
 	dir, isRm := strings.CutSuffix(file, "/rm")
-	if !ok || !isRm || !filepath.IsAbs(config) || filepath.Dir(dir) != filepath.Join(config, "rm-guard") || !claudeRmGuardID(filepath.Base(dir)) {
+	id := filepath.Base(dir)
+	// dir is raw shell text: only the one plain spelling of the folder will do,
+	// since "$(cmd)/.." would run cmd and still name the same folder.
+	if !ok || !isRm || !claudeRmGuardID(id) || dir != filepath.Join(config, "rm-guard", id) || !plainShellPath(dir) {
 		return false
 	}
 	if text != strings.ReplaceAll(claudeRmGuard, "IKESU_RM_DIR", dir) {
@@ -232,6 +235,13 @@ func claudeRmGuardBlock(text, config string) bool {
 		}
 	}
 	return true
+}
+
+// plainShellPath reports an absolute path that a shell reads as is, unquoted.
+func plainShellPath(path string) bool {
+	return filepath.IsAbs(path) && strings.IndexFunc(path, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-", r))
+	}) < 0
 }
 
 func claudeRmGuardID(id string) bool {

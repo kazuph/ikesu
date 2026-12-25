@@ -23,14 +23,14 @@ func unitsOverlay(t *testing.T, o *api.DecisionOrigin) render.Input {
 
 func TestApprovalCommandUnitsRender(t *testing.T) {
 	long := "bash ./very-long-script-name-that-keeps-going-and-going-and-going-and-going-and-going.sh"
-	o := &api.DecisionOrigin{PaneID: "p1", Command: "cd sub && " + long, GuardRule: "script-danger", GuardReason: "x", CommandUnits: []api.CommandUnit{
+	o := &api.DecisionOrigin{PaneID: "p1", Command: "cd sub && " + long, GuardRule: "script-danger", GuardReason: "x", NoGrantReason: "「任せる」が出ない理由の表示", CommandUnits: []api.CommandUnit{
 		{Op: "", Text: "cd sub", Label: "移動", Verdict: "allow"},
 		{Op: "&&", Text: long, Label: "実行", Verdict: "ask", Rule: "rm-paths", Reason: "削除操作は確認が必要です", Target: "/bin/rm /outside/victim"},
 		{Op: "|", Text: "tail -5 " + strings.Repeat("x", 80), Label: "読む", Verdict: "allow"},
 	}}
 	in := unitsOverlay(t, o)
 	text := strings.Join(in.Approval.Lines, "")
-	for _, want := range []string{"3行のうち 2行目が確認対象", " 1 移動 cd sub", " 2 実行 && bash", "中で: /bin/rm /outside/victim", "理由: 削除操作は確認が必要です（規則 rm-paths）"} {
+	for _, want := range []string{"3行のうち 2行目が確認対象", " 1 移動 cd sub", " 2 実行 && bash", "中で: /bin/rm /outside/victim", "理由: 削除操作は確認が必要です（規則 rm-paths）", "「任せる」が出ない理由の表示"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q in %q", want, text)
 		}

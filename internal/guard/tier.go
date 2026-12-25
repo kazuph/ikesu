@@ -88,6 +88,9 @@ func (t *tierInfo) merge(o tierInfo) { t.take(o.tier, o.dest, o.rule) }
 
 func (v Verdict) withTier(t tierInfo) Verdict {
 	if v.Decision == "ask" && t.tier > 0 {
+		if v.ownTier == 0 {
+			v.ownTier = v.effectiveTier()
+		}
 		v.Tier, v.Dest, v.TierRule = t.tier, t.dest, t.rule
 	}
 	return v
@@ -239,7 +242,7 @@ func awsAsk(i Input) Verdict {
 		ops, _ := targetArgs("aws", targetRuleFor("aws"), i.Args, func(string, string, bool) {})
 		if awsEmulatorRead(arg(ops, 0), arg(ops, 1)) {
 			for _, word := range i.Args {
-				if awsIrreversible(word) || word == "--cli-auto-prompt" {
+				if awsIrreversibleOp(word) != "" || word == "--cli-auto-prompt" {
 					return askAt("aws", emulatorReason, TierL3, DestEmulator)
 				}
 			}
@@ -329,7 +332,7 @@ func awsProfileEnvName(name string) bool {
 //   - そのコマンド自身の引数に --profile NAME か --profile=NAME がちょうど1つある。--profile の
 //     省略形（--prof など。aws は argparse の前置きの省略を受け付ける）は1つも無い。値は確定している。
 //   - --endpoint-url もその省略形も無い。サブコマンド configure（プロファイルを書き換えられる）でない。
-//   - 消す・止める操作（awsIrreversible）でない。戻せない操作は、任せたプロファイルでも毎回聞く。
+//   - 消す・止める操作（awsIrreversibleOp）でない。戻せない操作は、任せたプロファイルでも毎回聞く。
 //   - 引数・前置きの代入に未確定のものが無い。
 //   - プロファイルの定義の場所・使うプロファイル・鍵を変える環境変数（awsProfileEnv・HOME）が、
 //     コマンドの環境に空でない値で入っていない。行の中でそれを変えうる形（代入・export・source・eval・
@@ -354,6 +357,9 @@ func awsSpaceProfile(i Input) (profile, why string) {
 		if strings.EqualFold(args[n], "configure") {
 			return "", "configure はプロファイルの設定を書き換えられる"
 		}
+		if name == "--" {
+			return "", "「--」があり、どこまでがオプションか決まらない"
+		}
 		if strings.HasPrefix(name, "--") && strings.HasPrefix(endpoint, name) {
 			return "", "--endpoint-url で接続先を変えている"
 		}
@@ -361,8 +367,8 @@ func awsSpaceProfile(i Input) (profile, why string) {
 			return "", unclear
 		}
 		if name != flag {
-			if awsIrreversible(args[n]) {
-				return "", "元に戻せない操作（" + args[n] + "）の可能性がある"
+			if op := awsIrreversibleOp(args[n]); op != "" {
+				return "", "元に戻せない操作（" + op + "）の可能性がある"
 			}
 			continue
 		}
@@ -395,23 +401,23 @@ func awsSpaceProfile(i Input) (profile, why string) {
 // awsIrreversibleOps は、戻せない aws の操作名の前置き（delete-table・terminate-instances など）。
 var awsIrreversibleOps = []string{"delete", "terminate", "remove", "purge", "deregister", "destroy"}
 
-// awsIrreversible は、aws の引数が戻せない操作に見えるか。操作名の前置き（awsIrreversibleOps）・
+// awsIrreversibleOp は、aws の引数が戻せない操作に見えるとき、当たった語（引数の全体ではない）を返す。操作名の前置き（awsIrreversibleOps）・
 // s3 の rm・rb・mv（mv は元を消す）・sync などの --delete。値の中の語（テーブル名 delete-me など）
 // でも当たるが、そのときは毎回聞く側に倒す。
-func awsIrreversible(arg string) bool {
+func awsIrreversibleOp(arg string) string {
 	lower := strings.ToLower(arg)
 	if lower == "rm" || lower == "rb" || lower == "mv" || lower == "--delete" {
-		return true
+		return lower
 	}
 	if strings.HasPrefix(lower, "-") {
-		return false
+		return ""
 	}
 	for _, op := range awsIrreversibleOps {
 		if strings.HasPrefix(lower, op) {
-			return true
+			return op
 		}
 	}
-	return false
+	return ""
 }
 
 // awsEnvChangingCommands は、今のシェルの変数・環境を変えうる組み込みと、中身を読まずに
