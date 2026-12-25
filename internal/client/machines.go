@@ -31,11 +31,13 @@ type managedEndpoint struct {
 	snapshotFromPreviousEndpoint bool
 
 	runawayAlerts    []endpoint.RunawayAlert
+	resources        machineResources
 	oyagoiProjection *oyagoiProjection
 	oyagoiCheck      *oyagoiSelection
 	guardApproval    approvalState
 	approvalInput    map[string]time.Time
 	approvalPrefix   bool
+	prefixInput      uint64 // the input number of that prefix key
 	processedInput   uint64
 	inputOrder       *inputOrder // numbering of keys across this endpoint's connections
 	selection        *paintedSelection
@@ -543,6 +545,7 @@ func (m *machineClient) nextDeadline() time.Time {
 			include(e.connection.remoteProbeAt)
 		}
 		include(e.retry.next)
+		include(m.resourcesDeadline(e))
 		include(e.upgradeRetryAt)
 		if id != "local" {
 			include(e.autoDisconnectDeadline(autoDisconnectAfter))

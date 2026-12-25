@@ -78,7 +78,7 @@ func (r machineRow) hintStop(groups []MachineGroup) (SidebarStop, bool) {
 	if stop, ok := r.headingStop(groups); ok {
 		return stop, true
 	}
-	if r.offline || r.gap || r.statusLine != "" || r.header || r.oyagoi || r.row.Kind != RowWorkspace {
+	if r.offline || r.gap || r.note() || r.header || r.oyagoi || r.row.Kind != RowWorkspace {
 		return SidebarStop{}, false
 	}
 	group := groups[r.group]

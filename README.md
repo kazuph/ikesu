@@ -106,6 +106,18 @@ cp examples/sidebar-plugins/resources.1m.sh examples/sidebar-plugins/weather.10m
 chmod +x ~/.config/ikesu/plugins/sidebar/*
 ```
 
+## Machine load
+
+With more than one machine in the sidebar, each connected machine shows its CPU and memory use and its free disk space (`空` means free) under its heading. Machines with NVIDIA GPUs also show GPU and VRAM use, one value per GPU. Nothing needs to be installed or configured. A value that cannot be read is shown as `--`.
+
+- To show something else for a machine, put an executable script on it at `~/.config/ikesu/plugins/machine/<name>.<number><unit>[.<ext>]`. Up to four lines of its output replace the numbers.
+- To turn the rows off:
+
+```toml
+[ui]
+machine_resources = false
+```
+
 ## Koi pond
 
 When there is room below the agent list in the right sidebar, koi swim there over the sidebar's own background. Each koi stands for an agent:

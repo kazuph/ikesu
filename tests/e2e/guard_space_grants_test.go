@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -43,8 +42,7 @@ func TestGuardSpaceGrantAcrossHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	rm := "rm " + victim
-	// L3 は毎回聞く（2026-12-14 店長の決定）ので、スペース許可は L2 の行で確かめる。guard line は
-	// 判定だけで実行しないが、実行されても害の無い宛先（.invalid）にする。
+	// guard line は判定だけで実行しないが、実行されても害の無い宛先（.invalid）にする。
 	l2 := "curl -X POST https://example.invalid/space-grant-e2e"
 	gh := "gh api -X POST repos/example/example/issues"
 	script := filepath.Join(dir, "post.sh")
@@ -71,19 +69,24 @@ func TestGuardSpaceGrantAcrossHandoff(t *testing.T) {
 			}
 			return
 		}
+		// The key opens nothing until the screen knows of the decision.
+		s.waitFor("Answer badge", 5*time.Second, func(tx string) bool { return strings.Contains(tx, "Answer (") })
 		s.send("\x02a")
 		s.waitFor("space grant choices on the approval screen", 3*time.Second, func(text string) bool {
-			return strings.Contains(text, "任せる（このスペース") && strings.Contains(text, "◀ 1時間 ▶")
+			return strings.Contains(text, "任せる（このスペース") && (strings.Contains(text, "◀ 1時間 ▶") || strings.Contains(text, "◀ 10分 ▶"))
 		})
-		// 承認画面の並びは 承認・（1日許可）・任せる・却下。任せるは1行で、時間（1・3・6・12・24時間、
-		// 既定は1時間）を ←→ で選ぶ。一覧の d からはスペース許可が抜かれているが、1日許可は残る。
-		key := 2
-		if slices.ContainsFunc(d.Options, func(o api.DecisionOption) bool { return o.ID == "day_allow" }) {
-			key++
+		// 承認画面の並びは 承認・任せる・却下。任せるは1行で、長さ（1・3・6・12・24時間。危険な
+		// ものは10・20・30分）を ←→ で選ぶ。
+		s.send("2")
+		choices := api.GuardSpaceOptions
+		if api.GuardSpaceDuration(option) < time.Hour {
+			choices = api.GuardSpaceShortOptions
 		}
-		s.send(strconv.Itoa(key))
-		for i := 1; i <= slices.Index(api.GuardSpaceOptions, option); i++ {
-			hours := fmt.Sprintf("◀ %d時間 ▶", int(api.GuardSpaceDuration(api.GuardSpaceOptions[i])/time.Hour))
+		for i := 1; i <= slices.Index(choices, option); i++ {
+			hours := fmt.Sprintf("◀ %d時間 ▶", int(api.GuardSpaceDuration(choices[i])/time.Hour))
+			if api.GuardSpaceDuration(option) < time.Hour {
+				hours = fmt.Sprintf("◀ %d分 ▶", int(api.GuardSpaceDuration(choices[i])/time.Minute))
+			}
 			s.send("\x1b[C")
 			s.waitFor(hours+" on the approval screen", 3*time.Second, func(text string) bool { return strings.Contains(text, hours) })
 		}
@@ -108,12 +111,12 @@ func TestGuardSpaceGrantAcrossHandoff(t *testing.T) {
 		return out.Grants
 	}
 
-	// L3 の rm には、grant class（rm）があってもスペース許可を出さず、承認と却下だけ。人の窓口から
-	// space_24h を送っても許可は作られない。
+	// L3 の rm を任せられるのは30分まで。人の窓口から space_24h を送っても許可は作られない。
 	l3Status := check(rm, "l3")
 	l3 := pending()
-	if l3.GuardSpace != nil || !slices.Equal(optionIDs(l3.Options), []string{"approve", "reject"}) {
-		t.Fatalf("L3 rm was offered a grant: %+v", l3)
+	shortOptions := append(append([]string{"approve"}, api.GuardSpaceShortOptions...), "reject")
+	if l3.GuardSpace == nil || !slices.Equal(l3.GuardSpace.Classes, []string{"l3.rm-paths"}) || !slices.Equal(optionIDs(l3.Options), shortOptions) {
+		t.Fatalf("L3 rm options: %+v", l3)
 	}
 	if out, err := s.cliTTY("decision", "answer", l3.DecisionID, api.GuardSpace24h); err == nil {
 		t.Fatalf("space grant accepted on an L3 decision: %s", out)
@@ -127,7 +130,7 @@ func TestGuardSpaceGrantAcrossHandoff(t *testing.T) {
 	firstStatus := check(l2, "first")
 	first := pending()
 	if first.GuardSpace == nil || !slices.Equal(first.GuardSpace.Classes, []string{"http-write"}) ||
-		slices.ContainsFunc(first.Options, func(o api.DecisionOption) bool { return api.GuardSpaceDuration(o.ID) > 0 }) {
+		!slices.Contains(optionIDs(first.Options), api.GuardSpace24h) {
 		t.Fatalf("missing authenticated http-write options: %+v", first)
 	}
 	assertSpaceAnswerRejectedFromJobAndOrphan(t, s, first.DecisionID)
@@ -161,14 +164,22 @@ func TestGuardSpaceGrantAcrossHandoff(t *testing.T) {
 	}) {
 		t.Fatalf("grant records: %+v %v", asks, err)
 	}
-	// L2 の許可は、同じ行に L3 の ask があれば通さない（L3 は毎回聞く）。
+	// L2 の許可は、同じ行に L3 の ask があれば通さない。その行を20分任せると、同じ rm は聞かずに通る。
 	mixed := check(l2+"; "+rm, "mixed")
 	d := pending()
-	if d.GuardSpace != nil || !slices.Equal(optionIDs(d.Options), []string{"approve", "reject"}) {
-		t.Fatalf("a line with an L3 ask was offered a grant: %+v", d)
+	if d.GuardSpace == nil || !slices.Equal(d.GuardSpace.Classes, []string{"http-write", "l3.rm-paths"}) || !slices.Equal(optionIDs(d.Options), shortOptions) {
+		t.Fatalf("a line with an L3 ask: %+v", d)
 	}
-	answer(d, "reject")
-	waitStatus(mixed, "1")
+	answer(d, api.GuardSpace20m)
+	waitStatus(mixed, "0")
+	waitStatus(check(rm, "rm-auto"), "0")
+	short := slices.IndexFunc(list(), func(g api.GuardGrantInfo) bool { return g.Class == "l3.rm-paths" })
+	if short < 0 || time.Until(list()[short].Expires) > 20*time.Minute {
+		t.Fatalf("20-minute grant: %+v", list())
+	}
+	if out, err := s.cli("guard", "grants", "--revoke", grants[0].WorkspaceID, "l3.rm-paths"); err != nil {
+		t.Fatalf("revoke: %v %s", err, out)
+	}
 
 	delegate := check(gh, "delegate")
 	d = pending()
@@ -180,8 +191,8 @@ func TestGuardSpaceGrantAcrossHandoff(t *testing.T) {
 	for n, command := range []string{"trap : DEBUG", "rm -f " + guard.AsksPath(root)} {
 		status := check(command, fmt.Sprintf("boundary-%d", n))
 		d := pending()
-		if d.GuardSpace != nil || len(d.Options) != 2 {
-			t.Fatalf("guard self-protection command was offered a grant: %+v", d)
+		if d.GuardSpace == nil || !slices.Equal(optionIDs(d.Options), shortOptions) {
+			t.Fatalf("guard self-protection command options: %+v", d)
 		}
 		answer(d, "reject")
 		waitStatus(status, "1")
@@ -422,11 +433,8 @@ func TestGuardSpaceGrantRealBridgeRegistration(t *testing.T) {
 		t.Fatalf("registered bridge was lost on handoff: %v %s", err, out)
 	}
 
-	// l3Line is an L3 guard-boundary command: the guard offers only approve
-	// and reject there, no day permit and no space grant (L3 always asks,
-	// 2026-12-14). (Before 2026-12-14 a raw decision.create could add
-	// day_allow; the bridge's relay of option IDs is the same for every
-	// approve option.)
+	// l3Line is an L3 guard-boundary command: the guard offers no day permit
+	// there, and space grants of 30 minutes at most (owner, 2026-12-25).
 	seen := map[string]bool{}
 	var before api.DecisionListResult
 	s.rpc(api.MethodDecisionList, api.DecisionListParams{}, &before)
@@ -446,8 +454,9 @@ func TestGuardSpaceGrantRealBridgeRegistration(t *testing.T) {
 		}
 		return false
 	})
-	if slices.ContainsFunc(offered.Options, func(o api.DecisionOption) bool { return o.ID == "day_allow" }) || offered.GuardSpace != nil {
-		t.Fatalf("day_allow or a space grant offered on an L3 guard line: %+v", offered)
+	if slices.ContainsFunc(offered.Options, func(o api.DecisionOption) bool { return o.ID == "day_allow" }) || offered.GuardSpace == nil ||
+		!slices.Equal(optionIDs(offered.Options), append(append([]string{"approve"}, api.GuardSpaceShortOptions...), "reject")) {
+		t.Fatalf("options on an L3 guard line: %+v", offered)
 	}
 	if offered.Status == "pending" {
 		reject := "reject"

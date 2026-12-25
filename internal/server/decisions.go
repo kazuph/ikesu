@@ -278,6 +278,9 @@ func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientCon
 		for i := range ds {
 			ds[i] = s.withLateDelivery(ds[i])
 		}
+		for i := range ds {
+			ds[i] = s.guardDecisionForPeer(ds[i], req.PeerPID)
+		}
 		return api.Success(req.ID, api.DecisionListResult{Type: "decision_list", Decisions: ds})
 	case api.MethodDecisionAnswer:
 		var p api.DecisionAnswerParams
@@ -322,8 +325,8 @@ func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientCon
 				s.mu.Lock()
 				attached := display != nil && s.clients[display]
 				s.mu.Unlock()
-				if !(attached && matchingExecutable(req.PeerPID, s.executable)) && !s.guardBridgeMatches(req.PeerPID) {
-					return api.Failure(req.ID, "permission_denied", "space grants require an attached display or a registered bridge")
+				if !(attached && matchingExecutable(req.PeerPID, s.executable)) && !req.DesktopApp && !signed && !s.guardBridgeMatches(req.PeerPID) {
+					return api.Failure(req.ID, "permission_denied", "space grants require an attached display, Ikesu.app or a registered bridge")
 				}
 			}
 		}
@@ -409,7 +412,7 @@ func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientCon
 			s.decisions.changed = make(chan struct{})
 			s.pushDecisionProjection()
 		}
-		return decisionResult(req.ID, s.withLateDelivery(d))
+		return decisionResult(req.ID, s.guardDecisionForPeer(s.withLateDelivery(d), req.PeerPID))
 	case api.MethodDecisionGet, api.MethodDecisionCancel:
 		var p api.DecisionTargetParams
 		if err := req.DecodeParams(&p); err != nil {
@@ -429,6 +432,9 @@ func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientCon
 			_ = s.expireDecisions(store)
 		}
 		d = s.withLateDelivery(d)
+		if !req.GuardWaits {
+			d = s.guardDecisionForPeer(d, req.PeerPID)
+		}
 		return decisionResult(req.ID, d)
 	}
 	return api.Failure(req.ID, api.ErrUnknownMethod, "unknown decision method")
@@ -444,6 +450,9 @@ func (s *Server) serveDecisionWait(ctx context.Context, conn net.Conn, req *api.
 		_ = api.WriteResponse(conn, api.Failure(req.ID, api.ErrInvalidRequest, timeoutMSTooLarge))
 		return
 	}
+	// Decided once, when the request arrives: the process may become another
+	// program while it waits.
+	guardWaits := guardEntryArgv(req.PeerPID) != nil
 	done := make(chan struct{})
 	go func() { _, _ = io.Copy(io.Discard, conn); close(done) }()
 	var timeout <-chan time.Time
@@ -456,7 +465,7 @@ func (s *Server) serveDecisionWait(ctx context.Context, conn net.Conn, req *api.
 		var resp api.Response
 		var changed, stopped <-chan struct{}
 		if !s.app.DoContext(ctx, func() {
-			resp = s.decisionRequest(&api.Request{ID: req.ID, Method: api.MethodDecisionGet, Params: api.MarshalParams(api.DecisionTargetParams{DecisionID: p.DecisionID})})
+			resp = s.decisionRequest(&api.Request{ID: req.ID, Method: api.MethodDecisionGet, PeerPID: req.PeerPID, GuardWaits: guardWaits, Params: api.MarshalParams(api.DecisionTargetParams{DecisionID: p.DecisionID})})
 			changed = s.decisions.changed
 			stopped = s.decisions.stopped
 		}) {
@@ -491,7 +500,7 @@ func (s *Server) serveDecisionWait(ctx context.Context, conn net.Conn, req *api.
 			continue
 		case <-timeout:
 			if !s.app.DoContext(ctx, func() {
-				resp = s.decisionRequest(&api.Request{ID: req.ID, Method: api.MethodDecisionGet, Params: api.MarshalParams(api.DecisionTargetParams{DecisionID: p.DecisionID})})
+				resp = s.decisionRequest(&api.Request{ID: req.ID, Method: api.MethodDecisionGet, PeerPID: req.PeerPID, GuardWaits: guardWaits, Params: api.MarshalParams(api.DecisionTargetParams{DecisionID: p.DecisionID})})
 			}) {
 				return
 			}

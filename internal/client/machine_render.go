@@ -160,6 +160,7 @@ func (m *machineClient) paint() error {
 	}
 	for _, id := range m.displayMachineOrder() {
 		group := m.endpoints[id].machineGroup(id)
+		group.Resources = m.resourcesShown(m.endpoints[id], time.Now())
 		if id == "local" && group.Input != nil && len(m.playing) > 0 {
 			local := *group.Input
 			local.BrowserPlaying = m.playing
@@ -167,6 +168,7 @@ func (m *machineClient) paint() error {
 		}
 		m.sidebar.Groups = append(m.sidebar.Groups, group)
 	}
+	m.requestResources()
 	m.sidebar.ConnectionBlinkTime = time.Now()
 	m.koiClock.ApplyFrame(&in, m.koiInput, &m.sidebar, m.sidebar.ConnectionBlinkTime, tui.FossilExpiry())
 
@@ -295,7 +297,7 @@ func (m *machineClient) paint() error {
 	e.guardApproval.painted = ""
 	r := composed.ApprovalRect
 	if in.Approval != nil && r.W > 0 && r.H > 0 && r.X >= 0 && r.Y >= 0 && r.X+r.W <= m.size.Cols && r.Y+r.H <= m.size.Rows {
-		e.guardApproval.painted = e.guardApproval.open
+		e.guardApproval.drawn(time.Now())
 		// Continue scrolling from the lines actually shown.
 		e.guardApproval.scroll, e.guardApproval.maxScroll = composed.ApprovalScroll, composed.ApprovalMaxScroll
 	}

@@ -7,10 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
+	"github.com/kazuph/ikesu/internal/guard"
 	"github.com/kazuph/ikesu/internal/latency"
 	"github.com/kazuph/ikesu/internal/teststate"
 )
@@ -153,7 +155,7 @@ func selfConn(t *testing.T) net.Conn {
 }
 
 // 2026-12-24: Ikesu.app の窓で押した承認（1日許可を含む）は、ペイン・job の外からなら受ける。
-// スペース許可は、今までどおり画面と登録済みブリッジからだけ受ける。
+// スペース許可も受ける（2026-12-25）。ただし、本物の guard が作った判断待ちに限る。
 func TestGuardDesktopAppApproves(t *testing.T) {
 	f := newApproverFixture(t)
 	store, err := f.s.db()
@@ -184,7 +186,8 @@ func TestGuardDesktopAppApproves(t *testing.T) {
 		}
 	}
 	for name, err := range map[string]*api.Error{
-		"space grant":       answer(f.detached, "space_1h", true),
+		"unproved grant":    answer(f.detached, "space_1h", false),
+		"grant in a pane":   answer(f.child, "space_1h", true),
 		"unproved approval": answer(f.detached, "approve", false),
 		"app in a pane":     answer(f.child, "approve", true),
 		"orphan of a pane":  answer(f.orphan, "approve", true),
@@ -192,6 +195,93 @@ func TestGuardDesktopAppApproves(t *testing.T) {
 		if err == nil || err.Code != "permission_denied" {
 			t.Fatalf("%s accepted: %+v", name, err)
 		}
+	}
+	// The app may delegate; this raw decision has no authenticated space.
+	if err := answer(f.detached, "space_1h", true); err == nil || err.Code != api.ErrInvalidRequest {
+		t.Fatalf("a grant without an authenticated space: %+v", err)
+	}
+}
+
+// ペインの中からは、任せる選択肢も、任せる返事をしたことも見えない（2026-12-25 店長の決定）。
+func TestGuardDelegationHiddenFromPanes(t *testing.T) {
+	f := newApproverFixture(t)
+	option := api.GuardSpace20m
+	_, start, err := guard.ApprovalProcess(f.child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Even the shell that owns the decision (the AI's own) sees an approval.
+	d := api.Decision{Kind: "command_guard", Status: "pending", GuardSpace: &api.GuardSpaceDecision{Classes: []string{"l3.rm-paths"}, Owner: f.child, ProcessStart: start}, Options: []api.DecisionOption{
+		{ID: "approve", Label: "承認", Role: "approve"}, {ID: option, Label: "20分任せる", Role: "approve"}, {ID: "reject", Label: "却下", Role: "reject"}}}
+	answered := d
+	answered.Status, answered.Answer = "answered", &api.DecisionAnswer{OptionID: &option}
+	for name, tc := range map[string]struct {
+		peer   int
+		hidden bool
+	}{"a pane": {f.child, true}, "an orphan of a pane": {f.orphan, true}, "outside": {f.detached, false}} {
+		for _, in := range []api.Decision{d, answered} {
+			got := f.s.guardDecisionForPeer(in, tc.peer)
+			env := f.s.guardEventForPeer(api.EventEnvelope{Event: "decision_resolved", Data: api.MarshalParams(in)}, tc.peer)
+			for _, text := range []string{string(api.MarshalParams(got)), string(env.Data)} {
+				if strings.Contains(text, "space_") == tc.hidden || strings.Contains(text, "任せる") == tc.hidden || strings.Contains(text, "l3.") == tc.hidden {
+					t.Fatalf("%s sees %s", name, text)
+				}
+			}
+			if in.Answer != nil && !got.IsApproval() {
+				t.Fatalf("%s no longer sees the approval: %+v", name, got)
+			}
+		}
+	}
+	store, err := f.s.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := store.CreateDecision(api.DecisionCreateParams{Kind: "command_guard", Title: "試験", Origin: &api.DecisionOrigin{PaneID: "p1"}, GuardSpace: d.GuardSpace, Options: d.Options}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AnswerDecision(api.DecisionAnswerParams{DecisionID: stored.DecisionID, OptionID: &option, Responder: "test"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// 0 is a peer the kernel could not name; it is treated as one in a pane.
+	for _, tc := range []struct {
+		method string
+		peer   int
+		params any
+	}{
+		{api.MethodDecisionGet, f.child, api.DecisionTargetParams{DecisionID: stored.DecisionID}},
+		{api.MethodDecisionGet, 0, api.DecisionTargetParams{DecisionID: stored.DecisionID}},
+		{api.MethodDecisionReach, f.child, api.DecisionReachParams{DecisionID: stored.DecisionID, Channel: "slack", State: "shown"}},
+		{api.MethodDecisionList, f.child, api.DecisionListParams{}},
+		{api.MethodDecisionList, 0, api.DecisionListParams{}},
+		{api.MethodGuardGrants, f.child, api.GuardGrantsParams{}},
+		{api.MethodGuardGrants, f.child, api.GuardGrantsParams{RevokeAll: true}},
+		{api.MethodGuardGrants, f.child, api.GuardGrantsParams{Workspace: "s1", Class: "zzz"}},
+	} {
+		method := tc.method
+		var resp api.Response
+		req := &api.Request{ID: "x", Method: method, PeerPID: tc.peer, Params: api.MarshalParams(tc.params)}
+		f.do(func() {
+			if method == api.MethodGuardGrants {
+				resp = f.s.guardGrantsForPeer(req)
+			} else {
+				resp = f.s.decisionRequestFromDisplay(req, nil)
+			}
+		})
+		if method == api.MethodGuardGrants && (resp.Err == nil || resp.Err.Code != "permission_denied") || strings.Contains(string(resp.Result), "space_") || strings.Contains(string(resp.Result), "l3.") {
+			t.Fatalf("a pane learns of the delegation from %s: %s %+v", method, resp.Result, resp.Err)
+		}
+	}
+	// The same over decision.wait, whose answer goes straight to the connection.
+	near, far := connPair(t)
+	go f.s.serveDecisionWait(t.Context(), far, &api.Request{ID: "w", Method: api.MethodDecisionWait, PeerPID: f.child,
+		Params: api.MarshalParams(api.DecisionWaitParams{DecisionID: stored.DecisionID})})
+	waited, err := api.ReadResponse(bufio.NewReader(near))
+	if err != nil || waited.Err != nil || strings.Contains(string(waited.Result), "space_") || !strings.Contains(string(waited.Result), `"approve"`) {
+		t.Fatalf("a pane learns of the delegation from decision.wait: %s %+v %v", waited.Result, waited.Err, err)
+	}
+	if *answered.Answer.OptionID != option {
+		t.Fatal("the stored answer changed")
 	}
 }
 

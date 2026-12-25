@@ -24,6 +24,8 @@ type MachineGroup struct {
 	AwaitingSnapshot bool
 	// DisconnectedKoiSpaces holds last-known working spaces for the left band.
 	DisconnectedKoiSpaces []int
+	// Resources is how busy the machine is, or nil to show no row for it.
+	Resources *MachineResources
 }
 
 const MachineConnectionBlinkInterval = 500 * time.Millisecond
@@ -53,8 +55,11 @@ type MachineHit struct {
 	Row       SidebarRow
 	Rect      layout.Rect
 	// SectionNew is the visible [new] button within a group heading.
-	SectionNew    layout.Rect
-	Header, New   bool
+	SectionNew  layout.Rect
+	Header, New bool
+	// Resources marks a row of numbers under a machine's heading. A click on
+	// it does what a click on the heading does.
+	Resources     bool
 	Connect       bool
 	Disconnect    bool
 	Right         bool
@@ -103,6 +108,7 @@ type MachineSidebar struct {
 	// CommandHints are the ⌘ keys drawn on stops while ⌘ is held.
 	CommandHints map[SidebarStop]string
 	followed     sidebarFollow
+	resourceRows [][]resourceRow // by group, for the width and height drawn
 }
 
 // sidebarFollow is what the last draw showed of the active space. The list
@@ -138,12 +144,16 @@ type machineRow struct {
 	offline      bool
 	offlineLabel string
 	statusLine   string
+	resources    *resourceRow
 	hqWorkspace  bool
 	spaceNumber  int
 }
 
+// note reports whether the row is text that belongs to the machine's heading.
+func (r machineRow) note() bool { return r.statusLine != "" || r.resources != nil }
+
 func (r machineRow) fixed() bool {
-	return r.header || r.statusLine != "" || r.gap || r.oyagoi || r.row.Kind == RowSection || r.row.Kind == RowRule
+	return r.header || r.note() || r.gap || r.oyagoi || r.row.Kind == RowSection || r.row.Kind == RowRule
 }
 
 // Lay out the warning in the visible left sidebar, before drawing either frame.
@@ -184,6 +194,11 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 	bands := grouped && active.SidebarConfig.MachineSidebarStyle() == config.MachineSidebarBands
 	if bands && s.SidebarArea().W > model.SidebarMinDefault {
 		indent = machineGuideWidth
+	}
+	if !bands && m.localResources() != nil {
+		// The list's title is the heading of Local, so the rule below the
+		// title moves under the numbers. buildRows starts with both.
+		area.Y, area.H = area.Y-1, area.H+1
 	}
 	rows := m.buildRows(active, stallLines, bands, indent)
 	cards, lastCard, maxNumber := 0, 0, 0
@@ -295,6 +310,11 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 			suffix := " (offline)"
 			label := truncate(entry.offlineLabel, max(0, width-ansi.StringWidth(suffix))) + suffix
 			f.Text(area.X, y, label, uv.Style{Fg: f.Palette.Dim}, area.X+width)
+			machineRowBackground(f, area.X, y, width)
+		} else if entry.resources != nil {
+			hit.Resources = true
+			hit.Row.Kind = RowBlank // the zero value is a space
+			entry.resources.draw(f, area.X, y, width)
 			machineRowBackground(f, area.X, y, width)
 		} else if entry.statusLine != "" {
 			hit.Header = true
@@ -679,11 +699,31 @@ func machineRowBackground(f *Frame, x, y, width int) {
 	}
 }
 
+// localResources are the rows of the first machine, whose heading in the
+// rules style is the title of the whole list.
+func (m *MachineSidebar) localResources() []resourceRow {
+	if len(m.resourceRows) == 0 || len(m.resourceRows[0]) == 0 {
+		return nil
+	}
+	return m.resourceRows[0]
+}
+
 // buildRows lists the left sidebar entries in drawing order: the HQ
 // heading and card, then each machine's heading, section headings and
 // space cards. Both the drawing and the keyboard stops use it.
 func (m *MachineSidebar) buildRows(active Input, stallLines map[int][]string, bands bool, indent int) []machineRow {
 	rows := []machineRow{}
+	resources := func(gi int) {
+		if gi < len(m.resourceRows) {
+			for i := range m.resourceRows[gi] {
+				rows = append(rows, machineRow{group: gi, resources: &m.resourceRows[gi][i]})
+			}
+		}
+	}
+	if !bands && m.localResources() != nil {
+		resources(0)
+		rows = append(rows, machineRow{row: SidebarRow{Kind: RowRule}})
+	}
 	if m.Oyagoi != nil {
 		rows = append(rows, machineRow{oyagoi: true})
 		if !bands {
@@ -746,11 +786,15 @@ func (m *MachineSidebar) buildRows(active Input, stallLines map[int][]string, ba
 			rows = append(rows,
 				machineRow{group: gi, row: SidebarRow{Kind: RowRule}},
 				machineRow{group: gi, header: true},
-				machineRow{group: gi, row: SidebarRow{Kind: RowRule}},
 			)
+			resources(gi)
+			rows = append(rows, machineRow{group: gi, row: SidebarRow{Kind: RowRule}})
 		}
 		for _, line := range stallLines[gi] {
 			rows = append(rows, machineRow{group: gi, statusLine: line})
+		}
+		if bands {
+			resources(gi)
 		}
 		if group.Input == nil || (bands || gi > 0) && group.isCollapsed(m.Collapsed) {
 			continue
@@ -852,6 +896,7 @@ func (m *MachineSidebar) KeyboardStops(active Input) []SidebarStop {
 	if bands && s.SidebarArea().W > model.SidebarMinDefault {
 		indent = machineGuideWidth
 	}
+	m.layoutResources(s)
 	var stops []SidebarStop
 	for _, entry := range m.buildRows(active, nil, bands, indent) {
 		if stop, ok := entry.headingStop(m.Groups); ok {
@@ -859,7 +904,7 @@ func (m *MachineSidebar) KeyboardStops(active Input) []SidebarStop {
 			continue
 		}
 		switch {
-		case entry.offline, entry.gap, entry.statusLine != "", entry.header, entry.oyagoi:
+		case entry.offline, entry.gap, entry.note(), entry.header, entry.oyagoi:
 		case entry.row.Kind == RowWorkspace:
 			group := m.Groups[entry.group]
 			if group.Input == nil || group.Input.State == nil || entry.row.Ws < 0 || entry.row.Ws >= len(group.Input.State.Workspaces) {
@@ -880,7 +925,7 @@ func (r machineRow) headingStop(groups []MachineGroup) (SidebarStop, bool) {
 	switch {
 	case r.oyagoi:
 		return SidebarStop{Kind: StopOyagoi}, true
-	case r.offline, r.gap, r.statusLine != "":
+	case r.offline, r.gap, r.note():
 		return SidebarStop{}, false
 	case r.header:
 		return SidebarStop{Kind: StopMachine, Machine: groups[r.group].ID}, true
@@ -903,6 +948,7 @@ func (m *MachineSidebar) ScrollToShow(active Input, stop SidebarStop) int {
 	if bands && s.SidebarArea().W > model.SidebarMinDefault {
 		indent = machineGuideWidth
 	}
+	m.layoutResources(s)
 	rows := m.buildRows(active, nil, bands, indent)
 	target, cards := -1, 0
 	for i, entry := range rows {
