@@ -315,7 +315,7 @@ type redactedWriter struct {
 }
 
 func (w redactedWriter) Write(data []byte) (int, error) {
-	_, err := io.WriteString(w.Writer, w.input.redact(string(data)))
+	_, err := io.WriteString(w.Writer, w.input.redact(w.input.hideSecretVariables(string(data))))
 	if err != nil {
 		return 0, err
 	}

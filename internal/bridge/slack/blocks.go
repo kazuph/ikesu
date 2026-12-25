@@ -316,6 +316,7 @@ func BuildDecisionBlocks(opts BlockOptions) []map[string]any {
 			}
 			var rawNotes []string
 			if flagged {
+				rawNotes = append(rawNotes, unit.Variables...)
 				if unit.Target != "" {
 					rawNotes = append(rawNotes, "中で: "+unit.Target)
 				}
@@ -401,6 +402,12 @@ func BuildDecisionBlocks(opts BlockOptions) []map[string]any {
 		}
 		if r := core.ApprovalTargetRange(decision); r != nil && r.Length != len(cmd) {
 			blocks = append(blocks, contextBlock(fmt.Sprintf("止めた部分：%d文字目から%d文字", r.Start+1, r.Length)))
+		}
+	}
+
+	for _, variable := range core.ApprovalVariables(decision) {
+		for _, chunk := range SplitExactText(variable, SlackSectionTextLimit) {
+			blocks = append(blocks, sectionBlock("plain_text", chunk))
 		}
 	}
 

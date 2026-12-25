@@ -349,6 +349,21 @@ func TestBuildDecisionBlocks(t *testing.T) {
 		t.Fatalf("unexpected rendered blocks: %s", s)
 	}
 
+	// 変数の中身は、確認対象の行の下に出す。行が決まらない時はコマンドの後に出す。通知の文には入れない。
+	dec.Origin.CommandUnits[0].Variables = []string{"$temp = /outside/<x>"}
+	page := PageFallback(BuildDecisionBlocks(BlockOptions{Decision: dec, Machine: core.Machine{ID: "local"}, Status: "pending", Now: now}))
+	if value, reason := strings.Index(page, "$temp = /outside/&lt;x&gt;"), strings.Index(page, "理由: 危険"); value < 0 || reason < value {
+		t.Fatalf("variables: %q", page)
+	}
+	if text := FallbackText(dec, core.Machine{ID: "local"}); strings.Contains(text, "/outside/") {
+		t.Fatalf("variables in the notification: %q", text)
+	}
+	whole := dec
+	whole.Origin = &api.DecisionOrigin{Command: `rm "$x"`, CommandVariables: []string{"$x は空です"}}
+	if page := PageFallback(BuildDecisionBlocks(BlockOptions{Decision: whole, Machine: core.Machine{ID: "local"}, Status: "pending", Now: now})); !strings.Contains(page, "$x は空です") {
+		t.Fatalf("whole command variables: %q", page)
+	}
+
 	// Pagination above 50 blocks must split cleanly without losing blocks.
 	var many []map[string]any
 	for i := 0; i < 65; i++ {
