@@ -2,6 +2,7 @@ package guardmarker
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -20,9 +21,38 @@ var realGuardSocket string
 // fixtureBinary is built once in TestMain; tests only execute it.
 var fixtureBinary string
 
+// underClaude starts a command the way Claude Code does: as the child of a
+// process named claude, whose environment names its settings folder.
+func underClaude(t *testing.T, name string, args ...string) *exec.Cmd {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := exec.Command(self, append([]string{name}, args...)...)
+	c.Args[0] = "claude"
+	return c
+}
+
 // The guard now requires identity from a real server even for safe commands.
 // This isolated server is shared by the package's independent asset fixtures.
 func TestMain(m *testing.M) {
+	// Started under the name claude, this binary stands in for Claude Code: it
+	// runs its arguments as a child, so the guard finds it above itself.
+	if filepath.Base(os.Args[0]) == "claude" {
+		c := exec.Command(os.Args[1], os.Args[2:]...)
+		c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+		err := c.Run()
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			os.Exit(exit.ExitCode())
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	root, err := os.MkdirTemp("/tmp", "ikesu-guard-fixture-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
