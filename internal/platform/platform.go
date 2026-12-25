@@ -20,6 +20,10 @@ func ProcName(pid int) string { return procName(pid) }
 // ProcArgs returns the argv of pid, best effort.
 func ProcArgs(pid int) []string { return procArgs(pid) }
 
+// ProcEnviron returns the environment pid was started with, or nil when the
+// system does not show it.
+func ProcEnviron(pid int) []string { return procEnviron(pid) }
+
 // ProcCwd returns the current working directory of pid, best effort.
 func ProcCwd(pid int) string { return procCwd(pid) }
 

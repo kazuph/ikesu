@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/config"
+	"github.com/kazuph/ikesu/internal/detect"
 	"github.com/kazuph/ikesu/internal/guard"
 	"github.com/kazuph/ikesu/internal/platform"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -131,6 +133,37 @@ func lineStdoutID(a []string) string {
 	return guard.NoStdoutIdentity
 }
 
+// runningClaudeRoot is the settings folder of the Claude Code this guard runs
+// under, read from that process itself. The outermost one counts: a line an
+// agent runs can start another "claude" below it, but not above it.
+func runningClaudeRoot() string {
+	root := ""
+	for pid, depth := os.Getppid(), 0; pid > 1 && depth < 64; depth++ {
+		if isClaudeProcess(platform.ProcName(pid), platform.ProcArgs(pid)) {
+			root = guard.ClaudeConfigDir(guard.EnvMap(platform.ProcEnviron(pid)))
+		}
+		parent, _, err := guard.ApprovalProcess(pid)
+		if err != nil || parent == pid {
+			break
+		}
+		pid = parent
+	}
+	return root
+}
+
+// A shell whose arguments mention claude only starts it.
+func isClaudeProcess(name string, argv []string) bool {
+	if len(argv) == 0 {
+		return false
+	}
+	switch strings.TrimPrefix(filepath.Base(argv[0]), "-") {
+	case "sh", "bash", "zsh", "dash", "fish", "tmux":
+		return false
+	}
+	id, _ := detect.IdentifyJob(detect.Job{Processes: []detect.JobProcess{{PID: 1, Name: name, Argv: argv}}})
+	return id == "claude"
+}
+
 func (r *runner) guardCommand(a []string) int {
 	if len(a) == 0 || a[0] == "--help" || a[0] == "-h" {
 		fmt.Fprintln(r.out(), "ikesu guard exec -- <cmd> [args...]\nikesu guard line -- <command line>\nikesu guard claude-prefix -- <command line>\nikesu guard check -- <cmd> [args...] [--cwd DIR] [--launch-dir DIR]\nikesu guard log [--lines N] [--json]\nikesu guard compare [--guard-log PATH] [--ai-guard-log PATH] [--window SEC] [--since EPOCH]\nikesu guard audit [--since 7d] [--json] [--html PATH] [--top N] [--replay] [--sandbox]\nikesu guard sandbox [--write DIR]... [--net] [--port N]... -- <cmd> [args...]\nikesu guard grants [--revoke <space> [class] | --revoke-all]\nikesu guard approver init|show|machine-id|list|trust|remove\nikesu guard bridge-refresh\nikesu guard status")
@@ -197,6 +230,7 @@ func (r *runner) guardCommand(a []string) int {
 	via := "shim"
 	viaGiven := false
 	i := guard.Input{Cwd: cwd, LaunchCwd: launch, Env: guard.EnvMap(os.Environ()), VerifiedOutside: outside, SpaceIdentity: spaceIdentity}
+	i.ClaudeRoot = sync.OnceValue(runningClaudeRoot)
 	// Generated entries pin the marker path. Keep diagnostics with that pane's
 	// assets even when its shell still carries the pre-handoff state directory.
 	if marker := i.Env["IKESU_GUARD_MARKER"]; marker != "" && (sub == "exec" || sub == "line" || sub == "claude-prefix") {

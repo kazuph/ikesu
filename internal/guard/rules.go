@@ -64,11 +64,15 @@ type Input struct {
 	VerifiedOutside        *Marker                   `json:"-"`
 	ApprovedInvocation     func(string, string) bool `json:"-"`
 	// RevokeApproval は、承認のあとで中身が変わった判断待ち（id）の承認をサーバーで無効にする。
-	RevokeApproval       func(string) bool       `json:"-"`
-	ShellParentDirenv    func() (string, string) `json:"-"`
-	runtimeLine          bool
-	trapRegistration     bool
-	trapBody             bool
+	RevokeApproval    func(string) bool       `json:"-"`
+	ShellParentDirenv func() (string, string) `json:"-"`
+	runtimeLine       bool
+	trapRegistration  bool
+	trapBody          bool
+	// ClaudeRoot returns the settings folder of the Claude Code process that is
+	// running this guard ("" when there is none). A line can change its own
+	// CLAUDE_CONFIG_DIR and HOME, so they do not say which settings are Claude's.
+	ClaudeRoot           func() string `json:"-"`
 	shellFunctions       map[string]bool
 	trapNames            map[string]bool
 	evalDepth            int

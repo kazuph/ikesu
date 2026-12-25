@@ -42,6 +42,14 @@ func procArgs(pid int) []string {
 	return out
 }
 
+func procEnviron(pid int) []string {
+	b, err := os.ReadFile("/proc/" + itoa(pid) + "/environ")
+	if err != nil {
+		return nil
+	}
+	return strings.FieldsFunc(string(b), func(r rune) bool { return r == 0 })
+}
+
 func procCwd(pid int) string {
 	p, err := os.Readlink("/proc/" + itoa(pid) + "/cwd")
 	if err != nil {
