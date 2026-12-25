@@ -1,10 +1,14 @@
 package server
 
 import (
+	"bufio"
+	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
@@ -156,5 +160,78 @@ func TestResourceStateFollowsDisplays(t *testing.T) {
 	r.publish(machinestat.Report{})
 	if _, measured := r.state(); measured {
 		t.Fatal("a measurement that was under way is kept after they were turned off")
+	}
+}
+
+// A script folder that does not answer is asked by one goroutine only, never
+// lets the machine's numbers take the place of its scripts, and is used as
+// soon as it answers again.
+func TestScriptFolderThatHangs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+		p := newResourceProbes(filepath.Join(dir, "config.toml"))
+		release := make(chan struct{})
+		if _, ok := p.scan.Get(t.Context(), time.Second, func() []sidebarplugin.Item { <-release; return nil }); ok {
+			t.Fatal("the hanging search answered")
+		}
+		for range 3 {
+			if r, ready := p.measure(t.Context(), true); !ready || r.CPU != nil || r.Script != nil {
+				t.Fatalf("while the folder hangs: %+v, %v; want unknown values", r, ready)
+			}
+		}
+		close(release)
+		synctest.Wait()
+		if r, ready := p.measure(t.Context(), false); !ready || r.Memory == nil {
+			t.Fatalf("after it answered without scripts: %+v, %v; want the numbers", r, ready)
+		}
+	})
+}
+
+// After a pause, a script that is due again is not shown with its old line.
+func TestOldScriptOutputIsNotShownFirst(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "config.toml")
+	scripts := sidebarplugin.MachineDir(cfg)
+	if err := os.MkdirAll(scripts, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(scripts, "queue.10s.sh"), []byte("#!/bin/sh\necho 'queue 3'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := newResourceProbes(cfg)
+	if _, ready := p.measure(t.Context(), true); ready {
+		t.Fatal("a script that has not run yet is shown")
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if r, ready := p.measure(t.Context(), false); ready && slices.Equal(r.Script, []string{"queue 3"}) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the script's line did not come")
+		}
+		<-p.changed
+	}
+	if r, ready := p.measure(t.Context(), true); !ready || len(r.Script) != 1 {
+		t.Fatalf("a line within its interval: %+v, %v; want it at once", r, ready)
+	}
+}
+
+// A display that connects later learns how old the measurement is.
+func TestResentMeasurementKeepsItsAge(t *testing.T) {
+	r := resourceState{wake: make(chan struct{}, 1), last: &machinestat.Report{}, lastAt: time.Now().Add(-12 * time.Second)}
+	server, client := net.Pipe()
+	defer client.Close()
+	c := &clientConn{conn: server}
+	defer c.close()
+	r.subscribe(c)
+	line, err := bufio.NewReader(client).ReadBytes('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m clientMsg
+	if err := json.Unmarshal(line, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.MachineResources == nil || m.MachineResources.Age < 12*time.Second || m.MachineResources.Age > 20*time.Second {
+		t.Fatalf("sent %+v, want an age of about 12s", m.MachineResources)
 	}
 }

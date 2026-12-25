@@ -23,6 +23,8 @@ type Report struct {
 	// Script holds the lines of the machine's own script, which replace the
 	// numbers. SGR colors are kept.
 	Script []string `json:"script,omitempty"`
+	// Age is how old the measurement was when it was sent.
+	Age time.Duration `json:"age,omitempty"`
 
 	CPU    *int  `json:"cpu,omitempty"`    // percent in use
 	Memory *int  `json:"memory,omitempty"` // percent in use

@@ -46,6 +46,17 @@ func TestMachineResourcesAreNeverOld(t *testing.T) {
 		t.Fatalf("repaint at %v, want about %v", at, last.Add(resourcesTTL))
 	}
 
+	aged := *report
+	aged.Age = resourcesTTL - 2*time.Second
+	m.updateResources(e, &aged, last)
+	if got := m.resourcesShown(e, last.Add(time.Second)); got == nil || got.Stale {
+		t.Fatalf("a measurement that was sent late: %+v", got)
+	}
+	if got := m.resourcesShown(e, last.Add(2*time.Second)); got == nil || !got.Stale {
+		t.Fatalf("a measurement that was sent late lives longer than others: %+v", got)
+	}
+	m.updateResources(e, report, last)
+
 	e.attempt++ // connected again
 	if got := m.resourcesShown(e, last); got == nil || !got.Stale {
 		t.Fatalf("after a reconnect: %+v, want unknown values", got)
@@ -107,6 +118,12 @@ func TestMachineResourcesAreMeasuredOnlyWhileDrawn(t *testing.T) {
 	paint(0, "turned off")
 	m.settings.config.UI.MachineResources = nil
 	paint(2, "turned on again")
+	state := m.endpoints["local"].snapshot.State
+	cols := state.SidebarSize
+	state.SidebarMin, state.SidebarSize = 1, 2
+	paint(0, "two columns")
+	state.SidebarSize = cols
+	paint(2, "wide again")
 	m.order = []string{"local"}
 	paint(0, "Local alone")
 }

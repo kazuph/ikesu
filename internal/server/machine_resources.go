@@ -41,9 +41,11 @@ func (r *resourceState) subscribe(c *clientConn) {
 		r.clients = map[*clientConn]bool{}
 	}
 	r.clients[c] = true
-	last := r.last
-	if age := time.Now().Round(0).Sub(r.lastAt); age < 0 || age > 2*endpoint.MachineResourcesInterval {
-		last = nil // the display would take it for a new one
+	var last *machinestat.Report
+	if age := time.Now().Round(0).Sub(r.lastAt); r.last != nil && age >= 0 && age <= 2*endpoint.MachineResourcesInterval {
+		aged := *r.last
+		aged.Age = age
+		last = &aged
 	}
 	if r.off {
 		last = &machinestat.Report{Off: true}
@@ -127,13 +129,51 @@ const scriptScanTimeout = 2 * time.Second
 // folder that does not answer is asked once, not once per display.
 type resourceProbes struct {
 	sampler machinestat.Sampler
+	scripts *sidebarplugin.Runner
+	changed chan struct{} // a script printed something else
 	scan    machinestat.Probe[[]sidebarplugin.Item]
-	items   machinestat.Probe[[]sidebarplugin.Item]
+	scanned bool // the folder answered at least once
+	present bool // and held scripts
+}
+
+func newResourceProbes(configPath string) *resourceProbes {
+	p := &resourceProbes{changed: make(chan struct{}, 1)}
+	p.scripts = &sidebarplugin.Runner{Dir: sidebarplugin.MachineDir(configPath), OnChange: func() {
+		select {
+		case p.changed <- struct{}{}:
+		default:
+		}
+	}}
+	return p
+}
+
+// measure returns what the displays should show now, or false while the
+// machine's own scripts have not answered yet. first is set when no display
+// was there before, so that the output of a script that is due again is old.
+func (p *resourceProbes) measure(ctx context.Context, first bool) (machinestat.Report, bool) {
+	items, ok := p.scan.Get(ctx, scriptScanTimeout, p.scripts.Scan)
+	if ok {
+		p.scanned, p.present = true, len(items) > 0
+	}
+	switch {
+	case ok && p.present:
+		// Scripts outlive the display that asked, up to their own limit.
+		started := p.scripts.RunDue(context.WithoutCancel(ctx), time.Second)
+		if first && started > 0 {
+			return machinestat.Report{}, false
+		}
+		return scriptReport(items)
+	case !p.scanned || p.present:
+		// The folder does not answer. Its scripts, if any, come first, so
+		// the machine's numbers must not take their place.
+		return machinestat.Report{}, true
+	}
+	return p.sampler.Sample(ctx), true
 }
 
 // resourceLoop measures this machine until the server ends.
 func (s *Server) resourceLoop() {
-	var probes resourceProbes
+	probes := newResourceProbes(s.configPath)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() {
@@ -142,7 +182,7 @@ func (s *Server) resourceLoop() {
 	}()
 	for ctx.Err() == nil {
 		if wanted, _ := s.resources.state(); wanted {
-			s.measureResources(ctx, &probes)
+			s.measureResources(ctx, probes)
 			continue
 		}
 		select {
@@ -154,24 +194,9 @@ func (s *Server) resourceLoop() {
 
 // measureResources measures while a display wants it.
 func (s *Server) measureResources(ctx context.Context, probes *resourceProbes) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	changed := make(chan struct{}, 1)
-	scripts := &sidebarplugin.Runner{Dir: sidebarplugin.MachineDir(s.configPath), OnChange: func() {
-		select {
-		case changed <- struct{}{}:
-		default:
-		}
-	}}
-	items, running := probes.scan.Get(ctx, scriptScanTimeout, scripts.Scan)
-	if running {
-		go scripts.Run(ctx)
-	}
-	for {
+	for first := true; ; first = false {
 		started := time.Now()
-		if len(items) == 0 {
-			s.resources.publish(probes.sampler.Sample(ctx))
-		} else if report, ready := scriptReport(items); ready {
+		if report, ready := probes.measure(ctx, first); ready {
 			s.resources.publish(report)
 		}
 		next := time.NewTimer(max(time.Second, endpoint.MachineResourcesInterval-time.Since(started)))
@@ -182,7 +207,7 @@ func (s *Server) measureResources(ctx context.Context, probes *resourceProbes) {
 				return
 			case <-next.C:
 				waiting = false
-			case <-changed:
+			case <-probes.changed:
 				waiting = false
 			case <-s.resources.wake:
 				wanted, measured := s.resources.state()
@@ -190,14 +215,11 @@ func (s *Server) measureResources(ctx context.Context, probes *resourceProbes) {
 					next.Stop()
 					return
 				}
-				waiting = measured
+				// Scripts that have not answered yet are waited for.
+				waiting = measured || probes.present
 			}
 		}
 		next.Stop()
-		if running {
-			// A rescan holds the runner while it reads the folder.
-			items, _ = probes.items.Get(ctx, scriptScanTimeout, scripts.Items)
-		}
 	}
 }
 

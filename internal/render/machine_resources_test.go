@@ -225,3 +225,27 @@ func TestMachineResourcesLeaveRoomForSpaces(t *testing.T) {
 		t.Fatal("a tall list shows no numbers")
 	}
 }
+
+// The machines are asked to measure exactly when their rows are drawn.
+func TestRoomForResourcesMatchesTheLayout(t *testing.T) {
+	seen := map[bool]int{}
+	for _, width := range []int{2, 5, 8, 9, 12, 18, 26, 60} {
+		in, m := machineSidebarBalanceInput(t, width)
+		in.State.SidebarMin = 1
+		for i := range m.Groups[:3] {
+			m.Groups[i].Resources = resourcesFixture()
+		}
+		for rows := 6; rows <= 52; rows++ {
+			in.State.Rows = rows
+			m.layoutResources(in.State)
+			drawn := len(slices.Concat(m.resourceRows...)) > 0
+			if got := m.HasRoomForResources(in.State); got != drawn {
+				t.Fatalf("%d columns, %d rows: room %v, but rows drawn %v", width, rows, got, drawn)
+			}
+			seen[drawn]++
+		}
+	}
+	if seen[true] == 0 || seen[false] == 0 {
+		t.Fatalf("covered only one case: %v", seen)
+	}
+}

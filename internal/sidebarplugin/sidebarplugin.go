@@ -92,7 +92,6 @@ type Runner struct {
 	next    map[string]time.Time
 	every   map[string]time.Duration
 	files   map[string]os.FileInfo
-	scanned time.Time
 }
 
 // maxOutput is how much of a script's output is kept; the rest is read and dropped
@@ -119,12 +118,21 @@ func MachineDir(configPath string) string {
 	return filepath.Join(filepath.Dir(configPath), "plugins", "machine")
 }
 
-// Scan reads the folder before Run, which then waits for its next scan, and
-// lists the scripts it found.
+// Scan reads the folder once and lists the scripts in it. A caller that
+// drives the runner itself uses Scan and RunDue instead of Run.
 func (r *Runner) Scan() []Item {
-	r.scanned = time.Now()
-	r.scan(r.scanned)
+	r.scan(time.Now())
 	return r.Items()
+}
+
+// RunDue starts the scripts whose interval has passed, or passes within
+// slack, and returns how many it started.
+func (r *Runner) RunDue(ctx context.Context, slack time.Duration) int {
+	files := r.dueWithin(time.Now(), slack)
+	for _, file := range files {
+		go r.runOne(ctx, file)
+	}
+	return len(files)
 }
 
 // Items returns the current results sorted by order, then file name.
@@ -152,7 +160,7 @@ func (r *Runner) Items() []Item {
 func (r *Runner) Run(ctx context.Context) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
-	lastScan := r.scanned
+	lastScan := time.Time{}
 	for {
 		now := time.Now()
 		if now.Sub(lastScan) >= scanInterval {
@@ -231,7 +239,9 @@ func (r *Runner) scan(now time.Time) {
 	}
 }
 
-func (r *Runner) due(now time.Time) []string {
+func (r *Runner) due(now time.Time) []string { return r.dueWithin(now, 0) }
+
+func (r *Runner) dueWithin(now time.Time, slack time.Duration) []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []string
@@ -239,7 +249,7 @@ func (r *Runner) due(now time.Time) []string {
 		r.running = map[string]bool{}
 	}
 	for file, at := range r.next {
-		if !now.Before(at) && !r.running[file] {
+		if !now.Add(slack).Before(at) && !r.running[file] {
 			out = append(out, file)
 			r.running[file] = true
 			r.next[file] = now.Add(r.every[file])

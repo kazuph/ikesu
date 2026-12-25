@@ -24,8 +24,8 @@ type machineResources struct {
 // draws their rows, and to stop when it does not.
 func (m *machineClient) requestResources() {
 	active := m.endpoints[m.active]
-	drawn := len(m.sidebar.Groups) > 1 && m.resourcesEnabled() &&
-		active != nil && active.snapshot != nil && active.snapshot.State != nil && active.snapshot.State.SidebarArea().W > 0
+	drawn := m.resourcesEnabled() && active != nil && active.snapshot != nil && active.snapshot.State != nil &&
+		m.sidebar.HasRoomForResources(active.snapshot.State)
 	for _, e := range m.endpoints {
 		c := e.connection
 		if c == nil || c.wantResources == drawn || !measuresResources(c) {
@@ -51,7 +51,7 @@ func (m *machineClient) updateResources(e *managedEndpoint, report *machinestat.
 		return false
 	}
 	before := m.resourcesShown(e, now)
-	e.resources = machineResources{report: report, attempt: e.attempt, at: now.Round(0)}
+	e.resources = machineResources{report: report, attempt: e.attempt, at: now.Round(0).Add(-report.Age)}
 	return !reflect.DeepEqual(before, m.resourcesShown(e, now))
 }
 

@@ -68,6 +68,22 @@ func (m *MachineSidebar) layoutResources(s *model.AppState) {
 	}
 }
 
+// HasRoomForResources reports whether the sidebar draws rows for the machines
+// that measure. It does not depend on what they measured.
+func (m *MachineSidebar) HasRoomForResources(s *model.AppState) bool {
+	if len(m.Groups) < 2 || s.SidebarArea().W == 0 {
+		return false
+	}
+	area, machines := SidebarWorkspaceRect(s), 0
+	for _, group := range m.Groups {
+		if group.Resources != nil && !group.Resources.Off {
+			machines++
+		}
+	}
+	// layoutResources gives each machine one row before it gives up.
+	return max(1, machines) <= area.H/3 && len(flowResources((&MachineResources{}).baseItems(), area.W)) > 0
+}
+
 // resourceIndent sets the numbers off from the heading unless that costs a
 // row. It is the same for every machine, so the columns line up.
 func resourceIndent(width int) int {
