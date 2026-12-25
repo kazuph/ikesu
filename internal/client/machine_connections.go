@@ -371,6 +371,7 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 		e.runawayAlerts = nil
 		e.connectFailed = false
 		e.connection = event.connection
+		e.guardApproval.failed() // an answer still on its way is lost
 		e.connection.lastRecv = time.Now()
 		if !e.connection.remoteProbeAt.IsZero() {
 			e.connection.remoteProbeAt = e.connection.lastRecv.Add(remoteProbeInterval)

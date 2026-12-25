@@ -11,6 +11,11 @@ import (
 
 const approvalTypingWindow = 10 * time.Second
 
+// approvalReturnPause is how long a view that comes back with its draft takes
+// no keys: they were typed for what the person saw before it (the keys held
+// during a switch, a second Enter in a closing dialog) and must not answer.
+const approvalReturnPause = 500 * time.Millisecond
+
 // approvalState belongs to a display connection, never to the server decision.
 type approvalState struct {
 	boot      string
@@ -30,8 +35,18 @@ type approvalState struct {
 	waiting   bool
 	painted   string
 	drafts    map[string]approvalDraft // by decision, of views left unanswered
-	outside   bool                     // the button was pressed outside the view
+	press     approvalPress            // where the held mouse button went down
+	returned  bool                     // the view came back with a draft
+	pause     time.Time                // it takes no keys until then
 }
+
+type approvalPress uint8
+
+const (
+	pressNone approvalPress = iota
+	pressInside
+	pressOutside
+)
 
 // approvalDraft is what the person had chosen and typed in a view.
 type approvalDraft struct {
@@ -67,11 +82,20 @@ func (s *approvalState) clear() {
 
 // show opens the view of a decision as the person left it; "" closes it.
 func (s *approvalState) show(id string) {
-	draft := s.drafts[id]
+	draft, returned := s.drafts[id]
 	delete(s.drafts, id)
+	s.press, s.returned, s.pause = pressNone, returned, time.Time{}
 	s.follow, s.painted = false, ""
 	s.open, s.selected, s.reason, s.scroll, s.waiting = id, draft.selected, draft.reason, draft.scroll, draft.waiting
 	s.checked, s.textMode = draft.checked, draft.textMode
+}
+
+// drawn records that the open view is on screen since now.
+func (s *approvalState) drawn(now time.Time) {
+	s.painted = s.open
+	if s.returned {
+		s.returned, s.pause = false, now.Add(approvalReturnPause)
+	}
 }
 
 // scrollBy moves the shown lines, kept between the top and the last full page.
@@ -150,17 +174,27 @@ func (s *approvalState) autoOpen(focused string, now, lastInput time.Time) {
 	if s.open != "" || focused == "" {
 		return
 	}
-	typing := !lastInput.IsZero() && now.Sub(lastInput) < approvalTypingWindow
+	if s.reopen(focused) || !lastInput.IsZero() && now.Sub(lastInput) < approvalTypingWindow {
+		return
+	}
 	for _, d := range s.pending {
-		// A view the person had open comes back at once: the keys since then
-		// went to what covered it, not to the pane.
-		_, left := s.drafts[d.DecisionID]
-		if d.Kind == "command_guard" && d.Origin.PaneID == focused && !s.dismissed[d.DecisionID] && (left || !typing) {
-			s.leave()
+		if d.Kind == "command_guard" && d.Origin.PaneID == focused && !s.dismissed[d.DecisionID] {
 			s.show(d.DecisionID)
 			return
 		}
 	}
+}
+
+// reopen shows the pane's view that the person left open, of any kind and
+// without the typing window: the keys since then went to what covered it.
+func (s *approvalState) reopen(pane string) bool {
+	for _, d := range s.pending {
+		if _, left := s.drafts[d.DecisionID]; left && d.Origin.PaneID == pane {
+			s.show(d.DecisionID)
+			return true
+		}
+	}
+	return false
 }
 
 // takesKeys reports whether the open view is on screen and keys go to it,
@@ -201,6 +235,9 @@ func (s *approvalState) focus(pane string) {
 	}
 	s.leave()
 	s.pane = pane
+	if s.reopen(pane) {
+		return
+	}
 	for _, d := range s.pending {
 		if d.Kind == "command_guard" && d.Origin.PaneID == pane && !s.dismissed[d.DecisionID] {
 			s.show(d.DecisionID)

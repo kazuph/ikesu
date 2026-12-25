@@ -3,6 +3,7 @@ package client
 import (
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	uv "github.com/charmbracelet/ultraviolet"
@@ -22,27 +23,25 @@ func (m *machineClient) leavesApproval(e *managedEndpoint, event input.Event) bo
 	}
 	switch event.Kind {
 	case input.KindMouseClick:
-		state.outside = m.outsideApproval(e, event)
-		return state.outside
+		state.press = pressInside
+		if m.outsideApproval(e, event) {
+			state.press = pressOutside
+		}
+		return state.press == pressOutside
 	case input.KindMouseRelease:
 		// It belongs to its press, wherever the pointer went.
-		outside := state.outside
-		state.outside = false
-		return outside
+		press := state.press
+		state.press = pressNone
+		return press == pressOutside
 	case input.KindMouseMotion:
-		return state.outside || m.outsideApproval(e, event)
+		return state.press == pressOutside || state.press == pressNone && m.outsideApproval(e, event)
 	case input.KindMouseWheel:
 		return m.outsideApproval(e, event)
 	case input.KindKey:
-		if e.approvalPrefix || e.snapshot.Prefix {
-			return true
-		}
-		cfg := e.snapshot.SidebarConfig
-		prefix := cfg.Keys.Prefix
-		if prefix == "" {
-			prefix = "ctrl+b"
-		}
-		if chord, err := config.ParseChord(prefix); err == nil && chord.Match(event.Key, false) {
+		// Only the client's own record of the prefix counts: the snapshot
+		// still shows it after the server has used it, and a key passed then
+		// would reach the program below.
+		if e.approvalPrefix {
 			return true
 		}
 		if event.Key.Mod == 0 && (event.Key.Code == uv.KeyF9 || event.Key.Code == uv.KeyF10) {
@@ -52,21 +51,43 @@ func (m *machineClient) leavesApproval(e *managedEndpoint, event input.Event) bo
 		if event.Key.Mod&(uv.ModCtrl|uv.ModAlt|uv.ModSuper|uv.ModHyper) == 0 {
 			return false // typed text, and the keys of the view itself
 		}
-		for name := range config.ActionDefaults {
-			if name == "remote_image_paste" || strings.HasPrefix(name, "navigate_") {
-				continue // these reach the pane, or work only in a mode
-			}
-			bindings := cfg.ActionBindings(name)
-			if name == "workspace_search" {
-				bindings = cfg.WorkspaceSearchBindings()
-			}
-			for _, spec := range bindings {
-				if chord, err := config.ParseChord(spec); err == nil && chord.Match(event.Key, false) {
-					return true
-				}
+		if event.Key.Code == 'u' && event.Key.Mod == uv.ModCtrl {
+			return false // the view's own "back"
+		}
+		if shortcut(e.snapshot.SidebarConfig, event.Key) {
+			return true
+		}
+		// The keys the client resolves itself, with the defaults of Ikesu.app.
+		local, ok := m.localKeys()
+		return ok && shortcut(local, event.Key)
+	case input.KindPaste, input.KindKeyRelease, input.KindFocus, input.KindBlur, input.KindUnknown, input.KindTerminalReport:
+	}
+	return false
+}
+
+// shortcut reports whether ikesu itself uses the key: the prefix or an
+// action's direct key. A pane never sees such a key.
+func shortcut(cfg config.Config, key uv.Key) bool {
+	prefix := cfg.Keys.Prefix
+	if prefix == "" {
+		prefix = "ctrl+b"
+	}
+	if chord, err := config.ParseChord(prefix); err == nil && chord.Match(key, false) {
+		return true
+	}
+	for name := range config.ActionDefaults {
+		if name == "remote_image_paste" || name == "fullscreen" || strings.HasPrefix(name, "navigate_") {
+			continue // these reach the pane, or work only in a mode
+		}
+		bindings := cfg.ActionBindings(name)
+		if name == "workspace_search" {
+			bindings = cfg.WorkspaceSearchBindings()
+		}
+		for _, spec := range bindings {
+			if chord, err := config.ParseChord(spec); err == nil && chord.Match(key, false) {
+				return true
 			}
 		}
-	case input.KindPaste, input.KindKeyRelease, input.KindFocus, input.KindBlur, input.KindUnknown, input.KindTerminalReport:
 	}
 	return false
 }
@@ -96,13 +117,22 @@ func (m *machineClient) approvalInputEvent(event input.Event) (bool, error) {
 	if e == nil || e.snapshot == nil || e.snapshot.State == nil {
 		return false, nil
 	}
+	if m.search != nil || m.prune != nil || m.idle != nil {
+		return false, nil // the client's own overlay takes the input
+	}
 	state := &e.guardApproval
 	if decision := state.current(); decision != nil && !m.leavesApproval(e, event) {
 		if state.painted != state.open {
+			if state.returned && (event.Kind == input.KindKey || event.Kind == input.KindPaste) {
+				return true, nil // it comes back at the next paint; the draft stays
+			}
 			if event.Kind == input.KindKey || event.Kind == input.KindPaste {
 				state.dismiss()
 			}
 			return false, nil
+		}
+		if (event.Kind == input.KindKey || event.Kind == input.KindPaste) && time.Now().Before(state.pause) {
+			return true, nil
 		}
 		switch event.Kind {
 		case input.KindPaste:

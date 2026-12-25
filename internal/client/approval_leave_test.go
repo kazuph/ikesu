@@ -2,6 +2,7 @@ package client
 
 import (
 	"testing"
+	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/kazuph/ikesu/internal/api"
@@ -102,6 +103,34 @@ func TestAnswerViewLetsYouLeaveAndKeepsTheDraft(t *testing.T) {
 	send(input.Event{Kind: input.KindKey, Key: uv.Key{Code: uv.KeyEscape}, Raw: []byte{27}})
 	h.until("picker closed", func() bool { return e.snapshot.Navigator == nil && e.snapshot.ModeHint == "" })
 	kept("the picker")
+
+	// The space search takes its own keys: "2" and Enter pick a space there.
+	send(input.Event{Kind: input.KindKey, Key: uv.Key{Code: 'b', Mod: uv.ModCtrl}, Raw: []byte{2}})
+	h.until("prefix", func() bool { return e.snapshot.Prefix })
+	send(input.Event{Kind: input.KindKey, Key: uv.Key{Code: '/', Text: "/"}, Raw: []byte("/")})
+	if err := m.paint(); err != nil {
+		t.Fatal(err)
+	}
+	h.until("space search", func() bool { return m.search != nil && e.guardApproval.open == "" })
+	send(key('1', 0, "1"), key(uv.KeyEscape, 0, ""))
+	if m.search != nil {
+		t.Fatal("Esc did not reach the search")
+	}
+	if err := m.paint(); err != nil {
+		t.Fatal(err)
+	}
+	// An Enter typed for what was there before must not answer.
+	send(key(uv.KeyEnter, 0, ""))
+	kept("an early Enter")
+	e.guardApproval.pause = time.Time{}
+
+	// Only the one key after the prefix leaves the view, even while the
+	// snapshot still shows the prefix.
+	e.snapshot.Prefix = true
+	if m.leavesApproval(e, key('1', 0, "1")) {
+		t.Fatal("a key after a used prefix would reach the pane")
+	}
+	e.snapshot.Prefix = false
 
 	send(key(uv.KeyEnter, 0, ""))
 	h.until("answered", func() bool { return len(e.guardApproval.pending) == 0 })
