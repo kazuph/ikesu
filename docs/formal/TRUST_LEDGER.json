@@ -39340,7 +39340,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/render": {
-      "sha256": "f310ece8df1585f16f7429c8e3c39b5082e2288ada0dc5a7fe2bfc8a339f0ad7",
+      "sha256": "b11045ea988bfcfbbd18a6b66ce0efa2a8f8b61b205c4dabea33a96eb4018d68",
       "files": [
         "internal/render/agent_priority_test.go",
         "internal/render/agent_ui_contract_test.go",
