@@ -121,9 +121,39 @@ func approvalTitle(i Input, v Verdict) string {
 			name = parsed.Command
 		}
 	}
-	reason := strings.NewReplacer("\r", " ", "\n", " ").Replace(v.Reason)
+	reason := strings.NewReplacer("\r", " ", "\n", " ").Replace(approvalReason(v))
 	title := "実行確認: " + i.redact(filepath.Base(name)) + " — " + i.redact(reason) + "（規則: " + i.redact(v.Rule) + "）"
 	return title
+}
+
+// approvalReason は承認画面に出す判定理由。L3 には「任せる」も1日許可も出ないので、その理由を添える。
+func approvalReason(v Verdict) string {
+	const always = "毎回確認します。"
+	if v.Tier != TierL3 || strings.HasSuffix(v.Reason, always) {
+		return v.Reason
+	}
+	reason, why := v.Reason, "L3（本番・元に戻せない・宛先が不明・guard の変更のどれか）に当たる"
+	switch {
+	case v.TierRule != "" && v.TierRule != v.Rule:
+		// 見せる規則ではなく、同じ行の別の判定が L3 にした。「任せる」を選べるとは言わない。
+		reason, _, _ = strings.Cut(reason, awsProfileOffer)
+		why = "同じ行に毎回確認する内容（規則: " + v.TierRule + "）がある"
+	case strings.Contains(reason, awsProfileOffer):
+		reason, _, _ = strings.Cut(reason, awsProfileOffer)
+		why = "同じ行に、毎回確認する別の AWS コマンドがある"
+	}
+	switch v.Dest {
+	case DestProd:
+		why = "本番に影響する可能性がある"
+	case DestUnknown:
+		if reason == v.Reason {
+			why = "宛先が開発用だと確かめられない"
+		}
+	}
+	if reason != "" && !strings.HasSuffix(reason, "。") {
+		reason += "。"
+	}
+	return reason + why + "ため、「任せる」は出さず" + always
 }
 
 // Await is backed by the existing decision API. It never runs a command.
