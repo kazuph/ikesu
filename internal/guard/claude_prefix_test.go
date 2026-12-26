@@ -375,7 +375,7 @@ func TestClaudePrefixChangesDoNotDependOnExecutableName(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	target := filepath.Join(dir, "claude")
-	if e := os.WriteFile(target, []byte("#!/bin/sh\nexit 99\n"), 0700); e != nil {
+	if e := WriteExecutableForTest(target, []byte("#!/bin/sh\nexit 99\n"), 0700); e != nil {
 		t.Fatal(e)
 	}
 	alias := filepath.Join(dir, "assistant")

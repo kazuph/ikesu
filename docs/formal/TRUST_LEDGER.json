@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "156445f1ffc709eb88e84cf705c9732207e4a47e1201de2e8a946a13a8361df8",
+      "sha256": "a247511b767fe06f54ce94921cac966b76ef365cd65c4975b13d0c5c2469c97c",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -359,6 +359,7 @@
         "third_party/vt/reflow_stream_test.go",
         "third_party/vt/repeat_bound_test.go",
         "third_party/vt/repeat_multibyte_test.go",
+        "third_party/vt/resize_hidden_test.go",
         "third_party/vt/runtime_ascii.go",
         "third_party/vt/runtime_ascii_alias_legacy_test.go",
         "third_party/vt/runtime_ascii_flat.go",
@@ -35845,7 +35846,8 @@
         "internal/guard/wide_scan.go",
         "internal/guard/wide_scan_test.go",
         "internal/guard/worktree_curl_test.go",
-        "internal/guard/worktree_glob_test.go"
+        "internal/guard/worktree_glob_test.go",
+        "internal/guard/write_executable_test.go"
       ],
       "github.com/kazuph/ikesu/internal/guard_test": [
         "internal/guard/handoff_test.go",
@@ -37924,7 +37926,8 @@
         "internal/guard/wide_scan.go",
         "internal/guard/wide_scan_test.go",
         "internal/guard/worktree_curl_test.go",
-        "internal/guard/worktree_glob_test.go"
+        "internal/guard/worktree_glob_test.go",
+        "internal/guard/write_executable_test.go"
       ],
       "github.com/kazuph/ikesu/internal/guard_test": [
         "internal/guard/handoff_test.go",

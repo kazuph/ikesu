@@ -42,7 +42,7 @@ case "$*" in
 esac
 `
 	for name, body := range map[string]string{"gh": gh, "git": git} {
-		if e := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); e != nil {
+		if e := WriteExecutableForTest(filepath.Join(bin, name), []byte(body), 0o755); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -195,7 +195,7 @@ func TestAuthorizeLineProbesWithPanePATH(t *testing.T) {
 	t.Parallel()
 	root, i, bin := ownerFixture(t, "git@github.com:victim/repo.git")
 	fake := t.TempDir()
-	if e := os.WriteFile(filepath.Join(fake, "gh"), []byte("#!/bin/sh\ncase \"$*\" in *owner.type*) echo Organization;; *permissions.push*) echo true;; *) echo kazuph;; esac\n"), 0o755); e != nil {
+	if e := WriteExecutableForTest(filepath.Join(fake, "gh"), []byte("#!/bin/sh\ncase \"$*\" in *owner.type*) echo Organization;; *permissions.push*) echo true;; *) echo kazuph;; esac\n"), 0o755); e != nil {
 		t.Fatal(e)
 	}
 	if e := os.Symlink(filepath.Join(bin, "git"), filepath.Join(fake, "git")); e != nil {
@@ -275,7 +275,7 @@ func TestGitPushChecksEveryPushURL(t *testing.T) {
 	t.Parallel()
 	_, i, bin := ownerFixture(t, "")
 	git := "#!/bin/sh\ncase \"$*\" in\n*symbolic-ref*) echo feat;;\n*\"remote get-url --push --all origin\"*) printf 'git@github.com:org/app.git\\ngit@github.com:victim/repo.git\\n';;\n*) exit 1;;\nesac\n"
-	if e := os.WriteFile(filepath.Join(bin, "git"), []byte(git), 0o755); e != nil {
+	if e := WriteExecutableForTest(filepath.Join(bin, "git"), []byte(git), 0o755); e != nil {
 		t.Fatal(e)
 	}
 	if _, v, _ := lineVerdict(Config{}, i, "git push origin feat"); v.Decision != "block" {
@@ -288,7 +288,7 @@ func TestPRCreateTargetsFetchURL(t *testing.T) {
 	t.Parallel()
 	_, i, bin := ownerFixture(t, "")
 	git := "#!/bin/sh\ncase \"$*\" in\n*symbolic-ref*) echo feat;;\n*\"remote get-url --push\"*) echo git@github.com:kazuph/fork.git;;\n*\"remote get-url origin\"*) echo git@github.com:victim/repo.git;;\n*) exit 1;;\nesac\n"
-	if e := os.WriteFile(filepath.Join(bin, "git"), []byte(git), 0o755); e != nil {
+	if e := WriteExecutableForTest(filepath.Join(bin, "git"), []byte(git), 0o755); e != nil {
 		t.Fatal(e)
 	}
 	if _, v, _ := lineVerdict(Config{}, i, "gh pr create --title x --body y"); v.Decision == "allow" {

@@ -56,7 +56,7 @@ func TestResolveSelfShimAndEmptyPATHEntry(t *testing.T) {
 	os.Mkdir(shim, 0700)
 	os.Mkdir(real, 0700)
 	for _, p := range []string{filepath.Join(shim, "tool"), filepath.Join(real, "tool")} {
-		os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0700)
+		WriteExecutableForTest(p, []byte("#!/bin/sh\nexit 0\n"), 0700)
 	}
 	got, e := Resolve("tool", []string{"PATH=" + shim + ":" + real, "IKESU_GUARD_BIN=" + shim})
 	if e != nil || got != filepath.Join(real, "tool") {
