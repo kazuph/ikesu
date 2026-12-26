@@ -7,6 +7,7 @@ import (
 )
 
 func TestGitPushExplicitNonMainRefspecFromMainCheckoutNotBlockedAsMain(t *testing.T) {
+	t.Parallel()
 	const remote = "git@github.com:org/app.git"
 	_, i, bin := ownerFixture(t, remote)
 	// Make the fixture's git stub report HEAD -> main, matching a post-merge checkout.

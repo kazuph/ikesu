@@ -7,6 +7,7 @@ import (
 )
 
 func TestShellNoExecSyntaxCheckAllowedWithoutExecutingScript(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	script := filepath.Join(dir, "build.sh")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\nrm -rf /etc/hosts\n"), 0o755); err != nil {

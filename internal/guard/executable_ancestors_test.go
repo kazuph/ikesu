@@ -41,6 +41,7 @@ func executableAncestorFixture(t *testing.T) (base, private, native string) {
 }
 
 func TestExecutableAncestorsRespectPrivateParent(t *testing.T) {
+	t.Parallel()
 	base, private, native := executableAncestorFixture(t)
 	lib := filepath.Dir(native)
 	t.Run("installed-native-chain", func(t *testing.T) {
@@ -124,6 +125,7 @@ func TestExecutableAncestorsRespectPrivateParent(t *testing.T) {
 }
 
 func TestAncestorACLReadFailureIsNotProtection(t *testing.T) {
+	t.Parallel()
 	if ancestorHasNoACL(filepath.Join(t.TempDir(), "missing")) {
 		t.Fatal("unreadable ACL metadata was treated as ACL-free")
 	}

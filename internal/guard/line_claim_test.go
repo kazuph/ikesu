@@ -34,6 +34,7 @@ func claimOf(t *testing.T, cwd, command string, args ...string) string {
 
 // SPEC-line-approval.md 6章 (a): claim の単体
 func TestLineClaimTable(t *testing.T) {
+	t.Parallel()
 	i, r, _ := tierPane(t, true)
 	if err := os.WriteFile(filepath.Join(r, "x.sh"), []byte("aws --profile p s3 rb s3://b\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -123,6 +124,7 @@ func claimsOf(es []judgeEntry) []string {
 
 // 2段目以降の照合: 承認された claim の命令だけ通し、別の L3・claim の無い命令・行全体のエラーは聞く。
 func TestLineApprovedOnLaterStages(t *testing.T) {
+	t.Parallel()
 	root, env := tierAuthorizeRoot(t)
 	reason := "対象のテーブルを確認するため"
 	approved := map[string]bool{}
@@ -183,6 +185,7 @@ func TestLineApprovedOnLaterStages(t *testing.T) {
 
 // 1段目の確認に付ける claim は、claude-prefix と guard line の1段目の --via のときだけ。guard exec は付けない。
 func TestLineApprovalClaimsOnlyFromFirstStages(t *testing.T) {
+	t.Parallel()
 	i, _, _ := tierPane(t, true)
 	out, _, _ := lineVerdict(Config{}, i, "aws --profile p --endpoint-url https://example.com dynamodb delete-table --table-name t")
 	for via, want := range map[string]int{"claude-prefix": 1, "accept-line": 1, "exec-string": 1, "zsh-debug": 1, "bash-debug": 1, "": 0, "shim": 0, "shell-func": 0} {
@@ -195,6 +198,7 @@ func TestLineApprovalClaimsOnlyFromFirstStages(t *testing.T) {
 
 // 実行ファイルの身元が claim に入る: 置き換え・上書き・リンクの付け替えで変わり、変えなければ同じ。組み込みは実行ファイルなしで作れる。
 func TestLineClaimIncludesExecutableIdentity(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	tool := filepath.Join(dir, "mytool")
 	write := func(path, body string) {
@@ -267,6 +271,7 @@ func TestLineClaimIncludesExecutableIdentity(t *testing.T) {
 
 // PATH が違っても、同じファイルに解決されれば同じハッシュになる。
 func TestLineClaimSamePathResolutionGivesSameHash(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	other := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "mytool"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
