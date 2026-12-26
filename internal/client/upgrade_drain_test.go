@@ -122,7 +122,9 @@ func TestUpgradeWaitsForTheEndOfAPaste(t *testing.T) {
 		if err := m.prepareUpgrade(t.Context(), reader, incoming); !errors.Is(err, upgradeInputWait) {
 			t.Fatalf("upgrade went on during a paste: %v", err)
 		}
-		m.upgradeInputSince = m.upgradeInputSince.Add(-2 * upgradeInputLimit) // no limit for a paste
+		if reader.stuckAt.Load() != 0 {
+			t.Fatal("a paste counts towards the limit")
+		}
 	}
 	if sent() != "abc" || len(m.held)+len(reader.unsent) != 0 {
 		t.Fatalf("sent %q, left %+v %+v", sent(), m.held, reader.unsent)
@@ -152,7 +154,7 @@ func TestUpgradeGivesUpAnUnfinishedKey(t *testing.T) {
 	if err := m.prepareUpgrade(t.Context(), reader, incoming); !errors.Is(err, upgradeInputWait) {
 		t.Fatalf("upgrade did not wait at all: %v", err)
 	}
-	m.upgradeInputSince = m.upgradeInputSince.Add(-upgradeInputLimit)
+	reader.stuckAt.Add(int64(-upgradeInputLimit))
 	if err := m.prepareUpgrade(t.Context(), reader, incoming); err != nil {
 		t.Fatalf("upgrade still waits: %v", err)
 	}
@@ -162,12 +164,54 @@ func TestUpgradeGivesUpAnUnfinishedKey(t *testing.T) {
 	}
 }
 
+// Only an unchanged half character counts towards the limit. What comes after
+// one waited long starts anew, above all the cut start of a paste: given up,
+// the rest of that paste would be keys for the shell.
+func TestUpgradeWaitsForACutPasteStartAfterALongWait(t *testing.T) {
+	for cut := 1; cut <= len(pasteStart); cut++ {
+		m, reader, sent := upgradeInputFixture(t)
+		incoming := make(chan input.Event)
+		close(incoming)
+		attempt := func(what string) {
+			t.Helper()
+			if err := m.prepareUpgrade(t.Context(), reader, incoming); !errors.Is(err, upgradeInputWait) {
+				t.Fatalf("cut %d, %s: %v", cut, what, err)
+			}
+		}
+		read := func(data string) {
+			t.Helper()
+			for _, event := range normalizeMachineInput(reader.framer.Push([]byte(data))) {
+				if err := m.input(event); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reader.noteStuck(true)
+		}
+		read("\xe3")
+		attempt("half a character")
+		reader.stuckAt.Add(int64(-2 * upgradeInputLimit))
+		read("\x81") // the same character goes on
+		attempt("more of it")
+		reader.stuckAt.Add(int64(-2 * upgradeInputLimit))
+		read("\x82" + pasteStart + "one")
+		attempt("a paste")
+		read(pasteEnd + pasteStart[:cut])
+		attempt("the cut start of a second paste")
+		read(pasteStart[cut:] + "rm\r" + pasteEnd)
+		if want := "あ" + pasteStart + "one" + pasteEnd + pasteStart + "rm\r" + pasteEnd; sent() != want {
+			t.Fatalf("cut %d: sent %q, want %q", cut, sent(), want)
+		}
+		if err := m.settings.upgrade.state.Dropped; err != "" {
+			t.Fatalf("cut %d: %s", cut, err)
+		}
+	}
+}
+
 // A reader stopped while it hands events over leaves its flag set; the
 // upgrade must not wait for input that is not there.
 func TestUpgradeForgetsAStaleInputFlag(t *testing.T) {
 	m, reader, _ := upgradeInputFixture(t)
 	reader.pending.Store(true)
-	reader.pasting.Store(true)
 	m.endpoints["local"].paste = &clipboardPaste{} // defers the upgrade for another reason
 	incoming := make(chan input.Event)
 	close(incoming)
@@ -175,7 +219,7 @@ func TestUpgradeForgetsAStaleInputFlag(t *testing.T) {
 	if err := m.prepareUpgrade(t.Context(), reader, incoming); !errors.As(err, &wait) || wait == upgradeInputWait {
 		t.Fatalf("deferred for %v", err)
 	}
-	if reader.pending.Load() || reader.pasting.Load() {
+	if reader.pending.Load() {
 		t.Fatal("the next attempt waits for input that is not there")
 	}
 }

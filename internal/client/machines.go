@@ -136,7 +136,7 @@ type machineClient struct {
 	localKeysOwners  []keyOwner
 
 	clientVersion     string
-	upgradeInputSince time.Time // when an upgrade first waited for unfinished input
+	upgradeInputNoted bool // the log says why the upgrade waits
 	failedUpgrades    map[upgradeIdentity]bool
 	trace             *latency.Trace
 	drawSeq, probeSeq uint64
@@ -277,9 +277,9 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 		}
 		if state.Rollback {
 			m.failedUpgrades[state.Attempt] = true
-		}
-		if state.Reason != "" {
-			m.notify("upgrade: " + state.Reason)
+			m.notify("upgrade: " + state.Reason + state.Dropped)
+		} else if state.Dropped != "" {
+			m.notify("upgrade" + state.Dropped)
 		}
 	}
 	// A new screen for the phone opens where the phone's last screen was.
@@ -409,7 +409,7 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 			}
 			if result, done := m.event(event); done {
 				if result == pumpUpgrade {
-					if readerState.pending.Load() && m.awaitUpgradeInput(readerState.pasting.Load(), time.Now()) {
+					if readerState.pending.Load() && m.awaitUpgradeInput(readerState) {
 						m.settings.upgrade = nil // the reader goes on: a stop restarts a paste's timeout
 						m.deferUpgrade()
 						continue

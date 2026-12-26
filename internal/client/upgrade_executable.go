@@ -39,6 +39,7 @@ type upgradeState struct {
 	Selections    map[string]upgradeSelection `json:"selections"`
 	Rollback      bool                        `json:"rollback,omitempty"`
 	Reason        string                      `json:"reason,omitempty"`
+	Dropped       string                      `json:"dropped,omitempty"` // a notice, never the input
 	// Only from clients up to 0.4.411: other processes can read an environment.
 	PendingInput []byte `json:"pending_input,omitempty"`
 }

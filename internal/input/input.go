@@ -185,8 +185,8 @@ func (f *Framer) Pending() bool {
 	return len(f.buf) > 0 || f.paste || f.discard != seqOther
 }
 
-// Pasting reports whether a paste is arriving; its idle timeout ends it.
-func (f *Framer) Pasting() bool { return f.paste }
+// Stuck reports part of a character: unlike the rest, no timeout ends it.
+func (f *Framer) Stuck() bool { return !f.paste && f.discard == seqOther && incompleteRune(f.buf) }
 
 // drain decodes as many complete events as possible from f.buf. At timeout
 // (forced=true) incomplete non-SGR sequences are decoded as-is so unknown
