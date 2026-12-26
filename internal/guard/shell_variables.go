@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"bytes"
 	"io"
 	"sort"
 	"strings"
@@ -8,6 +9,28 @@ import (
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
 )
+
+// snapshotEnd closes the variables the Bash hook sends. Bash cannot store a NUL,
+// so no value can look like it, whatever a script puts in its variables.
+var snapshotEnd = []byte("\x00\n")
+
+// ReadShellVariables reads the variables the Bash hook sends. A hook that
+// closes them says so in the environment; a shell started under an older guard
+// does not, and is read as before. Variables that end early are not used at
+// all: a missing one would look unset, and AuthorizeLine stops the line.
+func ReadShellVariables(i Input, r io.Reader) Input {
+	if i.Env["IKESU_GUARD_SNAPSHOT_END"] != "nul" {
+		return WithShellVariables(i, r)
+	}
+	data, err := io.ReadAll(r)
+	body, ended := bytes.CutSuffix(data, snapshotEnd)
+	if err != nil || !ended || bytes.IndexByte(body, 0) >= 0 {
+		i = WithShellVariables(i, bytes.NewReader(nil))
+		i.snapshotCut = true
+		return i
+	}
+	return WithShellVariables(i, bytes.NewReader(body))
+}
 
 // WithShellVariables reads declare -p data, never shell code. A present snapshot
 // replaces expansion state so unset/unsupported values cannot reuse stale exports.

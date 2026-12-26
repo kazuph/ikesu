@@ -40,6 +40,10 @@ func AuthorizeLine(c Config, root string, i Input, line string, errOut io.Writer
 	i.LaunchCwd = m.Cwd
 	i.stateRoot = root
 	i.probePath = m.ProbePath
+	// Asking would show a person a line judged on missing values, so this stops.
+	if i.snapshotCut && c.EffectiveMode() != "record" {
+		return stopCutSnapshot(root, i, m, line, errOut)
+	}
 	callerEnv := i.Env
 	snapshot := i.shellVariables
 	arrays := i.shellArrays
@@ -95,6 +99,19 @@ func AuthorizeLine(c Config, root string, i Input, line string, errOut io.Writer
 		return true
 	}
 	return authorize(c, root, i, "line", errOut, await, &verdict)
+}
+
+// stopCutSnapshot stops a line whose shell variables did not arrive to the end.
+func stopCutSnapshot(root string, i Input, m Marker, line string, errOut io.Writer) bool {
+	const reason = "シェルの変数が最後まで届かず、判定できませんでした。もう一度実行してください。"
+	i.RawLine = line
+	v := result("block", "shell-snapshot", reason)
+	fmt.Fprintf(errOut, "❌ 実行を停止しました: %s\n   対象コマンド：%s\n", reason, line)
+	if err := Log(root, i, m, v, "line"); err != nil {
+		fmt.Fprintln(errOut, "guard log:", err)
+	}
+	_ = recordAsk(root, i, m, v, "line", approvalCommand(i), OutcomeBlocked, nil, time.Now(), "", errOut)
+	return false
 }
 
 // Inline shell assignments cannot redirect the caller's authorization context.

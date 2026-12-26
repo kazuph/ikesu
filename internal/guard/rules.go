@@ -77,6 +77,7 @@ type Input struct {
 	trapNames            map[string]bool
 	evalDepth            int
 	shellVariables       map[string]string
+	snapshotCut          bool                      // the shell's variables did not arrive to the end
 	lineAssigned         map[string]lineAssignment // plain top-level assignments earlier in the line
 	lineClobbered        map[string]bool           // other names the line sets in the shell
 	awsEnvUncertain      bool                      // the line or a prefix may change the profile, keys or config location aws uses

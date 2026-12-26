@@ -472,7 +472,7 @@ func (r *runner) guardCommand(a []string) int {
 			i.LineVia = via
 		}
 		if via == "bash-debug" {
-			i = guard.WithShellVariables(i, os.Stdin)
+			i = guard.ReadShellVariables(i, os.Stdin)
 			i = guard.WithShellPID(i, shellPID)
 		}
 		i.ShellParentDirenv = func() (string, string) { return guard.ShellParentDirenv(shellPID) }

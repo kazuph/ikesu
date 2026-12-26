@@ -114,7 +114,9 @@ _ikesu_guard_debug() {
   # 変数を読まない行には、変数の写しを渡さない（写しを作るのに1行あたり数ミリ秒かかる）。
   # A trap text, or a line that may register one, is judged knowing which names
   # are shell functions. Both values only add checks.
-  # The snapshot starts before the exports, so it does not list them.
+  # The snapshot starts before the exports, so it does not list them. It ends
+  # with a NUL line once both sides of its pipeline finished; no variable can
+  # hold a NUL. The check stops the shell when that line is missing.
   # Bash 3.2 needs "(pattern)" and no quote in a comment inside $(...), and
   # posix mode turns <(...) off. Leaving that mode drops POSIXLY_CORRECT, so the
   # snapshot goes back to the mode and lists the value it had.
@@ -128,6 +130,7 @@ _ikesu_guard_debug() {
    {
    case "${2-}:$1" in (force:*|*trap*) builtin export IKESU_GUARD_SHELL_FUNCTIONS="$(_ikesu_guard_user_functions)";; esac
    [[ ${2-} != force ]] || builtin export IKESU_GUARD_TRAP_BODY=1
+   builtin export IKESU_GUARD_SNAPSHOT_END=nul
 %s   %s guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" -- "$1"
    } < <(
    builtin trap '' PIPE
@@ -138,9 +141,11 @@ _ikesu_guard_debug() {
       (_ikesu_guard_*) continue;;
       (POSIXLY_CORRECT:?*) builtin printf "%%s\n" "$_ikesu_guard_posix"; continue;;
      esac
-     builtin declare -p "$_ikesu_guard_snapshot_name"
+     builtin declare -p "$_ikesu_guard_snapshot_name" || builtin :
     done
+    [[ ${PIPESTATUS[0]} == 0 && ${PIPESTATUS[1]} == 0 ]] || exit 1
    fi 2>/dev/null
+   builtin printf '\0\n'
    ) >&$_ikesu_guard_out 9>&-
    exit 1
   ); } 9>&$_ikesu_guard_out && [[ $_ikesu_guard_started == started ]] || { builtin kill -s KILL "$$"; exit 1; }

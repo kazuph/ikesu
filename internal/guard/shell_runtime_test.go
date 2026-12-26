@@ -34,7 +34,7 @@ func TestShellRuntimeHelper(t *testing.T) {
 	}
 	for n, arg := range args {
 		if arg == "--via" && n+1 < len(args) && args[n+1] == "bash-debug" {
-			i := WithShellVariables(Input{Cwd: os.Getenv("IKESU_RUNTIME_ROOT"), Env: EnvMap(os.Environ()), LineVia: via}, os.Stdin)
+			i := ReadShellVariables(Input{Cwd: os.Getenv("IKESU_RUNTIME_ROOT"), Env: EnvMap(os.Environ()), LineVia: via}, os.Stdin)
 			if !AuthorizeLine(Config{}, i.Cwd, i, args[len(args)-1], os.Stderr, nil) {
 				os.Exit(1)
 			}
