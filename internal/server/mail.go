@@ -454,9 +454,7 @@ func (s *Server) closeStoreAfterMailAcks(wait time.Duration) {
 	case <-time.After(wait):
 		fmt.Fprintln(os.Stderr, "ikesu mail acknowledgement: shutdown did not wait for every acknowledgement")
 	}
-	if s.store != nil {
-		s.store.Close()
-	}
+	s.closeStore()
 }
 
 func (s *Server) acknowledgeMailWrite(w mailWrite) error {
@@ -594,14 +592,6 @@ func (s *Server) mailInFlightSet() map[int64]bool {
 		out[id] = true
 	}
 	return out
-}
-
-// db lazily opens the shared dispatch store; the error is cached.
-func (s *Server) db() (*dispatch.Store, error) {
-	s.dbOnce.Do(func() {
-		s.store, s.dbErr = dispatch.Open(dispatch.DBPath(s.session))
-	})
-	return s.store, s.dbErr
 }
 
 // --- target resolution ---
