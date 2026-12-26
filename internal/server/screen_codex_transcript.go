@@ -62,16 +62,21 @@ func (s *Server) withLateDelivery(d api.Decision) api.Decision {
 	return d
 }
 
-// addLateDeliveries copies the deliveries that withLateDelivery would give, by
-// decision, over those in known.
-func (s *Server) addLateDeliveries(known map[string]*api.DecisionDelivery) {
-	for _, held := range []map[string]*lateCodexQuestion{s.screenPrompts.verifying, s.screenPrompts.late} {
-		for id := range held {
+// heldDeliveries copies the deliveries that withLateDelivery would give, by
+// decision. One that has moved to the store is there as nil.
+func (s *Server) heldDeliveries() map[string]*api.DecisionDelivery {
+	held := map[string]*api.DecisionDelivery{}
+	for id := range s.screenPrompts.mailed {
+		held[id] = nil
+	}
+	for _, questions := range []map[string]*lateCodexQuestion{s.screenPrompts.verifying, s.screenPrompts.late} {
+		for id := range questions {
 			if d := s.withLateDelivery(api.Decision{DecisionID: id}); d.Delivery != nil {
-				known[id] = d.Delivery
+				held[id] = d.Delivery
 			}
 		}
 	}
+	return held
 }
 
 func (s *Server) finishVerifyingDelivery(id string, old *lateCodexQuestion, reason string) {

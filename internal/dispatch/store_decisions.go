@@ -311,11 +311,10 @@ func (s *Store) Decisions(status string) ([]api.Decision, error) {
 	return s.decodeDecisions(ids, rows, status)
 }
 
-// BriefDecisions reads the records of the pending decisions, those with a
-// delivery and those in also, and only the status of the others, which are
-// most of them.
-func (s *Store) BriefDecisions(also map[string]*api.DecisionDelivery) ([]api.Decision, map[string]string, error) {
-	ids, resolved, rows, err := s.firstBriefRows(also)
+// BriefDecisions reads the records of the pending decisions and those with a
+// delivery, and only the status of the others, which are most of them.
+func (s *Store) BriefDecisions() ([]api.Decision, map[string]string, error) {
+	ids, resolved, rows, err := s.firstBriefRows()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -323,7 +322,7 @@ func (s *Store) BriefDecisions(also map[string]*api.DecisionDelivery) ([]api.Dec
 	return decisions, resolved, err
 }
 
-func (s *Store) firstBriefRows(also map[string]*api.DecisionDelivery) ([]string, map[string]string, []decisionRow, error) {
+func (s *Store) firstBriefRows() ([]string, map[string]string, []decisionRow, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st, err := s.queryLocked(`SELECT d.decision_id,d.status,m.id IS NOT NULL FROM decisions d
@@ -338,7 +337,7 @@ func (s *Store) firstBriefRows(also map[string]*api.DecisionDelivery) ([]string,
 	resolved := map[string]string{}
 	for st.Step() {
 		id, status := st.ColumnText(0), st.ColumnText(1)
-		if status == "pending" || st.ColumnInt64(2) != 0 || also[id] != nil {
+		if status == "pending" || st.ColumnInt64(2) != 0 {
 			ids = append(ids, id)
 		} else {
 			resolved[id] = status

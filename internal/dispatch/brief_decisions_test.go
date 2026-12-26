@@ -46,7 +46,7 @@ func TestBriefDecisionsReadOnlyTheRecordsInUse(t *testing.T) {
 	decoded := 0
 	decodeDecision = func(row decisionRow) (api.Decision, error) { decoded++; return row.decode() }
 	defer func() { decodeDecision = decisionRow.decode }()
-	list, resolved, err := s.BriefDecisions(nil)
+	list, resolved, err := s.BriefDecisions()
 	if err != nil {
 		t.Fatal(err)
 	}

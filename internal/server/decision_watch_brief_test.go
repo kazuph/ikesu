@@ -3,10 +3,12 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -123,58 +125,66 @@ func TestDecisionWatchTellsEachDecisionOnceAcrossARestart(t *testing.T) {
 	}
 }
 
-// A delivery known to the server only moves to the store, or turns up, while a
-// brief list is made. Looking for the peer comes between the read and the rows
-// after the first, on the app loop, which is where both happen.
-func TestBriefDecisionListKeepsDeliveriesThatMoveMeanwhile(t *testing.T) {
+// The store is read for a brief list, and only then are deliveries looked for
+// that the server held, or moved to the store, meanwhile.
+func TestBriefDecisionListFindsDeliveriesThatMoveMeanwhile(t *testing.T) {
 	f := newApproverFixture(t)
-	delegableDecision(t, f) // makes the list look for its peer
 	store, err := f.s.db()
 	if err != nil {
 		t.Fatal(err)
 	}
-	answered := func(at time.Duration) string {
+	yes, made, order := "yes", time.Now(), []string{}
+	answered := func() string {
 		t.Helper()
-		d, err := store.CreateDecision(api.DecisionCreateParams{Kind: "ask", Title: "x",
-			Options: []api.DecisionOption{{ID: "yes", Label: "Yes", Role: "approve"}}}, time.Now().Add(at))
+		made = made.Add(time.Second)
+		d, err := store.CreateScreenDecision(api.DecisionCreateParams{Kind: "agent_prompt", Title: "x",
+			Origin:  &api.DecisionOrigin{Reason: "screen_prompt", Agent: "codex", PaneID: "p1"},
+			Options: []api.DecisionOption{{ID: "yes", Label: "Yes", Role: "approve"}}}, made, "p1", fmt.Sprintf(`["session","call","%d"]`, len(order)))
 		if err != nil {
 			t.Fatal(err)
 		}
-		yes := "yes"
-		if _, err := store.AnswerDecision(api.DecisionAnswerParams{DecisionID: d.DecisionID, OptionID: &yes}, time.Now()); err != nil {
+		if _, err := store.AnswerDecision(api.DecisionAnswerParams{DecisionID: d.DecisionID, OptionID: &yes}, made); err != nil {
 			t.Fatal(err)
 		}
+		order = append(order, d.DecisionID)
 		return d.DecisionID
 	}
-	moves, turnsUp, plain := answered(time.Second), answered(2*time.Second), answered(3*time.Second)
-	late := func() *lateCodexQuestion {
-		return &lateCodexQuestion{checking: true, delivery: &api.DecisionDelivery{Status: "pending", Text: "x"}}
+	held, plain, moves := answered(), answered(), answered()
+	asked := delegableDecision(t, f)
+	ds, resolved, err := store.BriefDecisions()
+	if err != nil || len(ds) != 1 || len(resolved) != 3 {
+		t.Fatalf("the store alone: %+v %v %v", ds, resolved, err)
+	}
+
+	if _, err := store.QueueCodexAnswer(moves, nil, made, "session", "g", "from the store"); err != nil {
+		t.Fatal(err)
 	}
 	f.do(func() {
-		f.s.screenPrompts.late = map[string]*lateCodexQuestion{}
-		f.s.screenPrompts.verifying = map[string]*lateCodexQuestion{moves: late()}
+		f.s.screenPrompts.mailed = map[string]bool{moves: true, "made since": true}
+		f.s.screenPrompts.verifying = map[string]*lateCodexQuestion{
+			held: {checking: true, delivery: &api.DecisionDelivery{Status: "pending", Text: "from the server"}}}
 	})
-	look := guardSeesPane
-	guardSeesPane = func(s *Server, peer int) bool {
-		delete(s.screenPrompts.verifying, moves)
-		s.screenPrompts.late[turnsUp] = late()
-		return look(s, peer)
-	}
-	defer func() { guardSeesPane = look }()
-	resp := f.s.decisionReadOffLoop(&api.Request{ID: "l", Method: api.MethodDecisionList, PeerPID: f.detached, Params: api.MarshalParams(api.DecisionListParams{Brief: true})})
+	resp := f.s.completeBriefList(&api.Request{ID: "l", PeerPID: f.child}, store, ds, resolved)
 	var list api.DecisionListResult
 	if resp.Err != nil || json.Unmarshal(resp.Result, &list) != nil {
 		t.Fatalf("list: %+v", resp.Err)
 	}
 	var got []string
-	for _, d := range list.Decisions[1:] {
-		if d.Delivery == nil || d.Delivery.Status != "pending" || d.Answer == nil {
-			t.Errorf("%s has lost its delivery or record: %+v", d.DecisionID, d)
+	for _, d := range list.Decisions {
+		text := ""
+		if d.Delivery != nil {
+			text = d.Delivery.Text
 		}
-		got = append(got, d.DecisionID)
+		got = append(got, d.DecisionID+" "+text)
 	}
-	if !slices.Equal(got, []string{moves, turnsUp}) || len(list.Resolved) != 1 || list.Resolved[plain] != "answered" {
-		t.Errorf("listed %q with %v, want %q with %s answered", got, list.Resolved, []string{moves, turnsUp}, plain)
+	if want := []string{asked.DecisionID + " ", held + " from the server", moves + " from the store"}; !slices.Equal(got, want) {
+		t.Errorf("listed %q, want %q", got, want)
+	}
+	if len(list.Resolved) != 1 || list.Resolved[plain] != "answered" {
+		t.Errorf("resolved %v, want %s only", list.Resolved, plain)
+	}
+	if strings.Contains(string(resp.Result), "任せる") {
+		t.Error("a pane is shown a delegation")
 	}
 }
 
