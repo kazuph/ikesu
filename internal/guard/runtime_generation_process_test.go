@@ -95,7 +95,7 @@ func TestRuntimeGenerationCrossProcessPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := filepath.Join(t.TempDir(), "next-guard-test")
-	if err := os.WriteFile(next, native, 0700); err != nil {
+	if err := WriteExecutableForTest(next, native, 0700); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

@@ -330,7 +330,7 @@ func TestProbeMemoAsksOnce(t *testing.T) {
 	dir := t.TempDir()
 	count := filepath.Join(dir, "count")
 	fake := filepath.Join(dir, "git")
-	if e := os.WriteFile(fake, []byte("#!/bin/sh\necho x >> "+count+"\necho /top\n"), 0700); e != nil {
+	if e := WriteExecutableForTest(fake, []byte("#!/bin/sh\necho x >> "+count+"\necho /top\n"), 0700); e != nil {
 		t.Fatal(e)
 	}
 	i := withProbeMemo(Input{Cwd: dir, Env: map[string]string{"PATH": dir}})

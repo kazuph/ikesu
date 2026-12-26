@@ -65,7 +65,7 @@ func TestOpenRunsExecutableFile(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "run-me")
-	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := WriteExecutableForTest(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	doc := filepath.Join(dir, "notes.txt")

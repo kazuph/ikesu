@@ -214,7 +214,7 @@ func TestAssetChangesRepairAndRearm(t *testing.T) {
 			if err := os.Remove(a.RuntimePath()); err != nil {
 				return err
 			}
-			return os.WriteFile(a.RuntimePath(), []byte("#!/bin/sh\nexit 0\n"), 0700)
+			return WriteExecutableForTest(a.RuntimePath(), []byte("#!/bin/sh\nexit 0\n"), 0700)
 		}, func() bool { a.mu.Lock(); defer a.mu.Unlock(); return a.runtimeIntact() }},
 		{"runtime-other-native", func() error {
 			if err := os.Remove(a.RuntimePath()); err != nil {
@@ -355,7 +355,7 @@ func TestAssetShimContentUnchanged(t *testing.T) {
 		<-changes
 	}
 	shim := filepath.Join(a.Bin, "git")
-	if err := os.WriteFile(shim, []byte("corrupted\n"), 0700); err != nil {
+	if err := WriteExecutableForTest(shim, []byte("corrupted\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	select {

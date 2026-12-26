@@ -121,7 +121,7 @@ func TestRuntimeSameAgentRepairsOnlyTrustedNative(t *testing.T) {
 				t.Fatal(err)
 			}
 			if kind == "corrupt" {
-				if err := os.WriteFile(a.RuntimePath(), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+				if err := WriteExecutableForTest(a.RuntimePath(), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
 					t.Fatal(err)
 				}
 			}

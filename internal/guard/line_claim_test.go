@@ -203,7 +203,7 @@ func TestLineClaimIncludesExecutableIdentity(t *testing.T) {
 	tool := filepath.Join(dir, "mytool")
 	write := func(path, body string) {
 		t.Helper()
-		if err := os.WriteFile(path, []byte(body), 0700); err != nil {
+		if err := WriteExecutableForTest(path, []byte(body), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -274,7 +274,7 @@ func TestLineClaimSamePathResolutionGivesSameHash(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	other := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "mytool"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+	if err := WriteExecutableForTest(filepath.Join(dir, "mytool"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	a := Input{Command: "mytool", Args: []string{"x"}, Cwd: dir, Env: map[string]string{"PATH": dir + ":/usr/bin:/bin"}}
@@ -285,7 +285,7 @@ func TestLineClaimSamePathResolutionGivesSameHash(t *testing.T) {
 		t.Fatalf("same file, different PATH: %v %v %s %s", oka, okb, ha, hb)
 	}
 	// 同じ名前で別のファイルに解決されれば違うハッシュ。
-	if err := os.WriteFile(filepath.Join(other, "mytool"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+	if err := WriteExecutableForTest(filepath.Join(other, "mytool"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if hc, ok := lineClaimHash(b); !ok || hc == ha {

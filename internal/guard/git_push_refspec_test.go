@@ -1,7 +1,6 @@
 package guard
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 )
@@ -18,7 +17,7 @@ case "$*" in
 *) exit 1;;
 esac
 `
-	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(gitStub), 0o755); err != nil {
+	if err := WriteExecutableForTest(filepath.Join(bin, "git"), []byte(gitStub), 0o755); err != nil {
 		t.Fatal(err)
 	}
 

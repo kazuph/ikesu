@@ -78,7 +78,7 @@ func TestScriptFileHomebrewUntrustedCopies(t *testing.T) {
 		if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
 			t.Fatal(e)
 		}
-		if e := os.WriteFile(path, realBash, 0700); e != nil {
+		if e := WriteExecutableForTest(path, realBash, 0700); e != nil {
 			t.Fatal(e)
 		}
 		next := i
