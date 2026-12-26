@@ -210,6 +210,31 @@ final class FastVideoTests: XCTestCase {
         for start in try XCTUnwrap(started) { XCTAssertEqual(start, 0.1, accuracy: 0.05) }
     }
 
+    // The player now and then leaves a move unfinished with everything ready.
+    // Made to happen here: the video says it is moving until it is moved again.
+    func testAMoveThatNeverEndsIsMadeAgain() async throws {
+        let (browser, _) = try await open(try await makeVideo())
+        let moved = try await browser.webView.callAsyncJavaScript(Self.helpers + """
+        await play();
+        speed(3);
+        await until('fast', () => v.srcObject && v.readyState >= 3 && !v.seeking && v.currentTime > 0.5);
+        const real = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
+        const seeking = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'seeking');
+        const moves = [];
+        v.pause();
+        v.currentTime = 12;
+        Object.defineProperty(v, 'seeking', { configurable: true, get: () => moves.length === 0 || seeking.get.call(v) });
+        Object.defineProperty(v, 'currentTime', { configurable: true, get: () => real.get.call(v), set: t => { moves.push(t); real.set.call(v, t); } });
+        v.addEventListener('seeked', ev => { if (!moves.length) ev.stopImmediatePropagation(); }, { capture: true });
+        await until('moved again', () => moves.length && !v.seeking);
+        await sleep(2500);
+        return moves;
+        """, contentWorld: .page) as? [Double]
+        let moves = try XCTUnwrap(moved)
+        XCTAssertEqual(moves.count, 1, "\(moves)")
+        XCTAssertEqual(moves.first ?? 0, 12, accuracy: 0.05)
+    }
+
     // A paused video stays paused, and a turned one is never shown on its side.
     func testPausedAndTurnedVideos() async throws {
         let (browser, _) = try await open(try await makeVideo(seconds: 10, turned: true))
