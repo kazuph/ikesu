@@ -2916,23 +2916,16 @@
       {
         "kind": "discarded-error",
         "path": "internal/cli/upgrade_bridge_stop_test.go",
-        "decl": "startTestBridge",
+        "decl": "launchTestBridge",
         "ordinal": 1,
         "text": "cmd.Wait()"
       },
       {
         "kind": "discarded-error",
         "path": "internal/cli/upgrade_bridge_stop_test.go",
-        "decl": "startTestBridge",
+        "decl": "launchTestBridge",
         "ordinal": 2,
         "text": "cmd.Process.Kill()"
-      },
-      {
-        "kind": "discarded-error",
-        "path": "internal/cli/upgrade_bridge_stop_test.go",
-        "decl": "startTestBridge",
-        "ordinal": 3,
-        "text": "syscall.Kill(info.PID, syscall.SIGKILL)"
       },
       {
         "kind": "discarded-error",
@@ -7017,6 +7010,13 @@
       },
       {
         "kind": "discarded-error",
+        "path": "tests/e2e/bridge_upgrade_test.go",
+        "decl": "TestBridgeRefreshReplacesBridgesOfAnOlderVersion",
+        "ordinal": 1,
+        "text": "syscall.Kill(info.PID, syscall.SIGTERM)"
+      },
+      {
+        "kind": "discarded-error",
         "path": "tests/e2e/cleanup_test.go",
         "decl": "session.stopServer",
         "ordinal": 1,
@@ -8735,6 +8735,13 @@
       {
         "kind": "discarded-result",
         "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "TestBridgeRefreshSparesTheBridgeOfAnotherDirectory",
+        "ordinal": 3,
+        "text": "result 3 of guard.ApprovalProcess(info.PID)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
         "decl": "bridgeServer",
         "ordinal": 1,
         "text": "result 2 of json.Marshal(api.Success(req.ID, result))"
@@ -8745,13 +8752,6 @@
         "decl": "bridgeServer",
         "ordinal": 3,
         "text": "result 2 of conn.Write(append(data, '\\n'))"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/cli/upgrade_bridge_stop_test.go",
-        "decl": "startTestBridge",
-        "ordinal": 1,
-        "text": "result 3 of core.ReadDaemonInfo(dir)"
       },
       {
         "kind": "discarded-result",
@@ -13823,6 +13823,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "tests/e2e/bridge_upgrade_test.go",
+        "decl": "TestBridgeRefreshReplacesBridgesOfAnOlderVersion",
+        "ordinal": 2,
+        "text": "result 2 of w.Write([]byte(`{\"ok\":true,\"user_id\":\"U0\",\"messages\":[]}`))"
+      },
+      {
+        "kind": "discarded-result",
         "path": "tests/e2e/cleanup_test.go",
         "decl": "session.stopServer",
         "ordinal": 2,
@@ -15653,6 +15660,13 @@
       {
         "kind": "discarded-result",
         "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "TestBridgeRefreshSparesTheBridgeOfAnotherDirectory",
+        "ordinal": 3,
+        "text": "result 3 of guard.ApprovalProcess(info.PID)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
         "decl": "bridgeServer",
         "ordinal": 1,
         "text": "result 2 of json.Marshal(api.Success(req.ID, result))"
@@ -15663,13 +15677,6 @@
         "decl": "bridgeServer",
         "ordinal": 3,
         "text": "result 2 of conn.Write(append(data, '\\n'))"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/cli/upgrade_bridge_stop_test.go",
-        "decl": "startTestBridge",
-        "ordinal": 1,
-        "text": "result 3 of core.ReadDaemonInfo(dir)"
       },
       {
         "kind": "discarded-result",
@@ -20731,6 +20738,13 @@
         "decl": "TestWritableInstallStartsRetainedServer",
         "ordinal": 6,
         "text": "result 2 of filepath.Glob(filepath.Join(home, \".local/lib/ikesu/releases/*/ikesu\"))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "tests/e2e/bridge_upgrade_test.go",
+        "decl": "TestBridgeRefreshReplacesBridgesOfAnOlderVersion",
+        "ordinal": 2,
+        "text": "result 2 of w.Write([]byte(`{\"ok\":true,\"user_id\":\"U0\",\"messages\":[]}`))"
       },
       {
         "kind": "discarded-result",
@@ -37243,6 +37257,7 @@
       "github.com/kazuph/ikesu/tests/e2e": [
         "tests/e2e/agent_attach_test.go",
         "tests/e2e/brew_guard_test.go",
+        "tests/e2e/bridge_upgrade_test.go",
         "tests/e2e/cleanup_test.go",
         "tests/e2e/client_upgrade_faults_darwin_test.go",
         "tests/e2e/client_upgrade_test.go",
@@ -39326,6 +39341,7 @@
       "github.com/kazuph/ikesu/tests/e2e": [
         "tests/e2e/agent_attach_test.go",
         "tests/e2e/brew_guard_test.go",
+        "tests/e2e/bridge_upgrade_test.go",
         "tests/e2e/cleanup_test.go",
         "tests/e2e/client_upgrade_test.go",
         "tests/e2e/client_version_row_test.go",
@@ -39611,7 +39627,7 @@
   ],
   "specs": {
     "github.com/kazuph/ikesu/internal/cli": {
-      "sha256": "505ae948502ec3160ed1ae0f162208fdfed8080348db268a78ef8d76f64cfc8e",
+      "sha256": "f4eb9be119ebe2d7132b9b44266ec61b939088a8733164d8d213ad9e5590c0d4",
       "files": [
         "internal/cli/agent_explain_test.go",
         "internal/cli/agent_prompt_test.go",

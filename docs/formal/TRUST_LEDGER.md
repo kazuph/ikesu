@@ -682,9 +682,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1959 ファイル。
+- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1960 ファイル。
 
-- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、1966 ファイル。
+- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、1967 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -701,7 +701,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/bridge/slack | 36 | 16 | 14 | 26 | 16 | 14 | 26 |
 | github.com/kazuph/ikesu/internal/childenv | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/claudeteam | 0 | 2 | 1 | 3 | 2 | 1 | 3 |
-| github.com/kazuph/ikesu/internal/cli | 36 | 54 | 7 | 7 | 54 | 7 | 7 |
+| github.com/kazuph/ikesu/internal/cli | 35 | 54 | 7 | 7 | 54 | 7 | 7 |
 | github.com/kazuph/ikesu/internal/client | 70 | 42 | 388 | 406 | 43 | 388 | 406 |
 | github.com/kazuph/ikesu/internal/config | 0 | 5 | 4 | 5 | 5 | 4 | 5 |
 | github.com/kazuph/ikesu/internal/copybuf | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
@@ -734,20 +734,20 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/tui | 171 | 54 | 64 | 126 | 54 | 64 | 126 |
 | github.com/kazuph/ikesu/internal/weblink | 1 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/worktree | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
-| github.com/kazuph/ikesu/tests/e2e | 60 | 82 | 2 | 2 | 93 | 2 | 2 |
+| github.com/kazuph/ikesu/tests/e2e | 61 | 83 | 2 | 2 | 94 | 2 | 2 |
 | github.com/kazuph/ikesu/tests/guardmarker | 9 | 12 | 0 | 0 | 12 | 0 | 0 |
 | github.com/kazuph/ikesu/tests/parity/tb_file_terminal | 3 | 4 | 0 | 0 | 4 | 0 | 0 |
 | github.com/kazuph/ikesu/tests/parity/tb_wire_pixels | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 838 | 976 | 865 | 1199 | 992 | 867 | 1204 |
+| 合計 | 838 | 977 | 865 | 1199 | 993 | 867 | 1204 |
 
 ## 有界全数検査 (1 件)
 
 - lean-layout-operations (internal/layout/lean_diff_spec_test.go) Go and Lean agree after each reachable bounded transition。深さ 4、遷移 2846、除外 0、定義域 map[initial:New(1) operations:one concrete input per admissible operation per state]、有効遷移 map[0:178 1:178 10:178 11:178 12:176 13:178 14:178 15:178 2:178 3:178 4:178 5:178 6:178 7:178 8:178 9:178]。
 
-- github.com/kazuph/ikesu/internal/cli（テスト 41 ファイル） `505ae948502ec3160ed1ae0f162208fdfed8080348db268a78ef8d76f64cfc8e`
+- github.com/kazuph/ikesu/internal/cli（テスト 41 ファイル） `f4eb9be119ebe2d7132b9b44266ec61b939088a8733164d8d213ad9e5590c0d4`
 
 - github.com/kazuph/ikesu/internal/layout（テスト 11 ファイル） `89c57e143b30aa24b24aa5a2bb9e9b7c870030c8a2fb521d8ff6e9cde83bd69b`
 
