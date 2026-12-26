@@ -4497,8 +4497,22 @@
       },
       {
         "kind": "discarded-error",
+        "path": "internal/server/decision_watch_brief_test.go",
+        "decl": "startWatchLines",
+        "ordinal": 1,
+        "text": "cmd.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/decision_watch_brief_test.go",
+        "decl": "startWatchLines",
+        "ordinal": 2,
+        "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
         "path": "internal/server/decision_watch_upgrade_test.go",
-        "decl": "serveWatchUpgradeAPI",
+        "decl": "serveWatchUpgradeAPIWith",
         "ordinal": 1,
         "text": "s.store.Close()"
       },
@@ -36072,6 +36086,7 @@
         "internal/detect/title_test.go"
       ],
       "github.com/kazuph/ikesu/internal/dispatch": [
+        "internal/dispatch/brief_decisions_test.go",
         "internal/dispatch/codex_answer.go",
         "internal/dispatch/codex_answer_test.go",
         "internal/dispatch/decision_details_test.go",
@@ -36956,6 +36971,7 @@
         "internal/server/decision_read_offloop_test.go",
         "internal/server/decision_shared_cache_test.go",
         "internal/server/decision_shutdown_test.go",
+        "internal/server/decision_watch_brief_test.go",
         "internal/server/decision_watch_upgrade_test.go",
         "internal/server/decisions.go",
         "internal/server/decisions_test.go",
@@ -38173,6 +38189,7 @@
         "internal/detect/title_test.go"
       ],
       "github.com/kazuph/ikesu/internal/dispatch": [
+        "internal/dispatch/brief_decisions_test.go",
         "internal/dispatch/codex_answer.go",
         "internal/dispatch/codex_answer_test.go",
         "internal/dispatch/decision_details_test.go",
@@ -39052,6 +39069,7 @@
         "internal/server/decision_read_offloop_test.go",
         "internal/server/decision_shared_cache_test.go",
         "internal/server/decision_shutdown_test.go",
+        "internal/server/decision_watch_brief_test.go",
         "internal/server/decision_watch_upgrade_test.go",
         "internal/server/decisions.go",
         "internal/server/decisions_test.go",
