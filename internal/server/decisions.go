@@ -171,39 +171,20 @@ func (s *Server) decisionReadOffLoop(req *api.Request) api.Response {
 		if err := req.DecodeParams(&p); err != nil {
 			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
 		}
-		var ds []api.Decision
-		var resolved map[string]string
 		if p.Brief && p.Status == "" {
-			ds, resolved, err = store.BriefDecisions()
-		} else {
-			ds, err = store.Decisions(p.Status)
+			return s.briefDecisionList(req, store)
 		}
+		ds, err := store.Decisions(p.Status)
 		if err != nil {
 			return decisionFailure(req.ID, err)
 		}
-		view := s.guardDecisionView(req.PeerPID)
-		var late []string
 		s.app.Do(func() {
+			view := s.guardDecisionView(req.PeerPID)
 			for i := range ds {
 				ds[i] = view(s.withLateDelivery(ds[i]))
 			}
-			for id := range resolved {
-				if s.withLateDelivery(api.Decision{DecisionID: id}).Delivery != nil {
-					late = append(late, id)
-				}
-			}
 		})
-		// The store does not know these deliveries, so it left the records out.
-		for _, id := range late {
-			d, err := store.Decision(id)
-			if err != nil {
-				return decisionFailure(req.ID, err)
-			}
-			s.app.Do(func() { d = view(s.withLateDelivery(d)) })
-			ds = append(ds, d)
-			delete(resolved, id)
-		}
-		return api.Success(req.ID, api.DecisionListResult{Type: "decision_list", Decisions: ds, Resolved: resolved})
+		return api.Success(req.ID, api.DecisionListResult{Type: "decision_list", Decisions: ds})
 	}
 	var p api.DecisionTargetParams
 	if err := req.DecodeParams(&p); err != nil {
@@ -215,6 +196,43 @@ func (s *Server) decisionReadOffLoop(req *api.Request) api.Response {
 	}
 	s.app.Do(func() { d = s.guardDecisionForPeer(s.withLateDelivery(d), req.PeerPID) })
 	return decisionResult(req.ID, d)
+}
+
+// briefDecisionList reads the records a watch uses. A delivery may be known to
+// the server only, and move to the store at any time: those known before the
+// read are remembered, and one that turns up during it has the list read again.
+func (s *Server) briefDecisionList(req *api.Request, store *dispatch.Store) api.Response {
+	known := map[string]*api.DecisionDelivery{}
+	s.app.Do(func() { s.addLateDeliveries(known) })
+	view := s.guardDecisionView(req.PeerPID)
+	for {
+		ds, resolved, err := store.BriefDecisions(known)
+		if err != nil {
+			return decisionFailure(req.ID, err)
+		}
+		ran, again := false, false
+		s.app.Do(func() {
+			ran = true
+			for i := range ds {
+				d := s.withLateDelivery(ds[i])
+				if d.Delivery == nil && d.Status != "pending" {
+					d.Delivery = known[d.DecisionID]
+				}
+				ds[i] = view(d)
+			}
+			s.addLateDeliveries(known)
+			for id := range known {
+				again = again || resolved[id] != ""
+			}
+		})
+		if !ran {
+			// The app loop has stopped: answer like every other stopped call.
+			return api.Response{ID: req.ID}
+		}
+		if !again {
+			return api.Success(req.ID, api.DecisionListResult{Type: "decision_list", Decisions: ds, Resolved: resolved})
+		}
+	}
 }
 
 func (s *Server) decisionRequest(req *api.Request) api.Response {
