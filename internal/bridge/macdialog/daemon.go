@@ -285,14 +285,14 @@ func (d *Daemon) Stop() {
 	d.mu.Unlock()
 
 	// The last line tells what a bridge that does not stop is waiting for.
-	core.LogStop(d.log, "画面の表示の監視が終わるのを待ちます")
+	core.LogStop(d.log, core.StopViews)
 	if d.clientViews != nil {
 		d.clientViews.Stop()
 	}
-	core.LogStop(d.log, "decision watch と答えの送信が終わるのを待ちます")
+	core.LogStop(d.log, core.StopWatch)
 	d.wg.Wait()
 	if d.rich != nil {
-		core.LogStop(d.log, "添付の後片付けを待ちます")
+		core.LogStop(d.log, core.StopRich)
 		d.rich.SettleResolutions()
 		d.rich.Stop()
 	}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -169,7 +170,11 @@ func (r *runner) awaitUpgradedBridge(dir, kind, oldVersion, pluginID, version st
 		// Looking at the lock takes it for a moment, which could turn away a
 		// bridge that is starting, so only look when none was asked for.
 		if !requested {
-			if free++; core.LockHeld(dir) {
+			held, err := core.LockState(dir)
+			if err != nil {
+				return fmt.Errorf("cannot look at the daemon lock: %w", err)
+			}
+			if free++; held {
 				free = 0
 			}
 			if free >= bridgeFreePolls {
@@ -177,6 +182,7 @@ func (r *runner) awaitUpgradedBridge(dir, kind, oldVersion, pluginID, version st
 				if err := r.requestUpgradedBridge(dir, pluginID); err != nil {
 					return err
 				}
+				deadline = time.Now().Add(wait) // a full wait for the bridge just asked for
 			}
 		}
 		time.Sleep(bridgePoll)
@@ -218,22 +224,24 @@ func (r *runner) stopBridgeForUpgrade(dir string, info core.DaemonInfo) (replace
 		if start == "" {
 			start = bridgeProcessStart(info)
 		}
+		place := bridgePlace(info.PID, dir)
 		process := bridgeProcess(info.PID, start)
-		if process == bridgeGone {
+		if process == bridgeGone || process == bridgeRunning && place == bridgeElsewhere {
 			return true, nil // the lock is another bridge's
 		}
 		// Only a bridge that is still the recorded one gets the signal. A
 		// missing record means that it is ending or that its successor has not
 		// written one yet, and a process that cannot be read may be any other.
-		if !signalled && process == bridgeRunning && recordErr == nil && recorded {
+		if !signalled && process == bridgeRunning && place == bridgeHere && recordErr == nil && recorded {
 			exe, err := monitor.Executable(info.PID)
 			argv := platform.ProcArgs(info.PID)
-			matches := err == nil && info.Executable != "" && sameExecutablePath(exe, info.Executable) &&
-				len(argv) == 4 && argv[1] == "bridge" && argv[2] == info.Bridge && argv[3] == "run"
-			if bridgeProcess(info.PID, start) != bridgeRunning {
+			// A process on its way out has a start but no arguments any more.
+			if err != nil || len(argv) == 0 || bridgeProcess(info.PID, start) != bridgeRunning {
+				time.Sleep(bridgePoll)
 				continue
 			}
-			if !matches {
+			if info.Executable == "" || !sameExecutablePath(exe, info.Executable) ||
+				len(argv) != 4 || argv[1] != "bridge" || argv[2] != info.Bridge || argv[3] != "run" {
 				return false, fmt.Errorf("daemon executable or arguments changed")
 			}
 			if err := syscall.Kill(info.PID, syscall.SIGTERM); err != nil && err != syscall.ESRCH {
@@ -244,7 +252,9 @@ func (r *runner) stopBridgeForUpgrade(dir string, info core.DaemonInfo) (replace
 		time.Sleep(bridgePoll)
 	}
 	if !signalled {
-		return false, fmt.Errorf("daemon process identity unavailable: %s", r.describeBridge(info))
+		return false, fmt.Errorf("daemon process identity unavailable, so it was not stopped: %s\n"+
+			"止めてよいブリッジか確かめられないため、止めていません。`ps -p %d` で見て判断待ちのブリッジなら `kill %d` で止め、もう一度流してください（更新の途中なら ikesu upgrade、それ以外は ikesu guard bridge-refresh）",
+			r.describeBridge(info), info.PID, info.PID)
 	}
 	return false, fmt.Errorf("daemon did not stop: %s", r.describeBridge(info))
 }
@@ -268,13 +278,56 @@ func bridgeProcessStart(info core.DaemonInfo) string {
 	if err != nil {
 		return ""
 	}
-	// macOS tells the time of day; elsewhere the value has no colon.
-	if seconds, _, ok := strings.Cut(start, ":"); ok && info.Started > 0 {
-		if at, err := strconv.ParseInt(seconds, 10, 64); err == nil && at*1000 > info.Started {
-			return anotherProcess
-		}
+	if at, ok := startMillis(start); ok && info.Started > 0 && at > info.Started {
+		return anotherProcess
 	}
 	return start
+}
+
+// startMillis reads a macOS process start, "seconds:microseconds". Other
+// systems give no time of day.
+func startMillis(start string) (int64, bool) {
+	seconds, micros, ok := strings.Cut(start, ":")
+	if !ok {
+		return 0, false
+	}
+	s, err := strconv.ParseInt(seconds, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	us, err := strconv.ParseInt(micros, 10, 64)
+	return s*1000 + us/1000, err == nil
+}
+
+type bridgePlaceState int
+
+const (
+	bridgePlaceUnknown bridgePlaceState = iota
+	bridgeHere
+	bridgeElsewhere
+)
+
+// bridgePlace tells which state directory a process was started for. A PID in
+// an old record can belong to the same kind of bridge of another directory,
+// with the same program and arguments.
+func bridgePlace(pid int, dir string) bridgePlaceState {
+	want, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return bridgePlaceUnknown
+	}
+	for _, entry := range platform.ProcEnviron(pid) {
+		if value, ok := strings.CutPrefix(entry, "IKESU_PLUGIN_STATE_DIR="); ok && value != "" {
+			got, err := filepath.EvalSymlinks(value)
+			switch {
+			case err == nil && got == want:
+				return bridgeHere
+			case err == nil || errors.Is(err, os.ErrNotExist):
+				return bridgeElsewhere
+			}
+			return bridgePlaceUnknown
+		}
+	}
+	return bridgePlaceUnknown
 }
 
 // bridgeProcess tells the process that started at start from another one
@@ -323,12 +376,21 @@ func (r *runner) describeBridge(info core.DaemonInfo) string {
 	return b.String()
 }
 
-// lastBridgeStop returns the last line this bridge logged about stopping. No
-// other line is shown: a log can hold a sign-in link or a helper's output.
+// lastBridgeStop returns what this bridge last said it waits for while
+// stopping. Only the fixed texts are shown: the rest of a log can hold a
+// sign-in link or a helper's output. The newest log wins, as an older bridge
+// can have had the same PID.
 func (r *runner) lastBridgeStop(info core.DaemonInfo) string {
 	names, _ := filepath.Glob(filepath.Join(dispatch.JobLogDir(r.o.Session), "*-"+info.Bridge+"-decisions.log"))
-	mark := core.StopMark(info.PID)
+	written := map[string]time.Time{}
 	for _, name := range names {
+		if stat, err := os.Stat(name); err == nil {
+			written[name] = stat.ModTime()
+		}
+	}
+	slices.SortFunc(names, func(a, b string) int { return written[b].Compare(written[a]) })
+	mark := core.StopMark(info.PID)
+	for _, name := range names[:min(len(names), 5)] {
 		f, err := os.Open(name)
 		if err != nil {
 			continue
@@ -337,9 +399,11 @@ func (r *runner) lastBridgeStop(info core.DaemonInfo) string {
 		size, _ := f.Seek(0, io.SeekEnd)
 		n, _ := f.ReadAt(tail[:], max(0, size-int64(len(tail))))
 		f.Close()
-		if at := strings.LastIndex(string(tail[:n]), mark); at >= 0 {
-			line, _, _ := strings.Cut(string(tail[at:n]), "\n")
-			return line
+		lines := strings.Split(string(tail[:n]), "\n")
+		for _, line := range slices.Backward(lines) {
+			if _, text, ok := strings.Cut(line, mark); ok && slices.Contains(core.StopPhases, core.StopPhase(text)) {
+				return text
+			}
 		}
 	}
 	return ""

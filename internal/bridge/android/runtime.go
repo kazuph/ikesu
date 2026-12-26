@@ -274,6 +274,6 @@ func Run(ctx context.Context, cfg Config, logFn func(string)) error {
 
 	logFn(fmt.Sprintf("中継 %s につなぎます", runtime.Relay.URL))
 	<-ctx.Done()
-	core.LogStop(logFn, "中継と decision watch が終わるのを待ちます")
+	core.LogStop(logFn, core.StopRelay)
 	return nil
 }

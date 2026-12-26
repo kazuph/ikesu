@@ -28,56 +28,48 @@ import (
 const testBridgeEnv = "IKESU_TEST_BRIDGE_STATE"
 
 // runTestBridge is a bridge process as the refresh sees one: its arguments,
-// lock and record. IKESU_TEST_BRIDGE_NEXT is the version of the bridge that
-// takes the lock the moment this one ends; "ignore" keeps this one running.
+// environment, lock and record.
 func runTestBridge(dir string) {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM)
-	version, next := os.Getenv("IKESU_TEST_BRIDGE_VERSION"), os.Getenv("IKESU_TEST_BRIDGE_NEXT")
 	lock, err := os.OpenFile(filepath.Join(dir, "daemon.lock"), os.O_RDWR|os.O_CREATE, 0600)
 	if err == nil {
-		// Unlike the real bridge, wait: the lock is never seen free in between.
+		// Unlike the real bridge, wait: it has the lock the moment the one
+		// before it ends.
 		err = unix.Flock(int(lock.Fd()), unix.LOCK_EX)
 	}
-	exe, exeErr := os.Executable()
-	if err != nil || exeErr != nil {
-		fmt.Fprintln(os.Stderr, err, exeErr)
-		os.Exit(1)
+	if err == nil {
+		err = core.WriteDaemonInfo(dir, testBridgeInfo(os.Getpid(), dir, os.Getenv("IKESU_TEST_BRIDGE_VERSION")))
 	}
-	if err := core.WriteDaemonInfo(dir, core.DaemonInfo{PID: os.Getpid(), Bridge: "mac-dialog", Version: version, Executable: exe, StateDir: dir, Owner: fmt.Sprint(os.Getpid(), version), Started: time.Now().UnixMilli()}); err != nil {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
-	}
-	if next != "" && next != "ignore" {
-		cmd := testBridgeCommand(exe, dir, next, "")
-		if err := cmd.Start(); err != nil {
-			os.Exit(1)
-		}
 	}
 	for range stop {
-		if next != "ignore" {
+		if os.Getenv("IKESU_TEST_BRIDGE_IGNORES") == "" {
 			os.Exit(0)
 		}
 	}
 }
 
-func testBridgeCommand(exe, dir, version, next string) *exec.Cmd {
-	cmd := exec.Command(exe, "bridge", "mac-dialog", "run")
-	cmd.Env = append(os.Environ(), testBridgeEnv+"="+dir, "IKESU_TEST_BRIDGE_VERSION="+version, "IKESU_TEST_BRIDGE_NEXT="+next)
-	return cmd
+func testBridgeInfo(pid int, dir, version string) core.DaemonInfo {
+	exe, err := os.Executable()
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
+	}
+	if err != nil {
+		panic(err) // PANIC: only in a test process, which cannot go on without its own path.
+	}
+	return core.DaemonInfo{PID: pid, Bridge: "mac-dialog", Version: version, Executable: exe, StateDir: dir, Owner: fmt.Sprint(pid, version), Started: time.Now().UnixMilli()}
 }
 
-// startTestBridge returns the running bridge's record. The test ends every
-// bridge that ever holds the lock.
-func startTestBridge(t *testing.T, dir, version, next string) core.DaemonInfo {
+// launchTestBridge starts a bridge process and does not wait for its lock.
+// The test ends it whatever happens.
+func launchTestBridge(t *testing.T, dir, version string, env ...string) int {
 	t.Helper()
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if exe, err = filepath.EvalSymlinks(exe); err != nil {
-		t.Fatal(err)
-	}
-	cmd := testBridgeCommand(exe, dir, version, next)
+	cmd := exec.Command(testBridgeInfo(0, dir, version).Executable, "bridge", "mac-dialog", "run")
+	cmd.Env = append(os.Environ(), testBridgeEnv+"="+dir, "IKESU_TEST_BRIDGE_VERSION="+version, "IKESU_PLUGIN_STATE_DIR="+dir)
+	cmd.Env = append(cmd.Env, env...)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -86,17 +78,16 @@ func startTestBridge(t *testing.T, dir, version, next string) core.DaemonInfo {
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
 		<-done
-		deadline := time.Now().Add(4 * time.Second)
-		for core.LockHeld(dir) && time.Now().Before(deadline) {
-			if info, ok, _ := core.ReadDaemonInfo(dir); ok && info.PID != cmd.Process.Pid {
-				_ = syscall.Kill(info.PID, syscall.SIGKILL)
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
 	})
+	return cmd.Process.Pid
+}
+
+func startTestBridge(t *testing.T, dir, version string, env ...string) core.DaemonInfo {
+	t.Helper()
+	pid := launchTestBridge(t, dir, version, env...)
 	deadline := time.Now().Add(4 * time.Second)
 	for {
-		if info, alive := core.OwnerAlive(dir); alive && info.PID == cmd.Process.Pid {
+		if info, alive := core.OwnerAlive(dir); alive && info.PID == pid {
 			return info
 		}
 		if time.Now().After(deadline) {
@@ -160,7 +151,9 @@ func TestBridgeRefreshSeesAnotherBridgeTakeOver(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	r, starts := bridgeServer(t)
-	old := startTestBridge(t, dir, "1.0.0", "2.0.0")
+	old := startTestBridge(t, dir, "1.0.0")
+	launchTestBridge(t, dir, "2.0.0")
+	time.Sleep(200 * time.Millisecond) // it waits for the lock now
 	// The lock may also be seen free for a moment, so replaced can be either.
 	if _, err := r.stopBridgeForUpgrade(dir, old); err != nil {
 		t.Fatal(err)
@@ -184,7 +177,9 @@ func TestBridgeRefreshRefusesAnOlderBridgeThatTookOver(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	r, _ := bridgeServer(t)
-	old := startTestBridge(t, dir, "1.0.0", "1.0.0")
+	old := startTestBridge(t, dir, "1.0.0")
+	launchTestBridge(t, dir, "1.0.0")
+	time.Sleep(200 * time.Millisecond) // it waits for the lock now
 	// The lock may also be seen free for a moment, so replaced can be either.
 	if _, err := r.stopBridgeForUpgrade(dir, old); err != nil {
 		t.Fatal(err)
@@ -218,21 +213,31 @@ func TestBridgeRefreshReportsABridgeThatDoesNotStop(t *testing.T) {
 	}
 	dir := t.TempDir()
 	r, _ := bridgeServer(t)
-	old := startTestBridge(t, dir, "1.0.0", "ignore")
-	lines := "token=hidden\n" + core.StopMark(old.PID) + "waiting for the watch\n" + core.StopMark(old.PID+1) + "another bridge\nlink=hidden\n"
-	if err := os.WriteFile(filepath.Join(logs, "j0001-mac-dialog-decisions.log"), []byte(lines), 0600); err != nil {
+	old := startTestBridge(t, dir, "1.0.0", "IKESU_TEST_BRIDGE_IGNORES=1")
+	mark := "[mac-dialog-decisions] " + core.StopMark(old.PID)
+	lines := "token=hidden\n" + mark + string(core.StopWatch) + "\n" + mark + "hidden text\n" + mark + string(core.StopPanel) + " hidden\n" +
+		core.StopMark(old.PID+1) + string(core.StopRelay) + "\nlink=hidden\n"
+	// An older job of a bridge that had the same PID.
+	before := filepath.Join(logs, "j0001-mac-dialog-decisions.log")
+	if err := os.WriteFile(before, []byte(mark+string(core.StopRich)+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(before, time.Unix(1000, 0), time.Unix(1000, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(logs, "j0002-mac-dialog-decisions.log"), []byte(lines), 0600); err != nil {
 		t.Fatal(err)
 	}
 	replaced, err := r.stopBridgeForUpgrade(dir, old)
 	if err == nil || replaced {
 		t.Fatalf("replaced=%v err=%v", replaced, err)
 	}
-	for _, want := range []string{"did not stop", fmt.Sprintf("pid %d", old.PID), "state ", fmt.Sprintf("lock held by pid %d", old.PID), "waiting for the watch"} {
+	for _, want := range []string{"did not stop", fmt.Sprintf("pid %d", old.PID), "state ", fmt.Sprintf("lock held by pid %d", old.PID), string(core.StopWatch)} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error does not say %q: %v", want, err)
 		}
 	}
-	for _, hidden := range []string{"hidden", "another bridge"} {
+	for _, hidden := range []string{"hidden", string(core.StopRelay), string(core.StopRich)} {
 		if strings.Contains(err.Error(), hidden) {
 			t.Errorf("error shows other log lines: %v", err)
 		}
@@ -271,6 +276,15 @@ func TestBridgeProcessTellsAReusedPID(t *testing.T) {
 	if got := bridgeProcessStart(info); got != start {
 		t.Errorf("start %q, want %q", got, start)
 	}
+	// Within the same second: the record is from a millisecond earlier.
+	if at, ok := startMillis(start); ok {
+		for before, want := range map[int64]string{0: start, 1: anotherProcess} {
+			info.Started = at - before
+			if got := bridgeProcessStart(info); got != want {
+				t.Errorf("record %d ms before the process: %q, want %q", before, got, want)
+			}
+		}
+	}
 	if info.Started = 1000; strings.Contains(start, ":") && bridgeProcessStart(info) != anotherProcess {
 		t.Error("a process younger than the record was taken for the bridge")
 	}
@@ -281,11 +295,7 @@ func TestBridgeProcessTellsAReusedPID(t *testing.T) {
 func TestBridgeRefreshSignalsOnlyTheRecordedBridge(t *testing.T) {
 	t.Parallel()
 	r, _ := bridgeServer(t)
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	info := core.DaemonInfo{PID: os.Getpid(), Bridge: "mac-dialog", Version: "1.0.0", Executable: exe, Owner: "old", Started: time.Now().UnixMilli()}
+	info := testBridgeInfo(os.Getpid(), "", "1.0.0")
 	other := info
 	other.Owner = "new"
 	young := info
@@ -299,8 +309,7 @@ func TestBridgeRefreshSignalsOnlyTheRecordedBridge(t *testing.T) {
 	}{
 		"free lock":               {info, &info, false, false, ""},
 		"another record":          {info, &other, true, true, ""},
-		"not a bridge":            {info, &info, true, false, "arguments changed"},
-		"younger than the record": {young, &young, true, runtime.GOOS == "darwin", map[bool]string{false: "arguments changed"}[runtime.GOOS == "darwin"]},
+		"younger than the record": {young, &young, true, runtime.GOOS == "darwin", map[bool]string{false: "was not stopped"}[runtime.GOOS == "darwin"]},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -352,5 +361,147 @@ func TestBridgeRefreshDoesNotTakeAnUnreadableLockForAFreeOne(t *testing.T) {
 	}
 	if _, err := r.stopBridgeForUpgrade(dir, core.DaemonInfo{PID: os.Getpid()}); err == nil {
 		t.Fatal("a lock that cannot be read was taken for a free one")
+	}
+}
+
+// An old record names a PID that now belongs to a bridge of the same kind,
+// program and arguments, which works for another directory; the lock is held
+// by a bridge that has not written its record yet. The other directory's
+// bridge must not get the signal.
+func TestBridgeRefreshSparesTheBridgeOfAnotherDirectory(t *testing.T) {
+	t.Parallel()
+	r, _ := bridgeServer(t)
+	for name, started := range map[string]func(core.DaemonInfo) int64{
+		"record without a start (older Android)": func(core.DaemonInfo) int64 { return 0 },
+		"record written after the start":         func(info core.DaemonInfo) int64 { return info.Started },
+		"record of the same second": func(info core.DaemonInfo) int64 {
+			_, start, _ := guard.ApprovalProcess(info.PID)
+			at, _ := startMillis(start)
+			return at
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			elsewhere, dir := t.TempDir(), t.TempDir()
+			other := startTestBridge(t, elsewhere, "1.0.0")
+			old := other
+			old.StateDir, old.Owner, old.Started = dir, "ended", started(other)
+			if err := core.WriteDaemonInfo(dir, old); err != nil {
+				t.Fatal(err)
+			}
+			unlock, err := core.AcquireDaemonLock(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer unlock()
+			if replaced, err := r.stopBridgeForUpgrade(dir, old); err != nil || !replaced {
+				t.Errorf("replaced=%v err=%v", replaced, err)
+			}
+			time.Sleep(50 * time.Millisecond) // a signal would have ended it
+			if now, alive := core.OwnerAlive(elsewhere); !alive || now != other {
+				t.Fatalf("the bridge of the other directory was stopped: %+v %v", now, alive)
+			}
+		})
+	}
+}
+
+// The bridge of this directory without a start in its record, as the Android
+// one of an older version, is stopped: its environment names the directory.
+func TestBridgeRefreshStopsABridgeWithoutAStartInItsRecord(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	r, _ := bridgeServer(t)
+	old := startTestBridge(t, dir, "1.0.0")
+	old.Started, old.Owner = 0, ""
+	if err := core.WriteDaemonInfo(dir, old); err != nil {
+		t.Fatal(err)
+	}
+	if replaced, err := r.stopBridgeForUpgrade(dir, old); err != nil || replaced {
+		t.Fatalf("replaced=%v err=%v", replaced, err)
+	}
+}
+
+// Without the directory in its environment the process cannot be told from
+// another one: it keeps running, and the error says what to do.
+func TestBridgeRefreshLeavesABridgeItCannotIdentify(t *testing.T) {
+	wait := bridgeStopWait
+	bridgeStopWait = 500 * time.Millisecond
+	t.Cleanup(func() { bridgeStopWait = wait })
+	dir := t.TempDir()
+	r, _ := bridgeServer(t)
+	old := startTestBridge(t, dir, "1.0.0", "IKESU_PLUGIN_STATE_DIR=")
+	if replaced, err := r.stopBridgeForUpgrade(dir, old); err == nil || replaced ||
+		!strings.Contains(err.Error(), "was not stopped") || !strings.Contains(err.Error(), fmt.Sprintf("kill %d", old.PID)) || !strings.Contains(err.Error(), "ikesu upgrade") {
+		t.Fatalf("replaced=%v err=%v", replaced, err)
+	}
+	if now, alive := core.OwnerAlive(dir); !alive || now != old {
+		t.Fatalf("the bridge was stopped: %+v %v", now, alive)
+	}
+}
+
+func TestBridgeRefreshReportsALockItCannotReadWhileWaiting(t *testing.T) {
+	t.Parallel()
+	r, starts := bridgeServer(t)
+	dir := t.TempDir()
+	if err := os.Symlink(filepath.Join(dir, "elsewhere"), filepath.Join(dir, "daemon.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.awaitUpgradedBridge(dir, "mac-dialog", "1.0.0", "p", "2.0.0", false, 4*time.Second, io.Discard); err == nil || !strings.Contains(err.Error(), "daemon lock") || starts.Load() != 0 {
+		t.Fatalf("starts=%d err=%v", starts.Load(), err)
+	}
+}
+
+// The same place written in another way is the same place.
+func TestBridgePlaceComparesRealDirectories(t *testing.T) {
+	t.Parallel()
+	dir, other := t.TempDir(), t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		env  string
+		look string
+		want bridgePlaceState
+	}{
+		"same":              {dir, dir, bridgeHere},
+		"slash at the end":  {dir + "/", dir, bridgeHere},
+		"link in the start": {link, dir, bridgeHere},
+		"link in the look":  {dir, link + "/", bridgeHere},
+		"dots":              {dir + "/../" + filepath.Base(dir), dir, bridgeHere},
+		"another":           {other, dir, bridgeElsewhere},
+		"removed":           {filepath.Join(other, "gone"), dir, bridgeElsewhere},
+		"empty":             {"", dir, bridgePlaceUnknown},
+	} {
+		pid := launchTestBridge(t, t.TempDir(), "1.0.0", "IKESU_PLUGIN_STATE_DIR="+tc.env)
+		deadline := time.Now().Add(2 * time.Second)
+		got := bridgePlace(pid, tc.look)
+		// The process shows the test's environment until it runs its program.
+		for got != tc.want && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+			got = bridgePlace(pid, tc.look)
+		}
+		if got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// Only a bridge of the recorded kind gets the signal, also in its own
+// directory.
+func TestBridgeRefreshSparesABridgeOfAnotherKind(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	r, _ := bridgeServer(t)
+	old := startTestBridge(t, dir, "1.0.0")
+	old.Started, old.Owner, old.Bridge = 0, "", "android"
+	if err := core.WriteDaemonInfo(dir, old); err != nil {
+		t.Fatal(err)
+	}
+	if replaced, err := r.stopBridgeForUpgrade(dir, old); err == nil || replaced || !strings.Contains(err.Error(), "arguments changed") {
+		t.Fatalf("replaced=%v err=%v", replaced, err)
+	}
+	if now, alive := core.OwnerAlive(dir); !alive || now != old {
+		t.Fatalf("the bridge was stopped: %+v %v", now, alive)
 	}
 }

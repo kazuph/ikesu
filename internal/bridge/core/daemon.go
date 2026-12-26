@@ -125,12 +125,26 @@ func WriteAtomicJSON(target string, value any) error {
 	return nil
 }
 
-// StopMark begins every line a bridge logs while it stops. What follows is
-// fixed text, so an error can show the line; the PID tells whose line it is.
+// StopPhase is what a stopping bridge waits for next. An error can show it:
+// it is one of a few fixed texts.
+type StopPhase string
+
+const (
+	StopViews   StopPhase = "画面の表示の監視が終わるのを待ちます"
+	StopWatch   StopPhase = "decision watch と送信が終わるのを待ちます"
+	StopRich    StopPhase = "添付の後片付けを待ちます"
+	StopPanel   StopPhase = "パネルが終わるのを待ちます"
+	StopRelay   StopPhase = "中継と decision watch が終わるのを待ちます"
+	StopReached StopPhase = "終わりました"
+)
+
+var StopPhases = []StopPhase{StopViews, StopWatch, StopRich, StopPanel, StopRelay, StopReached}
+
+// StopMark comes before the phase in the log and names the process.
 func StopMark(pid int) string { return fmt.Sprintf("停止 (pid %d): ", pid) }
 
 // LogStop logs what a stopping bridge waits for next.
-func LogStop(log func(string), waitsFor string) { log(StopMark(os.Getpid()) + waitsFor) }
+func LogStop(log func(string), phase StopPhase) { log(StopMark(os.Getpid()) + string(phase)) }
 
 // ErrLockHeld indicates that another process already holds a bridge lock.
 var ErrLockHeld = errors.New("bridge lock already held")
