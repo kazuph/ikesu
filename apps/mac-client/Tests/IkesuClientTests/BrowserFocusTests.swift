@@ -201,8 +201,11 @@ final class BrowserFocusTests: XCTestCase {
             }
         }
         let canvas = viewer.canvas.convert(viewer.canvas.bounds, to: viewer)
-        let margin = viewer.convert(NSPoint(x: canvas.minX > 20 ? 10 : viewer.bounds.maxX - 10, y: viewer.bounds.midY), to: nil)
-        XCTAssertFalse(canvas.contains(viewer.convert(margin, from: nil)), "no empty space beside the picture: \(canvas) in \(viewer.bounds)")
+        // The pane's shape decides whether the space is beside or above the square.
+        let space = canvas.minX > canvas.minY
+            ? NSPoint(x: canvas.minX / 2, y: viewer.bounds.midY) : NSPoint(x: viewer.bounds.midX, y: canvas.minY / 2)
+        XCTAssertGreaterThan(max(canvas.minX, canvas.minY), 4, "no empty space around the picture: \(canvas) in \(viewer.bounds)")
+        let margin = viewer.convert(space, to: nil)
         let places: [(String, NSPoint)] = [
             ("the picture", center(viewer.canvas)),
             ("the space around the picture", margin),
