@@ -41,11 +41,7 @@ func (j *jobProcsT) nextID() string {
 	return fmt.Sprintf("j%04d", j.seq)
 }
 
-func (s *Server) seedJobSeq() {
-	store, err := s.db()
-	if err != nil {
-		return
-	}
+func (s *Server) seedJobSeq(store *dispatch.Store) {
 	max, err := store.MaxJobSeq()
 	if err == nil {
 		s.jobProcs.mu.Lock()
@@ -580,6 +576,10 @@ func (s *Server) abortOrphanedJobs() {
 	if err != nil {
 		return
 	}
+	s.abortJobs(store, jobs)
+}
+
+func (s *Server) abortJobs(store *dispatch.Store, jobs []dispatch.Job) {
 	for _, j := range jobs {
 		if j.Status == "queued" || j.Status == "running" || j.Status == "cancelling" {
 			if _, err := managedJobRecord(j); err == nil {

@@ -68,9 +68,16 @@ func (s *Server) loadLedger() {
 	}
 	st, err := s.db()
 	if err != nil {
+		s.deferStoreStartup(func(d *storeStartup) { d.ledger = true })
 		fmt.Fprintf(os.Stderr, "ikesu: load session ledger: %v\n", err)
 		return
 	}
+	s.readLedger(st)
+}
+
+// readLedger keeps what this server already recorded for a pane: a database
+// that opened late can hold an older row.
+func (s *Server) readLedger(st *dispatch.Store) {
 	rows, err := st.PaneSessions(s.session)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ikesu: load session ledger: %v\n", err)
@@ -82,7 +89,9 @@ func (s *Server) loadLedger() {
 		s.ledgerRowsMap = map[int]dispatch.PaneSession{}
 	}
 	for _, row := range rows {
-		s.ledgerRowsMap[row.PaneID] = row
+		if s.ledgerVersion[row.PaneID] == 0 {
+			s.ledgerRowsMap[row.PaneID] = row
+		}
 	}
 }
 
@@ -179,7 +188,7 @@ func (s *Server) runLedgerWrites(ctx context.Context, cancel context.CancelFunc)
 			ledgerStore.Close()
 		}
 	}()
-	_, dbErr := s.db()
+	opened := false
 	backoff := ledgerInitialBackoff
 	for {
 		s.ledgerMu.Lock()
@@ -188,9 +197,31 @@ func (s *Server) runLedgerWrites(ctx context.Context, cancel context.CancelFunc)
 			s.ledgerMu.Unlock()
 			return
 		}
+		s.ledgerMu.Unlock()
+
+		var dbErr error
+		if !opened {
+			dbErr = s.awaitLedgerStore(ctx)
+			opened = dbErr == nil
+		}
+		s.ledgerMu.Lock()
+		if errors.Is(dbErr, sqlite3.BUSY) {
+			// Still locked at the shutdown deadline.
+			count := len(s.ledgerQueue)
+			s.finishLedgerWritesLocked()
+			s.ledgerMu.Unlock()
+			logLedgerShutdownDrop(count)
+			return
+		}
 		w := s.ledgerQueue[0]
 		s.ledgerQueue[0] = ledgerWrite{}
 		s.ledgerQueue = s.ledgerQueue[1:]
+		if dbErr != nil {
+			if s.ledgerMissed == nil {
+				s.ledgerMissed = map[int]ledgerWrite{}
+			}
+			s.ledgerMissed[w.row.PaneID] = w
+		}
 		s.ledgerMu.Unlock()
 
 		if dbErr != nil {

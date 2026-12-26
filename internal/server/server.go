@@ -206,9 +206,13 @@ type Server struct {
 	cleanupRunning   bool
 
 	// durable mailbox / jobs
-	dbOnce             sync.Once
-	store              *dispatch.Store
-	dbErr              error
+	storeMu            sync.Mutex
+	store              *dispatch.Store // nil until db opens it; the app loop may read it without storeMu
+	storeErr           error           // why it is not open; a retry is running
+	storeStop          chan struct{}   // ends that retry
+	storeClosed        bool
+	storeStartup       storeStartup
+	openStore          func(string) (*dispatch.Store, error) // tests replace dispatch.Open
 	mailCh             chan mailWrite
 	mailWG             sync.WaitGroup
 	mailQueryMu        sync.Mutex
@@ -257,6 +261,7 @@ type Server struct {
 	ledgerQueue    []ledgerWrite
 	ledgerRunning  bool
 	ledgerIdle     chan struct{}
+	ledgerMissed   map[int]ledgerWrite // latest failed write per pane while the database is not open
 	ledgerWG       sync.WaitGroup
 	ledgerCancel   context.CancelFunc
 	ledgerGiveUpAt time.Time
@@ -690,7 +695,11 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 		return store.ReservedPaneIDs(s.session)
 	}
 	st := model.NewWithPaneReservations(cwd, 120, 40, reservations)
-	s.app = tui.NewApp(st, sup, &clientSink{s: s}, cwd)
+	app := tui.NewApp(st, sup, &clientSink{s: s}, cwd)
+	// A retry of the database open may already be running and looks for the app.
+	s.storeMu.Lock()
+	s.app = app
+	s.storeMu.Unlock()
 	s.app.SetServerUI()
 	s.app.SetMachineCatalog(filepath.Join(api.SessionDir(s.session), "machines.json"))
 	if s.cfgError != "" {
@@ -872,9 +881,14 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 	// never been created there is nothing to seed, abort, or flush, so skip
 	// them to keep the engine (and its memory) out of the process.
 	if dispatch.DBExists(s.session) {
-		s.seedJobSeq()
-		if imported == nil {
-			s.abortOrphanedJobs()
+		if store, err := s.db(); err != nil {
+			s.deferStoreStartup(func(d *storeStartup) { d.jobs, d.abortJobs = true, imported == nil })
+			s.reportStoreOpen(fmt.Sprintf("データベースを開けません。開けるまで自動で試します: %v", err), "error")
+		} else {
+			s.seedJobSeq(store)
+			if imported == nil {
+				s.abortOrphanedJobs()
+			}
 		}
 		s.app.Do(func() {
 			s.flushAllMail()
