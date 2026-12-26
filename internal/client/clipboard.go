@@ -28,6 +28,7 @@ type clipboardItem struct {
 	paste       bool
 	action      string
 	actionIndex int
+	pane        int // held input: the pane on the screen when it was typed
 }
 
 type clipboardPaste struct{ held []clipboardItem }
@@ -137,7 +138,7 @@ func (m *machineClient) startClipboardPaste(id string) error {
 				if textOnly {
 					sendErr = m.sendModalPaste(id, text)
 				} else {
-					sendErr = connection.enqueue(msg{Type: "input", Data: base64.StdEncoding.EncodeToString(data)})
+					sendErr = m.sendInput(id, data)
 				}
 				if sendErr != nil {
 					m.notify(sendErr.Error())

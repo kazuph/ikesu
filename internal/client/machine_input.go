@@ -637,15 +637,11 @@ func contains(x, y, w, h, px, py int) bool { return px >= x && py >= y && px < x
 
 func (m *machineClient) sendInput(id string, data []byte) error {
 	e := m.endpoints[id]
-	if id == "local" && e.restarting {
-		e.restartHeld = append(e.restartHeld, clipboardItem{data: append([]byte(nil), data...)})
-		return nil
-	}
 	if e.paste != nil {
 		e.paste.held = append(e.paste.held, clipboardItem{data: append([]byte(nil), data...)})
 		return nil
 	}
-	if e.connection == nil {
+	if e.holdInput(clipboardItem{data: data}) || e.connection == nil {
 		return nil
 	}
 	return e.connection.enqueue(msg{Type: "input", Data: base64.StdEncoding.EncodeToString(data)})

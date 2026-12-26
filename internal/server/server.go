@@ -71,6 +71,8 @@ type clientMsg struct {
 	InputClient           string                               `json:"input_client,omitempty"`
 	ProcessedInput        uint64                               `json:"processed_input,omitempty"`
 	EndPrefix             bool                                 `json:"end_prefix,omitempty"`
+	InputHeld             bool                                 `json:"input_held,omitempty"`
+	TargetPane            int                                  `json:"target_pane,omitempty"` // a held key goes to this pane or nowhere
 	Notification          *endpoint.Notification               `json:"notification,omitempty"`
 	endpoint.Peer
 	Available           int                          `json:"available_generation,omitempty"`
@@ -313,6 +315,11 @@ type clientConn struct {
 	viewer         *tui.Viewer
 	inputClient    string // display client identity for InputOrderMethod; "" without it
 	available      int
+	holdsInput     bool          // the display answers "input_hold"
+	heldAnswer     chan struct{} // app loop; tells the waiting handoff
+	unanswered     int           // app loop; an answer to an earlier handoff does not count
+	inputHeld      bool          // app loop; the answer came before the handoff
+	heldRefused    bool          // app loop; no more held keys: a line with a hole is worse than none
 	conn           net.Conn
 	wmu            sync.Mutex
 	id             int
@@ -1007,7 +1014,7 @@ func (s *Server) detachClient(c *clientConn, reason string) <-chan struct{} {
 // and detaches without waiting. flushClosedClients waits for the writes.
 func (s *Server) closeClientsAsync(kind string) {
 	for _, c := range s.displayClients() {
-		c.post(clientMsg{Type: kind})
+		c.post(clientMsg{Type: kind, InputHeld: c.inputHeld})
 		ch := s.dropConnAsync(c)
 		s.mu.Lock()
 		s.closedPumps = append(s.closedPumps, ch)
@@ -1173,6 +1180,8 @@ func (s *Server) attach(conn net.Conn) {
 			c.inputClient = hello.InputClient
 			c.viewer.RecordInput(s.app, hello.InputSequence)
 		}
+		c.holdsInput = endpoint.Allows(available, 1, hello.Methods, endpoint.InputHeldMessage) &&
+			endpoint.Allows(available, 1, s.endpointPeer.Methods, endpoint.InputHeldMessage)
 		if endpoint.Allows(available, 1, hello.Methods, endpoint.OpenLinkMessage) &&
 			endpoint.Allows(available, 1, s.endpointPeer.Methods, endpoint.OpenLinkMessage) {
 			c.viewer.SetLinkOpener(func(url string) error {
@@ -1475,6 +1484,14 @@ func (s *Server) attach(conn net.Conn) {
 			if m.Rendered != nil {
 				s.app.Do(func() { c.viewer.Rendered(s.app, *m.Rendered, m.FocusEpoch) })
 			}
+		case endpoint.InputHeldMessage:
+			s.app.Do(func() {
+				if c.unanswered--; c.unanswered == 0 {
+					c.viewer.ReleaseHeldKeys(s.app) // what a pane accepted is carried over
+					c.inputHeld = true
+					c.heldAnswer <- struct{}{}
+				}
+			})
 		case "input", "paste":
 			m, pendingInput, bufferedInputErr = bufferedMotions(rd, m)
 			s.viewerInput(c, m)

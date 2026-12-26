@@ -5,6 +5,7 @@ import (
 	"github.com/kazuph/ikesu/internal/childenv"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -23,6 +24,31 @@ func (a *App) prefixMatches(k uv.Key) bool {
 	chord, err := config.ParseChord(spec)
 	return err == nil && chord.Match(k, false)
 }
+
+// plainInput reports that a typed character goes to the focused pane: no
+// prefix, menu, dialog or mode takes it (see handleKey).
+func (a *App) plainInput() bool {
+	return !a.prefix && !a.resizeMode && !a.workspaceNavigate && a.sidebarHeadingFocus == "" && !(a.st.Mobile() && a.mobileSwitcher) &&
+		a.cm == nil && a.popupCopy == nil && a.menu == nil && a.settings == nil && a.help == nil && a.dialog == nil && a.navigator == nil && a.prune == nil
+}
+
+// shortcut reports the prefix or a key configuredKey takes without it.
+func (a *App) shortcut(k uv.Key) bool {
+	var specs []string
+	for _, binding := range a.sidebarConfig.Keys.Command {
+		specs = append(specs, binding.Key)
+	}
+	for name := range config.ActionDefaults {
+		if !strings.HasPrefix(name, "navigate_") {
+			specs = append(specs, a.sidebarConfig.ActionBindings(name)...)
+		}
+	}
+	return a.prefixMatches(k) || slices.ContainsFunc(specs, func(spec string) bool {
+		chord, err := config.ParseChord(spec)
+		return spec != "" && err == nil && chord.Match(k, false)
+	})
+}
+
 func (a *App) configuredKey(k uv.Key, prefix bool) bool {
 	// Explicit custom commands take precedence over the built-in action using
 	// the same chord (the user's prefix+g intentionally replaces goto).

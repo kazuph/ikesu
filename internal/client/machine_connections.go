@@ -314,6 +314,7 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 			fmt.Fprintln(m.out, "ikesu:", event.err)
 			return pumpRejected, true
 		}
+		m.holdDisconnected(e)
 		if e.connection != nil {
 			m.idleDisconnect(event.id, event.err)
 			m.pruneDisconnect(event.id)
@@ -537,29 +538,13 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 		if event.id == "local" && e.restarting {
 			e.restarting = false
 			e.resumeInput = false
-			pending := e.restartInput
-			e.restartInput = nil
-			held := e.restartHeld
-			e.restartHeld = nil
-			if len(pending) > 0 {
-				if err := m.sendInput(event.id, pending); err != nil {
-					m.fail(event.id, err)
-				}
-			}
-			for _, item := range held {
-				var err error
-				if item.action != "" {
-					err = m.sendKeyAction(event.id, item.data, item.action, item.actionIndex)
-				} else {
-					err = m.sendInput(event.id, item.data)
-				}
-				if err != nil {
-					m.fail(event.id, err)
-					break
-				}
-			}
 			if e.upgradePending && !e.upgradeRetryAt.IsZero() && e.connection != nil {
 				m.checkUpgrade(e.attempt)
+			}
+		}
+		if e.hold != nil && e.hold.restarted && e.connection != nil {
+			if err := m.endHold(event.id); err != nil {
+				m.fail(event.id, err)
 			}
 		}
 	case endpoint.GraphicsFileMessage, endpoint.GraphicsRetiredMessage:
@@ -680,9 +665,31 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 			return pumpDone, true
 		}
 		m.fail(event.id, errors.New("server exited"))
+	case "input_hold":
+		if e.hold == nil { // else the server is replaced again before it got the keys
+			e.hold = &inputHold{expires: time.Now().Add(inputHoldLimit)}
+		}
+		e.hold.asked, e.hold.restarted = true, false
+		if err := e.connection.enqueue(msg{Type: endpoint.InputHeldMessage}); err != nil {
+			m.fail(event.id, err)
+		}
+	case "input_resume":
+		e.hold.drop(!message.InputHeld)
+		if err := m.endHold(event.id); err != nil {
+			m.fail(event.id, err)
+		}
+		_ = m.paint()
 	case "restart":
 		if event.id == "local" {
 			e.restarting = true
+			if e.hold == nil { // an older server: it may have left keys unread
+				e.hold = &inputHold{expires: time.Now().Add(inputHoldLimit)}
+				m.notify(endpoint.HeldInputLost)
+			}
+		}
+		if e.hold != nil {
+			e.hold.drop(e.hold.asked && !message.InputHeld)
+			e.hold.restarted = true
 		}
 		m.fail(event.id, errors.New("server restarting"))
 	case "error":
@@ -760,6 +767,7 @@ func (m *machineClient) fail(id string, err error) {
 }
 
 func (m *machineClient) failAt(id string, err error, now time.Time) {
+	m.holdDisconnected(m.endpoints[id])
 	m.idleDisconnect(id, err)
 	m.pruneDisconnect(id)
 	m.runawayDisconnect(id)

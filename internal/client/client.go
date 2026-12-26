@@ -76,6 +76,8 @@ type msg struct {
 	InputClient           string                 `json:"input_client,omitempty"`
 	ProcessedInput        uint64                 `json:"processed_input,omitempty"`
 	EndPrefix             bool                   `json:"end_prefix,omitempty"`
+	InputHeld             bool                   `json:"input_held,omitempty"`
+	TargetPane            int                    `json:"target_pane,omitempty"` // a held key goes to this pane or nowhere
 	Notification          *endpoint.Notification `json:"notification,omitempty"`
 	endpoint.Peer
 	Available           int                       `json:"available_generation,omitempty"`

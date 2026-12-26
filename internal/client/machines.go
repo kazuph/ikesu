@@ -67,8 +67,9 @@ type managedEndpoint struct {
 	upgradePending           bool
 	upgradeRetryAt           time.Time
 	resumeInput              bool
-	restartInput             []byte
-	restartHeld              []clipboardItem
+	hold                     *inputHold
+	shownPane                int    // the focused pane of the last frame written
+	heldSent                 uint64 // the last held key sent after a replacement
 }
 
 type endpointEvent struct {
@@ -250,7 +251,7 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 	if len(settings.retryLocal) != 0 {
 		m.endpoints["local"].restarting = true
 		m.endpoints["local"].resumeInput = true
-		m.endpoints["local"].restartInput = settings.retryLocal
+		m.endpoints["local"].hold = &inputHold{expires: time.Now().Add(inputHoldLimit), restarted: true, items: []clipboardItem{{data: settings.retryLocal}}}
 		settings.retryLocal = nil
 	}
 	m.held = settings.retryHeld
@@ -346,7 +347,6 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 			}
 			settings.retryHeld = append(settings.retryHeld, readerState.unsent...)
 			readerState.unsent = nil
-			settings.retryLocal = append(settings.retryLocal, m.endpoints["local"].restartInput...)
 		}
 	}()
 	winch := make(chan os.Signal, 4)
@@ -554,6 +554,9 @@ func (m *machineClient) nextDeadline() time.Time {
 		include(e.retry.next)
 		include(m.resourcesDeadline(e))
 		include(e.upgradeRetryAt)
+		if e.hold != nil && len(e.hold.items) != 0 {
+			include(e.hold.expires)
+		}
 		if id != "local" {
 			include(e.autoDisconnectDeadline(autoDisconnectAfter))
 		}
@@ -614,6 +617,9 @@ func (m *machineClient) advance(now time.Time) {
 	}
 	autoDisconnectAfter := m.autoDisconnectAfter()
 	for id, e := range m.endpoints {
+		if e.hold != nil {
+			e.hold.drop(!now.Before(e.hold.expires))
+		}
 		if e.autoDisconnected {
 			continue
 		}

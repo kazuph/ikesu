@@ -291,6 +291,7 @@ func (m *machineClient) paint() error {
 		m.nativePanes.Forget()
 		return err
 	}
+	e.shownPane = in.State.FocusedManagedPane()
 	if err := m.writeNativeMenu(in); err != nil {
 		return err
 	}
