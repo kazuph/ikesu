@@ -35,7 +35,7 @@ func TestShellRuntimeHelper(t *testing.T) {
 	}
 	for n, arg := range args {
 		if arg == "--via" && n+1 < len(args) && args[n+1] == "bash-debug" {
-			i := ReadShellVariables(Input{Cwd: os.Getenv("IKESU_RUNTIME_ROOT"), Env: EnvMap(os.Environ()), LineVia: via}, os.Stdin, slices.Contains(args, "--snapshot-end"))
+			i := ReadShellVariables(Input{Cwd: os.Getenv("IKESU_RUNTIME_ROOT"), Env: EnvMap(os.Environ()), LineVia: via}, os.Stdin, slices.Contains(args[:len(args)-1], "--snapshot-end"))
 			if !AuthorizeLine(Config{}, i.Cwd, i, args[len(args)-1], os.Stderr, nil) {
 				os.Exit(1)
 			}
@@ -448,7 +448,7 @@ func TestBashRuntimeClearsInternalERR(t *testing.T) {
 				}
 				return strings.Replace(input, before, after, 1)
 			}
-			observedPayload := replaceOnce(string(payload), "   builtin compgen -v", "   "+probe("snapshot")+"\n   builtin compgen -v")
+			observedPayload := replaceOnce(string(payload), "    { builtin compgen -v", "    "+probe("snapshot")+"\n    { builtin compgen -v")
 			observedPayload = replaceOnce(observedPayload, "\n   IKESU_GUARD_MARKER=", "\n   "+probe("decision")+"\n   IKESU_GUARD_MARKER=")
 			payloadPath := filepath.Join(root, "observed-payload")
 			if err := os.WriteFile(payloadPath, []byte(observedPayload), 0600); err != nil {
@@ -566,7 +566,7 @@ func testBashRuntimePipefailWithUnreadSnapshot(t *testing.T, shell string) {
 				t.Fatal(err)
 			}
 			startup := a.bashStartup(filepath.Dir(a.RuntimePath()))
-			right := a.identity() + " builtin exec " + quote(a.RuntimePath()) + ` guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" -- "$1"`
+			right := a.identity() + " builtin exec " + quote(a.RuntimePath()) + ` guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" --snapshot-end nul -- "$1"`
 			if strings.Count(startup, right) != 1 {
 				t.Fatal("could not locate snapshot consumer")
 			}

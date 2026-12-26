@@ -92,21 +92,27 @@ func TestBashRuntimeSnapshotCutStops(t *testing.T) {
 	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
-	const list, item, end = "builtin compgen -v |", `builtin declare -p "$_ikesu_guard_snapshot_name"`, `builtin printf '\0\n'`
-	for name, tc := range map[string]struct {
+	const list, end = "{ builtin compgen -v &&", `builtin printf '\0\n'`
+	const name, item = "IFS= builtin read -r _ikesu_guard_snapshot_name", `builtin declare -p "$_ikesu_guard_snapshot_name"`
+	const posix = "&& builtin printf .)"
+	for label, tc := range map[string]struct {
 		before, after string
 		runs          bool
 	}{
 		"unchanged":                 {list, list, true},
 		"a variable cannot be read": {item, `{ [[ $_ikesu_guard_snapshot_name != HOME ]] && ` + item + `; }`, false},
-		"list ends early":           {list, "{ builtin compgen -v; exit 9; } |", false},
+		"list ends early":           {list, "{ builtin compgen -v; exit 9;", false},
 		"writer ends early":         {item, `[[ $_ikesu_guard_snapshot_name != HOME ]] || exit 9; ` + item, false},
 		"writer is killed":          {item, `[[ $_ikesu_guard_snapshot_name != HOME ]] || /bin/sh -c 'kill -KILL $PPID'; ` + item, false},
 		"end is missing":            {end, "exit 0", false},
 		"older hook":                {end, "exit 0", true},
+		"reading names ends early":  {name, "{ [[ ${_ikesu_guard_snapshot_name-} != HOME ]] && " + name + "; }", false},
+		"no name is read":           {name, "builtin false", false},
+		"posix mode":                {posix, posix, true},
+		"posix value ends early":    {posix, ")", false},
 		"end is only text":          {end, `builtin printf '%s\n' '\0'`, false},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(label, func(t *testing.T) {
 			t.Parallel()
 			eachBash(t, func(t *testing.T, shell string) {
 				root := t.TempDir()
@@ -123,7 +129,7 @@ func TestBashRuntimeSnapshotCutStops(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				if name == "older hook" {
+				if label == "older hook" {
 					current := env["BASH_ENV"] + ".current"
 					replace(current, " --snapshot-end nul", "", current)
 				}
@@ -132,6 +138,9 @@ func TestBashRuntimeSnapshotCutStops(t *testing.T) {
 				replace(env["BASH_ENV"], `source "$_ikesu_guard_generation/bash-env.current"`, "source "+quote(payload), loader)
 				env["BASH_ENV"] = loader
 				script := "nul=$'nul\\n\\\\0\\n'\nset -e\ncommand true \"$nul\" \"$HOME\"\nprintf done > result\n"
+				if strings.HasPrefix(label, "posix") {
+					script = "set -o posix\n" + script
+				}
 				output, err := runGuardPipeScript(t, root, shell, environment(env), script)
 				_, statErr := os.Stat(filepath.Join(root, "result"))
 				if ran := err == nil && statErr == nil; ran != tc.runs {

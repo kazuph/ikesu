@@ -111,7 +111,7 @@ func TestBashRuntimeSnapshotMatchesShell(t *testing.T) {
 					t.Fatal(err)
 				}
 				startup := a.bashStartup(filepath.Dir(a.RuntimePath()))
-				check := a.identity() + " builtin exec " + quote(a.RuntimePath()) + ` guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" -- "$1"`
+				check := a.identity() + " builtin exec " + quote(a.RuntimePath()) + ` guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" --snapshot-end nul -- "$1"`
 				if strings.Count(startup, check) != 1 {
 					t.Fatal("could not locate the check")
 				}

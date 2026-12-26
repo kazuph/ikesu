@@ -116,6 +116,8 @@ _ikesu_guard_debug() {
   # are shell functions. Both values only add checks.
   # The snapshot starts before the exports, so it does not list them. It ends
   # with a NUL line once every variable was written; no variable can hold a NUL.
+  # Bash takes a failed read for the end of the data, so the list of names and
+  # the kept posix value each end with a dot that must arrive.
   # The check stops the shell when that line is missing. It learns to expect one
   # from its arguments, which no variable of the script can change.
   # Bash 3.2 needs "(pattern)" and no quote in a comment inside $(...), and
@@ -125,7 +127,15 @@ _ikesu_guard_debug() {
   { _ikesu_guard_started=$(
    builtin trap - ERR
    set +o functrace
-   if [[ -o posix ]]; then _ikesu_guard_posix=$(builtin declare -p POSIXLY_CORRECT); set +o posix; fi
+   if [[ -o posix ]]; then
+    _ikesu_guard_posix=$({ builtin declare -p POSIXLY_CORRECT || [[ -z ${POSIXLY_CORRECT+x} ]]; } && builtin printf .)
+    [[ $_ikesu_guard_posix == *. ]] || {
+     builtin printf "❌ 実行を停止しました: シェルの変数が最後まで届かず、判定できませんでした。もう一度実行してください。\n" >&2; exit 1
+    }
+    _ikesu_guard_posix=${_ikesu_guard_posix%%.}
+    _ikesu_guard_posix=${_ikesu_guard_posix%%$'\n'}
+    set +o posix
+   fi
    builtin printf started
    [[ $_ikesu_guard_out != 1 ]] || _ikesu_guard_out=9
    {
@@ -136,13 +146,14 @@ _ikesu_guard_debug() {
    builtin trap '' PIPE
    [[ -z $_ikesu_guard_posix ]] || set -o posix
    if [[ ${2-} == force ]] || _ikesu_guard_reads_variables "$1"; then
-    builtin compgen -v | while IFS= builtin read -r _ikesu_guard_snapshot_name; do
+    { builtin compgen -v && builtin printf ".\n"; } | { while IFS= builtin read -r _ikesu_guard_snapshot_name; do
+     [[ $_ikesu_guard_snapshot_name != . ]] || exit 0
      case "$_ikesu_guard_snapshot_name:$_ikesu_guard_posix" in
       (_ikesu_guard_*) continue;;
       (POSIXLY_CORRECT:?*) builtin printf "%%s\n" "$_ikesu_guard_posix" || exit 1; continue;;
      esac
      builtin declare -p "$_ikesu_guard_snapshot_name" || exit 1
-    done
+    done; exit 1; }
     [[ ${PIPESTATUS[0]} == 0 && ${PIPESTATUS[1]} == 0 ]] || exit 1
    fi 2>/dev/null
    builtin printf '\0\n'
