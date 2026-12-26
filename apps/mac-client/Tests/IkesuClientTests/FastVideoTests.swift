@@ -220,26 +220,25 @@ final class FastVideoTests: XCTestCase {
         await until('fast', () => v.srcObject && v.readyState >= 3 && !v.seeking && v.currentTime > 0.5);
         const real = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
         const seeking = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'seeking');
-        const moves = [];
+        const moves = [], times = [];
         let hung = true;
         v.pause();
         Object.defineProperty(v, 'seeking', { configurable: true, get: () => hung || seeking.get.call(v) });
-        Object.defineProperty(v, 'currentTime', { configurable: true, get: () => real.get.call(v), set: t => { moves.push(t); if (moves.length === 5) hung = false; real.set.call(v, t); } });
+        Object.defineProperty(v, 'currentTime', { configurable: true, get: () => real.get.call(v), set: t => { moves.push(t); times.push(performance.now()); if (moves.length === 5) hung = false; real.set.call(v, t); } });
         v.addEventListener('seeked', ev => { if (hung) ev.stopImmediatePropagation(); }, { capture: true });
         v.currentTime = 12;
         await until('moved twice more', () => moves.length === 3);
         // The next wait there is four seconds; somewhere else it is one again.
-        const at = performance.now();
         v.currentTime = 20;
         await until('moved at the new place', () => moves.length === 5 && !v.seeking);
-        const took = performance.now() - at;
         await sleep(2500);
-        return [took, ...moves];
+        return [times[2] - times[1], times[4] - times[3], ...moves];
         """, contentWorld: .page) as? [Double]
         let values = try XCTUnwrap(result)
-        XCTAssertLessThan(values[0], 3000, "\(values)")
-        XCTAssertEqual(values.count, 6, "\(values)")
-        for (move, place) in zip(values.dropFirst(), [12, 12.01, 12.02, 20, 20.01]) {
+        XCTAssertGreaterThan(values[0], 1900, "\(values)")
+        XCTAssertLessThan(values[1], 3000, "\(values)")
+        XCTAssertEqual(values.count, 7, "\(values)")
+        for (move, place) in zip(values.dropFirst(2), [12, 12.01, 12.02, 20, 20.01]) {
             XCTAssertEqual(move, place, accuracy: 0.004, "\(values)")
         }
     }
