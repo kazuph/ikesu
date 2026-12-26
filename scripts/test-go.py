@@ -112,7 +112,8 @@ class OwnedProcesses:
             except (OSError, ValueError):
                 pass
             command = ps('-p', str(pid), '-o', 'comm=').strip()
-            if command:
+            # launchd starts the system's own services at any time.
+            if command and not command.startswith(('/System/', '/usr/libexec/')):
                 listed.append(dict(pid=pid, started=list(started), executable=command))
         return listed
 
