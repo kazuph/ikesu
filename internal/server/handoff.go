@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/childenv"
+	"github.com/kazuph/ikesu/internal/dispatch"
 	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/guard"
 	"github.com/kazuph/ikesu/internal/runtime"
 	"github.com/kazuph/ikesu/internal/tui"
 	"golang.org/x/sys/unix"
+	"io/fs"
 	"maps"
 	"net"
 	"os"
@@ -169,6 +171,11 @@ func validateHandoffStorage(fd int) error {
 	return nil
 }
 
+func missing(path string) bool {
+	_, err := os.Stat(path)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
 // The app loop remains frozen during the transaction. The retiring server
 // owns its descriptors until the importer has accepted state and started.
 func (s *Server) liveHandoff(ctx context.Context, req *api.Request) api.Response {
@@ -180,6 +187,11 @@ func (s *Server) liveHandoff(ctx context.Context, req *api.Request) api.Response
 		return api.Failure(req.ID, "handoff_failed", "handoff already in progress")
 	}
 	defer s.handoffMu.Unlock()
+	if path := dispatch.DBPath(s.session); !missing(path) {
+		if _, err := s.db(); err != nil { // the next server would run without its sessions, jobs and mail
+			return api.Failure(req.ID, "handoff_failed", fmt.Sprintf("the database does not open: %v. Release its lock or repair its permissions, then try again. If the file is damaged, move %s and its -wal and -shm files away: the history in it is lost, the panes stay", err, path))
+		}
+	}
 	if err := s.pausePluginWorker(); err != nil {
 		return api.Failure(req.ID, "handoff_failed", err.Error())
 	}

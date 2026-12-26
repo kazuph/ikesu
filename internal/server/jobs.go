@@ -41,15 +41,21 @@ func (j *jobProcsT) nextID() string {
 	return fmt.Sprintf("j%04d", j.seq)
 }
 
+func (j *jobProcsT) unseeded() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.seq == 0
+}
+
 func (s *Server) seedJobSeq() {
 	store, err := s.db()
 	if err != nil {
 		return
 	}
-	max, err := store.MaxJobSeq()
+	last, err := store.MaxJobSeq()
 	if err == nil {
 		s.jobProcs.mu.Lock()
-		s.jobProcs.seq = int(max)
+		s.jobProcs.seq = max(s.jobProcs.seq, int(last))
 		s.jobProcs.mu.Unlock()
 	}
 }
@@ -123,6 +129,9 @@ func (s *Server) runStartJob(id string, p api.RunStartParams, upgrade bool, brid
 		return api.Failure(id, api.ErrJobStore, err.Error())
 	}
 	cmdText := strings.Join(p.Argv, " ")
+	if s.jobProcs.unseeded() { // the database did not open at startup
+		s.seedJobSeq()
+	}
 	jobID := s.jobProcs.nextID()
 	logPath := s.jobLogPath(jobID, label)
 	if upgrade {

@@ -210,7 +210,6 @@ type Server struct {
 	// durable mailbox / jobs
 	dbOnce             sync.Once
 	store              *dispatch.Store
-	dbErr              error
 	mailCh             chan mailWrite
 	mailWG             sync.WaitGroup
 	mailQueryMu        sync.Mutex

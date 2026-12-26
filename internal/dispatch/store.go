@@ -254,12 +254,61 @@ type PaneSession struct {
 type Store struct {
 	db *sqlite3.Conn
 	mu sync.Mutex
+
+	path     string // set while EnsureOpen may open it
+	openErr  error  // of the last attempt, at failedAt
+	failedAt time.Time
+}
+
+// The first attempt waits for a lock like every later statement. The next ones
+// run on every use, also in the app loop: they wait only for a moment, and not
+// more often than reopenPause.
+var openWait, reopenWait, reopenPause = 5 * time.Second, 100 * time.Millisecond, time.Second
+
+// Later returns a store that EnsureOpen opens. Until then its methods fail.
+func Later(path string) *Store { return &Store{path: path} }
+
+// EnsureOpen opens the store unless it is open. A failure is not final: a later
+// use tries again. One caller opens it, the others wait for the result.
+func (s *Store) EnsureOpen() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db != nil {
+		return nil
+	}
+	if s.path == "" {
+		return errStoreClosed
+	}
+	wait := openWait
+	if s.openErr != nil {
+		if wait = reopenWait; time.Since(s.failedAt) < reopenPause {
+			return s.openErr
+		}
+	}
+	opened, err := open(s.path, wait)
+	if s.openErr, s.failedAt = err, time.Now(); err != nil {
+		return err
+	}
+	s.db = opened.db
+	return nil
+}
+
+// Opened reports whether the store can be used now, without trying to open it.
+func (s *Store) Opened() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.db != nil
 }
 
 // Open opens the database read-write, creating it (and its directory)
 // when absent. WAL mode, a 5 s busy timeout, and synchronous=NORMAL keep
 // concurrent readers fast and safe.
-func Open(path string) (*Store, error) {
+func Open(path string) (*Store, error) { return open(path, openWait) }
+
+func open(path string, wait time.Duration) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
@@ -273,13 +322,13 @@ func Open(path string) (*Store, error) {
 		conn.Close()
 		return nil, err
 	}
-	if err := conn.Exec("PRAGMA busy_timeout=5000"); err != nil {
+	if err := conn.BusyTimeout(wait); err != nil {
 		return fail(err)
 	}
 	if err := conn.Exec("PRAGMA synchronous=NORMAL"); err != nil {
 		return fail(err)
 	}
-	if err := enableWAL(conn); err != nil {
+	if err := enableWAL(conn, wait); err != nil {
 		return fail(err)
 	}
 	if err := conn.Exec(schemaSQL); err != nil {
@@ -301,6 +350,9 @@ func Open(path string) (*Store, error) {
 		return fail(err)
 	}
 	if err := s.MigrateJobRecipients(); err != nil {
+		return fail(err)
+	}
+	if err := conn.BusyTimeout(openWait); err != nil {
 		return fail(err)
 	}
 	return s, nil
@@ -334,20 +386,16 @@ func (s *Store) SetLedgerBusyTimeout(timeout time.Duration) error {
 	return s.db.BusyTimeout(timeout.Truncate(time.Millisecond))
 }
 
-// walBusyWait is how long enableWAL keeps retrying; it matches the
-// busy_timeout set in Open.
-const walBusyWait = 5 * time.Second
-
 // enableWAL switches the database to WAL mode. When several processes
 // create the same new database at once (a server and a CLI starting a new
 // session), SQLite reports "database is locked" for the switch without
 // waiting for busy_timeout. The switch is therefore retried every 5 ms; no
-// new attempt starts once walBusyWait has passed since the first one. An
-// attempt already running may still wait inside SQLite, so walBusyWait is
+// new attempt starts once wait has passed since the first one. An
+// attempt already running may still wait inside SQLite, so wait is
 // the retry window, not a hard limit on the whole call. Any other error is
 // returned at once.
-func enableWAL(conn *sqlite3.Conn) error {
-	deadline := time.Now().Add(walBusyWait)
+func enableWAL(conn *sqlite3.Conn, wait time.Duration) error {
+	deadline := time.Now().Add(wait)
 	for {
 		err := conn.Exec("PRAGMA journal_mode=WAL")
 		if err == nil || !errors.Is(err, sqlite3.BUSY) || time.Now().After(deadline) {
@@ -393,6 +441,7 @@ func (s *Store) DataVersion() (int64, error) {
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.path = "" // for good
 	if s.db == nil {
 		return nil
 	}
