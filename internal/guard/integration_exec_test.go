@@ -11,6 +11,7 @@ import (
 )
 
 func TestIntegratedGuardExecHelper(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("IKESU_TEST_INTEGRATED_EXEC") != "1" {
 		return
 	}

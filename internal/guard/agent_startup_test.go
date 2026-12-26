@@ -12,6 +12,7 @@ import (
 )
 
 func TestSharedAgentGuardEnforcesToolShell(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	for _, tc := range []struct{ name, shell string }{{"codex", "/bin/zsh"}, {"pi", "/bin/bash"}, {"agy", "/bin/zsh"}, {"gemini", "/bin/bash"}, {"claude", "/bin/zsh"}} {
@@ -61,6 +62,7 @@ exec `+tc.shell+` -c '/bin/rm "$IKESU_RUNTIME_ROOT/home/../victim"; touch after'
 }
 
 func TestSharedAgentStartup(t *testing.T) {
+	// Not parallel: it relies on real time or a per-user limit that other tests would disturb.
 	d := t.TempDir()
 	bin := filepath.Join(d, ".local/bin")
 	if err := os.MkdirAll(bin, 0700); err != nil {
