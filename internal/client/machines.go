@@ -104,6 +104,7 @@ type pendingMachine struct {
 
 type machineClient struct {
 	pasteAt            [4]any // the machine, its connection and its hold when the paste began
+	pastePane, pasteTo int    // the pane then, -1 for none; the pane it must go to, 0 as usual
 	playing            map[int]bool
 	runawayOpen        runawaySelection
 	runawayInspect     runawaySelection

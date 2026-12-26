@@ -1,6 +1,8 @@
 package server
 
 import (
+	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,12 +16,20 @@ import (
 )
 
 // recordingPane runs a program that writes what it reads to a file, with the
-// given terminal modes set.
+// given terminal modes set. The shell shows the command first, so its text must
+// not contain the marker.
 func recordingPane(t *testing.T, dir, pane, modes string) func() string {
 	t.Helper()
 	file := filepath.Join(teststate.TempDir(t), "typed")
-	apiOK(t, dir, api.MethodPaneSendInput, api.PaneSendInputParams{PaneID: pane, Text: "stty raw -echo; printf '" + modes + "READY'; cat > '" + file + "'\r"}, nil)
-	waitRead(t, dir, pane, "READY")
+	apiOK(t, dir, api.MethodPaneSendInput, api.PaneSendInputParams{PaneID: pane, Text: "stty raw -echo; printf '" + modes + "REC%s' READY; cat > '" + file + "'\r"}, nil)
+	waitRead(t, dir, pane, "RECREADY")
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(file); err == nil {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+	}
 	return func() string {
 		data, err := os.ReadFile(file)
 		if err != nil {
@@ -147,6 +157,24 @@ func TestOlderDisplayIsToldAboutTheReplacement(t *testing.T) {
 	}
 	if !told {
 		t.Fatal("the display is not told")
+	}
+}
+
+// A display that has just connected has no viewer yet.
+func TestReplacementClosesAConnectionWithoutAViewer(t *testing.T) {
+	ours, theirs := net.Pipe()
+	defer theirs.Close()
+	c := &clientConn{conn: ours}
+	s := &Server{clients: map[*clientConn]bool{c: true}}
+	s.closeClientsAsync("restart")
+	for in := json.NewDecoder(theirs); ; {
+		var message clientMsg
+		if err := in.Decode(&message); err != nil {
+			t.Fatal(err)
+		}
+		if message.Type == "restart" {
+			return
+		}
 	}
 }
 
