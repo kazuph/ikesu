@@ -3615,6 +3615,13 @@
       },
       {
         "kind": "discarded-error",
+        "path": "internal/guard/pipe_deadlock_test.go",
+        "decl": "runInGroup",
+        "ordinal": 1,
+        "text": "syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)"
+      },
+      {
+        "kind": "discarded-error",
         "path": "internal/guard/process_substitution_test.go",
         "decl": "TestGuardProcessSubstitutionDoesNotPanicOrAllow",
         "ordinal": 1,
