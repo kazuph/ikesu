@@ -429,6 +429,7 @@ func (r *runner) guardCommand(a []string) int {
 	}
 	var argv []string
 	var shellPID string
+	snapshotEnd := false
 	after := false
 	for len(a) > 0 {
 		flag := a[0]
@@ -437,7 +438,7 @@ func (r *runner) guardCommand(a []string) int {
 			a = a[1:]
 			continue
 		}
-		option := flag == "--cwd" || flag == "--launch-dir" || flag == "--launch-cwd" || flag == "--via" || flag == "--shell-pid" && sub == "line" || flag == "--stdout-id" && (sub == "line" || sub == "exec")
+		option := flag == "--cwd" || flag == "--launch-dir" || flag == "--launch-cwd" || flag == "--via" || (flag == "--shell-pid" || flag == "--snapshot-end") && sub == "line" || flag == "--stdout-id" && (sub == "line" || sub == "exec")
 		if option && (sub == "check" || !after) {
 			if len(a) < 2 {
 				return usageErr(r, "guard option requires a value")
@@ -452,6 +453,11 @@ func (r *runner) guardCommand(a []string) int {
 				viaGiven = true
 			case "--shell-pid":
 				shellPID = a[1]
+			case "--snapshot-end":
+				if a[1] != "nul" {
+					return usageErr(r, "unknown guard snapshot end")
+				}
+				snapshotEnd = true
 			}
 			a = a[2:]
 			continue
@@ -472,7 +478,7 @@ func (r *runner) guardCommand(a []string) int {
 			i.LineVia = via
 		}
 		if via == "bash-debug" {
-			i = guard.ReadShellVariables(i, os.Stdin)
+			i = guard.ReadShellVariables(i, os.Stdin, snapshotEnd)
 			i = guard.WithShellPID(i, shellPID)
 		}
 		i.ShellParentDirenv = func() (string, string) { return guard.ShellParentDirenv(shellPID) }

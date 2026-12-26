@@ -16,12 +16,10 @@ const endedSnapshot = "declare -- HOME=\"/home/u\"\n" +
 	"declare -- quoted=$'a\\000\\n'\n" +
 	"declare -a list=([0]=\"x\" [1]=\"declare -- HOME=\\\"/evil\\\"\")\n"
 
-var snapshotEnds = map[string]string{"IKESU_GUARD_SNAPSHOT_END": "nul"}
-
 func TestReadShellVariablesNeedsTheEnd(t *testing.T) {
 	t.Parallel()
 	read := func(data string) Input {
-		return ReadShellVariables(Input{Env: snapshotEnds}, strings.NewReader(data))
+		return ReadShellVariables(Input{}, strings.NewReader(data), true)
 	}
 	whole := read(endedSnapshot + "\x00\n")
 	if want := WithShellVariables(Input{}, strings.NewReader(endedSnapshot)); whole.snapshotCut || !reflect.DeepEqual(whole.shellVariables, want.shellVariables) || !reflect.DeepEqual(whole.shellArrays, want.shellArrays) || whole.shellVariables["HOME"] != "/home/u" {
@@ -41,13 +39,15 @@ func TestReadShellVariablesNeedsTheEnd(t *testing.T) {
 		"text after the end": endedSnapshot + "\x00\ndeclare -- X=\"1\"\n",
 		"two ends":           endedSnapshot + "\x00\n\x00\n",
 		"end as text":        endedSnapshot + "\\0\n",
+		"end inside a line":  endedSnapshot + "declare -- X=abc\x00\n",
+		"end inside a quote": endedSnapshot + "declare -- X=\"abc\x00\n",
 	} {
 		if !read(data).snapshotCut {
 			t.Errorf("%s was accepted", name)
 		}
 	}
 	// A shell started under an older guard sends no end and does not say it does.
-	if old := ReadShellVariables(Input{}, strings.NewReader(endedSnapshot)); old.snapshotCut || old.shellVariables["HOME"] != "/home/u" {
+	if old := ReadShellVariables(Input{}, strings.NewReader(endedSnapshot), false); old.snapshotCut || old.shellVariables["HOME"] != "/home/u" {
 		t.Fatal("variables of an older hook were refused")
 	}
 }
@@ -64,17 +64,16 @@ func TestCutSnapshotStopsWithoutAsking(t *testing.T) {
 		t.Fatal(err)
 	}
 	i := Input{Cwd: root, Env: EnvMap(env)}
-	i.Env["IKESU_GUARD_SNAPSHOT_END"] = "nul"
 	asked := false
 	await := func(api.DecisionCreateParams, time.Duration) (api.Decision, error) {
 		asked = true
 		return api.Decision{}, nil
 	}
 	var out strings.Builder
-	if !AuthorizeLine(Config{}, root, ReadShellVariables(i, strings.NewReader("\x00\n")), "true", &out, await) {
+	if !AuthorizeLine(Config{}, root, ReadShellVariables(i, strings.NewReader("\x00\n"), true), "true", &out, await) {
 		t.Fatalf("a harmless line was stopped: %s", out.String())
 	}
-	if AuthorizeLine(Config{}, root, ReadShellVariables(i, strings.NewReader("declare -- X=\"1\"\n")), "true", &out, await) {
+	if AuthorizeLine(Config{}, root, ReadShellVariables(i, strings.NewReader("declare -- X=\"1\"\n"), true), "true", &out, await) {
 		t.Fatal("a line with cut variables was allowed")
 	}
 	if asked || !strings.Contains(out.String(), "最後まで届かず") {
@@ -93,17 +92,18 @@ func TestBashRuntimeSnapshotCutStops(t *testing.T) {
 	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
-	const list, item, end = "builtin compgen -v |", `builtin declare -p "$_ikesu_guard_snapshot_name" ||`, `builtin printf '\0\n'`
+	const list, item, end = "builtin compgen -v |", `builtin declare -p "$_ikesu_guard_snapshot_name"`, `builtin printf '\0\n'`
 	for name, tc := range map[string]struct {
 		before, after string
 		runs          bool
 	}{
 		"unchanged":                 {list, list, true},
-		"a variable cannot be read": {item, "builtin false ||", true},
+		"a variable cannot be read": {item, `{ [[ $_ikesu_guard_snapshot_name != HOME ]] && ` + item + `; }`, false},
 		"list ends early":           {list, "{ builtin compgen -v; exit 9; } |", false},
 		"writer ends early":         {item, `[[ $_ikesu_guard_snapshot_name != HOME ]] || exit 9; ` + item, false},
 		"writer is killed":          {item, `[[ $_ikesu_guard_snapshot_name != HOME ]] || /bin/sh -c 'kill -KILL $PPID'; ` + item, false},
 		"end is missing":            {end, "exit 0", false},
+		"older hook":                {end, "exit 0", true},
 		"end is only text":          {end, `builtin printf '%s\n' '\0'`, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -123,6 +123,10 @@ func TestBashRuntimeSnapshotCutStops(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
+				if name == "older hook" {
+					current := env["BASH_ENV"] + ".current"
+					replace(current, " --snapshot-end nul", "", current)
+				}
 				payload, loader := filepath.Join(root, "payload"), filepath.Join(root, "loader")
 				replace(env["BASH_ENV"]+".current", tc.before, tc.after, payload)
 				replace(env["BASH_ENV"], `source "$_ikesu_guard_generation/bash-env.current"`, "source "+quote(payload), loader)
@@ -139,4 +143,130 @@ func TestBashRuntimeSnapshotCutStops(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Whatever a script or the caller does with variables, the check still expects
+// the end, and a script that only uses such a name is not stopped.
+func TestBashRuntimeSnapshotEndCannotBeHidden(t *testing.T) {
+	t.Parallel()
+	binary := filepath.Join(t.TempDir(), "ikesu")
+	guardBinary(t, binary)
+	const name = "IKESU_GUARD_SNAPSHOT_END"
+	for label, tc := range map[string]struct {
+		lead string
+		env  map[string]string
+	}{
+		"other value":          {lead: name + "=old\nexport " + name + "\n"},
+		"readonly":             {lead: "readonly " + name + "=old\n"},
+		"readonly, posix mode": {lead: "set -o posix\nreadonly " + name + "=old\n"},
+		"readonly, strict":     {lead: "set -euo pipefail\nreadonly " + name + "=old\n"},
+		"name of the reason":   {env: map[string]string{"AI_GUARD_REQUEST_ENV_NAME": name, name: "理由"}},
+	} {
+		t.Run(label, func(t *testing.T) {
+			t.Parallel()
+			eachBash(t, func(t *testing.T, shell string) {
+				for _, cut := range []bool{false, true} {
+					root := t.TempDir()
+					env := EnvMap(prepareGuardOptionsFixture(t, root, binary, shell))
+					for key, value := range tc.env {
+						env[key] = value
+					}
+					if cut {
+						// The end is missing on the last check, as when the writer was
+						// killed: the lines that set the name were judged before.
+						current := env["BASH_ENV"] + ".current"
+						data, err := os.ReadFile(current)
+						if err != nil {
+							t.Fatal(err)
+						}
+						loader, err := os.ReadFile(env["BASH_ENV"])
+						if err != nil {
+							t.Fatal(err)
+						}
+						payload := filepath.Join(root, "payload")
+						if err := os.WriteFile(payload, []byte(strings.Replace(string(data), `builtin printf '\0\n'`, `case "$1" in (*HOME*) exit 0;; esac; builtin printf '\0\n'`, 1)), 0600); err != nil {
+							t.Fatal(err)
+						}
+						env["BASH_ENV"] = filepath.Join(root, "loader")
+						if err := os.WriteFile(env["BASH_ENV"], []byte(strings.Replace(string(loader), `source "$_ikesu_guard_generation/bash-env.current"`, "source "+quote(payload), 1)), 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					output, err := runGuardPipeScript(t, root, shell, environment(env), tc.lead+"command true \"$HOME\"\nprintf done > result\n")
+					_, statErr := os.Stat(filepath.Join(root, "result"))
+					if ran := err == nil && statErr == nil; ran == cut {
+						t.Fatalf("cut=%v ran=%v: %v\n%s", cut, ran, err, output)
+					}
+				}
+			})
+		})
+	}
+}
+
+// A variable that Bash lists but cannot print would stop every line, so none
+// of the kinds a script can make may be one.
+func TestBashRuntimeEveryVariableCanBeSent(t *testing.T) {
+	t.Parallel()
+	binary := filepath.Join(t.TempDir(), "ikesu")
+	guardBinary(t, binary)
+	eachBash(t, func(t *testing.T, shell string) {
+		for _, mode := range []string{"", "set -o posix\n", "set -euo pipefail\n", "set -x\n"} {
+			root := t.TempDir()
+			script := mode + `declare -a list; declare -i number; declare unset_name; readonly fixed=1; export exported
+empty=; lines=$'a\nb'; sparse[7]=x; gone=1; unset gone; bytes=$'\377\001'
+if [[ $BASH_VERSION == [5-9]* ]]; then declare -A map; declare -A full=([k]=v); declare -l lower=A; fi
+f() { local bare; local -i count; local -a items; local IFS=; command true "$HOME" "${empty}"; }
+f
+for i in 1; do command true "$lines" "${sparse[7]}"; done
+printf done > result
+`
+			output, err := runGuardPipeScript(t, root, shell, prepareGuardOptionsFixture(t, root, binary, shell), script)
+			if _, statErr := os.Stat(filepath.Join(root, "result")); err != nil || statErr != nil {
+				t.Errorf("%q: %v\n%s", mode, err, output)
+			}
+		}
+	})
+}
+
+// The check learns to expect the end from its arguments only: a variable set for
+// it would replace the script's own value of that name in the judgement.
+func TestBashHookAnnouncesSnapshotEndOutsideVariables(t *testing.T) {
+	t.Parallel()
+	binary := filepath.Join(t.TempDir(), "ikesu")
+	guardBinary(t, binary)
+	eachBash(t, func(t *testing.T, shell string) {
+		root := t.TempDir()
+		env := EnvMap(prepareGuardOptionsFixture(t, root, binary, shell))
+		hook, err := os.ReadFile(env["BASH_ENV"] + ".current")
+		if err != nil {
+			t.Fatal(err)
+		}
+		loader, err := os.ReadFile(env["BASH_ENV"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Record the environment the check starts with, just before it starts.
+		before, after, found := strings.Cut(string(hook), " guard line --via bash-debug ")
+		if !found {
+			t.Fatal("the hook starts no check")
+		}
+		start := strings.LastIndex(before, "\n") + 1
+		seen, payload := filepath.Join(root, "seen"), filepath.Join(root, "payload")
+		changed := before[:start] + "/usr/bin/env > " + quote(seen) + "\n" + before[start:] + " guard line --via bash-debug " + after
+		if err := os.WriteFile(payload, []byte(changed), 0600); err != nil {
+			t.Fatal(err)
+		}
+		env["BASH_ENV"] = filepath.Join(root, "loader")
+		if err := os.WriteFile(env["BASH_ENV"], []byte(strings.Replace(string(loader), `source "$_ikesu_guard_generation/bash-env.current"`, "source "+quote(payload), 1)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		output, err := runGuardPipeScript(t, root, shell, environment(env), "command true \"$HOME\"\n")
+		data, readErr := os.ReadFile(seen)
+		if err != nil || readErr != nil {
+			t.Fatalf("%v %v\n%s", err, readErr, output)
+		}
+		if strings.Contains(string(data), "SNAPSHOT_END") {
+			t.Fatalf("the check was started with:\n%s", data)
+		}
+	})
 }

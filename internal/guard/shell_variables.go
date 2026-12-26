@@ -14,17 +14,19 @@ import (
 // so no value can look like it, whatever a script puts in its variables.
 var snapshotEnd = []byte("\x00\n")
 
-// ReadShellVariables reads the variables the Bash hook sends. A hook that
-// closes them says so in the environment; a shell started under an older guard
-// does not, and is read as before. Variables that end early are not used at
-// all: a missing one would look unset, and AuthorizeLine stops the line.
-func ReadShellVariables(i Input, r io.Reader) Input {
-	if i.Env["IKESU_GUARD_SNAPSHOT_END"] != "nul" {
+// ReadShellVariables reads the variables the Bash hook sends. ended is the
+// --snapshot-end option of a hook that closes them; a shell started under an
+// older guard does not pass it, and is read as before. Variables that end early
+// are not used at all: a missing one would look unset, and AuthorizeLine stops
+// the line.
+func ReadShellVariables(i Input, r io.Reader, ended bool) Input {
+	if !ended {
 		return WithShellVariables(i, r)
 	}
 	data, err := io.ReadAll(r)
-	body, ended := bytes.CutSuffix(data, snapshotEnd)
-	if err != nil || !ended || bytes.IndexByte(body, 0) >= 0 {
+	body, complete := bytes.CutSuffix(data, snapshotEnd)
+	wholeLines := len(body) == 0 || body[len(body)-1] == '\n'
+	if err != nil || !complete || !wholeLines || bytes.IndexByte(body, 0) >= 0 {
 		i = WithShellVariables(i, bytes.NewReader(nil))
 		i.snapshotCut = true
 		return i

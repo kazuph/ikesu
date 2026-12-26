@@ -115,8 +115,9 @@ _ikesu_guard_debug() {
   # A trap text, or a line that may register one, is judged knowing which names
   # are shell functions. Both values only add checks.
   # The snapshot starts before the exports, so it does not list them. It ends
-  # with a NUL line once both sides of its pipeline finished; no variable can
-  # hold a NUL. The check stops the shell when that line is missing.
+  # with a NUL line once every variable was written; no variable can hold a NUL.
+  # The check stops the shell when that line is missing. It learns to expect one
+  # from its arguments, which no variable of the script can change.
   # Bash 3.2 needs "(pattern)" and no quote in a comment inside $(...), and
   # posix mode turns <(...) off. Leaving that mode drops POSIXLY_CORRECT, so the
   # snapshot goes back to the mode and lists the value it had.
@@ -130,8 +131,7 @@ _ikesu_guard_debug() {
    {
    case "${2-}:$1" in (force:*|*trap*) builtin export IKESU_GUARD_SHELL_FUNCTIONS="$(_ikesu_guard_user_functions)";; esac
    [[ ${2-} != force ]] || builtin export IKESU_GUARD_TRAP_BODY=1
-   builtin export IKESU_GUARD_SNAPSHOT_END=nul
-%s   %s guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" -- "$1"
+%s   %s guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" --snapshot-end nul -- "$1"
    } < <(
    builtin trap '' PIPE
    [[ -z $_ikesu_guard_posix ]] || set -o posix
@@ -139,9 +139,9 @@ _ikesu_guard_debug() {
     builtin compgen -v | while IFS= builtin read -r _ikesu_guard_snapshot_name; do
      case "$_ikesu_guard_snapshot_name:$_ikesu_guard_posix" in
       (_ikesu_guard_*) continue;;
-      (POSIXLY_CORRECT:?*) builtin printf "%%s\n" "$_ikesu_guard_posix"; continue;;
+      (POSIXLY_CORRECT:?*) builtin printf "%%s\n" "$_ikesu_guard_posix" || exit 1; continue;;
      esac
-     builtin declare -p "$_ikesu_guard_snapshot_name" || builtin :
+     builtin declare -p "$_ikesu_guard_snapshot_name" || exit 1
     done
     [[ ${PIPESTATUS[0]} == 0 && ${PIPESTATUS[1]} == 0 ]] || exit 1
    fi 2>/dev/null
