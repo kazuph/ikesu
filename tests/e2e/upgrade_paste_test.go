@@ -84,3 +84,34 @@ func TestUpgradeDuringAPasteKeepsItPrivate(t *testing.T) {
 		}
 	}
 }
+
+// A paste whose end never comes is over after five seconds without input. An
+// upgrade that keeps asking must not keep it, or itself, waiting forever. The
+// test waits out those five seconds.
+func TestUpgradeAfterAPasteWithoutAnEnd(t *testing.T) {
+	if runIsolatedParallel(t) {
+		return
+	}
+	current := strings.TrimPrefix(strings.TrimSpace(upgradeCommand(t, nil, binPath, "--version")), "ikesu ")
+	next := buildUpgradeFixture(t, "cmd/ikesu/main.go",
+		fmt.Sprintf("const version = %q", current), fmt.Sprintf("const version = %q", current+"1"))
+	s := startEnv(t, nil)
+	s.waitFor("shell", 5*time.Second, func(text string) bool { return strings.Contains(text, "❯") })
+	typed := filepath.Join(t.TempDir(), "typed")
+	s.send("stty raw -echo; cat > '" + typed + "'\r")
+	waitForSpaceGrantState(t, "the program in the pane", func() bool { _, err := os.Stat(typed); return err == nil })
+	s.send("\x1b[200~example-unfinished")
+	if out, err := s.cli("server", "live-handoff", "--import-exe", next); err != nil {
+		t.Fatalf("handoff: %v %s", err, out)
+	}
+	deadline := time.Now().Add(12 * time.Second)
+	for !strings.Contains(processEnvironment(t, s.cmd.Process.Pid), "IKESU_CLIENT_UPGRADE") {
+		if time.Now().After(deadline) {
+			t.Fatal("the client never upgraded")
+		}
+		s.pump(time.Now().Add(100 * time.Millisecond))
+	}
+	if got, err := os.ReadFile(typed); err != nil || string(got) != "example-unfinished" {
+		t.Fatalf("the program got %q, %v", got, err)
+	}
+}

@@ -2,6 +2,7 @@ package client
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -67,8 +68,17 @@ func execUpgrade(path string, state *upgradeState) error {
 	return syscall.Exec(path, os.Args, append(os.Environ(), variable))
 }
 
+const pasteStart = "\x1b[200~"
+
 func (s upgradeState) environment() (string, error) {
+	pasting := bytes.HasPrefix(s.PendingInput, []byte(pasteStart))
 	s.PendingInput = nil
+	if pasting {
+		// An older client handed over the start of a paste and now takes over
+		// again. It must read the rest as a paste, not as keys for the shell.
+		s.PendingInput = []byte(pasteStart)
+		s.Reason += "; 貼り付けの前半は届いていません"
+	}
 	data, err := json.Marshal(s)
 	return upgradeEnv + "=" + string(data), err
 }

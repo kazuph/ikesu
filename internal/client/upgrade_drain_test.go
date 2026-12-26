@@ -75,33 +75,62 @@ func TestUpgradeWaitEmptyCompletesAfterDelivery(t *testing.T) {
 }
 
 // Half a paste must neither be handed to the next client nor be cut in two:
-// the upgrade waits, and everything stays in this client.
+// the upgrade waits, and the keys typed before it go out before it.
 func TestUpgradeWaitsForTheEndOfAPaste(t *testing.T) {
-	reader := &machineInputState{unsent: []input.Event{{Kind: input.KindKey, Raw: []byte("b")}}}
+	_, stream := shutdownSocketPair(t)
+	peer := endpoint.Current()
+	c := &endpointConnection{writer: &writer{conn: stream, available: peer.Generation, methods: peer.Methods}, wake: make(chan struct{}, 1)}
+	reader := &machineInputState{}
 	reader.framer.Push([]byte("\x1b[200~first half"))
-	incoming := make(chan input.Event, 1)
-	incoming <- input.Event{Kind: input.KindKey, Raw: []byte("a")}
+	m := &machineClient{ctx: t.Context(), settings: &localSettings{}, active: "local", endpoints: map[string]*managedEndpoint{"local": {connection: c}}}
+	incoming := make(chan input.Event)
 	close(incoming)
-	m := &machineClient{ctx: t.Context(), settings: &localSettings{}, active: "local", endpoints: map[string]*managedEndpoint{"local": {}}}
 	var wait upgradeWait
 	if err := m.prepareUpgrade(t.Context(), reader, incoming); !errors.As(err, &wait) {
 		t.Fatalf("upgrade went on during a paste: %v", err)
 	}
-	if len(m.held) != 2 || string(m.held[0].Raw)+string(m.held[1].Raw) != "ab" {
-		t.Fatalf("earlier keys = %+v", m.held)
+	if len(m.held) != 0 {
+		t.Fatalf("keys left for after the paste: %+v", m.held)
+	}
+	if reason := upgradeFailureReason(wait); !strings.Contains(reason, "still arriving") {
+		t.Fatalf("the log says %q", reason)
 	}
 	if got := reader.framer.Push([]byte(", second half\x1b[201~")); len(got) != 1 || got[0].Text != "first half, second half" {
 		t.Fatalf("paste after the attempt = %+v", got)
 	}
 }
 
+// Input an older client handed over never goes into an environment again. If
+// it was the start of a paste, that client learns so much on a rollback: it
+// reads the rest as a paste, whose line ends run nothing.
 func TestUpgradeEnvironmentHasNoInput(t *testing.T) {
-	state := upgradeState{Session: "s", PendingInput: []byte("\x1b[200~secret"), Reason: "why"}
-	variable, err := state.environment()
-	if err != nil || strings.Contains(variable, "pending_input") || strings.Contains(variable, "c2VjcmV0") || !strings.Contains(variable, "why") {
-		t.Fatalf("environment %q: %v", variable, err)
-	}
-	if string(state.PendingInput) != "\x1b[200~secret" {
-		t.Fatal("the running client lost its own copy")
+	for pending, want := range map[string]string{"\x1b[200~secret": "paste", "secret\xe3\x81": "key", "": "key"} {
+		state := upgradeState{Session: "s", PendingInput: []byte(pending), Reason: "why"}
+		variable, err := state.environment()
+		if err != nil {
+			t.Fatalf("environment %q: %v", variable, err)
+		}
+		var next upgradeState
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(variable, upgradeEnv+"=")), &next); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(next.PendingInput), "secret") || !strings.Contains(next.Reason, "why") {
+			t.Fatalf("handed over %q, %q", next.PendingInput, next.Reason)
+		}
+		var framer input.Framer
+		framer.Push(next.PendingInput)
+		events := framer.Push([]byte("rm\r"))
+		if want == "key" {
+			if len(events) != 3 {
+				t.Errorf("after %q: %+v", pending, events)
+			}
+			continue
+		}
+		if len(events) != 0 || !strings.Contains(next.Reason, "貼り付けの前半") {
+			t.Errorf("the rest of a paste became keys: %+v, reason %q", events, next.Reason)
+		}
+		if events = framer.Push([]byte("\x1b[201~")); len(events) != 1 || events[0].Kind != input.KindPaste {
+			t.Errorf("the rest of a paste = %+v", events)
+		}
 	}
 }

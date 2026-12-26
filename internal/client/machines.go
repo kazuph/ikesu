@@ -406,6 +406,13 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 			}
 			if result, done := m.event(event); done {
 				if result == pumpUpgrade {
+					if readerState.pending.Load() {
+						// Ask again later. Stopping the reader each time would
+						// restart the wait that ends an unfinished paste.
+						m.settings.upgrade = nil
+						m.deferUpgrade()
+						continue
+					}
 					stopInput()
 					ctx, cancel := context.WithTimeout(m.ctx, attachTimeout)
 					err := m.prepareUpgrade(ctx, readerState, inputEvents)
