@@ -61,7 +61,7 @@ func (m *machineClient) prepareUpgrade(ctx context.Context, reader *machineInput
 		if m.awaitUpgradeInput(reader) {
 			return upgradeInputWait
 		}
-		m.settings.upgrade.state.Dropped += ": 入力途中の文字を捨てました。打ち直してください"
+		m.settings.upgrade.state.sayOnce(inputCutOff)
 	}
 	m.upgradeInputNoted = false
 	local := m.endpoints["local"]
@@ -89,6 +89,7 @@ func (m *machineClient) prepareUpgrade(ctx context.Context, reader *machineInput
 
 const (
 	inputReadWait    = 2 * time.Second
+	inputCutOff      = ": 入力途中の文字を捨てました。打ち直してください"
 	inputUnconfirmed = ": 直前の入力が届いたか確認できません。画面を確かめてください"
 )
 
@@ -131,10 +132,17 @@ func (m *machineClient) awaitInputRead(ctx context.Context) error {
 			clear(unread)
 		}
 	}
-	if state := &m.settings.upgrade.state; unknown && !strings.Contains(state.Dropped, inputUnconfirmed) {
-		state.Dropped += inputUnconfirmed
+	if unknown {
+		m.settings.upgrade.state.sayOnce(inputUnconfirmed)
 	}
 	return nil
+}
+
+// sayOnce adds a notice that an upgrade put off before may have handed down.
+func (s *upgradeState) sayOnce(notice string) {
+	if !strings.Contains(s.Dropped, notice) {
+		s.Dropped += notice
+	}
 }
 
 // upgradeFailed drops the candidate. What it had to say about the input is

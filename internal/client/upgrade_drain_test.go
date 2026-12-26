@@ -390,3 +390,26 @@ func TestDeferredUpgradesKeepTheNoticeAboutTheInput(t *testing.T) {
 		t.Fatalf("an old notice comes back: %q", got)
 	}
 }
+
+// Half a character that stays is given up by every attempt, but said once.
+func TestDeferredUpgradesSayOnceThatInputWasCutOff(t *testing.T) {
+	m, reader, _ := upgradeInputFixture(t)
+	m.clientVersion, m.failedUpgrades = "0", map[upgradeIdentity]bool{}
+	reader.framer.Push([]byte("\xe3"))
+	m.endpoints["local"].paste = &clipboardPaste{} // puts the upgrade off
+	incoming := make(chan input.Event)
+	close(incoming)
+	for range 3 {
+		reader.stuckAt.Store(time.Now().Add(-2 * upgradeInputLimit).UnixNano())
+		err := m.prepareUpgrade(t.Context(), reader, incoming)
+		var wait upgradeWait
+		if !errors.As(err, &wait) || wait == upgradeInputWait {
+			t.Fatalf("deferred for %v", err)
+		}
+		m.upgradeFailed(err)
+		if got := strings.Count(m.notice, "入力途中の文字を捨てました"); got != 1 {
+			t.Fatalf("said %d times: %q", got, m.notice)
+		}
+		m.settings.upgrade = &upgradeCandidate{state: upgradeState{Dropped: m.lostInput}}
+	}
+}
