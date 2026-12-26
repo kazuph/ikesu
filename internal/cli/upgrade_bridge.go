@@ -110,6 +110,7 @@ func (r *runner) restartUpgradedBridge(dir string, info core.DaemonInfo, pluginI
 		return err
 	}
 	if registered && info.Version == version {
+		_ = os.Remove(filepath.Join(dir, bridgeRestartMarker))
 		fmt.Fprintf(out, "bridge %s: registered (%d)\n", info.Bridge, info.PID)
 		return nil
 	}
@@ -165,12 +166,17 @@ func (r *runner) awaitUpgradedBridge(dir, kind, oldVersion, pluginID, version st
 				return nil
 			}
 		}
-		if core.LockHeld(dir) {
-			free = 0
-		} else if free++; !requested && free >= bridgeFreePolls {
-			requested = true
-			if err := r.requestUpgradedBridge(dir, pluginID); err != nil {
-				return err
+		// Looking at the lock takes it for a moment, which could turn away a
+		// bridge that is starting, so only look when none was asked for.
+		if !requested {
+			if free++; core.LockHeld(dir) {
+				free = 0
+			}
+			if free >= bridgeFreePolls {
+				requested = true
+				if err := r.requestUpgradedBridge(dir, pluginID); err != nil {
+					return err
+				}
 			}
 		}
 		time.Sleep(bridgePoll)
@@ -195,71 +201,103 @@ var bridgeStopWait = 5 * time.Second
 // waiting for a free lock would then wait for that one. replaced reports
 // that another bridge already holds it.
 func (r *runner) stopBridgeForUpgrade(dir string, info core.DaemonInfo) (replaced bool, err error) {
-	_, start, err := guard.ApprovalProcess(info.PID)
-	if bridgeReplaced(dir, info) || bridgeEnded(info.PID, start) {
-		return core.LockHeld(dir), nil
-	}
-	if err != nil || start == "" {
-		return false, fmt.Errorf("daemon process identity unavailable")
-	}
-	exe, err := monitor.Executable(info.PID)
-	argv := platform.ProcArgs(info.PID)
-	if err != nil || info.Executable == "" || !sameExecutablePath(exe, info.Executable) ||
-		len(argv) != 4 || argv[1] != "bridge" || argv[2] != info.Bridge || argv[3] != "run" {
-		if bridgeReplaced(dir, info) || bridgeEnded(info.PID, start) || !core.LockHeld(dir) {
-			return core.LockHeld(dir), nil
-		}
-		return false, fmt.Errorf("daemon executable or arguments changed")
-	}
-	// The process above is the bridge only while the record still names it.
-	if current, _, err := core.ReadDaemonInfo(dir); err != nil || current != info {
-		if bridgeReplaced(dir, info) || !core.LockHeld(dir) {
-			return core.LockHeld(dir), nil
-		}
-		return false, fmt.Errorf("daemon owner changed")
-	}
-	if bridgeEnded(info.PID, start) {
-		return core.LockHeld(dir), nil
-	}
-	if err := syscall.Kill(info.PID, syscall.SIGTERM); err != nil && err != syscall.ESRCH {
-		return false, err
-	}
+	start, signalled := "", false
 	deadline := time.Now().Add(bridgeStopWait)
 	for time.Now().Before(deadline) {
-		if !core.LockHeld(dir) {
+		held, err := core.LockState(dir)
+		if err != nil {
+			return false, fmt.Errorf("cannot look at the daemon lock: %w", err)
+		}
+		if !held {
 			return false, nil
 		}
-		if bridgeReplaced(dir, info) || bridgeEnded(info.PID, start) {
-			// Held a moment ago by another bridge, which may have ended since.
-			return core.LockHeld(dir), nil
+		current, recorded, recordErr := core.ReadDaemonInfo(dir)
+		if recordErr == nil && recorded && current != info {
+			return true, nil
+		}
+		if start == "" {
+			start = bridgeProcessStart(info)
+		}
+		process := bridgeProcess(info.PID, start)
+		if process == bridgeGone {
+			return true, nil // the lock is another bridge's
+		}
+		// Only a bridge that is still the recorded one gets the signal. A
+		// missing record means that it is ending or that its successor has not
+		// written one yet, and a process that cannot be read may be any other.
+		if !signalled && process == bridgeRunning && recordErr == nil && recorded {
+			exe, err := monitor.Executable(info.PID)
+			argv := platform.ProcArgs(info.PID)
+			matches := err == nil && info.Executable != "" && sameExecutablePath(exe, info.Executable) &&
+				len(argv) == 4 && argv[1] == "bridge" && argv[2] == info.Bridge && argv[3] == "run"
+			if bridgeProcess(info.PID, start) != bridgeRunning {
+				continue
+			}
+			if !matches {
+				return false, fmt.Errorf("daemon executable or arguments changed")
+			}
+			if err := syscall.Kill(info.PID, syscall.SIGTERM); err != nil && err != syscall.ESRCH {
+				return false, err
+			}
+			signalled = true
 		}
 		time.Sleep(bridgePoll)
+	}
+	if !signalled {
+		return false, fmt.Errorf("daemon process identity unavailable: %s", r.describeBridge(info))
 	}
 	return false, fmt.Errorf("daemon did not stop: %s", r.describeBridge(info))
 }
 
-// bridgeReplaced reports whether another bridge holds the lock and wrote its
-// record. A bridge writes its record once.
-func bridgeReplaced(dir string, info core.DaemonInfo) bool {
-	current, ok, err := core.ReadDaemonInfo(dir)
-	return err == nil && ok && current != info && core.LockHeld(dir)
+type bridgeProcessState int
+
+const (
+	bridgeUnknown bridgeProcessState = iota
+	bridgeRunning
+	bridgeGone
+)
+
+// anotherProcess stands for the start of a process that began after the
+// bridge wrote its record, and so only shares its PID.
+const anotherProcess = "after the record"
+
+// bridgeProcessStart returns when the recorded bridge's process started, ""
+// while that cannot be read.
+func bridgeProcessStart(info core.DaemonInfo) string {
+	_, start, err := guard.ApprovalProcess(info.PID)
+	if err != nil {
+		return ""
+	}
+	// macOS tells the time of day; elsewhere the value has no colon.
+	if seconds, _, ok := strings.Cut(start, ":"); ok && info.Started > 0 {
+		if at, err := strconv.ParseInt(seconds, 10, 64); err == nil && at*1000 > info.Started {
+			return anotherProcess
+		}
+	}
+	return start
 }
 
-// bridgeEnded reports whether the process that started at start is gone. A
-// process that got the same PID later has another start time.
-func bridgeEnded(pid int, start string) bool {
+// bridgeProcess tells the process that started at start from another one
+// that got its PID later.
+func bridgeProcess(pid int, start string) bridgeProcessState {
 	_, now, err := guard.ApprovalProcess(pid)
-	if err == nil && now != "" {
-		return start != "" && now != start
+	switch {
+	case err == nil && now != "" && start != "" && now == start:
+		return bridgeRunning
+	case err == nil && now != "" && start != "":
+		return bridgeGone
+	case errors.Is(syscall.Kill(pid, 0), syscall.ESRCH):
+		return bridgeGone
 	}
-	return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+	return bridgeUnknown
 }
 
 // describeBridge says what a bridge that did not do its part is doing: its
-// process, its children, who holds the lock, and the end of its log.
+// process, its children, who holds the lock, and what it said it waits for.
 func (r *runner) describeBridge(info core.DaemonInfo) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "pid %d version %s", info.PID, info.Version)
+	children := 0
 	if list, err := exec.Command("/bin/ps", "-axo", "ppid=,pid=,stat=,etime=,comm=").Output(); err == nil {
 		for line := range strings.Lines(string(list)) {
 			f := strings.Fields(line)
@@ -268,7 +306,8 @@ func (r *runner) describeBridge(info core.DaemonInfo) string {
 			}
 			if f[1] == strconv.Itoa(info.PID) {
 				fmt.Fprintf(&b, ", state %s for %s", f[2], f[3])
-			} else if f[0] == strconv.Itoa(info.PID) {
+			} else if f[0] == strconv.Itoa(info.PID) && children < 5 {
+				children++
 				fmt.Fprintf(&b, ", child %s %s (%s for %s)", f[1], filepath.Base(f[4]), f[2], f[3])
 			}
 		}
@@ -278,37 +317,32 @@ func (r *runner) describeBridge(info core.DaemonInfo) string {
 	} else {
 		fmt.Fprintf(&b, "; lock held=%v by no known bridge", core.LockHeld(info.StateDir))
 	}
-	if name, tail := r.lastBridgeLog(info.Bridge); name != "" {
-		fmt.Fprintf(&b, "; end of %s: %s", name, tail)
+	if last := r.lastBridgeStop(info); last != "" {
+		fmt.Fprintf(&b, "; its log: %s", last)
 	}
 	return b.String()
 }
 
-func (r *runner) lastBridgeLog(kind string) (name, tail string) {
-	names, _ := filepath.Glob(filepath.Join(dispatch.JobLogDir(r.o.Session), "*-"+kind+"-decisions.log"))
-	var newest time.Time
-	for _, path := range names {
-		if info, err := os.Stat(path); err == nil && info.ModTime().After(newest) {
-			name, newest = path, info.ModTime()
+// lastBridgeStop returns the last line this bridge logged about stopping. No
+// other line is shown: a log can hold a sign-in link or a helper's output.
+func (r *runner) lastBridgeStop(info core.DaemonInfo) string {
+	names, _ := filepath.Glob(filepath.Join(dispatch.JobLogDir(r.o.Session), "*-"+info.Bridge+"-decisions.log"))
+	mark := core.StopMark(info.PID)
+	for _, name := range names {
+		f, err := os.Open(name)
+		if err != nil {
+			continue
+		}
+		var tail [4096]byte
+		size, _ := f.Seek(0, io.SeekEnd)
+		n, _ := f.ReadAt(tail[:], max(0, size-int64(len(tail))))
+		f.Close()
+		if at := strings.LastIndex(string(tail[:n]), mark); at >= 0 {
+			line, _, _ := strings.Cut(string(tail[at:n]), "\n")
+			return line
 		}
 	}
-	if name == "" {
-		return "", ""
-	}
-	f, err := os.Open(name)
-	if err != nil {
-		return name, err.Error()
-	}
-	defer f.Close()
-	if size, err := f.Seek(0, io.SeekEnd); err == nil {
-		_, _ = f.Seek(max(0, size-4096), io.SeekStart)
-	}
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return name, err.Error()
-	}
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	return name, strings.Join(lines[max(0, len(lines)-3):], " / ")
+	return ""
 }
 
 func sameExecutablePath(actual, recorded string) bool {

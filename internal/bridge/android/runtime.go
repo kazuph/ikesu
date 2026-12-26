@@ -235,6 +235,7 @@ func Run(ctx context.Context, cfg Config, logFn func(string)) error {
 		Version:    cfg.Version,
 		Executable: exePath,
 		StateDir:   realStateDir,
+		Started:    time.Now().UnixMilli(),
 	})
 	defer func() {
 		// Clean up only if daemon.json still points to us.
@@ -273,6 +274,6 @@ func Run(ctx context.Context, cfg Config, logFn func(string)) error {
 
 	logFn(fmt.Sprintf("中継 %s につなぎます", runtime.Relay.URL))
 	<-ctx.Done()
-	logFn("停止: 中継と decision watch が終わるのを待ちます")
+	core.LogStop(logFn, "中継と decision watch が終わるのを待ちます")
 	return nil
 }

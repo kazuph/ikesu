@@ -125,6 +125,13 @@ func WriteAtomicJSON(target string, value any) error {
 	return nil
 }
 
+// StopMark begins every line a bridge logs while it stops. What follows is
+// fixed text, so an error can show the line; the PID tells whose line it is.
+func StopMark(pid int) string { return fmt.Sprintf("停止 (pid %d): ", pid) }
+
+// LogStop logs what a stopping bridge waits for next.
+func LogStop(log func(string), waitsFor string) { log(StopMark(os.Getpid()) + waitsFor) }
+
 // ErrLockHeld indicates that another process already holds a bridge lock.
 var ErrLockHeld = errors.New("bridge lock already held")
 
@@ -159,18 +166,31 @@ func AcquireDaemonLock(stateDir string) (func(), error) {
 
 // LockHeld reports whether <stateDir>/daemon.lock is currently held by another process.
 func LockHeld(stateDir string) bool {
+	held, err := LockState(stateDir)
+	return err == nil && held
+}
+
+// LockState is LockHeld for callers that must not take a lock they cannot
+// look at for a free one.
+func LockState(stateDir string) (held bool, err error) {
 	lockPath := filepath.Join(stateDir, "daemon.lock")
 	fd, err := unix.Open(lockPath, unix.O_RDWR|unix.O_NOFOLLOW, 0600)
+	if errors.Is(err, unix.ENOENT) {
+		return false, nil
+	}
 	if err != nil {
-		return false
+		return false, err
 	}
 	f := os.NewFile(uintptr(fd), lockPath)
 	defer f.Close()
 	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EAGAIN)
+		if errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EAGAIN) {
+			return true, nil
+		}
+		return false, err
 	}
 	_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
-	return false
+	return false, nil
 }
 
 // ProcessAlive reports whether pid exists on the local host.

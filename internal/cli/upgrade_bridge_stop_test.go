@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -43,7 +44,7 @@ func runTestBridge(dir string) {
 		fmt.Fprintln(os.Stderr, err, exeErr)
 		os.Exit(1)
 	}
-	if err := core.WriteDaemonInfo(dir, core.DaemonInfo{PID: os.Getpid(), Bridge: "mac-dialog", Version: version, Executable: exe, StateDir: dir, Owner: fmt.Sprint(os.Getpid(), version)}); err != nil {
+	if err := core.WriteDaemonInfo(dir, core.DaemonInfo{PID: os.Getpid(), Bridge: "mac-dialog", Version: version, Executable: exe, StateDir: dir, Owner: fmt.Sprint(os.Getpid(), version), Started: time.Now().UnixMilli()}); err != nil {
 		os.Exit(1)
 	}
 	if next != "" && next != "ignore" {
@@ -160,9 +161,9 @@ func TestBridgeRefreshSeesAnotherBridgeTakeOver(t *testing.T) {
 	dir := t.TempDir()
 	r, starts := bridgeServer(t)
 	old := startTestBridge(t, dir, "1.0.0", "2.0.0")
-	replaced, err := r.stopBridgeForUpgrade(dir, old)
-	if err != nil || !replaced {
-		t.Fatalf("replaced=%v err=%v", replaced, err)
+	// The lock may also be seen free for a moment, so replaced can be either.
+	if _, err := r.stopBridgeForUpgrade(dir, old); err != nil {
+		t.Fatal(err)
 	}
 	if err := r.awaitUpgradedBridge(dir, "mac-dialog", "1.0.0", "p", "2.0.0", false, 4*time.Second, io.Discard); err != nil {
 		t.Fatal(err)
@@ -184,11 +185,11 @@ func TestBridgeRefreshRefusesAnOlderBridgeThatTookOver(t *testing.T) {
 	dir := t.TempDir()
 	r, _ := bridgeServer(t)
 	old := startTestBridge(t, dir, "1.0.0", "1.0.0")
-	replaced, err := r.stopBridgeForUpgrade(dir, old)
-	if err != nil || !replaced {
-		t.Fatalf("replaced=%v err=%v", replaced, err)
+	// The lock may also be seen free for a moment, so replaced can be either.
+	if _, err := r.stopBridgeForUpgrade(dir, old); err != nil {
+		t.Fatal(err)
 	}
-	err = r.awaitUpgradedBridge(dir, "mac-dialog", "1.0.0", "p", "2.0.0", false, 500*time.Millisecond, io.Discard)
+	err := r.awaitUpgradedBridge(dir, "mac-dialog", "1.0.0", "p", "2.0.0", false, 500*time.Millisecond, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "did not register") || !strings.Contains(err.Error(), "version 1.0.0") {
 		t.Fatalf("an older bridge was accepted: %v", err)
 	}
@@ -215,12 +216,13 @@ func TestBridgeRefreshReportsABridgeThatDoesNotStop(t *testing.T) {
 	if err := os.MkdirAll(logs, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(logs, "j0001-mac-dialog-decisions.log"), []byte("start\nwaiting for the watch\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
 	dir := t.TempDir()
 	r, _ := bridgeServer(t)
 	old := startTestBridge(t, dir, "1.0.0", "ignore")
+	lines := "token=hidden\n" + core.StopMark(old.PID) + "waiting for the watch\n" + core.StopMark(old.PID+1) + "another bridge\nlink=hidden\n"
+	if err := os.WriteFile(filepath.Join(logs, "j0001-mac-dialog-decisions.log"), []byte(lines), 0600); err != nil {
+		t.Fatal(err)
+	}
 	replaced, err := r.stopBridgeForUpgrade(dir, old)
 	if err == nil || replaced {
 		t.Fatalf("replaced=%v err=%v", replaced, err)
@@ -230,38 +232,125 @@ func TestBridgeRefreshReportsABridgeThatDoesNotStop(t *testing.T) {
 			t.Errorf("error does not say %q: %v", want, err)
 		}
 	}
+	for _, hidden := range []string{"hidden", "another bridge"} {
+		if strings.Contains(err.Error(), hidden) {
+			t.Errorf("error shows other log lines: %v", err)
+		}
+	}
 }
 
-// A process that got the PID of an ended bridge is not that bridge.
-func TestBridgeEndedTellsAReusedPID(t *testing.T) {
+// A process that got the PID of an ended bridge is not that bridge, and one
+// that cannot be identified is neither ended nor to be stopped.
+func TestBridgeProcessTellsAReusedPID(t *testing.T) {
 	t.Parallel()
 	_, start, err := guard.ApprovalProcess(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bridgeEnded(os.Getpid(), start) {
-		t.Fatal("a running process was taken for an ended one")
-	}
-	if !bridgeEnded(os.Getpid(), "1:1") {
-		t.Fatal("a process with another start time was taken for the bridge")
-	}
-	// The record names this PID, but this process is no bridge and must not
-	// get the signal.
-	dir := t.TempDir()
-	r, _ := bridgeServer(t)
-	info := core.DaemonInfo{PID: os.Getpid(), Bridge: "mac-dialog", Version: "1.0.0", Executable: "/gone", StateDir: dir, Owner: "old"}
-	if err := core.WriteDaemonInfo(dir, info); err != nil {
+	gone := exec.Command("/usr/bin/true")
+	if err := gone.Run(); err != nil {
 		t.Fatal(err)
 	}
-	if replaced, err := r.stopBridgeForUpgrade(dir, info); err != nil || replaced {
-		t.Fatalf("free lock: replaced=%v err=%v", replaced, err)
+	for _, tc := range []struct {
+		name  string
+		pid   int
+		start string
+		want  bridgeProcessState
+	}{
+		{"same", os.Getpid(), start, bridgeRunning},
+		{"reused", os.Getpid(), "1:1", bridgeGone},
+		{"start not read", os.Getpid(), "", bridgeUnknown},
+		{"ended", gone.Process.Pid, start, bridgeGone},
+		{"ended, start not read", gone.Process.Pid, "", bridgeGone},
+	} {
+		if got := bridgeProcess(tc.pid, tc.start); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	info := core.DaemonInfo{PID: os.Getpid(), Started: time.Now().UnixMilli()}
+	if got := bridgeProcessStart(info); got != start {
+		t.Errorf("start %q, want %q", got, start)
+	}
+	if info.Started = 1000; strings.Contains(start, ":") && bridgeProcessStart(info) != anotherProcess {
+		t.Error("a process younger than the record was taken for the bridge")
+	}
+}
+
+// Each state of the record and the lock that the signal must not follow: this
+// test process holds the PID and would end if it got one.
+func TestBridgeRefreshSignalsOnlyTheRecordedBridge(t *testing.T) {
+	t.Parallel()
+	r, _ := bridgeServer(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := core.DaemonInfo{PID: os.Getpid(), Bridge: "mac-dialog", Version: "1.0.0", Executable: exe, Owner: "old", Started: time.Now().UnixMilli()}
+	other := info
+	other.Owner = "new"
+	young := info
+	young.Started = 1000
+	for name, tc := range map[string]struct {
+		info     core.DaemonInfo
+		record   *core.DaemonInfo
+		lock     bool
+		replaced bool
+		fails    string
+	}{
+		"free lock":               {info, &info, false, false, ""},
+		"another record":          {info, &other, true, true, ""},
+		"not a bridge":            {info, &info, true, false, "arguments changed"},
+		"younger than the record": {young, &young, true, runtime.GOOS == "darwin", map[bool]string{false: "arguments changed"}[runtime.GOOS == "darwin"]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if err := core.WriteDaemonInfo(dir, *tc.record); err != nil {
+				t.Fatal(err)
+			}
+			if tc.lock {
+				unlock, err := core.AcquireDaemonLock(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer unlock()
+			}
+			replaced, err := r.stopBridgeForUpgrade(dir, tc.info)
+			if replaced != tc.replaced || (err != nil) != (tc.fails != "") || err != nil && !strings.Contains(err.Error(), tc.fails) {
+				t.Fatalf("replaced=%v err=%v", replaced, err)
+			}
+		})
+	}
+}
+
+// The old bridge removed its record and ended; the next one has the lock but
+// no record yet (the Slack one asks the network first).
+func TestBridgeRefreshWaitsForTheNextRecord(t *testing.T) {
+	t.Parallel()
+	r, _ := bridgeServer(t)
+	dir := t.TempDir()
+	gone := exec.Command("/usr/bin/true")
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
 	}
 	unlock, err := core.AcquireDaemonLock(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer unlock()
-	if replaced, err := r.stopBridgeForUpgrade(dir, info); err == nil || replaced {
-		t.Fatalf("held lock: replaced=%v err=%v", replaced, err)
+	if replaced, err := r.stopBridgeForUpgrade(dir, core.DaemonInfo{PID: gone.Process.Pid, Bridge: "mac-dialog"}); err != nil || !replaced {
+		t.Fatalf("replaced=%v err=%v", replaced, err)
+	}
+}
+
+func TestBridgeRefreshDoesNotTakeAnUnreadableLockForAFreeOne(t *testing.T) {
+	t.Parallel()
+	r, _ := bridgeServer(t)
+	dir := t.TempDir()
+	if err := os.Symlink(filepath.Join(dir, "elsewhere"), filepath.Join(dir, "daemon.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.stopBridgeForUpgrade(dir, core.DaemonInfo{PID: os.Getpid()}); err == nil {
+		t.Fatal("a lock that cannot be read was taken for a free one")
 	}
 }

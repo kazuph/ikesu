@@ -178,9 +178,9 @@ func Run(ctx context.Context, cfg Config, logFn func(string)) error {
 
 	d.Stop()
 	if host != nil {
-		logFn("停止: パネルが終わるのを待ちます")
+		core.LogStop(logFn, "パネルが終わるのを待ちます")
 		host.Stop()
 	}
-	logFn("停止しました")
+	core.LogStop(logFn, "終わりました")
 	return runErr
 }
