@@ -150,6 +150,34 @@ final class BrowserFolderViewTests: XCTestCase {
         XCTAssertGreaterThan(small.zoom, fitted * 1.2)
     }
 
+    // The view's URL is already that of the next page while the last one still
+    // finishes: the next picture must not be taken for the GIF before it.
+    func testAGIFThatFinishesLateDoesNotShowTheNextPicture() async throws {
+        let folder = try makeFolder()
+        let gif = folder.appendingPathComponent("move.gif")
+        try writeImage(gif, 300, 100, type: .gif)
+        let (browser, window) = open(gif)
+        for round in 0..<6 {
+            try await wait("animation") { browser.markup?.document.url.lastPathComponent == "move.gif" }
+            // A new one each time: the type of one seen before is known.
+            let tiny = folder.appendingPathComponent("tiny-\(round).png")
+            try writeImage(tiny, 16, 16)
+            browser.loadURLString(tiny.absoluteString)
+            // Every other time the GIF is only now shown, too.
+            if round % 2 == 1 { browser.webView(browser.webView, didCommit: nil) }
+            browser.webView(browser.webView, didFinish: nil)
+            try await wait("tiny picture") { browser.markup?.document.url.lastPathComponent == tiny.lastPathComponent }
+            window.layoutIfNeeded()
+            let viewer = try XCTUnwrap(browser.markup)
+            XCTAssertFalse(viewer.isHidden, "round \(round)")
+            let before = viewer.zoom
+            browser.zoomInBrowser()
+            XCTAssertGreaterThan(viewer.zoom, before * 1.2, "round \(round)")
+            browser.resetBrowserZoom()
+            browser.loadURLString(gif.absoluteString)
+        }
+    }
+
     func testFolderListsPreviewsAndKeepsUp() async throws {
         let folder = try makeFolder()
         try writeImage(folder.appendingPathComponent("a 1#?&<b>.png"), 600, 900)
