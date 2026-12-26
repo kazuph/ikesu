@@ -24,6 +24,11 @@ const MaxClipboardBytes = 1 << 20
 // it already processed for that client.
 const InputOrderMethod = "input_order"
 
+// InputResumeMethod advertises that keys written to a lost connection are
+// settled on the next one. The server says how far it got with that client's
+// keys, also across a live handoff, and the client sends only what follows.
+const InputResumeMethod = "input_resume"
+
 const ProtocolVersion = 1
 const Generation = 5
 const InputReceiptGeneration = 5
@@ -84,7 +89,7 @@ const MachineResourcesInterval = 10 * time.Second
 
 func Current() Peer {
 	peer := Peer{Protocol: ProtocolVersion, Generation: Generation, MinGeneration: MinGeneration,
-		Methods: []string{"client_view", "input", "paste", "resize", "rendered", "preferences_error", "config_result", "visibility", "workspace_select", "workspace_select_generation", "workspace_menu", "workspace_new", "section_toggle", SidebarMenuLeft, "oyagoi_view", "oyagoi_check", "view_config", "machine_menu", "decision_answer", "sidebar_panel", "sidebar_continuous", RightSidebarPlugins, SidebarPanelRules, SidebarPanelToggle, CommandHints, "input_receipt", InputOrderMethod, "idle_panes", "idle_delete", PruneScan, PruneExec, PruneScanCancel, OpenLinkMessage, CopyTextMessage, CopySelectionMessage, Runaway, ViewActionMessage, MachineResources}}
+		Methods: []string{"client_view", "input", "paste", "resize", "rendered", "preferences_error", "config_result", "visibility", "workspace_select", "workspace_select_generation", "workspace_menu", "workspace_new", "section_toggle", SidebarMenuLeft, "oyagoi_view", "oyagoi_check", "view_config", "machine_menu", "decision_answer", "sidebar_panel", "sidebar_continuous", RightSidebarPlugins, SidebarPanelRules, SidebarPanelToggle, CommandHints, "input_receipt", InputOrderMethod, InputResumeMethod, "idle_panes", "idle_delete", PruneScan, PruneExec, PruneScanCancel, OpenLinkMessage, CopyTextMessage, CopySelectionMessage, Runaway, ViewActionMessage, MachineResources}}
 	if ExperimentalFlatDiff {
 		peer.SurfaceCodecs = []string{FlatDiffCodec}
 	}
@@ -100,7 +105,7 @@ func MachinePeer() Peer {
 
 func RequiredGeneration(method string) int {
 	switch method {
-	case "input_receipt", InputOrderMethod:
+	case "input_receipt", InputOrderMethod, InputResumeMethod:
 		return InputReceiptGeneration
 	case "decision_answer":
 		return DecisionGeneration

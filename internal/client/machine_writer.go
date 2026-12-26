@@ -17,19 +17,33 @@ func (c *endpointConnection) enqueue(message msg) error {
 	c.queueMu.Lock()
 	if c.writeErr != nil {
 		err := c.writeErr
+		if c.order != nil && isNumberedInput(message.Type) {
+			// The lost connection is reported on its own; the next one
+			// settles this key with the others.
+			c.sentInput = c.order.hold(message)
+			err = nil
+		}
 		c.queueMu.Unlock()
 		if message.Type == "rendered" && isClosedRenderAck(err) {
 			return nil
 		}
 		return err
 	}
-	if (message.Type == "input" || message.Type == "paste" || message.Type == "workspace_select") && endpoint.Allows(c.writer.available, endpoint.InputReceiptGeneration, c.writer.methods, "input_receipt") {
+	if isNumberedInput(message.Type) && endpoint.Allows(c.writer.available, endpoint.InputReceiptGeneration, c.writer.methods, "input_receipt") {
 		if c.order != nil {
 			c.sentInput = c.order.sent.Add(1)
 		} else {
 			c.sentInput++
 		}
 		message.InputSequence = c.sentInput
+		if c.order != nil {
+			c.order.remember(message)
+			if c.awaitResume {
+				// settleInput queues it after the earlier keys.
+				c.queueMu.Unlock()
+				return nil
+			}
+		}
 	}
 	c.queue = append(c.queue, message)
 	c.queueMu.Unlock()
@@ -66,7 +80,7 @@ func (c *endpointConnection) writeQueued(ctx context.Context) error {
 				if isClosedRenderAck(err) {
 					kept := c.queue[:0]
 					for _, queued := range c.queue[1:] {
-						if queued.Type == "input" || queued.Type == "paste" || queued.Type == "workspace_select" {
+						if isNumberedInput(queued.Type) {
 							kept = append(kept, queued)
 						}
 					}
@@ -108,7 +122,7 @@ func (c *endpointConnection) waitEmpty(ctx context.Context) error {
 			c.queueMu.Unlock()
 			return err
 		}
-		if len(c.queue) == 0 {
+		if len(c.queue) == 0 && !c.awaitResume {
 			c.queueMu.Unlock()
 			return nil
 		}
@@ -141,9 +155,13 @@ func (m *machineClient) saveUpgradeQueues() {
 		e.connection.queueMu.Lock()
 		var pending []msg
 		for _, message := range e.connection.queue {
-			if message.Type == "input" || message.Type == "paste" || message.Type == "workspace_select" {
+			if isNumberedInput(message.Type) {
 				pending = append(pending, message)
 			}
+		}
+		if e.connection.awaitResume {
+			// Typed on this connection and never written.
+			pending = append(pending, e.connection.order.after(e.connection.inputBase)...)
 		}
 		e.connection.queueMu.Unlock()
 		if len(pending) != 0 {

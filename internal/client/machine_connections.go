@@ -319,6 +319,9 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 			m.pruneDisconnect(event.id)
 			m.runawayDisconnect(event.id)
 		}
+		if e.connection != nil && e.inputOrder != nil {
+			e.inputOrder.disconnected(time.Now())
+		}
 		e.connection = nil
 		if event.connectFailed && event.id != "local" {
 			e.status = "disconnected"
@@ -371,6 +374,11 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 		e.runawayAlerts = nil
 		e.connectFailed = false
 		e.connection = event.connection
+		e.replacing = false
+		if !e.connection.awaitResume && m.settleInput(e, 0, false) {
+			// This server cannot tell how far its predecessor got.
+			m.notify(unconfirmedInputNotice)
+		}
 		e.guardApproval.failed() // an answer still on its way is lost
 		e.connection.lastRecv = time.Now()
 		if !e.connection.remoteProbeAt.IsZero() {
@@ -461,6 +469,11 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 			m.notify(err.Error())
 		}
 		_ = m.paint()
+	case endpoint.InputResumeMethod:
+		if m.settleInput(e, message.InputSequence, message.InputResume) {
+			m.notify(unconfirmedInputNotice)
+			_ = m.paint()
+		}
 	case "decisions":
 		focused := ""
 		lastInput := time.Now()
@@ -509,6 +522,9 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 			e.guardApproval.focus(fmt.Sprintf("p%d", message.snapshot.State.FocusedPane()))
 		}
 		e.processedInput = message.ProcessedInput
+		if c := e.connection; c != nil && c.order != nil && !c.awaitResume {
+			c.order.acknowledge(message.ProcessedInput)
+		}
 		e.boot = message.traceBoot
 		e.textOnly = message.traceTextOnly
 		e.epoch = message.FocusEpoch
@@ -683,6 +699,8 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 	case "restart":
 		if event.id == "local" {
 			e.restarting = true
+		} else {
+			e.replacing = true
 		}
 		m.fail(event.id, errors.New("server restarting"))
 	case "error":
@@ -692,6 +710,19 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 		m.notify(message.Reason)
 	}
 	return 0, false
+}
+
+// settleInput decides about the keys typed before e's current connection and
+// reports whether one of them may not have arrived.
+func (m *machineClient) settleInput(e *managedEndpoint, processed uint64, resume bool) bool {
+	if e.connection == nil || e.inputOrder == nil {
+		return false
+	}
+	if e.connection.order == nil {
+		_, unconfirmed := e.inputOrder.settle(0, e.inputOrder.sent.Load(), false, time.Now())
+		return unconfirmed
+	}
+	return e.connection.settleInput(processed, resume)
 }
 
 func writeSnapshotCopy(out io.Writer, encoded string) (int, error) {
@@ -774,6 +805,9 @@ func (m *machineClient) failAt(id string, err error, now time.Time) {
 	// Retire its attempt so they cannot advance backoff again or replace the
 	// reason shown for this disconnect.
 	e.attempt++
+	if e.connection != nil && e.inputOrder != nil {
+		e.inputOrder.disconnected(now)
+	}
 	e.connection = nil
 	if m.oyagoi != nil && m.oyagoi.Machine == id {
 		for target := range m.endpoints {

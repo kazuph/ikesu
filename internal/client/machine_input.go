@@ -635,10 +635,16 @@ func (m *machineClient) sendInput(id string, data []byte) error {
 		e.paste.held = append(e.paste.held, clipboardItem{data: append([]byte(nil), data...)})
 		return nil
 	}
+	message := msg{Type: "input", Data: base64.StdEncoding.EncodeToString(data)}
 	if e.connection == nil {
+		// A lost local server is replaced or restarted at once; a remote one
+		// may be out of reach for long unless it announced its replacement.
+		if (e.replacing || id == "local") && e.inputOrder != nil {
+			e.inputOrder.hold(message)
+		}
 		return nil
 	}
-	return e.connection.enqueue(msg{Type: "input", Data: base64.StdEncoding.EncodeToString(data)})
+	return e.connection.enqueue(message)
 }
 
 func (m *machineClient) sidebarInput(hit render.MachineHit, event input.Event) error {

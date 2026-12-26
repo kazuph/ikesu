@@ -167,6 +167,14 @@ func (v *Viewer) RecordInput(a *App, sequence uint64) {
 	v.receivedInput = sequence
 	v.Redraw(a)
 }
+
+// RecordProcessed acknowledges a key an earlier connection already handled.
+func (v *Viewer) RecordProcessed(a *App, sequence uint64) {
+	if sequence > v.receivedInput {
+		v.RecordInput(a, sequence)
+	}
+}
+
 func (v *Viewer) ProcessedInput() uint64 {
 	if len(v.heldKeys) == 0 && !v.app.fr.Pending() {
 		v.processedInput = v.receivedInput

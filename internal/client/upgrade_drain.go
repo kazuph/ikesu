@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/kazuph/ikesu/internal/input"
 )
@@ -10,6 +11,51 @@ import (
 type upgradeWait string
 
 func (w upgradeWait) Error() string { return string(w) }
+
+// upgradeEnded is the end of the session while the upgrade was prepared.
+type upgradeEnded struct{ result pumpResult }
+
+func (upgradeEnded) Error() string { return "the session ended during client upgrade" }
+
+// upgradeInputWait bounds the wait for a busy server to process the last keys.
+const upgradeInputWait = 2 * time.Second
+
+// settleUpgradeInput waits until the servers have processed every typed key.
+// A key only written is lost when this client closes the connection before
+// the server read it.
+func (m *machineClient) settleUpgradeInput(ctx context.Context) error {
+	timeout := time.NewTimer(upgradeInputWait)
+	defer timeout.Stop()
+	for {
+		awaiting, typed := false, false
+		for _, e := range m.endpoints {
+			switch {
+			case e.inputOrder == nil:
+			case e.connection == nil:
+				awaiting = awaiting || e.inputOrder.resumable(time.Now())
+			case e.connection.order != nil:
+				awaiting = awaiting || e.connection.awaitsResume()
+				typed = typed || e.inputOrder.typedWaiting()
+			}
+		}
+		if !awaiting && !typed {
+			return nil
+		}
+		select {
+		case event := <-m.events:
+			if result, done := m.event(event); done {
+				return upgradeEnded{result}
+			}
+		case <-timeout.C:
+			if awaiting {
+				return upgradeWait("input is waiting for reconnection before client upgrade")
+			}
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
 
 // prepareUpgrade runs after the terminal reader has stopped, while writers
 // and the selected endpoints are still alive.
@@ -38,6 +84,9 @@ func (m *machineClient) prepareUpgrade(ctx context.Context, reader *machineInput
 			m.held = append(m.held, pending[i+1:]...)
 			return upgradeWait("input destination is changing during client upgrade")
 		}
+	}
+	if err := m.settleUpgradeInput(ctx); err != nil {
+		return err
 	}
 	local := m.endpoints["local"]
 	if local.restarting || len(local.restartInput) != 0 || len(local.restartHeld) != 0 {

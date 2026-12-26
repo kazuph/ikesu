@@ -70,6 +70,7 @@ type clientMsg struct {
 	InputSequence         uint64                               `json:"input_sequence,omitempty"`
 	InputClient           string                               `json:"input_client,omitempty"`
 	ProcessedInput        uint64                               `json:"processed_input,omitempty"`
+	InputResume           bool                                 `json:"input_resume,omitempty"`
 	EndPrefix             bool                                 `json:"end_prefix,omitempty"`
 	Notification          *endpoint.Notification               `json:"notification,omitempty"`
 	endpoint.Peer
@@ -120,7 +121,7 @@ type Server struct {
 	graphicsFiles       graphicsFileHub
 	graphicsStreamOwner atomic.Uint64
 	handoffMu           sync.Mutex
-	inputOrder          map[string]uint64 // app loop; last key processed per display client (InputOrderMethod)
+	inputOrder          map[string]*inputClient // app loop; keys processed per display client (InputOrderMethod)
 	pendingClipboard    []clipboardTransfer
 	handedOff           bool
 	decisions           decisionHub
@@ -1167,12 +1168,6 @@ func (s *Server) attach(conn net.Conn) {
 		}
 		s.sendDecisionProjection(c)
 		c.viewer = s.app.NewViewer(&viewerSink{s: s, c: c}, hello.Cols, hello.Rows, func(reason string) { s.detachClient(c, reason) })
-		if hello.InputClient != "" && endpoint.Allows(available, endpoint.InputReceiptGeneration, hello.Methods, endpoint.InputOrderMethod) &&
-			endpoint.Allows(available, endpoint.InputReceiptGeneration, s.endpointPeer.Methods, endpoint.InputOrderMethod) {
-			// The client continues its numbering on this connection.
-			c.inputClient = hello.InputClient
-			c.viewer.RecordInput(s.app, hello.InputSequence)
-		}
 		if endpoint.Allows(available, 1, hello.Methods, endpoint.OpenLinkMessage) &&
 			endpoint.Allows(available, 1, s.endpointPeer.Methods, endpoint.OpenLinkMessage) {
 			c.viewer.SetLinkOpener(func(url string) error {
@@ -1207,7 +1202,16 @@ func (s *Server) attach(conn net.Conn) {
 		legacySidebar := !endpoint.Allows(available, endpoint.MachineGeneration, hello.Methods, "workspace_new")
 		menuRight := !legacySidebar && !endpoint.Allows(available, endpoint.MachineGeneration, hello.Methods, endpoint.SidebarMenuLeft)
 		c.viewer.SetLegacySidebarControls(legacySidebar, menuRight)
-		c.viewer.RestoreSelection(s.app, hello.Selection)
+		both := func(method string) bool {
+			return endpoint.Allows(available, endpoint.InputReceiptGeneration, hello.Methods, method) &&
+				endpoint.Allows(available, endpoint.InputReceiptGeneration, s.endpointPeer.Methods, method)
+		}
+		if hello.InputClient != "" && both(endpoint.InputOrderMethod) {
+			// The client continues its numbering on this connection.
+			s.attachInputClient(c, hello, both(endpoint.InputResumeMethod))
+		} else {
+			c.viewer.RestoreSelection(s.app, hello.Selection)
+		}
 		c.runawayCapable = endpoint.Allows(available, 1, hello.Methods, endpoint.Runaway) &&
 			endpoint.Allows(available, 1, s.endpointPeer.Methods, endpoint.Runaway)
 		if c.runawayCapable && len(s.runaway.alerts) > 0 {
@@ -1373,6 +1377,7 @@ func (s *Server) attach(conn net.Conn) {
 		case "workspace_select":
 			s.app.Do(func() {
 				if !s.admitOrderedInput(c, m.InputSequence) {
+					c.viewer.RecordProcessed(s.app, m.InputSequence)
 					return
 				}
 				if (m.WorkspaceGeneration != "" && !c.viewer.HasWorkspace(s.app, m.Workspace, m.WorkspaceGeneration)) || !c.viewer.SelectWorkspace(s.app, m.Workspace) {
