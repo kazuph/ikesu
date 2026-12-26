@@ -692,6 +692,7 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 			e.hold.drop(e.hold.asked && !message.InputHeld)
 			e.hold.restarted = true
 		}
+		e.retry.delay = 0 // announced, not failed: come back as fast as the first time
 		m.fail(event.id, errors.New("server restarting"))
 	case "error":
 		if message.Reason == "endpoint_workspace_not_found" && m.pending != nil && m.pending.id == event.id && m.pending.generation != "" {

@@ -1,6 +1,7 @@
 package client
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -64,5 +65,33 @@ func TestEndpointAttentionRetryNotifiesOnceAndApprovalExpiryRequiresClick(t *tes
 	policy.retryNow(now)
 	if retry, _ := policy.due(now); !retry {
 		t.Fatal("header click did not retry")
+	}
+}
+
+// A server that announces its restart did not fail: the client comes back as
+// fast after the sixth replacement in a row as after the first. What fails
+// after that waits longer each time.
+func TestAnnouncedRestartsDoNotSlowReconnectsDown(t *testing.T) {
+	m, e, message := holdFixture(t)
+	for n := range 6 {
+		reconnected(e)
+		e.retry.connected(time.Now())
+		message(msg{Type: "restart", InputHeld: true})
+		if e.retry.delay != initialRetryDelay || time.Until(e.retry.next) > initialRetryDelay {
+			t.Fatalf("replacement %d: the client comes back after %v", n+1, e.retry.delay)
+		}
+	}
+	for _, want := range []time.Duration{2 * initialRetryDelay, 4 * initialRetryDelay} {
+		m.fail("local", errors.New("connection refused"))
+		if e.retry.delay != want {
+			t.Fatalf("after a failed connection: %v, want %v", e.retry.delay, want)
+		}
+	}
+	// A connection that ends without a word is a failure, however short.
+	reconnected(e)
+	e.retry.connected(time.Now())
+	m.fail("local", errors.New("EOF"))
+	if e.retry.delay != 8*initialRetryDelay {
+		t.Fatalf("after a lost connection: %v", e.retry.delay)
 	}
 }
