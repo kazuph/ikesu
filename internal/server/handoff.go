@@ -78,6 +78,9 @@ type handoffState struct {
 	AgentLaunches         map[int]launchTransfer
 	PluginEvents          []pluginEventWork
 	PendingClipboard      []clipboardTransfer
+	// InputClients lets each display client go on after its last processed
+	// key. Older importers ignore it, older senders leave it empty.
+	InputClients map[string]inputClientTransfer
 }
 type launchTransfer struct{ Started, ReadySince time.Time }
 type handoffImport struct {
@@ -254,6 +257,7 @@ func (s *Server) liveHandoff(ctx context.Context, req *api.Request) api.Response
 				return
 			}
 			defer s.app.EndHandoff()
+			s.settleInputClients()
 			transferCtx, cancelTransfer := context.WithTimeout(context.Background(), handoffTransferWait)
 			defer cancelTransfer()
 			handoffErr = s.transferHandoff(transferCtx, exe, p)
@@ -395,6 +399,7 @@ func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLi
 	state.GuardPaneEntered = maps.Clone(s.guardPaneEntered)
 	s.guardBridgeMu.Unlock()
 	state.PendingClipboard = s.pendingClipboard
+	state.InputClients = s.inputClientTransfers()
 	state.AgentLaunches = map[int]launchTransfer{}
 	for id, l := range s.agentLaunches {
 		state.AgentLaunches[id] = launchTransfer{l.started, l.readySince}
@@ -540,6 +545,7 @@ func (s *Server) restoreLive(in *handoffImport, socket string) error {
 	s.journal = in.State.Journal
 	s.browser.restoreHandoff(in.State.Browser, s.app.State().BrowserOpen)
 	s.pendingClipboard = in.State.PendingClipboard
+	s.restoreInputClients(in.State.InputClients)
 	s.agentLaunches = map[int]*agentLaunch{}
 	for id, l := range in.State.AgentLaunches {
 		s.agentLaunches[id] = &agentLaunch{l.Started, l.ReadySince}

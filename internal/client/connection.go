@@ -2,9 +2,7 @@ package client
 
 import (
 	"bufio"
-	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"github.com/kazuph/ikesu/internal/benchstage"
@@ -36,6 +34,11 @@ type endpointConnection struct {
 	snapshots endpoint.SnapshotDecoder
 	sentInput uint64
 	order     *inputOrder // shared numbering across reconnects; nil without InputOrderMethod
+	// inputBase is the last key numbered before this connection. While
+	// awaitResume is set, numbered input waits for the server to say how far
+	// it got with the keys up to there (queueMu).
+	inputBase   uint64
+	awaitResume bool
 	// wantResources is whether the server was asked to measure its machine.
 	wantResources bool
 	queueMu       sync.Mutex
@@ -94,23 +97,6 @@ func (c *endpointConnection) inputStalled() bool {
 		!c.lastProgress().After(c.inputStalledAt)
 }
 
-// inputOrder numbers one endpoint's keys across its connections. A key the
-// retired connection wrote can reach the server after a key typed on the
-// new one; the server drops it instead of applying it out of order
-// (docs/formal/endpoint-supervisor input-order.cfg).
-type inputOrder struct {
-	client string
-	sent   atomic.Uint64
-}
-
-func newInputOrder() *inputOrder {
-	var id [16]byte
-	if _, err := rand.Read(id[:]); err != nil {
-		return nil
-	}
-	return &inputOrder{client: hex.EncodeToString(id[:])}
-}
-
 func connectEndpoint(stream io.ReadWriteCloser, remote bool, size tui.Winsize, settings *localSettings, fileTransport string, selection *endpoint.ViewSelection, order *inputOrder) (*endpointConnection, error) {
 	peer := endpoint.Current()
 	var visible *bool
@@ -167,7 +153,9 @@ func connectEndpoint(stream io.ReadWriteCloser, remote bool, size tui.Winsize, s
 	}
 	c.writer.available, c.writer.methods = available, welcome.Methods
 	if order != nil && endpoint.Allows(available, endpoint.InputReceiptGeneration, welcome.Methods, endpoint.InputOrderMethod) {
-		c.order, c.sentInput = order, base
+		c.order, c.sentInput, c.inputBase = order, base, base
+		c.awaitResume = endpoint.Allows(available, endpoint.InputReceiptGeneration, peer.Methods, endpoint.InputResumeMethod) &&
+			endpoint.Allows(available, endpoint.InputReceiptGeneration, welcome.Methods, endpoint.InputResumeMethod)
 	}
 	c.snapshots.GraphicsPatches = endpoint.HasGraphicsPatches(welcome.Peer)
 	if ssh, ok := stream.(*sshEndpoint); ok {

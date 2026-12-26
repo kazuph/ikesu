@@ -64,6 +64,7 @@ type managedEndpoint struct {
 	connectFailed            bool
 	paste                    *clipboardPaste
 	restarting               bool
+	replacing                bool // a remote server said it is being replaced
 	upgradePending           bool
 	upgradeRetryAt           time.Time
 	resumeInput              bool
@@ -410,6 +411,11 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 					ctx, cancel := context.WithTimeout(m.ctx, attachTimeout)
 					err := m.prepareUpgrade(ctx, readerState, inputEvents)
 					cancel()
+					var ended upgradeEnded
+					if errors.As(err, &ended) {
+						m.settings.upgrade = nil
+						return ended.result
+					}
 					if err != nil {
 						candidate := m.settings.upgrade
 						logUpgradeFailure(m.session, m.clientVersion, candidate.identity, err)
