@@ -44,6 +44,25 @@ def ps(*arguments):
                           text=True, errors='replace', env=dict(os.environ, LC_ALL='C')).stdout
 
 
+def start_time(pid):
+    """The start of a process as exactly as the system knows it, or None.
+
+    ps tells seconds, in which a PID could end and go to another process."""
+    if sys.platform.startswith('linux'):
+        try:
+            # Clock ticks since boot; the name before it can hold spaces.
+            return Path(f'/proc/{pid}/stat').read_text(errors='replace').rsplit(')', 1)[1].split()[19]
+        except (OSError, IndexError):
+            return None
+    # CTL_KERN / KERN_PROC / KERN_PROC_PID: kinfo_proc begins with p_starttime.
+    mib = (ctypes.c_int * 4)(1, 14, 1, pid)
+    data = ctypes.create_string_buffer(1024)
+    size = ctypes.c_size_t(len(data))
+    if ctypes.CDLL(None).sysctl(mib, 4, data, ctypes.byref(size), None, ctypes.c_size_t(0)) != 0 or size.value < 16:
+        return None
+    return f"{int.from_bytes(data.raw[:8], sys.byteorder)}.{int.from_bytes(data.raw[8:12], sys.byteorder):06}"
+
+
 def list_processes():
     """{pid: (parent, state, start)} of this user, or an error.
 
@@ -57,7 +76,8 @@ def list_processes():
         parts = line.split()
         if len(parts) != 8 or not (parts[0].isdigit() and parts[1].isdigit()):
             raise RuntimeError(f'cannot read the process list: unexpected line {line!r}')
-        rows[int(parts[0])] = (int(parts[1]), parts[2], tuple(parts[3:]))
+        pid = int(parts[0])
+        rows[pid] = (int(parts[1]), parts[2], (*parts[3:], start_time(pid)))
     if result.returncode != 0 or os.getpid() not in rows:
         raise RuntimeError(f'cannot read the process list: exit {result.returncode}, {len(rows)} lines, '
                            + result.stderr.strip()[:200])
@@ -142,8 +162,7 @@ class OwnedProcesses:
                     TMPDIR=str(self.root / 'tmp'), GOTMPDIR=str(self.root / 'tmp'))
 
     def can_stop(self, pid, identity):
-        current = ps('-p', str(pid), '-o', 'lstart=').split()
-        if tuple(current) != identity:
+        if identity[-1] is None or start_time(pid) != identity[-1]:
             return False
         try:
             token = self.environment_reader.read(pid).get(b'GO_TEST_RUN_OWNER')

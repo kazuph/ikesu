@@ -323,6 +323,39 @@ class RunnerLeftovers(unittest.TestCase):
             runner.ps = lambda *arguments: ''
             self.assertIn((pid, '(unknown)'), [(item['pid'], item['executable']) for item in owner.unidentified()])
 
+    def test_reused_pid_is_not_stopped(self):
+        # A process of this run ended, and in the same second its PID went to
+        # another task's process, which carries no token.
+        owner = runner.OwnedProcesses()
+        source, sink = os.pipe()
+        with open(sink, 'w'):
+            with open(source) as alive:
+                other = subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.read()'], stdin=alive,
+                                         env={'PATH': '/usr/bin:/bin'})
+            now = runner.list_processes()[other.pid][2]
+            seen = now[:5] + ('1.000000',) * (len(now) - 5)
+            owner.candidates[other.pid] = owner.identities[other.pid] = seen
+            self.assertFalse(owner.can_stop(other.pid, seen))
+            owner.cleanup([])
+            self.assertEqual(owner.stopped, [])
+            self.assertIsNone(other.poll())
+        self.assertEqual(other.wait(), 0, 'it did not end by itself')
+
+    def test_orphan_test_signals_no_saved_pid(self):
+        # The orphan can end and its PID can go to another task's process.
+        sent, kill = [], os.kill
+        self.addCleanup(setattr, os, 'kill', kill)
+
+        def watched(pid, number):
+            if number != 0:
+                sent.append((pid, number))
+            kill(pid, number)
+        os.kill = watched
+        result = unittest.TestResult()
+        RunnerLeftovers('test_orphan_without_the_token_is_listed').run(result)
+        self.assertTrue(result.wasSuccessful(), result.failures + result.errors)
+        self.assertEqual(sent, [])
+
     def test_own_process_seen_only_at_the_end_is_an_error(self):
         owner = runner.OwnedProcesses()
         self.addCleanup(shutil.rmtree, owner.root)
