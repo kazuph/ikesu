@@ -1940,7 +1940,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     private func loadMarkup(for tab: BrowserPageTab) {
         guard let url = tab.committedURL,
               tab.mimeType == "application/pdf" || tab.mimeType.hasPrefix("image/") else { return }
-        let navigationID = tab.navigationID
+        // The response of the next page changes the tab's type before this one
+        // is gone.
+        let navigationID = tab.navigationID, mimeType = tab.mimeType
         let load: (Data?) -> Void = { [weak tab, weak self] bytes in
             DispatchQueue.global(qos: .userInitiated).async {
                 let data = url.isFileURL ? try? Data(contentsOf: url, options: .mappedIfSafe) : bytes
@@ -1953,7 +1955,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
                         }
                         return
                     }
-                    self.installMarkup(doc, in: tab)
+                    self.installMarkup(doc, mimeType: mimeType, in: tab)
                 }
             }
         }
@@ -1971,7 +1973,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
-    private func installMarkup(_ doc: ReviewDocument, in tab: BrowserPageTab) {
+    private func installMarkup(_ doc: ReviewDocument, mimeType: String, in tab: BrowserPageTab) {
         let viewer = BrowserMarkupView(document: doc)
         let hadKeys = markupHasKeys(tab)
         tab.markup?.removeFromSuperview()
@@ -2009,7 +2011,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
                 self.commentTray.showStatus(success: false, message: "指摘画像を作成できませんでした")
             }
         }
-        if tab.mimeType == "image/gif" && !isCommentModeEnabled { tab.original = true }
+        if mimeType == "image/gif" && !isCommentModeEnabled { tab.original = true }
         if tab === activeTab() {
             refreshMarkup()
             if hadKeys, let window = view.window, Self.keysDropped(in: window) { focusBrowserContent() }

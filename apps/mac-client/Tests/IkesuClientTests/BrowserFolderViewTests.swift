@@ -178,6 +178,39 @@ final class BrowserFolderViewTests: XCTestCase {
         }
     }
 
+    /// Stands in for WebKit's. Never freed: the real one's teardown expects
+    /// WebKit to have made it.
+    private final class PictureResponse: WKNavigationResponse {
+        let url: URL
+        init(_ url: URL) {
+            self.url = url
+            super.init()
+            _ = Unmanaged.passRetained(self)
+        }
+        override var response: URLResponse { URLResponse(url: url, mimeType: "image/png", expectedContentLength: 1, textEncodingName: nil) }
+        override var isForMainFrame: Bool { true }
+        override var canShowMIMEType: Bool { true }
+    }
+
+    // The next picture answers while the GIF's viewer is still being made: the
+    // GIF, still shown, keeps moving instead of being covered by a still.
+    func testAGIFKeepsMovingWhenTheNextPictureAnswers() async throws {
+        let folder = try makeFolder()
+        let gif = folder.appendingPathComponent("move.gif")
+        try writeImage(gif, 300, 100, type: .gif)
+        let (browser, _) = open(gif)
+        try await wait("animation") { browser.markup != nil }
+        XCTAssertEqual(browser.markup?.isHidden, true)
+        // Shown once more, so that nothing is left from the first time.
+        browser.webView(browser.webView, didCommit: nil)
+        XCTAssertNil(browser.markup)
+        browser.webView(browser.webView, didFinish: nil)
+        browser.webView(browser.webView, decidePolicyFor: PictureResponse(folder.appendingPathComponent("next.png"))) { _ in }
+        try await wait("viewer made again") { browser.markup != nil }
+        XCTAssertEqual(browser.markup?.isHidden, true)
+        XCTAssertFalse(browser.webView.isHidden)
+    }
+
     func testFolderListsPreviewsAndKeepsUp() async throws {
         let folder = try makeFolder()
         try writeImage(folder.appendingPathComponent("a 1#?&<b>.png"), 600, 900)
