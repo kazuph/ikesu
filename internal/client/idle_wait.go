@@ -1,6 +1,7 @@
 package client
 
 import (
+	"errors"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -21,7 +22,7 @@ func (w *idleWait) poll(fds []unix.PollFd, limitMs int) (int, error) {
 		limitMs = max(0, limitMs-int(time.Since(w.since).Milliseconds()))
 	}
 	n, err := pollInput(fds, limitMs)
-	if err != unix.EINTR {
+	if !errors.Is(err, unix.EINTR) {
 		w.since = time.Time{}
 	}
 	return n, err

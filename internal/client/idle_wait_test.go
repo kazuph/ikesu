@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -48,7 +49,7 @@ func TestInterruptedWaitStillEnds(t *testing.T) {
 	}
 	select {
 	case event := <-events:
-		if took := time.Since(start); event.Kind != input.KindKey || took < 35*time.Millisecond {
+		if took := time.Since(start); event.Kind != input.KindKey || took < 39*time.Millisecond {
 			t.Fatalf("got %+v after %v", event, took)
 		}
 	case <-time.After(3 * time.Second):
@@ -70,7 +71,7 @@ func TestIdleWaitCountsFromTheLastInput(t *testing.T) {
 	idle := func() time.Duration {
 		for start := time.Now(); ; {
 			n, err := wait.poll(fds, 60)
-			if err == unix.EINTR {
+			if errors.Is(err, unix.EINTR) {
 				if time.Since(start) > 3*time.Second {
 					t.Fatal("the wait never ends")
 				}
@@ -91,12 +92,12 @@ func TestIdleWaitCountsFromTheLastInput(t *testing.T) {
 	}
 	time.AfterFunc(40*time.Millisecond, func() { _, _ = w.WriteString("x") })
 	for range 2 { // the second wait does not count the first one
-		if took := idle(); took < 55*time.Millisecond {
+		if took := idle(); took < 59*time.Millisecond {
 			t.Fatalf("gave up %v after the last input", took)
 		}
 	}
 	fds[0].Revents = 0
-	if _, err := wait.poll(fds, -1); err != unix.EINTR {
+	if _, err := wait.poll(fds, -1); !errors.Is(err, unix.EINTR) {
 		t.Fatalf("a wait without a limit ends by itself: %v", err)
 	}
 }

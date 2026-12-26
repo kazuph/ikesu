@@ -5,6 +5,7 @@ import "github.com/kazuph/ikesu/internal/benchstage"
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"github.com/kazuph/ikesu/internal/machine"
 	"os"
@@ -90,7 +91,7 @@ func readMachineInputWithState(in *os.File, ctx context.Context, state *machineI
 			}
 			fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}, {Fd: wakeFD, Events: unix.POLLIN}}
 			ready, err := idle.poll(fds, timeout)
-			if err == unix.EINTR {
+			if errors.Is(err, unix.EINTR) {
 				continue
 			}
 			if err != nil || fds[1].Revents != 0 {
@@ -101,7 +102,7 @@ func readMachineInputWithState(in *os.File, ctx context.Context, state *machineI
 				decoded = framer.FlushTimeout()
 			} else {
 				n, err := unix.Read(fd, buf)
-				if err == unix.EINTR {
+				if errors.Is(err, unix.EINTR) {
 					continue
 				}
 				if err != nil || n == 0 {
