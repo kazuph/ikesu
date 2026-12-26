@@ -112,7 +112,9 @@ final class FastVideoTests: XCTestCase {
             await until('fast', () => v.srcObject && v.readyState >= 3 && !v.paused);
             out.kept = v.currentTime;
             out.sound = v.srcObject.sourceBuffers[0].audioTracks.length;
-            await sleep(300);
+            // The new source stands still for a moment before it runs, longer on
+            // a slow machine: that is no part of the speed.
+            await until('running', () => v.currentTime > out.kept + 0.3);
             shown = [];
             const before = v.getVideoPlaybackQuality(), from = v.currentTime;
             out.fast = await count();
@@ -133,6 +135,7 @@ final class FastVideoTests: XCTestCase {
             speed(2);
             await until('ordinary', () => !v.srcObject && v.readyState >= 3 && !v.paused);
             out.back = v.currentTime;
+            await until('running at 2x', () => v.currentTime > out.back + 0.3);
             out.ordinary = await count();
             speed(3);
             await until('fast again', () => v.srcObject && v.readyState >= 3);
