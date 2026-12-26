@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -53,6 +54,7 @@ func TestBashRuntimePipelineDoesNotDeadlock(t *testing.T) {
 		"function":         `f() { command wc -c; }; printf %s "$big" | f > count`,
 		"pipefail errexit": `set -e -o pipefail; printf %s "$big" | command wc -c > count`,
 		"stdout closed":    `exec >&-; printf %s "$big" | command wc -c > count`,
+		"posix mode":       `set -o posix; printf %s "$big" | command wc -c > count`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -96,23 +98,28 @@ func TestBashRuntimePipelineRefusalStops(t *testing.T) {
 			})
 		})
 	}
-	t.Run("no file descriptors left for the check", func(t *testing.T) {
-		t.Parallel()
-		eachBash(t, func(t *testing.T, shell string) {
-			root := t.TempDir()
-			env := prepareGuardOptionsFixture(t, root, binary, shell)
-			err, output := runGuardPipeScript(t, root, shell, env, "ulimit -n 4\ncommand rm \"$PWD/home/../victim\"\necho ran > after\n")
-			if err == nil {
-				t.Fatalf("the shell went on without a check\n%s", output)
-			}
-			if data, err := os.ReadFile(filepath.Join(root, "victim")); err != nil || string(data) != "unchanged" {
-				t.Fatalf("victim changed: %q, %v\n%s", data, err, output)
-			}
-			if _, err := os.Stat(filepath.Join(root, "after")); !os.IsNotExist(err) {
-				t.Fatalf("a later line ran: %v\n%s", err, output)
-			}
+	// Each limit makes a different step of starting the check fail: the copy of
+	// stdout, the substitution, the snapshot, or the check itself. Without the
+	// limit the same command is refused, so no limit may let it through.
+	for limit := 3; limit <= 16; limit++ {
+		t.Run("at most "+strconv.Itoa(limit)+" descriptors", func(t *testing.T) {
+			t.Parallel()
+			eachBash(t, func(t *testing.T, shell string) {
+				root := t.TempDir()
+				env := prepareGuardOptionsFixture(t, root, binary, shell)
+				err, output := runGuardPipeScript(t, root, shell, env, "ulimit -n "+strconv.Itoa(limit)+"\ncommand rm \"$PWD/home/../victim\"\necho ran > after\n")
+				if err == nil {
+					t.Fatalf("the shell went on without a check\n%s", output)
+				}
+				if data, err := os.ReadFile(filepath.Join(root, "victim")); err != nil || string(data) != "unchanged" {
+					t.Fatalf("victim changed: %q, %v\n%s", data, err, output)
+				}
+				if _, err := os.Stat(filepath.Join(root, "after")); !os.IsNotExist(err) {
+					t.Fatalf("a later line ran: %v\n%s", err, output)
+				}
+			})
 		})
-	})
+	}
 }
 
 // The check borrows descriptor 9. A script that uses it keeps its own file.

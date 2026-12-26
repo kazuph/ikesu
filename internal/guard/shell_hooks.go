@@ -90,34 +90,10 @@ func (a *Assets) debugHook(shell string) string {
  esac
  return 1
 }
-_ikesu_guard_judge() {
- # $1 is the command text, $2 is force for a trap text.
- (
-  builtin trap - ERR
-  builtin trap '' PIPE
-  set +o functrace
-  # 変数を読まない行には、変数の写しを渡さない（写しを作るのに1行あたり数ミリ秒かかる）。
-  if [[ ${2-} == force ]] || _ikesu_guard_reads_variables "$1"; then
-   builtin compgen -v | while IFS= builtin read -r _ikesu_guard_snapshot_name; do
-    case "$_ikesu_guard_snapshot_name" in _ikesu_guard_*) continue;; esac
-    builtin declare -p "$_ikesu_guard_snapshot_name"
-   done
-  fi
-  builtin :
- ) 2>/dev/null | (
-  builtin trap - ERR
-  set +o functrace
-  # A trap text, or a line that may register one, is judged knowing which
-  # names are shell functions. Both values only add checks.
-  case "${2-}:$1" in force:*|*trap*) builtin export IKESU_GUARD_SHELL_FUNCTIONS="$(_ikesu_guard_user_functions)";; esac
-  [[ ${2-} != force ]] || builtin export IKESU_GUARD_TRAP_BODY=1
-%s   %s guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" -- "$1"
- )
-}
 _ikesu_guard_debug() {
  # keyword（set -k）のままだと、次の local の 名前=値 が変数にならず判定が自分を呼び続ける。
  case $- in *k*) builtin set +k;; esac
- local _ikesu_guard_debug_busy=1 _ikesu_guard_at=2 _ikesu_guard_passed
+ local _ikesu_guard_debug_busy=1 _ikesu_guard_at=2 _ikesu_guard_started= _ikesu_guard_out=1
  [[ ${FUNCNAME[2]-} == _ikesu_guard_startup_debug ]] && _ikesu_guard_at=3
  if [[ ${2-} != force ]]; then
 %s  case "$1" in
@@ -128,16 +104,41 @@ _ikesu_guard_debug() {
   # A DEBUG trap can run between two commands of one pipeline. Bash 3.2 waits
   # there for the check and also for the commands already started, which may
   # themselves wait for a reader that starts only after the check. A command
-  # substitution keeps the check out of that pipeline. The check still writes
-  # to the shell's own stdout (9), and only the word it adds after passing lets
-  # the command run, so a substitution that could not start stops the shell.
-  _ikesu_guard_passed=
-  if { { builtin :; } 9>&1; } 2>/dev/null; then
-   { _ikesu_guard_passed=$(_ikesu_guard_judge "$1" "${2-}" >&9 9>&- && builtin printf yes); } 9>&1
-  else
-   _ikesu_guard_passed=$(_ikesu_guard_judge "$1" "${2-}" >&- && builtin printf yes)
-  fi
-  [[ $_ikesu_guard_passed == yes ]] || { builtin kill -s KILL "$$"; exit 1; }
+  # substitution keeps the check out of that pipeline. The command runs only
+  # when the substitution really started and the check in it passed.
+  #
+  # The substitution becomes the check, so its parent stays the shell that runs
+  # the command, and it is written here instead of in a function of its own, so
+  # FUNCNAME stays the same: approvals and the direnv test look at both.
+  # 9 is the shell's own stdout, or closed when that is closed.
+  # 変数を読まない行には、変数の写しを渡さない（写しを作るのに1行あたり数ミリ秒かかる）。
+  # A trap text, or a line that may register one, is judged knowing which names
+  # are shell functions. Both values only add checks.
+  # The snapshot starts before the exports, so it does not list them.
+  # Bash 3.2 needs "(pattern)" and no quote in a comment inside $(...), and
+  # posix mode turns <(...) off.
+  { { builtin :; } 9>&1; } 2>/dev/null || _ikesu_guard_out=-
+  { _ikesu_guard_started=$(
+   builtin trap - ERR
+   set +o functrace
+   set +o posix
+   builtin printf started
+   [[ $_ikesu_guard_out != 1 ]] || _ikesu_guard_out=9
+   {
+   case "${2-}:$1" in (force:*|*trap*) builtin export IKESU_GUARD_SHELL_FUNCTIONS="$(_ikesu_guard_user_functions)";; esac
+   [[ ${2-} != force ]] || builtin export IKESU_GUARD_TRAP_BODY=1
+%s   %s guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" -- "$1"
+   } < <(
+   builtin trap '' PIPE
+   if [[ ${2-} == force ]] || _ikesu_guard_reads_variables "$1"; then
+    builtin compgen -v | while IFS= builtin read -r _ikesu_guard_snapshot_name; do
+     case "$_ikesu_guard_snapshot_name" in (_ikesu_guard_*) continue;; esac
+     builtin declare -p "$_ikesu_guard_snapshot_name"
+    done
+   fi 2>/dev/null
+   ) >&$_ikesu_guard_out 9>&-
+   exit 1
+  ); } 9>&$_ikesu_guard_out && [[ $_ikesu_guard_started == started ]] || { builtin kill -s KILL "$$"; exit 1; }
  fi
  return 0
 }
@@ -192,9 +193,9 @@ _ikesu_guard_trap_check() {
 _ikesu_guard_trap_return() { return "${1:-0}"; }
 %s_ikesu_guard_texts=$(builtin declare -f _ikesu_guard_forward _ikesu_guard_command trap _ikesu_guard_wrap_trap 2>/dev/null)
 readonly _ikesu_guard_texts
-readonly -f _ikesu_guard_judge _ikesu_guard_debug _ikesu_guard_dispatch _ikesu_guard_needs_check _ikesu_guard_trap_check _ikesu_guard_trap_return _ikesu_guard_user_functions
+readonly -f _ikesu_guard_debug _ikesu_guard_dispatch _ikesu_guard_needs_check _ikesu_guard_trap_check _ikesu_guard_trap_return _ikesu_guard_user_functions
 fi
-`, bashSimpleForms+a.bashPlainForms(), strings.Join(append(targets, quote("")), "|"), bashRequestReasonRestore, a.identity()+" builtin exec "+quote(a.RuntimePath()), a.bashInternalCases(), a.bashWrapperCalls(), a.shellActive(), bashRequestReasonRestore, strings.Join(detect.AgentCommands(), " "), bashTrapWrappers())
+`, bashSimpleForms+a.bashPlainForms(), strings.Join(append(targets, quote("")), "|"), a.bashInternalCases(), a.bashWrapperCalls(), a.shellActive(), bashRequestReasonRestore, bashRequestReasonRestore, a.identity()+" builtin exec "+quote(a.RuntimePath()), strings.Join(detect.AgentCommands(), " "), bashTrapWrappers())
 	}
 	return fmt.Sprintf(`if [[ ! -o interactive ]]; then
 %sif [[ %s ]] && [[ -n "${ZSH_EXECUTION_STRING:-}" ]]; then
