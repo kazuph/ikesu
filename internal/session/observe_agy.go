@@ -1,7 +1,6 @@
 package session
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -35,14 +34,9 @@ func observeAgyPresence(home string, job platform.ForegroundJob) (string, AgyPre
 		if detect.Identify(p.Name, firstArg(p.Argv)) != "agy" {
 			continue
 		}
-		// The job is a cached list. A child agy started and ended since then
-		// holds no file; failing on it would fail every retry the same way.
-		group, err := unix.Getpgid(p.PID)
-		if errors.Is(err, unix.ESRCH) {
-			continue
-		}
 		matched = true
 		before, ok := platform.ProcStart(p.PID)
+		group, err := unix.Getpgid(p.PID)
 		if !ok || err != nil || group != job.ProcessGroupID || detect.Identify(platform.ProcName(p.PID), firstArg(platform.ProcArgs(p.PID))) != "agy" {
 			return "", AgyPresenceUnknown
 		}
