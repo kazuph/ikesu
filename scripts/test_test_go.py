@@ -306,14 +306,39 @@ class RunnerLeftovers(unittest.TestCase):
     def test_orphan_without_the_token_is_listed(self):
         owner = runner.OwnedProcesses()
         self.addCleanup(shutil.rmtree, owner.root)
-        # Its parent ends at once and it gets an environment of its own.
-        code = ('import subprocess, sys; print(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], '
+        # Its parent ends at once and it gets an environment of its own. It
+        # lives until this end of its input closes: nobody has to signal it.
+        code = ('import subprocess, sys; print(subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], '
                 'env={"PATH": "/usr/bin:/bin"}, start_new_session=True, stdout=subprocess.DEVNULL).pid)')
-        pid = int(subprocess.check_output([sys.executable, '-c', code], text=True))
-        try:
+        source, sink = os.pipe()
+        with open(sink, 'w'):
+            with open(source) as alive:
+                pid = int(subprocess.run([sys.executable, '-c', code], stdin=alive, stdout=subprocess.PIPE,
+                                         check=True, text=True).stdout)
+            if runner.list_processes()[pid][0] != 1:
+                self.skipTest('orphans of this machine go to another process than 1')
             self.assertIn(pid, [item['pid'] for item in owner.unidentified()])
-        finally:
-            os.kill(pid, 9)
+            original = runner.ps
+            self.addCleanup(setattr, runner, 'ps', original)
+            runner.ps = lambda *arguments: ''
+            self.assertIn((pid, '(unknown)'), [(item['pid'], item['executable']) for item in owner.unidentified()])
+
+    def test_own_process_seen_only_at_the_end_is_an_error(self):
+        owner = runner.OwnedProcesses()
+        self.addCleanup(shutil.rmtree, owner.root)
+        original = runner.list_processes
+        self.addCleanup(setattr, runner, 'list_processes', original)
+        started = ('Sat', 'Dec', '26', '14:52:25', '2026')
+        runner.list_processes = lambda: {os.getpid(): (0, 'S', ('me',)), 77: (1, 'S', started)}
+        for token, answer in ((owner.token, None), ('another-run', [])):
+            owner.environment_reader.read = lambda pid: {b'GO_TEST_RUN_OWNER': token.encode()}
+            if answer is None:
+                with self.assertRaisesRegex(RuntimeError, 'still running: 77'):
+                    owner.unidentified()
+            else:
+                runner_ps, runner.ps = runner.ps, lambda *arguments: '/tmp/program'
+                self.addCleanup(setattr, runner, 'ps', runner_ps)
+                self.assertEqual(owner.unidentified(), answer)
 
 
 class RunnerModeIsolation(unittest.TestCase):

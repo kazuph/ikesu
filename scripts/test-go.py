@@ -38,9 +38,10 @@ class RunInterrupted(BaseException):
 
 
 def ps(*arguments):
-    """ps output in one fixed format: a Japanese lstart has a field less."""
+    """What ps says of one process, empty if it ended. The fixed language
+    matters: a Japanese lstart has a field less."""
     return subprocess.run(['ps', *arguments], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                          text=True, env=dict(os.environ, LC_ALL='C')).stdout
+                          text=True, errors='replace', env=dict(os.environ, LC_ALL='C')).stdout
 
 
 def list_processes():
@@ -98,13 +99,13 @@ class ProcessEnvironment:
 class OwnedProcesses:
     """Track observed descendants and environment tokens without argv matching."""
     def __init__(self):
+        self.before = {pid: row[2] for pid, row in list_processes().items()}
         self.root = Path(tempfile.mkdtemp(prefix='ikesu-test-run-', dir='/tmp')).resolve()
         self.token = uuid.uuid4().hex
         self.stopped = []
         self.environment_reader = ProcessEnvironment()
         self.identities, self.seen, self.candidates, self.unverified = {}, {}, {}, {}
         (self.root / 'tmp').mkdir()
-        self.before = {pid: row[2] for pid, row in list_processes().items()}
 
     def unidentified(self):
         """Orphans that began during the run and carry no run's token.
@@ -112,19 +113,27 @@ class OwnedProcesses:
         macOS hides the environment of its own programs (sleep, cat, sh), and
         a test may start a program with an environment of its own. Whose they
         are cannot be told once their parent ended. They may be another
-        task's: they are listed, not stopped."""
+        task's: they are listed, not stopped. One that shows this run's token
+        after all is a leftover the cleanup could not read."""
         listed = []
         for pid, (parent, _, started) in list_processes().items():
             if parent != 1 or self.before.get(pid) == started or self.identities.get(pid) == started:
                 continue
             try:
-                if b'GO_TEST_RUN_OWNER' in self.environment_reader.read(pid):
-                    continue
+                token = self.environment_reader.read(pid).get(b'GO_TEST_RUN_OWNER')
             except (OSError, ValueError):
-                pass
+                token = None
+            if token == self.token.encode():
+                raise RuntimeError(f'a process of this run is still running: {pid}')
             command = ps('-p', str(pid), '-o', 'comm=').strip()
+            if not command:
+                try:
+                    os.kill(pid, 0)
+                except OSError:
+                    continue
+                command = '(unknown)'
             # launchd starts the system's own services at any time.
-            if command and not command.startswith(('/System/', '/usr/libexec/')):
+            if token is None and not command.startswith(('/System/', '/usr/libexec/')):
                 listed.append(dict(pid=pid, started=list(started), executable=command))
         return listed
 
@@ -329,7 +338,7 @@ def main():
 def run_tests(args, packages, queue_wait):
     args.output.mkdir(parents=True, exist_ok=True)
     modes = ['normal', 'race'] if args.mode == 'both' else [args.mode]
-    baseline = len(ps('-U', str(os.getuid()), '-o', 'pid=').splitlines())
+    baseline = len(list_processes())
     # Explicit resource budget: 32 child processes per concurrently running test.
     requested = baseline + 32 * len(modes) * args.packages_at_once * args.parallel
     soft, hard = resource.getrlimit(resource.RLIMIT_NPROC)
@@ -399,9 +408,10 @@ def run_tests(args, packages, queue_wait):
                                    + '; '.join(event['command'] for event in owner.stopped))
         except BaseException as error:
             errors.append(dict(type=type(error).__name__, message=str(error), traceback=traceback.format_exc()))
-    unidentified = []
+    unidentified, unidentified_count = [], 'unreadable'
     try:
         unidentified = owner.unidentified()
+        unidentified_count = len(unidentified)
     except (OSError, RuntimeError) as error:
         errors.append(dict(type=type(error).__name__, message=str(error), traceback=traceback.format_exc()))
     elapsed = time.monotonic() - started
@@ -422,14 +432,14 @@ def run_tests(args, packages, queue_wait):
         errors.append(dict(type=type(error).__name__, message=str(error), traceback=traceback.format_exc()))
     for error in errors:
         print(error['traceback'], file=sys.stderr)
-    print(f'LEFTOVERS stopped={len(owner.stopped)} unidentified={len(unidentified)}', flush=True)
+    print(f'LEFTOVERS stopped={len(owner.stopped)} unidentified={unidentified_count}', flush=True)
     print('LEFTOVERS_LIMIT 確かめられない種類があります: OS 付属のプログラム（sleep など）や、環境変数を渡さずに起動した物は、親が先に終わると、'
           'このテストの物か分かりません。unidentified は、その候補の数です（止めていません）。', flush=True)
     for item in unidentified[:20]:
         print('UNIDENTIFIED=' + json.dumps(item), flush=True)
     if len(unidentified) > 20:
         print(f'UNIDENTIFIED ほか {len(unidentified) - 20} 件は {args.output}/summary.json', flush=True)
-    print('RUN_SUMMARY=' + json.dumps(dict(summary, unidentified_processes=len(unidentified))), flush=True)
+    print('RUN_SUMMARY=' + json.dumps(dict(summary, unidentified_processes=unidentified_count)), flush=True)
     print(f'TOTAL_SECONDS={elapsed:.3f}', flush=True)
     return int(bool(errors) or any(r['exit'] != 0 for r in results))
 
