@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"errors"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -29,17 +30,16 @@ func TestDecisionListIsDecodedUnlocked(t *testing.T) {
 				want = append(want, d.DecisionID)
 			}
 			first, last := want[0], want[count-1]
-			resolved := false
+			decoded := 0
 			decodeDecision = func(row decisionRow) (api.Decision, error) {
 				if !s.mu.TryLock() {
-					t.Fatal("a decision is decoded with the store locked")
+					return api.Decision{}, errors.New("a decision is decoded with the store locked")
 				}
 				s.mu.Unlock()
-				if !resolved { // the first batch is read already, the last one is not
-					resolved = true
+				if decoded++; decoded == 1 { // the first batch is read already, the last one is not
 					for _, id := range []string{first, last} {
 						if _, err := s.resolveDecision(id, "cancelled", nil, time.Now()); err != nil {
-							t.Fatal(err)
+							return api.Decision{}, err
 						}
 					}
 				}
@@ -59,6 +59,9 @@ func TestDecisionListIsDecodedUnlocked(t *testing.T) {
 				if wantStatus := map[bool]string{false: "pending", true: "cancelled"}[d.DecisionID == last]; d.Status != wantStatus {
 					t.Errorf("%s is %s, want %s", d.DecisionID, d.Status, wantStatus)
 				}
+			}
+			if decoded != len(want) {
+				t.Errorf("looked at the lock for %d of %d decisions", decoded, len(want))
 			}
 			if !slices.Equal(got, want) {
 				t.Fatalf("listed %d decisions, want %d in the order they were made", len(got), len(want))
