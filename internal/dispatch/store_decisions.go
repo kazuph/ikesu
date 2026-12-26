@@ -287,40 +287,95 @@ func (s *Store) decisionLocked(id string) (api.Decision, error) {
 		}
 		return d, decisionError(api.ErrDecisionNotFound, "decision not found: "+id)
 	}
-	return scanDecision(st)
+	return scanDecisionRow(st).decode()
 }
 func (s *Store) Decision(id string) (api.Decision, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.decisionLocked(id)
 }
+
+// decisionBatch is how many decisions are read before the lock is let go.
+const decisionBatch = 100
+
+// Decisions reads the records in batches and decodes them with the store
+// unlocked: every record ever kept takes seconds, and the app loop waits for
+// the lock to start a job. A list of one batch is of one moment; in a longer
+// one, a decision resolved meanwhile may already show its answer.
 func (s *Store) Decisions(status string) ([]api.Decision, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if status != "" && !ValidDecisionStatus(status) {
-		return nil, decisionError(api.ErrInvalidRequest, "invalid decision status")
+	ids, rows, err := s.firstDecisionRows(status)
+	if err != nil {
+		return nil, err
 	}
-	q := decisionSelect
+	result := make([]api.Decision, 0, len(ids))
+	for {
+		for _, row := range rows {
+			d, err := decodeDecision(row)
+			if err != nil {
+				return nil, err
+			}
+			result = append(result, d)
+		}
+		ids = ids[min(decisionBatch, len(ids)):]
+		if len(ids) == 0 {
+			return result, nil
+		}
+		s.mu.Lock()
+		rows, err = s.decisionRowsLocked(ids)
+		s.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
+func (s *Store) firstDecisionRows(status string) ([]string, []decisionRow, error) {
+	if status != "" && !ValidDecisionStatus(status) {
+		return nil, nil, decisionError(api.ErrInvalidRequest, "invalid decision status")
+	}
+	q := `SELECT decision_id FROM decisions`
 	var args []any
 	if status != "" {
-		q += ` WHERE d.status=?`
+		q += ` WHERE status=?`
 		args = append(args, status)
 	}
-	q += ` ORDER BY d.created_unix_ms,d.decision_id`
-	st, err := s.queryLocked(q, args...)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.queryLocked(q+` ORDER BY created_unix_ms,decision_id`, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer st.Close()
+	var ids []string
+	for st.Step() {
+		ids = append(ids, st.ColumnText(0))
+	}
+	if err := st.Err(); err != nil {
+		return nil, nil, err
+	}
+	rows, err := s.decisionRowsLocked(ids)
+	return ids, rows, err
+}
+
+// decisionRowsLocked reads the first batch of ids.
+func (s *Store) decisionRowsLocked(ids []string) ([]decisionRow, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var args []any
+	for _, id := range ids[:min(decisionBatch, len(ids))] {
+		args = append(args, id)
+	}
+	st, err := s.queryLocked(decisionSelect+` WHERE d.decision_id IN (?`+strings.Repeat(",?", len(args)-1)+`) ORDER BY d.created_unix_ms,d.decision_id`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer st.Close()
-	result := []api.Decision{}
+	var rows []decisionRow
 	for st.Step() {
-		d, err := scanDecision(st)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, d)
+		rows = append(rows, scanDecisionRow(st))
 	}
-	return result, st.Err()
+	return rows, st.Err()
 }
 func (s *Store) resolveDecision(id, status string, p *api.DecisionAnswerParams, now time.Time) (api.Decision, error) {
 	s.mu.Lock()
