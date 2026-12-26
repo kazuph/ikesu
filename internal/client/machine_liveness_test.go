@@ -89,6 +89,10 @@ func TestRemoteProbeSupervisesIdleDisplayConnection(t *testing.T) {
 					return
 				}
 				c := e.connection
+				if err := enc.Encode(msg{Type: endpoint.InputResumeMethod}); err != nil {
+					t.Fatal(err)
+				}
+				applyEvent()
 				checkDeadline := func(want time.Time) {
 					t.Helper()
 					if got := m.nextDeadline(); !got.Equal(want) {
