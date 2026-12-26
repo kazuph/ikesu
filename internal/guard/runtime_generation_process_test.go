@@ -79,6 +79,7 @@ func TestRuntimeGenerationProcessHelper(t *testing.T) {
 }
 
 func TestRuntimeGenerationCrossProcessPublication(t *testing.T) {
+	// Not parallel: it relies on real time or a per-user limit that other tests would disturb.
 	i, a := scriptPane(t)
 	root := a.Root
 	old, err := StartupGeneration(i)
