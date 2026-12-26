@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/input"
 )
 
@@ -76,46 +77,63 @@ func (m *machineClient) prepareUpgrade(ctx context.Context, reader *machineInput
 			}
 		}
 	}
-	m.awaitInputRead(ctx)
+	if err := m.awaitInputRead(ctx); err != nil {
+		return err
+	}
+	if local.restarting {
+		return upgradeWait("local input is waiting for reconnection before client upgrade")
+	}
 	return nil
 }
 
 const inputReadWait, inputReadMark = 2 * time.Second, "client-upgrade"
 
-// awaitInputRead waits until the servers handled the keys sent to them. A
-// server that writes to a display that is gone closes the connection, and with
-// it the keys it has not read. It answers this check after everything before.
-func (m *machineClient) awaitInputRead(ctx context.Context) {
+// pumpEnd is the end of the session while an upgrade waits.
+type pumpEnd pumpResult
+
+func (pumpEnd) Error() string { return "session ended before client upgrade" }
+
+// awaitInputRead waits until the servers handled the input sent to them: it is
+// lost with this connection if they have not read it, or hold it for a frame.
+// Nothing new is typed meanwhile; everything else goes on.
+func (m *machineClient) awaitInputRead(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, inputReadWait)
 	defer cancel()
-	waiting, unknown := map[string]bool{}, false
-	for id, e := range m.endpoints {
-		if e.connection == nil || e.processedInput >= e.connection.lastSentInput() {
-			continue
-		}
-		if err := e.connection.enqueue(msg{Type: "oyagoi_check", WorkspaceGeneration: inputReadMark}); err != nil {
-			unknown = true // a server without the check
-			continue
-		}
-		waiting[id] = true
+	unread, unknown := map[string]*endpointConnection{}, false
+	receipts := func(c *endpointConnection) bool {
+		return endpoint.Allows(c.writer.available, endpoint.InputReceiptGeneration, c.writer.methods, "input_receipt")
 	}
-	for len(waiting) != 0 {
-		select {
-		case event := <-m.events: // the next client gets a new screen
-			if !waiting[event.id] || event.attempt != m.endpoints[event.id].attempt {
-				continue
+	for id, e := range m.endpoints {
+		if c := e.connection; c != nil && (!receipts(c) || e.processedInput < c.lastSentInput()) {
+			unread[id] = c
+			if !receipts(c) { // an older server answers this after everything before
+				_ = c.enqueue(msg{Type: "oyagoi_check", WorkspaceGeneration: inputReadMark})
 			}
-			read := event.message.Type == "oyagoi_check_result" && event.message.WorkspaceGeneration == inputReadMark
-			if read || event.err != nil {
-				unknown = unknown || !read
-				delete(waiting, event.id)
+		}
+	}
+	for len(unread) != 0 {
+		select {
+		case event := <-m.events:
+			if result, done := m.event(event); done && result != pumpUpgrade {
+				return pumpEnd(result)
+			}
+			for id, c := range unread {
+				e := m.endpoints[id]
+				answer := event.id == id && event.message.Type == "oyagoi_check_result" && event.message.WorkspaceGeneration == inputReadMark
+				if e == nil || e.connection != c {
+					unknown = true
+				} else if !answer && (!receipts(c) || e.processedInput < c.lastSentInput()) {
+					continue
+				}
+				delete(unread, id)
 			}
 		case <-ctx.Done():
 			unknown = true
-			clear(waiting)
+			clear(unread)
 		}
 	}
 	if unknown {
-		m.settings.upgrade.state.Dropped += ": 直前に打った文字が届いたか確認できません。画面を確かめてください"
+		m.settings.upgrade.state.Dropped += ": 直前の入力が届いたか確認できません。画面を確かめてください"
 	}
+	return nil
 }

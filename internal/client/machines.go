@@ -420,6 +420,11 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 					cancel()
 					if err != nil {
 						candidate := m.settings.upgrade
+						var end pumpEnd
+						if errors.As(err, &end) {
+							m.settings.upgrade = nil
+							return pumpResult(end)
+						}
 						logUpgradeFailure(m.session, m.clientVersion, candidate.identity, err)
 						var wait upgradeWait
 						if errors.As(err, &wait) {

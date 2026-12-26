@@ -11,7 +11,8 @@ import (
 
 // Keys typed while the client restarts itself for a new version all reach the
 // pane. They are typed after the server's own replacement, and the program
-// writes them back, so the server writes to the client as it leaves.
+// writes them back, so the server writes to the client as it leaves. Now and
+// then the server holds a key until the client drew a frame.
 func TestClientUpgradeKeepsKeysTypedMeanwhile(t *testing.T) {
 	if runIsolatedParallel(t) {
 		return
@@ -36,6 +37,9 @@ func TestClientUpgradeKeepsKeysTypedMeanwhile(t *testing.T) {
 		}
 		key := fmt.Sprintf("%05d,", n)
 		want.WriteString(key)
+		if n%7 == 0 {
+			key = "\x1b[I" + key // the terminal gets the focus: the key waits for a frame
+		}
 		s.send(key)
 		s.pump(time.Now().Add(3 * time.Millisecond))
 		if upgraded.IsZero() && n%5 == 0 && strings.Contains(processEnvironment(t, s.cmd.Process.Pid), "IKESU_CLIENT_UPGRADE") {
