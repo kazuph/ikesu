@@ -8832,6 +8832,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/client/idle_wait_test.go",
+        "decl": "TestIdleWaitCountsFromTheLastInput",
+        "ordinal": 3,
+        "text": "result 2 of w.WriteString(\"x\")"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/client/koi_test.go",
         "decl": "TestKoiCellSizeEventNotClobberedByPaddedWinsizeOrPixelSizeEvent",
         "ordinal": 1,
@@ -15761,6 +15768,13 @@
         "decl": "TestIdleDraftSelectionFromRealPane",
         "ordinal": 2,
         "text": "result 2 of e.Write([]byte(\"\\x1b[H\\x1b[2J\" + tc.screen))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/client/idle_wait_test.go",
+        "decl": "TestIdleWaitCountsFromTheLastInput",
+        "ordinal": 3,
+        "text": "result 2 of w.WriteString(\"x\")"
       },
       {
         "kind": "discarded-result",
@@ -35610,6 +35624,8 @@
         "internal/client/graphics_file_test.go",
         "internal/client/idle_panes.go",
         "internal/client/idle_panes_test.go",
+        "internal/client/idle_wait.go",
+        "internal/client/idle_wait_test.go",
         "internal/client/input_order_test.go",
         "internal/client/koi_animation.go",
         "internal/client/koi_revision3_test.go",
@@ -37703,6 +37719,8 @@
         "internal/client/graphics_file_test.go",
         "internal/client/idle_panes.go",
         "internal/client/idle_panes_test.go",
+        "internal/client/idle_wait.go",
+        "internal/client/idle_wait_test.go",
         "internal/client/input_order_test.go",
         "internal/client/koi_animation.go",
         "internal/client/koi_revision3_test.go",
