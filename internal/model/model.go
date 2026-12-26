@@ -4,6 +4,7 @@ import (
 	"github.com/kazuph/ikesu/internal/agentview"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/layout"
+	"time"
 )
 
 // PaneID identifies a pane across the whole app (not per workspace).
@@ -113,6 +114,9 @@ type AppState struct {
 	PaneLabels            map[PaneID]string
 	PaneGenerations       map[PaneID]string `json:"-"`
 	LegacyPaneGenerations map[PaneID]bool   `json:"-"`
+	// UncheckedPanes holds when a number was given to a pane while the
+	// reservations could not be read: an older pane may have used it.
+	UncheckedPanes map[PaneID]time.Time `json:",omitempty"`
 
 	nextPaneID        PaneID
 	nextRuntimePaneID PaneID

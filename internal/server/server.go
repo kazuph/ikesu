@@ -878,7 +878,9 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 	// never been created there is nothing to seed, abort, or flush, so skip
 	// them to keep the engine (and its memory) out of the process.
 	if dispatch.DBExists(s.session) {
-		s.seedJobSeq()
+		if err := s.seedJobSeq(); err != nil { // the first job tries again
+			fmt.Fprintf(os.Stderr, "ikesu: job numbers: %v\n", err)
+		}
 		if imported == nil {
 			s.abortOrphanedJobs()
 		}

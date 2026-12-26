@@ -14,14 +14,23 @@ import (
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/dispatch"
 	"github.com/kazuph/ikesu/internal/endpoint"
+	"github.com/kazuph/ikesu/internal/model"
+	"github.com/kazuph/ikesu/internal/session"
 	"github.com/kazuph/ikesu/internal/teststate"
 )
 
-// startWithClosedDatabase starts a server whose database has a job, a session
-// of pane 1 and an unread message, and cannot be opened: a folder is in its place.
+// startWithClosedDatabase starts a server with its pane 1 from before. The
+// database has a job and the sessions of pane 1 and of a pane 4 that is gone,
+// and cannot be opened: a folder is in its place.
 func startWithClosedDatabase(t *testing.T) (dir string, done chan int, path string, repair func()) {
 	t.Helper()
 	dir, done = startTestEndpointWithSetup(t, endpoint.Current(), wallReceiptClock{}, func() {
+		if err := os.MkdirAll(api.SessionDir("test"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := session.Save(session.Path(api.SessionDir("test")), model.New("/", 120, 40).Snapshot()); err != nil {
+			t.Fatal(err)
+		}
 		path = dispatch.DBPath("test")
 		store, err := dispatch.Open(path)
 		if err != nil {
@@ -96,14 +105,27 @@ func TestDatabaseWorksAgainWithoutARestart(t *testing.T) {
 	dir, done, path, repair := startWithClosedDatabase(t)
 	defer stopServer(t, dir, done)
 	pane := firstPaneID(t, dir)
+	workspace := "s1"
+	newPane := func() string {
+		var created api.TabCreatedResult
+		apiOK(t, dir, api.MethodTabCreate, api.TabCreateParams{WorkspaceID: &workspace}, &created)
+		return created.RootPane.PaneID
+	}
+	// Nobody can know now that p4 is taken by a saved session.
+	if first, second, third := newPane(), newPane(), newPane(); first != "p2" || second != "p3" || third != "p4" {
+		t.Fatalf("new panes %s %s %s", first, second, third)
+	}
 	screen := dialClient(t, dir)
 	defer screen.conn.Close()
 	screen.send(t, clientMsg{Type: "hello", Cols: 120, Rows: 30})
-	screen.readUntil(t, 5*time.Second, func(m clientMsg) bool { return m.Type == "snapshot" })
+	screen.readUntil(t, 5*time.Second, func(m clientMsg) bool { return m.Type == "output" })
 	// Nothing written now may look written: each one fails for whoever asked,
 	// and the session, which nobody asked for, on the screen.
 	reportSession(t, dir, pane, "while-closed")
-	screen.readUntil(t, 5*time.Second, func(m clientMsg) bool { return strings.Contains(ansi.Strip(outputs([]clientMsg{m})), "session ledger") })
+	told := func(m clientMsg) bool { return strings.Contains(ansi.Strip(outputs([]clientMsg{m})), "session ledger") }
+	if got := screen.readUntil(t, 5*time.Second, told); !slices.ContainsFunc(got, told) {
+		t.Fatal("the screen does not tell that the session is not kept")
+	}
 	if res := startJob(t, dir); res.Err == nil {
 		t.Fatal("a job started that nobody can find again")
 	}
@@ -134,21 +156,25 @@ func TestDatabaseWorksAgainWithoutARestart(t *testing.T) {
 	if got := sessions(); got != "p1=old-session p4=old-session" {
 		t.Fatalf("the sessions from before are now %s", got)
 	}
+	// The new p4 neither overwrites nor deletes the row of the old one. The
+	// writes are done in order, so the last one shows that the others are done.
+	reportSession(t, dir, "p4", "other")
+	reportSession(t, dir, "p3", "third")
+	reportSession(t, dir, "p3", "third-again") // its own row it may change
+	apiOK(t, dir, api.MethodPaneClose, api.PaneTarget{PaneID: "p4"}, nil)
 	reportSession(t, dir, pane, "after-repair")
-	waitPromptCondition(t, func() bool { return sessions() == "p1=after-repair p4=old-session" })
+	waitPromptCondition(t, func() bool { return strings.Contains(sessions(), "p1=after-repair") })
+	if got := sessions(); got != "p1=after-repair p3=third-again p4=old-session" {
+		t.Fatalf("the sessions are %s", got)
+	}
 	if res := sendMail(t, dir, pane, "hello"); res.Err != nil {
 		t.Fatalf("%+v", res.Err)
 	}
 	if messages, err := store.MessagesForInboxRecipients("room", []string{pane}, nil, nil); err != nil || len(messages) != 1 || messages[0].Body != "hello" {
 		t.Fatalf("mail %+v, %v", messages, err)
 	}
-	workspace := "s1"
-	for range 4 { // p4 is taken by a saved session
-		var created api.TabCreatedResult
-		apiOK(t, dir, api.MethodTabCreate, api.TabCreateParams{WorkspaceID: &workspace}, &created)
-		if id := created.RootPane.PaneID; id == "p1" || id == "p4" {
-			t.Fatalf("pane number %s is used twice", id)
-		}
+	if id := newPane(); id != "p5" { // p4 is closed, but taken by the saved session
+		t.Fatalf("the new pane is %s", id)
 	}
 	jobs, err := store.CommandRows(0)
 	if err != nil || len(jobs) != 2 {
@@ -194,5 +220,53 @@ func TestHandoffIsRefusedWhileTheDatabaseDoesNotOpen(t *testing.T) {
 	// A job of an earlier server may run on, without a row in the new file.
 	if job := startJobOnceOpen(t, dir); job != "j0013" {
 		t.Fatalf("the job after j0012 is %s", job)
+	}
+}
+
+// The connection of the running server outlives the permission to open the
+// file, which the next server needs.
+func TestHandoffIsRefusedWhenOnlyTheRunningServerHasTheDatabase(t *testing.T) {
+	teststate.Lock(t)
+	dir, done := startTestServer(t)
+	defer stopServer(t, dir, done)
+	startJobOnceOpen(t, dir)
+	path, missing := dispatch.DBPath("test"), filepath.Join(t.TempDir(), "missing")
+	for _, mode := range []os.FileMode{0, 0o600} {
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+		res := apiReq(t, dir, api.MethodServerLiveHandoff, api.ServerLiveHandoffParams{ImportExe: &missing})
+		if res.Err == nil || strings.Contains(res.Err.Message, "the database does not open") != (mode == 0) {
+			t.Fatalf("mode %o: %+v", mode, res.Err)
+		}
+	}
+}
+
+// Without the list of job files, a number could be of a job that still runs.
+func TestJobDoesNotStartWhileTheJobFilesCannotBeListed(t *testing.T) {
+	teststate.Lock(t)
+	logs := ""
+	dir, done := startTestEndpointWithSetup(t, endpoint.Current(), wallReceiptClock{}, func() {
+		logs = dispatch.JobLogDir("test")
+		if err := os.MkdirAll(logs, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(logs, "j0001-running.log.runner"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(logs, 0o300); err != nil {
+			t.Fatal(err)
+		}
+	})
+	defer stopServer(t, dir, done)
+	res := startJob(t, dir)
+	if err := os.Chmod(logs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if res.Err == nil {
+		t.Fatal("a job started with a number that may be in use")
+	}
+	if job := startJobOnceOpen(t, dir); job != "j0002" {
+		t.Fatalf("the job after j0001 is %s", job)
 	}
 }

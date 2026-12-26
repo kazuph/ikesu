@@ -106,7 +106,7 @@ func (s *Server) ledgerPut(pid int, rec tui.AgentRecord) {
 			cwd = c
 		}
 	}
-	s.enqueueLedger(ledgerWrite{row: dispatch.PaneSession{
+	s.enqueueLedger(ledgerWrite{since: stt.UncheckedPanes[pid], row: dispatch.PaneSession{
 		Session:            s.session,
 		PaneID:             pid,
 		TerminalID:         fmtPaneID(pid),
@@ -128,13 +128,31 @@ func (s *Server) ledgerDel(pid int) {
 	delete(s.observedStart, pid)
 	delete(s.agyScans, pid)
 	delete(s.agyObservedGroup, pid)
-	s.enqueueLedger(ledgerWrite{row: dispatch.PaneSession{PaneID: pid}, delete: true})
+	s.enqueueLedger(ledgerWrite{since: s.app.State().UncheckedPanes[pid], row: dispatch.PaneSession{PaneID: pid}, delete: true})
 }
 
 type ledgerWrite struct {
 	row        dispatch.PaneSession
 	delete     bool
 	generation uint64
+	since      time.Time // of a pane in UncheckedPanes: older rows are not its own
+}
+
+var errOlderPane = errors.New("同じ番号の前のペインの会話の記録が残っているため、このペインの会話は記録しません")
+
+// olderRow reports whether the row that w would change is of an older pane.
+func olderRow(store *dispatch.Store, session string, w ledgerWrite) (bool, error) {
+	if w.since.IsZero() {
+		return false, nil
+	}
+	rows, err := store.PaneSessions(session)
+	for _, row := range rows {
+		if row.PaneID == w.row.PaneID {
+			at, _ := time.Parse(time.RFC3339Nano, row.ObservedAt) // unreadable: older
+			return at.Before(w.since), err
+		}
+	}
+	return false, err
 }
 
 var ledgerShutdownWait = 30 * time.Second
@@ -289,6 +307,13 @@ func (s *Server) writeLedger(store *dispatch.Store, w ledgerWrite, giveUpAt time
 		if err := store.SetLedgerBusyTimeout(timeout); err != nil {
 			return store, err
 		}
+	}
+	if older, err := olderRow(store, s.session, w); err != nil {
+		return store, err
+	} else if older && w.delete {
+		return store, nil
+	} else if older {
+		return store, errOlderPane
 	}
 	if w.delete {
 		return store, store.DeletePaneSession(s.session, w.row.PaneID)

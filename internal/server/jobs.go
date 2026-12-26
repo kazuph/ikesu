@@ -47,17 +47,23 @@ func (j *jobProcsT) unseeded() bool {
 	return j.seq == 0
 }
 
-func (s *Server) seedJobSeq() {
+func (s *Server) seedJobSeq() error {
 	store, err := s.db()
 	if err != nil {
-		return
+		return err
 	}
 	last, err := store.MaxJobSeq()
-	if err == nil {
-		s.jobProcs.mu.Lock()
-		s.jobProcs.seq = max(s.jobProcs.seq, int(last), int(dispatch.MaxJobFileSeq(dispatch.JobLogDir(s.session))))
-		s.jobProcs.mu.Unlock()
+	if err != nil {
+		return err
 	}
+	files, err := dispatch.MaxJobFileSeq(dispatch.JobLogDir(s.session))
+	if err != nil {
+		return err
+	}
+	s.jobProcs.mu.Lock()
+	s.jobProcs.seq = max(s.jobProcs.seq, int(last), int(files))
+	s.jobProcs.mu.Unlock()
+	return nil
 }
 
 func (s *Server) jobLogPath(jobID, label string) string {
@@ -129,8 +135,10 @@ func (s *Server) runStartJob(id string, p api.RunStartParams, upgrade bool, brid
 		return api.Failure(id, api.ErrJobStore, err.Error())
 	}
 	cmdText := strings.Join(p.Argv, " ")
-	if s.jobProcs.unseeded() { // the database did not open at startup
-		s.seedJobSeq()
+	if s.jobProcs.unseeded() { // no job yet, or the numbers in use could not be read at startup
+		if err := s.seedJobSeq(); err != nil {
+			return api.Failure(id, api.ErrJobStore, err.Error())
+		}
 	}
 	jobID := s.jobProcs.nextID()
 	logPath := s.jobLogPath(jobID, label)

@@ -53,7 +53,7 @@ func holdDisplay(t *testing.T, dir string) (*testConn, func(string, int)) {
 	c := dialClient(t, dir)
 	t.Cleanup(func() { c.conn.Close() })
 	c.send(t, clientMsg{Type: "hello", Cols: 80, Rows: 24})
-	c.readUntil(t, 5*time.Second, func(m clientMsg) bool { return m.Type == "snapshot" })
+	c.readUntil(t, 5*time.Second, func(m clientMsg) bool { return m.Type == "output" })
 	return c, func(text string, pane int) {
 		t.Helper()
 		c.send(t, clientMsg{Type: "input", Data: encode64([]byte(text)), TargetPane: pane})
@@ -142,7 +142,7 @@ func TestOlderDisplayIsToldAboutTheReplacement(t *testing.T) {
 	peer := endpoint.Current()
 	peer.Methods = slices.DeleteFunc(peer.Methods, func(method string) bool { return method == endpoint.InputHeldMessage })
 	c.send(t, clientMsg{Type: "hello", Cols: 80, Rows: 24, Peer: peer})
-	c.readUntil(t, 5*time.Second, func(m clientMsg) bool { return m.Type == "snapshot" })
+	c.readUntil(t, 5*time.Second, func(m clientMsg) bool { return m.Type == "output" })
 	apiOK(t, dir, api.MethodServerLiveHandoff, api.ServerLiveHandoffParams{}, nil)
 	defer func() {
 		apiOK(t, dir, api.MethodServerStop, api.EmptyParams{}, nil)

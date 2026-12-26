@@ -44,8 +44,11 @@ var jobFileRe = regexp.MustCompile(`^j(\d+)[-.]`)
 
 // MaxJobFileSeq is MaxJobSeq for the files of jobs. A job that runs on keeps
 // them when the database is moved away.
-func MaxJobFileSeq(dir string) (highest int64) {
-	files, _ := os.ReadDir(dir) // none before the first job
+func MaxJobFileSeq(dir string) (highest int64, err error) {
+	files, err := os.ReadDir(dir)
+	if err != nil && !os.IsNotExist(err) { // there is none before the first job
+		return 0, err
+	}
 	for _, file := range files {
 		if m := jobFileRe.FindStringSubmatch(file.Name()); m != nil {
 			if n, err := strconv.ParseInt(m[1], 10, 64); err == nil {
@@ -53,7 +56,7 @@ func MaxJobFileSeq(dir string) (highest int64) {
 			}
 		}
 	}
-	return highest
+	return highest, nil
 }
 
 // MaxJobSeq returns the largest jNNNN external id's number (0 when none).
