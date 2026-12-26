@@ -103,6 +103,7 @@ _ikesu_guard_debug() {
 %s  [[ ${2-} == force ]] || _ikesu_guard_needs_check "$1" || return 0
   local _ikesu_guard_judged="$1"
   [[ ${2-} == force ]] || _ikesu_guard_pin_trap "$1"
+  set -- "$_ikesu_guard_judged" "${2-}"
   # A DEBUG trap can run between two commands of one pipeline. Bash 3.2 waits
   # there for the check and also for the commands already started, which may
   # themselves wait for a reader that starts only after the check. A command
@@ -130,7 +131,7 @@ _ikesu_guard_debug() {
    {
    case "${2-}:$1" in (force:*|*trap*) builtin export IKESU_GUARD_SHELL_FUNCTIONS="$(_ikesu_guard_user_functions)";; esac
    [[ ${2-} != force ]] || builtin export IKESU_GUARD_TRAP_BODY=1
-%s   %s guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" -- "$_ikesu_guard_judged"
+%s   %s guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" -- "$1"
    } < <(
    builtin trap '' PIPE
    [[ -z $_ikesu_guard_posix ]] || set -o posix
