@@ -133,6 +133,27 @@ func TestDatabaseWorksAgainWithoutARestart(t *testing.T) {
 		t.Fatal("a message was accepted that nobody gets")
 	}
 	repair()
+	// The new p4 must not get what is kept for the old one: not until it is gone.
+	missing := filepath.Join(t.TempDir(), "missing")
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		res := startJob(t, dir)
+		if res.Err == nil {
+			t.Fatal("two panes share the records of p4")
+		}
+		if strings.Contains(res.Err.Message, "close the new p4") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("not told what to do: %+v", res.Err)
+		}
+	}
+	reportSession(t, dir, "p4", "other")
+	if res := apiReq(t, dir, api.MethodServerLiveHandoff, api.ServerLiveHandoffParams{ImportExe: &missing}); res.Err == nil || !strings.Contains(res.Err.Message, "close the new p4") {
+		t.Fatalf("handed over: %+v", res.Err)
+	}
+	// Closing it may open the database at once, and must not delete the old row.
+	time.Sleep(1100 * time.Millisecond) // the server does not try again earlier
+	apiOK(t, dir, api.MethodPaneClose, api.PaneTarget{PaneID: "p4"}, nil)
 	if job := startJobOnceOpen(t, dir); job != "j0008" {
 		t.Fatalf("the job after j0007 is %s", job)
 	}
@@ -156,15 +177,14 @@ func TestDatabaseWorksAgainWithoutARestart(t *testing.T) {
 	if got := sessions(); got != "p1=old-session p4=old-session" {
 		t.Fatalf("the sessions from before are now %s", got)
 	}
-	// The new p4 neither overwrites nor deletes the row of the old one. The
-	// writes are done in order, so the last one shows that the others are done.
-	reportSession(t, dir, "p4", "other")
-	reportSession(t, dir, "p3", "third")
-	reportSession(t, dir, "p3", "third-again") // its own row it may change
-	apiOK(t, dir, api.MethodPaneClose, api.PaneTarget{PaneID: "p4"}, nil)
+	// The panes made meanwhile keep their own sessions, beside the older ones.
+	// The writes are done in order: the last one shows that the others are done.
+	reportSession(t, dir, "p2", "closed")
+	apiOK(t, dir, api.MethodPaneClose, api.PaneTarget{PaneID: "p2"}, nil)
+	reportSession(t, dir, "p3", "fresh")
 	reportSession(t, dir, pane, "after-repair")
 	waitPromptCondition(t, func() bool { return strings.Contains(sessions(), "p1=after-repair") })
-	if got := sessions(); got != "p1=after-repair p3=third-again p4=old-session" {
+	if got := sessions(); got != "p1=after-repair p3=fresh p4=old-session" {
 		t.Fatalf("the sessions are %s", got)
 	}
 	if res := sendMail(t, dir, pane, "hello"); res.Err != nil {
@@ -173,8 +193,8 @@ func TestDatabaseWorksAgainWithoutARestart(t *testing.T) {
 	if messages, err := store.MessagesForInboxRecipients("room", []string{pane}, nil, nil); err != nil || len(messages) != 1 || messages[0].Body != "hello" {
 		t.Fatalf("mail %+v, %v", messages, err)
 	}
-	if id := newPane(); id != "p5" { // p4 is closed, but taken by the saved session
-		t.Fatalf("the new pane is %s", id)
+	if first, second := newPane(), newPane(); first != "p2" || second != "p5" {
+		t.Fatalf("the next panes are %s %s", first, second)
 	}
 	jobs, err := store.CommandRows(0)
 	if err != nil || len(jobs) != 2 {
@@ -268,5 +288,17 @@ func TestJobDoesNotStartWhileTheJobFilesCannotBeListed(t *testing.T) {
 	}
 	if job := startJobOnceOpen(t, dir); job != "j0002" {
 		t.Fatalf("the job after j0001 is %s", job)
+	}
+}
+
+// Also the panes of a reopened space and of an import are numbered without it.
+func TestPanesAddedWithoutTheDatabaseAreMarked(t *testing.T) {
+	teststate.Lock(t)
+	s := newTestServer(t, "unchecked")
+	if err := os.MkdirAll(dispatch.DBPath(s.session), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.reservedPaneIDs(); err == nil || s.uncheckedFrom.Load() != 2 {
+		t.Fatalf("the panes from p%d on are marked, %v", s.uncheckedFrom.Load(), err)
 	}
 }

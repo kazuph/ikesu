@@ -256,7 +256,8 @@ type Store struct {
 	mu sync.Mutex
 
 	path     string // set while EnsureOpen may open it
-	openErr  error  // of the last attempt, at failedAt
+	check    func(*Store) error
+	openErr  error // of the last attempt, at failedAt
 	failedAt time.Time
 }
 
@@ -265,8 +266,9 @@ type Store struct {
 // more often than reopenPause.
 var openWait, reopenWait, reopenPause = 5 * time.Second, 100 * time.Millisecond, time.Second
 
-// Later returns a store that EnsureOpen opens. Until then its methods fail.
-func Later(path string) *Store { return &Store{path: path} }
+// Later returns a store that EnsureOpen opens, unless check refuses what is in
+// it. Until then its methods fail.
+func Later(path string, check func(*Store) error) *Store { return &Store{path: path, check: check} }
 
 // EnsureOpen opens the store unless it is open. A failure is not final: a later
 // use tries again. One caller opens it, the others wait for the result.
@@ -286,6 +288,11 @@ func (s *Store) EnsureOpen() error {
 		}
 	}
 	opened, err := open(s.path, wait)
+	if err == nil {
+		if err = s.check(opened); err != nil {
+			_ = opened.Close()
+		}
+	}
 	if s.openErr, s.failedAt = err, time.Now(); err != nil {
 		return err
 	}

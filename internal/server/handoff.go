@@ -191,7 +191,8 @@ func (s *Server) liveHandoff(ctx context.Context, req *api.Request) api.Response
 		// The next server opens it anew: a connection from before proves nothing.
 		probe, err := dispatch.Open(path)
 		if err == nil {
-			err = probe.Close()
+			_ = probe.Close()
+			_, err = s.db()
 		}
 		if err != nil { // it would run without its sessions, jobs and mail
 			return api.Failure(req.ID, "handoff_failed", fmt.Sprintf("the database does not open: %v. Look for a lock and at the permissions first, then try again. If the file itself is damaged, move %s and its -wal and -shm files away together: the panes stay, but its sessions, jobs and mail are no longer shown", err, path))

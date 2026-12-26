@@ -596,12 +596,11 @@ func (s *Server) mailInFlightSet() map[int64]bool {
 	return out
 }
 
-// db lazily opens the shared dispatch store. After a failure the next use tries
-// again; what was to be written meanwhile has failed and is not kept.
+// db lazily opens the shared dispatch store. After a failure the next use tries again.
 func (s *Server) db() (*dispatch.Store, error) {
 	s.dbOnce.Do(func() {
 		if s.store == nil {
-			s.store = dispatch.Later(dispatch.DBPath(s.session))
+			s.store = dispatch.Later(dispatch.DBPath(s.session), s.checkUncheckedPanes)
 		}
 	})
 	if err := s.store.EnsureOpen(); err != nil {

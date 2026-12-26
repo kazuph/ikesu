@@ -11,6 +11,8 @@ import (
 	sqlite3 "github.com/ncruces/go-sqlite3"
 )
 
+func accept(*Store) error { return nil }
+
 // quickReopen makes the waits of EnsureOpen short enough to test.
 func quickReopen(t *testing.T, pause time.Duration) {
 	t.Helper()
@@ -31,7 +33,7 @@ func TestStoreOpensOnTheNextUseAfterALock(t *testing.T) {
 	if err := other.Exec("CREATE TABLE other(x); BEGIN EXCLUSIVE"); err != nil {
 		t.Fatal(err)
 	}
-	s := Later(path)
+	s := Later(path, accept)
 	defer s.Close()
 	for range 2 {
 		if err := s.EnsureOpen(); !errors.Is(err, sqlite3.BUSY) || s.Opened() {
@@ -59,7 +61,7 @@ func TestStoreIsOpenedByOneOfManyCallers(t *testing.T) {
 	if err := os.Mkdir(path, 0o755); err != nil { // cannot be opened as a file
 		t.Fatal(err)
 	}
-	s := Later(path)
+	s := Later(path, accept)
 	defer s.Close()
 	if err := s.EnsureOpen(); err == nil {
 		t.Fatal("opened a folder")
@@ -94,7 +96,7 @@ func TestStoreDoesNotRetryAtOnceNorAfterClose(t *testing.T) {
 	if err := os.Mkdir(path, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	s := Later(path)
+	s := Later(path, accept)
 	first := s.EnsureOpen()
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)

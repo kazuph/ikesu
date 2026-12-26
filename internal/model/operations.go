@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"fmt"
 	"github.com/kazuph/ikesu/internal/layout"
-	"time"
 )
 
 // --- internals ---
@@ -28,10 +27,6 @@ func (s *AppState) allocatePane(transient bool) PaneID {
 			}
 			delete(s.PaneLabels, id)
 			s.assignPaneGeneration(id)
-			if s.UncheckedPanes == nil {
-				s.UncheckedPanes = map[PaneID]time.Time{}
-			}
-			s.UncheckedPanes[id] = time.Now()
 			return id
 		}
 		for id := range reserved {
@@ -71,7 +66,6 @@ func (s *AppState) allocatePane(transient bool) PaneID {
 		s.allocatingPanes[id] = true
 	}
 	delete(s.PaneLabels, id)
-	delete(s.UncheckedPanes, id)
 	s.assignPaneGeneration(id)
 	return id
 }

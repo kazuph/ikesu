@@ -106,7 +106,7 @@ func (s *Server) ledgerPut(pid int, rec tui.AgentRecord) {
 			cwd = c
 		}
 	}
-	s.enqueueLedger(ledgerWrite{since: stt.UncheckedPanes[pid], row: dispatch.PaneSession{
+	s.enqueueLedger(ledgerWrite{row: dispatch.PaneSession{
 		Session:            s.session,
 		PaneID:             pid,
 		TerminalID:         fmtPaneID(pid),
@@ -128,38 +128,57 @@ func (s *Server) ledgerDel(pid int) {
 	delete(s.observedStart, pid)
 	delete(s.agyScans, pid)
 	delete(s.agyObservedGroup, pid)
-	s.enqueueLedger(ledgerWrite{since: s.app.State().UncheckedPanes[pid], row: dispatch.PaneSession{PaneID: pid}, delete: true})
+	s.enqueueLedger(ledgerWrite{row: dispatch.PaneSession{PaneID: pid}, delete: true})
 }
 
 type ledgerWrite struct {
 	row        dispatch.PaneSession
 	delete     bool
 	generation uint64
-	since      time.Time // of a pane in UncheckedPanes: older rows are not its own
-}
-
-var errOlderPane = errors.New("同じ番号の前のペインの会話の記録が残っているため、このペインの会話は記録しません")
-
-// olderRow reports whether the row that w would change is of an older pane.
-func olderRow(store *dispatch.Store, session string, w ledgerWrite) (bool, error) {
-	if w.since.IsZero() {
-		return false, nil
-	}
-	rows, err := store.PaneSessions(session)
-	for _, row := range rows {
-		if row.PaneID == w.row.PaneID {
-			at, _ := time.Parse(time.RFC3339Nano, row.ObservedAt) // unreadable: older
-			return at.Before(w.since), err
-		}
-	}
-	return false, err
 }
 
 var ledgerShutdownWait = 30 * time.Second
 
 const ledgerInitialBackoff = 50 * time.Millisecond
 
+// markUncheckedPanes, on the app loop, tells the next panes from those of before:
+// while the database does not open, a pane gets the highest number + 1.
+func (s *Server) markUncheckedPanes() {
+	if s.app != nil {
+		c := s.app.State().HandoffCounters()
+		s.uncheckedFrom.CompareAndSwap(0, int64(max(c.Pane, c.RuntimePane)+1))
+	}
+}
+
+// checkUncheckedPanes refuses a database that has the number of such a pane: the
+// session, jobs and mail of an older pane would become those of the new one.
+func (s *Server) checkUncheckedPanes(store *dispatch.Store) error {
+	from := int(s.uncheckedFrom.Load())
+	if from == 0 {
+		return nil
+	}
+	reserved, err := store.ReservedPaneIDs(s.session)
+	for id := range reserved {
+		if id >= from && s.sup.Get(id) != nil {
+			return fmt.Errorf("it has records of an older pane p%d, and a new p%d was made while it did not open: close the new p%d to use it again", id, id, id)
+		}
+	}
+	if err == nil {
+		s.uncheckedFrom.Store(0)
+	}
+	return err
+}
+
 func (s *Server) enqueueLedger(w ledgerWrite) {
+	if from := s.uncheckedFrom.Load(); from != 0 && int64(w.row.PaneID) >= from {
+		if w.delete { // nothing of this pane is written yet
+			return
+		}
+		if _, err := s.db(); err != nil {
+			s.reportLedgerWriteError(w, err)
+			return
+		}
+	}
 	s.ledgerMu.Lock()
 	if !s.ledgerGiveUpAt.IsZero() && !time.Now().Before(s.ledgerGiveUpAt) {
 		s.ledgerMu.Unlock()
@@ -307,13 +326,6 @@ func (s *Server) writeLedger(store *dispatch.Store, w ledgerWrite, giveUpAt time
 		if err := store.SetLedgerBusyTimeout(timeout); err != nil {
 			return store, err
 		}
-	}
-	if older, err := olderRow(store, s.session, w); err != nil {
-		return store, err
-	} else if older && w.delete {
-		return store, nil
-	} else if older {
-		return store, errOlderPane
 	}
 	if w.delete {
 		return store, store.DeletePaneSession(s.session, w.row.PaneID)

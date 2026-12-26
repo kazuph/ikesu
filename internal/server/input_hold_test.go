@@ -143,13 +143,22 @@ func TestOlderDisplayIsToldAboutTheReplacement(t *testing.T) {
 	peer.Methods = slices.DeleteFunc(peer.Methods, func(method string) bool { return method == endpoint.InputHeldMessage })
 	c.send(t, clientMsg{Type: "hello", Cols: 80, Rows: 24, Peer: peer})
 	c.readUntil(t, 5*time.Second, func(m clientMsg) bool { return m.Type == "output" })
+	// Read on meanwhile, like a real display: the socket holds less than a frame.
+	read := make(chan []clientMsg, 1)
+	go func() {
+		got, err := c.readUntilResult(15*time.Second, func(m clientMsg) bool { return m.Type == "restart" })
+		if err != nil {
+			t.Error(err)
+		}
+		read <- got
+	}()
 	apiOK(t, dir, api.MethodServerLiveHandoff, api.ServerLiveHandoffParams{}, nil)
 	defer func() {
 		apiOK(t, dir, api.MethodServerStop, api.EmptyParams{}, nil)
 		waitAPISocketGone(t, dir)
 	}()
 	told := false
-	for _, m := range c.readUntil(t, 5*time.Second, func(m clientMsg) bool { return m.Type == "restart" }) {
+	for _, m := range <-read {
 		told = told || m.Type == "error" && m.Reason == endpoint.HeldInputLost
 		if m.Type == "input_hold" {
 			t.Fatal("an older display is asked to stop typing")
