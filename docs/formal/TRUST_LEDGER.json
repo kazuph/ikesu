@@ -3602,6 +3602,13 @@
       {
         "kind": "discarded-error",
         "path": "internal/guard/line.go",
+        "decl": "stopCutSnapshot",
+        "ordinal": 1,
+        "text": "recordAsk(root, i, m, v, \"line\", approvalCommand(i), OutcomeBlocked, nil, time.Now(), \"\", errOut)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/guard/line.go",
         "decl": "undeterminedSeenRecently",
         "ordinal": 1,
         "text": "json.Unmarshal(data, \u0026seen)"
@@ -35855,6 +35862,7 @@
         "internal/guard/shown_value.go",
         "internal/guard/shown_variables.go",
         "internal/guard/shown_variables_test.go",
+        "internal/guard/snapshot_end_test.go",
         "internal/guard/snapshot_stat_darwin.go",
         "internal/guard/space_authorize.go",
         "internal/guard/space_grants_test.go",
@@ -37942,6 +37950,7 @@
         "internal/guard/shown_value.go",
         "internal/guard/shown_variables.go",
         "internal/guard/shown_variables_test.go",
+        "internal/guard/snapshot_end_test.go",
         "internal/guard/snapshot_stat_linux.go",
         "internal/guard/space_authorize.go",
         "internal/guard/space_grants_test.go",
