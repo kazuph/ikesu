@@ -3636,6 +3636,13 @@
       },
       {
         "kind": "discarded-error",
+        "path": "internal/guard/pipe_deadlock_test.go",
+        "decl": "runInGroup",
+        "ordinal": 1,
+        "text": "syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)"
+      },
+      {
+        "kind": "discarded-error",
         "path": "internal/guard/process_substitution_test.go",
         "decl": "TestGuardProcessSubstitutionDoesNotPanicOrAllow",
         "ordinal": 1,
@@ -35928,6 +35935,7 @@
         "internal/guard/owner_cache_test.go",
         "internal/guard/param_panic_test.go",
         "internal/guard/path_rejection_test.go",
+        "internal/guard/pipe_deadlock_test.go",
         "internal/guard/plain_line_test.go",
         "internal/guard/policy_test.go",
         "internal/guard/presentation_privacy_test.go",
@@ -38016,6 +38024,7 @@
         "internal/guard/owner_cache_test.go",
         "internal/guard/param_panic_test.go",
         "internal/guard/path_rejection_test.go",
+        "internal/guard/pipe_deadlock_test.go",
         "internal/guard/plain_line_test.go",
         "internal/guard/policy_test.go",
         "internal/guard/presentation_privacy_test.go",
