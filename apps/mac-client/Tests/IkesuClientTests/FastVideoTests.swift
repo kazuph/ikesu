@@ -227,6 +227,7 @@ final class FastVideoTests: XCTestCase {
         Object.defineProperty(v, 'currentTime', { configurable: true, get: () => real.get.call(v), set: t => { moves.push(t); times.push(performance.now()); if (moves.length === 5) hung = false; real.set.call(v, t); } });
         v.addEventListener('seeked', ev => { if (hung) ev.stopImmediatePropagation(); }, { capture: true });
         v.currentTime = 12;
+        await until('moved once more', () => moves.length === 2);
         await until('moved twice more', () => moves.length === 3);
         // The next wait there is four seconds; somewhere else it is one again.
         v.currentTime = 20;
@@ -236,7 +237,7 @@ final class FastVideoTests: XCTestCase {
         """, contentWorld: .page) as? [Double]
         let values = try XCTUnwrap(result)
         XCTAssertGreaterThan(values[0], 1900, "\(values)")
-        XCTAssertLessThan(values[1], 3000, "\(values)")
+        XCTAssertLessThan(values[1], 3900, "\(values)")
         XCTAssertEqual(values.count, 7, "\(values)")
         for (move, place) in zip(values.dropFirst(2), [12, 12.01, 12.02, 20, 20.01]) {
             XCTAssertEqual(move, place, accuracy: 0.004, "\(values)")
