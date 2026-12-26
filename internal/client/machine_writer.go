@@ -20,7 +20,7 @@ func (c *endpointConnection) enqueue(message msg) error {
 		if c.order != nil && isNumberedInput(message.Type) {
 			// The lost connection is reported on its own; the next one
 			// settles this key with the others.
-			c.sentInput = c.order.hold(message)
+			c.order.hold(message)
 			err = nil
 		}
 		c.queueMu.Unlock()
@@ -39,7 +39,7 @@ func (c *endpointConnection) enqueue(message msg) error {
 		if c.order != nil {
 			c.order.remember(message)
 			if c.awaitResume {
-				// settleInput queues it after the earlier keys.
+				// settleInput decides about it after the earlier keys.
 				c.queueMu.Unlock()
 				return nil
 			}
@@ -158,10 +158,6 @@ func (m *machineClient) saveUpgradeQueues() {
 			if isNumberedInput(message.Type) {
 				pending = append(pending, message)
 			}
-		}
-		if e.connection.awaitResume {
-			// Typed on this connection and never written.
-			pending = append(pending, e.connection.order.after(e.connection.inputBase)...)
 		}
 		e.connection.queueMu.Unlock()
 		if len(pending) != 0 {

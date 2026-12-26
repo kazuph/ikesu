@@ -52,6 +52,9 @@ func (m *machineClient) start(id string, supplied io.ReadWriteCloser) {
 		e.inputOrder = newInputOrder()
 	}
 	order := e.inputOrder
+	if order != nil {
+		order.expire(time.Now())
+	}
 	e.retry.started(time.Now())
 	if e.reason == "" {
 		e.status = "connecting"
@@ -375,9 +378,11 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 		e.connectFailed = false
 		e.connection = event.connection
 		e.replacing = false
-		if !e.connection.awaitResume && m.settleInput(e, 0, false) {
+		if !e.connection.awaitResume && e.inputOrder != nil {
 			// This server cannot tell how far its predecessor got.
-			m.notify(unconfirmedInputNotice)
+			if _, unconfirmed := e.inputOrder.settle(0, e.inputOrder.sent.Load(), false, time.Now()); unconfirmed {
+				m.notify(unconfirmedInputNotice)
+			}
 		}
 		e.guardApproval.failed() // an answer still on its way is lost
 		e.connection.lastRecv = time.Now()
@@ -470,9 +475,12 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 		}
 		_ = m.paint()
 	case endpoint.InputResumeMethod:
-		if m.settleInput(e, message.InputSequence, message.InputResume) {
+		if message.Reason != "" {
 			m.notify(unconfirmedInputNotice)
 			_ = m.paint()
+		} else if c := e.connection; c != nil {
+			// Its first view follows and settles the keys.
+			c.resumeAfter, c.resumeKnown = message.InputSequence, message.InputResume
 		}
 	case "decisions":
 		focused := ""
@@ -522,8 +530,11 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 			e.guardApproval.focus(fmt.Sprintf("p%d", message.snapshot.State.FocusedPane()))
 		}
 		e.processedInput = message.ProcessedInput
-		if c := e.connection; c != nil && c.order != nil && !c.awaitResume {
-			c.order.acknowledge(message.ProcessedInput)
+		if c := e.connection; c != nil && c.order != nil {
+			if c.settleInput() {
+				m.notify(unconfirmedInputNotice)
+			}
+			c.order.shown(message.ProcessedInput, message.InputTarget)
 		}
 		e.boot = message.traceBoot
 		e.textOnly = message.traceTextOnly
@@ -555,23 +566,9 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 			e.resumeInput = false
 			pending := e.restartInput
 			e.restartInput = nil
-			held := e.restartHeld
-			e.restartHeld = nil
 			if len(pending) > 0 {
 				if err := m.sendInput(event.id, pending); err != nil {
 					m.fail(event.id, err)
-				}
-			}
-			for _, item := range held {
-				var err error
-				if item.action != "" {
-					err = m.sendKeyAction(event.id, item.data, item.action, item.actionIndex)
-				} else {
-					err = m.sendInput(event.id, item.data)
-				}
-				if err != nil {
-					m.fail(event.id, err)
-					break
 				}
 			}
 			if e.upgradePending && !e.upgradeRetryAt.IsZero() && e.connection != nil {
@@ -710,19 +707,6 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 		m.notify(message.Reason)
 	}
 	return 0, false
-}
-
-// settleInput decides about the keys typed before e's current connection and
-// reports whether one of them may not have arrived.
-func (m *machineClient) settleInput(e *managedEndpoint, processed uint64, resume bool) bool {
-	if e.connection == nil || e.inputOrder == nil {
-		return false
-	}
-	if e.connection.order == nil {
-		_, unconfirmed := e.inputOrder.settle(0, e.inputOrder.sent.Load(), false, time.Now())
-		return unconfirmed
-	}
-	return e.connection.settleInput(processed, resume)
 }
 
 func writeSnapshotCopy(out io.Writer, encoded string) (int, error) {

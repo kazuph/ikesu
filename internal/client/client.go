@@ -76,6 +76,7 @@ type msg struct {
 	InputClient           string                 `json:"input_client,omitempty"`
 	ProcessedInput        uint64                 `json:"processed_input,omitempty"`
 	InputResume           bool                   `json:"input_resume,omitempty"`
+	InputTarget           *endpoint.InputTarget  `json:"input_target,omitempty"`
 	EndPrefix             bool                   `json:"end_prefix,omitempty"`
 	Notification          *endpoint.Notification `json:"notification,omitempty"`
 	endpoint.Peer

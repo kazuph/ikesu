@@ -101,6 +101,7 @@ func (s *Server) sendGraphicsSnapshot(c *clientConn, in render.Input) error {
 	message := clientMsg{Type: "snapshot", Data: encode64(data), RequestAck: c.viewer.AwaitingFocusRender(), FocusEpoch: c.viewer.FocusEpoch()}
 	if endpoint.Allows(c.available, endpoint.InputReceiptGeneration, s.endpointPeer.Methods, "input_receipt") {
 		message.ProcessedInput = c.viewer.ProcessedInput()
+		message.InputTarget = c.viewer.SnapshotInputTarget()
 	}
 	flow.writing = true
 	// GraphicsPatches is added to the wire copy by the encoder.

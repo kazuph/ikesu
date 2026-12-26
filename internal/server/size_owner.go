@@ -12,7 +12,7 @@ func (s *Server) releaseSizeViewer(c *clientConn) {
 	s.app.Do(func() {
 		s.emitEvent("client_view_changed", ev("client_view_changed", "client_id", c.id, "disconnected", true))
 		if c.viewer != nil {
-			s.retireInputClient(c)
+			c.viewer.InputTarget(s.app) // delivers the keys it still holds
 			c.viewer.Detach(s.app)
 		}
 	})

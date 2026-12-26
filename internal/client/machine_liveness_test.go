@@ -114,6 +114,7 @@ func TestRemoteProbeSupervisesIdleDisplayConnection(t *testing.T) {
 						t.Fatal("screen snapshot not received")
 					}
 				}
+				sendSnapshot() // the first view; input waits for it
 				checkDeadline(time.Now().Add(remoteProbeInterval))
 				if tc.name == "snapshot traffic" {
 					time.Sleep(remoteProbeInterval / 2)

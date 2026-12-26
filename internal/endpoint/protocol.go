@@ -26,8 +26,17 @@ const InputOrderMethod = "input_order"
 
 // InputResumeMethod advertises that keys written to a lost connection are
 // settled on the next one. The server says how far it got with that client's
-// keys, also across a live handoff, and the client sends only what follows.
+// keys, also across a live handoff; the client sends what follows, each with
+// the InputTarget it was typed for, and the server drops it anywhere else.
 const InputResumeMethod = "input_resume"
+
+// InputTarget is the pane that plain text typed in a view reaches. A view has
+// none while a menu, a dialog, the prefix or a mode takes the keys instead.
+type InputTarget struct {
+	Workspace int `json:"workspace"`
+	Tab       int `json:"tab"`
+	Pane      int `json:"pane"`
+}
 
 const ProtocolVersion = 1
 const Generation = 5

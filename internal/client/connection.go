@@ -39,6 +39,8 @@ type endpointConnection struct {
 	// it got with the keys up to there (queueMu).
 	inputBase   uint64
 	awaitResume bool
+	resumeAfter uint64 // the server's answer, input_resume
+	resumeKnown bool
 	// wantResources is whether the server was asked to measure its machine.
 	wantResources bool
 	queueMu       sync.Mutex

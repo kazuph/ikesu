@@ -2,43 +2,43 @@ package tui
 
 import "github.com/kazuph/ikesu/internal/endpoint"
 
-// InputResume tells where a display client's next key would have gone, so
-// that a later viewer of the same client can take over in the middle of its
-// typing. It crosses the private live-handoff stream.
-type InputResume struct {
-	Selection *endpoint.ViewSelection
-	// KeyPane is the pane that receives keys, a popup's included.
-	KeyPane int
-	// Plain is false while the next key would not simply reach KeyPane: after
-	// the prefix, in a menu or dialog, or inside a split escape sequence. A
-	// new viewer has none of that state.
-	Plain bool
-}
-
-// CaptureInputResume first delivers the keys held for the next focus frame,
-// so that every key received so far has been handled.
-func (v *Viewer) CaptureInputResume(a *App) InputResume {
-	var resume InputResume
+// InputTarget returns where plain text typed now would go, nil if it would
+// not simply reach a pane. Keys held for the next focus frame are delivered
+// first: they come before it.
+func (v *Viewer) InputTarget(a *App) *endpoint.InputTarget {
+	var target *endpoint.InputTarget
 	v.with(a, func(ui *App) {
-		v.releaseKeys(ui)
-		resume = InputResume{
-			Selection: endpoint.CaptureSelection(ui.st),
-			KeyPane:   ui.focusedPane(),
-			Plain: !ui.fr.Pending() && !ui.prefix && !ui.resizeMode && !ui.workspaceNavigate &&
-				ui.sidebarHeadingFocus == "" && ui.cm == nil && ui.popupCopy == nil && ui.menu == nil &&
-				ui.settings == nil && ui.help == nil && ui.dialog == nil && ui.navigator == nil && ui.prune == nil,
+		if len(v.heldKeys) != 0 {
+			v.releaseKeys(ui)
 		}
+		target = ui.inputTarget()
 	})
-	return resume
+	return target
 }
 
-// Continues reports whether a key typed in the next view reaches the pane it
-// would have reached in r.
-func (r InputResume) Continues(next InputResume) bool {
-	if !r.Plain || !next.Plain || r.Selection == nil || next.Selection == nil {
-		return false
+// inputTarget must know every state in which handleKey or a paste does
+// anything else than reach the focused pane.
+func (a *App) inputTarget() *endpoint.InputTarget {
+	if a.fr.Pending() || a.prefix || a.resizeMode || a.workspaceNavigate || a.sidebarHeadingFocus != "" ||
+		a.st.Mobile() && a.mobileSwitcher || a.cm != nil || a.popupCopy != nil || a.menu != nil || a.settings != nil ||
+		a.help != nil || a.dialog != nil || a.navigator != nil || a.prune != nil {
+		return nil
 	}
-	workspace := r.Selection.Workspace
-	return r.KeyPane >= 0 && r.KeyPane == next.KeyPane && workspace == next.Selection.Workspace &&
-		r.Selection.Tabs[workspace] == next.Selection.Tabs[workspace]
+	ws, pane := a.st.ActiveWorkspace(), a.focusedPane()
+	if ws == nil || ws.TabRef() == nil || pane < 0 {
+		return nil
+	}
+	return &endpoint.InputTarget{Workspace: ws.ID, Tab: ws.TabRef().ID, Pane: pane}
+}
+
+// InputPending reports a key received only in part.
+func (v *Viewer) InputPending() bool { return v.app.fr.Pending() }
+
+// SnapshotInputTarget is the target of the view being drawn: its caller runs
+// inside that view. Keys still held for the focus frame may change it.
+func (v *Viewer) SnapshotInputTarget() *endpoint.InputTarget {
+	if len(v.heldKeys) != 0 {
+		return nil
+	}
+	return v.app.inputTarget()
 }

@@ -71,6 +71,7 @@ type clientMsg struct {
 	InputClient           string                               `json:"input_client,omitempty"`
 	ProcessedInput        uint64                               `json:"processed_input,omitempty"`
 	InputResume           bool                                 `json:"input_resume,omitempty"`
+	InputTarget           *endpoint.InputTarget                `json:"input_target,omitempty"`
 	EndPrefix             bool                                 `json:"end_prefix,omitempty"`
 	Notification          *endpoint.Notification               `json:"notification,omitempty"`
 	endpoint.Peer
@@ -121,7 +122,7 @@ type Server struct {
 	graphicsFiles       graphicsFileHub
 	graphicsStreamOwner atomic.Uint64
 	handoffMu           sync.Mutex
-	inputOrder          map[string]*inputClient // app loop; keys processed per display client (InputOrderMethod)
+	inputOrder          map[string]uint64 // app loop; last key processed per display client (InputOrderMethod)
 	pendingClipboard    []clipboardTransfer
 	handedOff           bool
 	decisions           decisionHub
@@ -312,6 +313,7 @@ type clientConn struct {
 	graphics       *graphicsFlow
 	configEditor   func(config.Edit, func(config.Config, error))
 	viewer         *tui.Viewer
+	inputRefused   bool   // app loop; a key for an earlier view could not be delivered
 	inputClient    string // display client identity for InputOrderMethod; "" without it
 	available      int
 	conn           net.Conn
@@ -1206,11 +1208,10 @@ func (s *Server) attach(conn net.Conn) {
 			return endpoint.Allows(available, endpoint.InputReceiptGeneration, hello.Methods, method) &&
 				endpoint.Allows(available, endpoint.InputReceiptGeneration, s.endpointPeer.Methods, method)
 		}
+		c.viewer.RestoreSelection(s.app, hello.Selection)
 		if hello.InputClient != "" && both(endpoint.InputOrderMethod) {
 			// The client continues its numbering on this connection.
 			s.attachInputClient(c, hello, both(endpoint.InputResumeMethod))
-		} else {
-			c.viewer.RestoreSelection(s.app, hello.Selection)
 		}
 		c.runawayCapable = endpoint.Allows(available, 1, hello.Methods, endpoint.Runaway) &&
 			endpoint.Allows(available, 1, s.endpointPeer.Methods, endpoint.Runaway)
@@ -1376,8 +1377,7 @@ func (s *Server) attach(conn net.Conn) {
 			s.app.Do(func() { c.viewer.SetVisible(s.app, *m.Visible) })
 		case "workspace_select":
 			s.app.Do(func() {
-				if !s.admitOrderedInput(c, m.InputSequence) {
-					c.viewer.RecordProcessed(s.app, m.InputSequence)
+				if !s.admitOrderedInput(c, m) {
 					return
 				}
 				if (m.WorkspaceGeneration != "" && !c.viewer.HasWorkspace(s.app, m.Workspace, m.WorkspaceGeneration)) || !c.viewer.SelectWorkspace(s.app, m.Workspace) {

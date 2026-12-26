@@ -94,7 +94,7 @@ func TestInputResumeAnswer(t *testing.T) {
 	}
 
 	first, answer := connect("one", 4)
-	check("unknown client", answer, 0, false)
+	check("unknown client", answer, 4, false)
 	input(first, 5, "a")
 	processed(first, 5)
 	other, answer := connect("two", 0)
@@ -103,37 +103,50 @@ func TestInputResumeAnswer(t *testing.T) {
 	processed(other, 1)
 
 	// The first connection is still open, as when the client gave it up.
+	here := last(t, first, func(m clientMsg) bool { return m.InputTarget != nil }).InputTarget
+	typedFor := func(c *testConn, sequence uint64, data string, target *endpoint.InputTarget) {
+		c.send(t, clientMsg{Type: "input", InputSequence: sequence, InputTarget: target, Data: encode64([]byte(data))})
+	}
+	refused := func(c *testConn) {
+		t.Helper()
+		last(t, c, func(m clientMsg) bool { return m.Type == endpoint.InputResumeMethod && m.Reason != "" })
+	}
 	second, answer := connect("one", 7)
 	check("after a", answer, 5, true)
 	first.conn.Close()
-	input(second, 6, "b")
-	input(second, 6, "b")
-	input(second, 7, "c")
+	typedFor(second, 6, "b", here)
+	typedFor(second, 6, "b", here)
+	typedFor(second, 7, "c", here)
 	processed(second, 7)
-	var screen api.PaneReadResultEnvelope
-	apiOK(t, dir, api.MethodPaneRead, api.PaneReadParams{PaneID: pane, Source: "recent", Format: "text"}, &screen)
-	if !strings.Contains(screen.Read.Text, "azbc") {
-		waitRead(t, dir, pane, "azbc")
-	}
-	if text := screen.Read.Text; strings.Contains(text, "bb") {
-		t.Fatalf("a key sent twice was applied twice:\n%s", text)
-	}
+	waitRead(t, dir, pane, "azbc")
 
-	// After the prefix, the next key means something else.
-	input(second, 8, "\x02")
-	processed(second, 8)
-	second.conn.Close()
+	// Another display moves the focus before the keys arrive. The answer is
+	// lost with the connection, so the client sends them again.
 	third, answer := connect("one", 9)
-	check("after the prefix", answer, 8, false)
-
-	// Keys follow the pane they were typed for.
+	check("after c", answer, 7, true)
+	second.conn.Close()
 	var split struct {
 		Pane api.PaneInfo `json:"pane"`
 	}
 	apiOK(t, dir, api.MethodPaneSplit, api.PaneSplitParams{TargetPaneID: &pane, Direction: "right", Focus: true}, &split)
-	input(third, 10, "d")
-	processed(third, 10)
+	typedFor(third, 8, "MOVED", here)
+	typedFor(third, 9, "LATER", here)
+	refused(third)
 	third.conn.Close()
-	_, answer = connect("one", 11)
-	check("the new pane", answer, 10, true)
+	fourth, answer := connect("one", 9)
+	check("refused keys", answer, 7, true)
+	typedFor(fourth, 8, "MOVED", here)
+	refused(fourth)
+	// Back in the pane, but the text would have a hole.
+	apiOK(t, dir, api.MethodPaneClose, api.PaneTarget{PaneID: split.Pane.PaneID}, nil)
+	typedFor(fourth, 9, "LATER", here)
+	input(fourth, 10, "d") // typed for the new view
+	waitRead(t, dir, pane, "azbcd")
+	for _, id := range []string{pane} {
+		var screen api.PaneReadResultEnvelope
+		apiOK(t, dir, api.MethodPaneRead, api.PaneReadParams{PaneID: id, Source: "recent", Format: "text"}, &screen)
+		if text := screen.Read.Text; strings.Contains(text, "MOVED") || strings.Contains(text, "LATER") || strings.Contains(text, "bb") {
+			t.Fatalf("a refused or repeated key arrived:\n%s", text)
+		}
+	}
 }

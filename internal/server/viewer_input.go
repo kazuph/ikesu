@@ -15,10 +15,7 @@ func (s *Server) viewerInput(c *clientConn, m clientMsg) {
 	// One app-loop step admits and applies the key, so a key from another
 	// connection of the same client cannot slip in between.
 	s.app.Do(func() {
-		if !s.admitOrderedInput(c, m.InputSequence) {
-			if receipts {
-				c.viewer.RecordProcessed(s.app, m.InputSequence)
-			}
+		if !s.admitOrderedInput(c, m) {
 			return
 		}
 		if m.EndPrefix && c.viewer != nil {

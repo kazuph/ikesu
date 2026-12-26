@@ -627,24 +627,25 @@ func contains(x, y, w, h, px, py int) bool { return px >= x && py >= y && px < x
 
 func (m *machineClient) sendInput(id string, data []byte) error {
 	e := m.endpoints[id]
-	if id == "local" && e.restarting {
-		e.restartHeld = append(e.restartHeld, clipboardItem{data: append([]byte(nil), data...)})
-		return nil
-	}
 	if e.paste != nil {
 		e.paste.held = append(e.paste.held, clipboardItem{data: append([]byte(nil), data...)})
 		return nil
 	}
 	message := msg{Type: "input", Data: base64.StdEncoding.EncodeToString(data)}
 	if e.connection == nil {
-		// A lost local server is replaced or restarted at once; a remote one
-		// may be out of reach for long unless it announced its replacement.
-		if (e.replacing || id == "local") && e.inputOrder != nil {
-			e.inputOrder.hold(message)
-		}
+		m.holdInput(id, message)
 		return nil
 	}
 	return e.connection.enqueue(message)
+}
+
+// holdInput keeps a key typed while no connection can carry it. A lost local
+// server is replaced or restarted at once; a remote one may be out of reach
+// for long unless it announced its replacement.
+func (m *machineClient) holdInput(id string, message msg) {
+	if e := m.endpoints[id]; (e.replacing || id == "local") && e.inputOrder != nil {
+		e.inputOrder.hold(message)
+	}
 }
 
 func (m *machineClient) sidebarInput(hit render.MachineHit, event input.Event) error {

@@ -69,7 +69,6 @@ type managedEndpoint struct {
 	upgradeRetryAt           time.Time
 	resumeInput              bool
 	restartInput             []byte
-	restartHeld              []clipboardItem
 }
 
 type endpointEvent struct {
@@ -278,6 +277,8 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 		if state.Rollback {
 			m.failedUpgrades[state.Attempt] = true
 			m.notify("upgrade: " + state.Reason)
+		} else if state.Unconfirmed {
+			m.notify(unconfirmedInputNotice)
 		}
 	}
 	// A new screen for the phone opens where the phone's last screen was.

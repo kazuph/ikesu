@@ -39,6 +39,7 @@ type upgradeState struct {
 	Rollback      bool                        `json:"rollback,omitempty"`
 	Reason        string                      `json:"reason,omitempty"`
 	PendingInput  []byte                      `json:"pending_input,omitempty"`
+	Unconfirmed   bool                        `json:"unconfirmed,omitempty"` // a key may not have arrived
 }
 
 func loadUpgradeState(session, version string) *upgradeState {

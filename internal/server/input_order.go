@@ -1,135 +1,94 @@
 package server
 
-import (
-	"github.com/kazuph/ikesu/internal/endpoint"
-	"github.com/kazuph/ikesu/internal/tui"
-)
+import "github.com/kazuph/ikesu/internal/endpoint"
 
 // inputOrderLimit bounds remembered display clients; beyond it only clients
 // with a live connection are kept.
 const inputOrderLimit = 256
-
-// inputClient is what the server remembers of one display client's keys.
-type inputClient struct {
-	last   uint64      // the last key processed
-	conn   *clientConn // its latest connection, nil once that ended
-	resume tui.InputResume
-}
-
-// inputClientTransfer carries an inputClient to the next server.
-type inputClientTransfer struct {
-	Last   uint64
-	Resume tui.InputResume
-}
 
 // admitOrderedInput runs on the app loop. A client with InputOrderMethod
 // numbers its keys across reconnects; a key numbered at or below the last
 // one processed for that client comes from a retired connection and is
 // dropped, so its keys reach the panes at most once and in order
 // (docs/formal/endpoint-supervisor, InputsInOrder).
-func (s *Server) admitOrderedInput(c *clientConn, sequence uint64) bool {
-	if c.inputClient == "" || sequence == 0 {
-		return true
+func (s *Server) admitOrderedInput(c *clientConn, m clientMsg) bool {
+	numbered := c.inputClient != "" && m.InputSequence != 0
+	if numbered {
+		if last, ok := s.inputOrder[c.inputClient]; ok && m.InputSequence <= last {
+			c.viewer.RecordProcessed(s.app, m.InputSequence)
+			return false
+		}
 	}
-	known := s.inputOrder[c.inputClient]
-	if known != nil && sequence <= known.last {
-		return false
+	if m.InputTarget != nil {
+		// Typed for a view of an earlier connection. After one that cannot be
+		// delivered, the later ones would arrive as a text with a hole.
+		target := c.viewer.InputTarget(s.app)
+		if c.inputRefused || target == nil || *target != *m.InputTarget {
+			if !c.inputRefused {
+				c.inputRefused = true
+				c.post(clientMsg{Type: endpoint.InputResumeMethod, Reason: "refused"})
+			}
+			// Not remembered as processed: if the client is lost before it
+			// reads this, it sends the key again and is told again.
+			c.viewer.RecordProcessed(s.app, m.InputSequence)
+			return false
+		}
 	}
-	if known == nil {
-		known = s.rememberInputClient(c)
+	if numbered {
+		s.rememberInput(c.inputClient, m.InputSequence)
 	}
-	known.last = sequence
 	return true
 }
 
-func (s *Server) rememberInputClient(c *clientConn) *inputClient {
+func (s *Server) rememberInput(client string, sequence uint64) {
 	if s.inputOrder == nil {
-		s.inputOrder = map[string]*inputClient{}
+		s.inputOrder = map[string]uint64{}
 	}
-	if len(s.inputOrder) >= inputOrderLimit {
+	if _, known := s.inputOrder[client]; !known && len(s.inputOrder) >= inputOrderLimit {
 		live := map[string]bool{}
 		s.mu.Lock()
 		for other := range s.clients {
 			live[other.inputClient] = true
 		}
 		s.mu.Unlock()
-		for client := range s.inputOrder {
-			if !live[client] {
-				delete(s.inputOrder, client)
+		for other := range s.inputOrder {
+			if !live[other] {
+				delete(s.inputOrder, other)
 			}
 		}
 	}
-	known := &inputClient{conn: c}
-	s.inputOrder[c.inputClient] = known
-	return known
+	s.inputOrder[client] = sequence
 }
 
-// attachInputClient runs on the app loop while c's viewer is set up. It
-// continues the client's view where its keys stopped and tells it which key
-// was the last. The client may send the later ones again only if they reach
-// the same pane they were typed for.
+// attachInputClient runs on the app loop while c's viewer is set up. It tells
+// a client with InputResumeMethod the last of its keys this server or its
+// predecessors processed, or that it does not know.
 func (s *Server) attachInputClient(c *clientConn, hello clientMsg, resumes bool) {
 	c.inputClient = hello.InputClient
-	known := s.inputOrder[c.inputClient]
-	if !resumes || known == nil {
-		c.viewer.RestoreSelection(s.app, hello.Selection)
+	last, known := s.inputOrder[c.inputClient]
+	if !known {
+		last = hello.InputSequence
+		s.rememberInput(c.inputClient, last)
+	}
+	if !resumes {
 		c.viewer.RecordInput(s.app, hello.InputSequence)
-		if known == nil {
-			known = s.rememberInputClient(c)
-			known.last = hello.InputSequence
-		}
-		known.conn = c
-		if resumes {
-			c.post(clientMsg{Type: endpoint.InputResumeMethod})
-		}
 		return
 	}
-	s.captureInputClient(known)
-	c.viewer.RestoreSelection(s.app, known.resume.Selection)
-	c.viewer.RecordInput(s.app, known.last)
-	c.post(clientMsg{Type: endpoint.InputResumeMethod, InputSequence: known.last,
-		InputResume: known.resume.Continues(c.viewer.CaptureInputResume(s.app))})
-	known.conn = c
+	c.viewer.RecordInput(s.app, last)
+	c.post(clientMsg{Type: endpoint.InputResumeMethod, InputSequence: last, InputResume: known})
 }
 
-// captureInputClient refreshes the view of a client that is still connected.
-func (s *Server) captureInputClient(known *inputClient) {
-	if known.conn != nil && known.conn.viewer != nil {
-		known.resume = known.conn.viewer.CaptureInputResume(s.app)
-	}
-}
-
-// retireInputClient runs on the app loop when c ended.
-func (s *Server) retireInputClient(c *clientConn) {
-	if c.inputClient == "" || c.viewer == nil {
-		return
-	}
-	resume := c.viewer.CaptureInputResume(s.app)
-	if known := s.inputOrder[c.inputClient]; known != nil && known.conn == c {
-		known.resume, known.conn = resume, nil
-	}
-}
-
-// settleInputClients delivers the keys viewers still hold and records every
-// client's view. It runs on the app loop before the panes are paused; no key
-// is processed between it and the transfer.
-func (s *Server) settleInputClients() {
-	for _, known := range s.inputOrder {
-		s.captureInputClient(known)
-	}
-}
-
-func (s *Server) inputClientTransfers() map[string]inputClientTransfer {
-	transfers := make(map[string]inputClientTransfer, len(s.inputOrder))
-	for client, known := range s.inputOrder {
-		transfers[client] = inputClientTransfer{Last: known.last, Resume: known.resume}
-	}
-	return transfers
-}
-
-func (s *Server) restoreInputClients(transfers map[string]inputClientTransfer) {
-	s.inputOrder = make(map[string]*inputClient, len(transfers))
-	for client, transfer := range transfers {
-		s.inputOrder[client] = &inputClient{last: transfer.Last, resume: transfer.Resume}
+// settleInput runs on the app loop right before the panes are paused for a
+// handoff: keys the viewers hold are delivered, and a client whose last key
+// came only in part is forgotten, so that it asks its user to look.
+func (s *Server) settleInput() {
+	for _, c := range s.displayClients() {
+		if c.viewer == nil || c.inputClient == "" {
+			continue
+		}
+		c.viewer.InputTarget(s.app)
+		if c.viewer.InputPending() {
+			delete(s.inputOrder, c.inputClient)
+		}
 	}
 }

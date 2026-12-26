@@ -50,6 +50,8 @@ func (m *machineClient) settleUpgradeInput(ctx context.Context) error {
 			if awaiting {
 				return upgradeWait("input is waiting for reconnection before client upgrade")
 			}
+			// The next client asks its user to look.
+			m.settings.upgrade.state.Unconfirmed = true
 			return nil
 		case <-ctx.Done():
 			return ctx.Err()
@@ -67,7 +69,7 @@ func (m *machineClient) prepareUpgrade(ctx context.Context, reader *machineInput
 	}
 	pending = append(pending, reader.unsent...)
 	reader.unsent = nil
-	if m.pending != nil || len(m.settings.retryQueued) != 0 || len(m.endpoints["local"].restartInput) != 0 || len(m.endpoints["local"].restartHeld) != 0 || (len(pending) != 0 && (m.regions == nil || m.endpoints[m.active].connection == nil)) {
+	if m.pending != nil || len(m.settings.retryQueued) != 0 || len(m.endpoints["local"].restartInput) != 0 || (len(pending) != 0 && (m.regions == nil || m.endpoints[m.active].connection == nil)) {
 		m.held = pending
 		return upgradeWait("cannot send pending input before client upgrade")
 	}
@@ -89,7 +91,7 @@ func (m *machineClient) prepareUpgrade(ctx context.Context, reader *machineInput
 		return err
 	}
 	local := m.endpoints["local"]
-	if local.restarting || len(local.restartInput) != 0 || len(local.restartHeld) != 0 {
+	if local.restarting || len(local.restartInput) != 0 {
 		return upgradeWait("local input is waiting for reconnection before client upgrade")
 	}
 	for id, endpoint := range m.endpoints {
