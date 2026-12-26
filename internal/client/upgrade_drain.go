@@ -2,10 +2,11 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
-	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/input"
 )
 
@@ -60,7 +61,7 @@ func (m *machineClient) prepareUpgrade(ctx context.Context, reader *machineInput
 		if m.awaitUpgradeInput(reader) {
 			return upgradeInputWait
 		}
-		m.settings.upgrade.state.Dropped = ": 入力途中の文字を捨てました。打ち直してください"
+		m.settings.upgrade.state.Dropped += ": 入力途中の文字を捨てました。打ち直してください"
 	}
 	m.upgradeInputNoted = false
 	local := m.endpoints["local"]
@@ -86,7 +87,10 @@ func (m *machineClient) prepareUpgrade(ctx context.Context, reader *machineInput
 	return nil
 }
 
-const inputReadWait, inputReadMark = 2 * time.Second, "client-upgrade"
+const (
+	inputReadWait    = 2 * time.Second
+	inputUnconfirmed = ": 直前の入力が届いたか確認できません。画面を確かめてください"
+)
 
 // pumpEnd is the end of the session while an upgrade waits.
 type pumpEnd pumpResult
@@ -100,15 +104,11 @@ func (m *machineClient) awaitInputRead(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, inputReadWait)
 	defer cancel()
 	unread, unknown := map[string]*endpointConnection{}, false
-	receipts := func(c *endpointConnection) bool {
-		return endpoint.Allows(c.writer.available, endpoint.InputReceiptGeneration, c.writer.methods, "input_receipt")
-	}
 	for id, e := range m.endpoints {
-		if c := e.connection; c != nil && (!receipts(c) || e.processedInput < c.lastSentInput()) {
+		if c := e.connection; c != nil && e.processedInput < c.lastSentInput() {
 			unread[id] = c
-			if !receipts(c) { // an older server answers this after everything before
-				_ = c.enqueue(msg{Type: "oyagoi_check", WorkspaceGeneration: inputReadMark})
-			}
+		} else if c != nil && c.sentUnnumbered.Load() {
+			unknown = true
 		}
 	}
 	for len(unread) != 0 {
@@ -119,10 +119,9 @@ func (m *machineClient) awaitInputRead(ctx context.Context) error {
 			}
 			for id, c := range unread {
 				e := m.endpoints[id]
-				answer := event.id == id && event.message.Type == "oyagoi_check_result" && event.message.WorkspaceGeneration == inputReadMark
 				if e == nil || e.connection != c {
 					unknown = true
-				} else if !answer && (!receipts(c) || e.processedInput < c.lastSentInput()) {
+				} else if e.processedInput < c.lastSentInput() {
 					continue
 				}
 				delete(unread, id)
@@ -132,8 +131,24 @@ func (m *machineClient) awaitInputRead(ctx context.Context) error {
 			clear(unread)
 		}
 	}
-	if unknown {
-		m.settings.upgrade.state.Dropped += ": 直前の入力が届いたか確認できません。画面を確かめてください"
+	if state := &m.settings.upgrade.state; unknown && !strings.Contains(state.Dropped, inputUnconfirmed) {
+		state.Dropped += inputUnconfirmed
 	}
 	return nil
+}
+
+// upgradeFailed drops the candidate. What it had to say about the input is
+// said now, and again by the next one until it was on the screen long enough.
+func (m *machineClient) upgradeFailed(err error) {
+	candidate := m.settings.upgrade
+	logUpgradeFailure(m.session, m.clientVersion, candidate.identity, err)
+	var wait upgradeWait
+	if errors.As(err, &wait) {
+		m.deferUpgrade()
+	} else {
+		m.failedUpgrades[candidate.identity] = true
+	}
+	m.settings.upgrade = nil
+	m.lostInput = candidate.state.Dropped
+	m.notify("upgrade: " + err.Error() + m.lostInput)
 }
