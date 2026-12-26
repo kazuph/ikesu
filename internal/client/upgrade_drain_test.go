@@ -73,3 +73,35 @@ func TestUpgradeWaitEmptyCompletesAfterDelivery(t *testing.T) {
 	stream.Close()
 	<-done
 }
+
+// Half a paste must neither be handed to the next client nor be cut in two:
+// the upgrade waits, and everything stays in this client.
+func TestUpgradeWaitsForTheEndOfAPaste(t *testing.T) {
+	reader := &machineInputState{unsent: []input.Event{{Kind: input.KindKey, Raw: []byte("b")}}}
+	reader.framer.Push([]byte("\x1b[200~first half"))
+	incoming := make(chan input.Event, 1)
+	incoming <- input.Event{Kind: input.KindKey, Raw: []byte("a")}
+	close(incoming)
+	m := &machineClient{ctx: t.Context(), settings: &localSettings{}, active: "local", endpoints: map[string]*managedEndpoint{"local": {}}}
+	var wait upgradeWait
+	if err := m.prepareUpgrade(t.Context(), reader, incoming); !errors.As(err, &wait) {
+		t.Fatalf("upgrade went on during a paste: %v", err)
+	}
+	if len(m.held) != 2 || string(m.held[0].Raw)+string(m.held[1].Raw) != "ab" {
+		t.Fatalf("earlier keys = %+v", m.held)
+	}
+	if got := reader.framer.Push([]byte(", second half\x1b[201~")); len(got) != 1 || got[0].Text != "first half, second half" {
+		t.Fatalf("paste after the attempt = %+v", got)
+	}
+}
+
+func TestUpgradeEnvironmentHasNoInput(t *testing.T) {
+	state := upgradeState{Session: "s", PendingInput: []byte("\x1b[200~secret"), Reason: "why"}
+	variable, err := state.environment()
+	if err != nil || strings.Contains(variable, "pending_input") || strings.Contains(variable, "c2VjcmV0") || !strings.Contains(variable, "why") {
+		t.Fatalf("environment %q: %v", variable, err)
+	}
+	if string(state.PendingInput) != "\x1b[200~secret" {
+		t.Fatal("the running client lost its own copy")
+	}
+}

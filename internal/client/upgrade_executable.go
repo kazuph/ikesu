@@ -38,7 +38,9 @@ type upgradeState struct {
 	Selections    map[string]upgradeSelection `json:"selections"`
 	Rollback      bool                        `json:"rollback,omitempty"`
 	Reason        string                      `json:"reason,omitempty"`
-	PendingInput  []byte                      `json:"pending_input,omitempty"`
+	// PendingInput comes only from clients up to 0.4.411. What a user typed or
+	// pasted must not enter an environment, which other processes can read.
+	PendingInput []byte `json:"pending_input,omitempty"`
 }
 
 func loadUpgradeState(session, version string) *upgradeState {
@@ -58,12 +60,17 @@ func loadUpgradeState(session, version string) *upgradeState {
 }
 
 func execUpgrade(path string, state *upgradeState) error {
-	data, err := json.Marshal(state)
+	variable, err := state.environment()
 	if err != nil {
 		return err
 	}
-	env := append(os.Environ(), upgradeEnv+"="+string(data))
-	return syscall.Exec(path, os.Args, env)
+	return syscall.Exec(path, os.Args, append(os.Environ(), variable))
+}
+
+func (s upgradeState) environment() (string, error) {
+	s.PendingInput = nil
+	data, err := json.Marshal(s)
+	return upgradeEnv + "=" + string(data), err
 }
 
 func rollbackUpgrade(state *upgradeState, reason error) error {

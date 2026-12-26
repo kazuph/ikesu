@@ -428,7 +428,6 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 						_ = m.paint()
 						continue
 					}
-					m.settings.upgrade.state.PendingInput = readerState.framer.PendingBytes()
 				}
 				return result
 			}

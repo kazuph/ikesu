@@ -21,6 +21,12 @@ func (m *machineClient) prepareUpgrade(ctx context.Context, reader *machineInput
 	}
 	pending = append(pending, reader.unsent...)
 	reader.unsent = nil
+	if reader.framer.Pending() {
+		// Half a key or a paste stays with this process until its end arrives
+		// or its wait runs out; only then is there nothing to hand over.
+		m.held = pending
+		return upgradeWait("input is still arriving before client upgrade")
+	}
 	if m.pending != nil || len(m.settings.retryQueued) != 0 || len(m.endpoints["local"].restartInput) != 0 || len(m.endpoints["local"].restartHeld) != 0 || (len(pending) != 0 && (m.regions == nil || m.endpoints[m.active].connection == nil)) {
 		m.held = pending
 		return upgradeWait("cannot send pending input before client upgrade")
