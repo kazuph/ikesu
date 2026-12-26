@@ -93,7 +93,7 @@ func (a *Assets) debugHook(shell string) string {
 _ikesu_guard_debug() {
  # keyword（set -k）のままだと、次の local の 名前=値 が変数にならず判定が自分を呼び続ける。
  case $- in *k*) builtin set +k;; esac
- local _ikesu_guard_debug_busy=1 _ikesu_guard_at=2 _ikesu_guard_started= _ikesu_guard_out=1
+ local _ikesu_guard_debug_busy=1 _ikesu_guard_at=2 _ikesu_guard_started= _ikesu_guard_out=1 _ikesu_guard_posix=
  [[ ${FUNCNAME[2]-} == _ikesu_guard_startup_debug ]] && _ikesu_guard_at=3
  if [[ ${2-} != force ]]; then
 %s  case "$1" in
@@ -116,12 +116,13 @@ _ikesu_guard_debug() {
   # are shell functions. Both values only add checks.
   # The snapshot starts before the exports, so it does not list them.
   # Bash 3.2 needs "(pattern)" and no quote in a comment inside $(...), and
-  # posix mode turns <(...) off.
+  # posix mode turns <(...) off. Leaving that mode drops POSIXLY_CORRECT, so the
+  # snapshot goes back to the mode and lists the value it had.
   { { builtin :; } 9>&1; } 2>/dev/null || _ikesu_guard_out=-
   { _ikesu_guard_started=$(
    builtin trap - ERR
    set +o functrace
-   set +o posix
+   if [[ -o posix ]]; then _ikesu_guard_posix=$(builtin declare -p POSIXLY_CORRECT); set +o posix; fi
    builtin printf started
    [[ $_ikesu_guard_out != 1 ]] || _ikesu_guard_out=9
    {
@@ -130,9 +131,13 @@ _ikesu_guard_debug() {
 %s   %s guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" -- "$1"
    } < <(
    builtin trap '' PIPE
+   [[ -z $_ikesu_guard_posix ]] || set -o posix
    if [[ ${2-} == force ]] || _ikesu_guard_reads_variables "$1"; then
     builtin compgen -v | while IFS= builtin read -r _ikesu_guard_snapshot_name; do
-     case "$_ikesu_guard_snapshot_name" in (_ikesu_guard_*) continue;; esac
+     case "$_ikesu_guard_snapshot_name:$_ikesu_guard_posix" in
+      (_ikesu_guard_*) continue;;
+      (POSIXLY_CORRECT:?*) builtin printf "%%s\n" "$_ikesu_guard_posix"; continue;;
+     esac
      builtin declare -p "$_ikesu_guard_snapshot_name"
     done
    fi 2>/dev/null
