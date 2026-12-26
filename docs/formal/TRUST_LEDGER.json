@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "a247511b767fe06f54ce94921cac966b76ef365cd65c4975b13d0c5c2469c97c",
+      "sha256": "9d1390e9103b275500ad0192762d3f6d916065ba2857e76eab4a3a00c2270411",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -474,7 +474,7 @@
       "go.mod": "d4b54270f338bfd779015d12a7e46bbef7458c52e8b9f649e78c639492173b02",
       "go.sum": "d7df7ee2753ddf6b148b3d2bcabf1332fb58d7fbf51799fc2805006339c2edf7",
       "scripts/assure.sh": "305db196e75f0211852a44a3d55c705b646fa8af491edb49656aa7447a3ff8b4",
-      "scripts/test-go.py": "62de7ac0ee77a71bb85dd6c6ae050ba801c88a1edc47c2d81ae27c7878989bdf",
+      "scripts/test-go.py": "f8f948e1009c2cf32ca79fe65c009bd5f7d0fadccbfd7c33b6fe5f772bf35f66",
       "tools/assure/go.mod": "251ff8c717a725160e85716cb428102597d179049114d05d0d3e23ad3d38b825",
       "tools/assure/go.sum": "08717fa3d648dbf05ce81bd0fe6e307b4555056689bf9e136221d5bd46146061"
     },
@@ -3633,6 +3633,13 @@
         "decl": "undeterminedSeenRecently",
         "ordinal": 2,
         "text": "f.Truncate(0)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/guard/pipe_deadlock_test.go",
+        "decl": "runInGroup",
+        "ordinal": 1,
+        "text": "syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)"
       },
       {
         "kind": "discarded-error",
@@ -35928,6 +35935,7 @@
         "internal/guard/owner_cache_test.go",
         "internal/guard/param_panic_test.go",
         "internal/guard/path_rejection_test.go",
+        "internal/guard/pipe_deadlock_test.go",
         "internal/guard/plain_line_test.go",
         "internal/guard/policy_test.go",
         "internal/guard/presentation_privacy_test.go",
@@ -38016,6 +38024,7 @@
         "internal/guard/owner_cache_test.go",
         "internal/guard/param_panic_test.go",
         "internal/guard/path_rejection_test.go",
+        "internal/guard/pipe_deadlock_test.go",
         "internal/guard/plain_line_test.go",
         "internal/guard/policy_test.go",
         "internal/guard/presentation_privacy_test.go",
