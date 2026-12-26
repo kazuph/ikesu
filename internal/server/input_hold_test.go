@@ -3,6 +3,7 @@ package server
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -119,6 +120,34 @@ func TestHandoffDoesNotWaitForASilentDisplay(t *testing.T) {
 		t.Fatal("the answer in time does not count")
 	}
 	<-failed
+}
+
+// A display that cannot stop typing is told that keys may be missing.
+func TestOlderDisplayIsToldAboutTheReplacement(t *testing.T) {
+	teststate.Lock(t)
+	dir, done := startTestServer(t)
+	defer func() { <-done }()
+	c := dialClient(t, dir)
+	defer c.conn.Close()
+	peer := endpoint.Current()
+	peer.Methods = slices.DeleteFunc(peer.Methods, func(method string) bool { return method == endpoint.InputHeldMessage })
+	c.send(t, clientMsg{Type: "hello", Cols: 80, Rows: 24, Peer: peer})
+	c.readUntil(t, 5*time.Second, func(m clientMsg) bool { return m.Type == "snapshot" })
+	apiOK(t, dir, api.MethodServerLiveHandoff, api.ServerLiveHandoffParams{}, nil)
+	defer func() {
+		apiOK(t, dir, api.MethodServerStop, api.EmptyParams{}, nil)
+		waitAPISocketGone(t, dir)
+	}()
+	told := false
+	for _, m := range c.readUntil(t, 5*time.Second, func(m clientMsg) bool { return m.Type == "restart" }) {
+		told = told || m.Type == "error" && m.Reason == endpoint.HeldInputLost
+		if m.Type == "input_hold" {
+			t.Fatal("an older display is asked to stop typing")
+		}
+	}
+	if !told {
+		t.Fatal("the display is not told")
+	}
 }
 
 // A held key is a normal key to its pane: cursor key mode and bracketed paste

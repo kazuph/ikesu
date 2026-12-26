@@ -315,7 +315,7 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 			fmt.Fprintln(m.out, "ikesu:", event.err)
 			return pumpRejected, true
 		}
-		m.holdDisconnected(e)
+		m.holdDisconnected(e, false)
 		if e.connection != nil {
 			m.idleDisconnect(event.id, event.err)
 			m.pruneDisconnect(event.id)
@@ -417,7 +417,7 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 		e.retry.connected(time.Now())
 		if event.id == "local" {
 			m.configureMachineDisplay()
-			if (e.restarting && !e.resumeInput) || e.upgradePending {
+			if e.restarting || e.upgradePending {
 				m.checkUpgrade(event.attempt)
 			}
 		}
@@ -538,7 +538,6 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 		}
 		if event.id == "local" && e.restarting {
 			e.restarting = false
-			e.resumeInput = false
 			if e.upgradePending && !e.upgradeRetryAt.IsZero() && e.connection != nil {
 				m.checkUpgrade(e.attempt)
 			}
@@ -668,14 +667,14 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 		m.fail(event.id, errors.New("server exited"))
 	case "input_hold":
 		if e.hold == nil { // else the server is replaced again before it got the keys
-			e.hold = &inputHold{expires: time.Now().Add(inputHoldLimit)}
+			e.hold = newInputHold()
 		}
-		e.hold.asked, e.hold.restarted = true, false
+		e.hold.restarted = false
 		if err := e.connection.enqueue(msg{Type: endpoint.InputHeldMessage}); err != nil {
 			m.fail(event.id, err)
 		}
 	case "input_resume":
-		e.hold.drop(!message.InputHeld)
+		e.hold.answered(message)
 		if err := m.endHold(event.id); err != nil {
 			m.fail(event.id, err)
 		}
@@ -683,15 +682,14 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 	case "restart":
 		if event.id == "local" {
 			e.restarting = true
-			if e.hold == nil { // an older server: it may have left keys unread
-				e.hold = &inputHold{expires: time.Now().Add(inputHoldLimit)}
-				m.notify(endpoint.HeldInputLost)
-			}
 		}
 		if e.hold != nil {
-			e.hold.drop(e.hold.asked && !message.InputHeld)
-			e.hold.restarted = true
+			e.hold.answered(message)
+		} else { // an older server: it may have left keys unread
+			e.hold = newInputHold()
+			m.notify(endpoint.HeldInputLost)
 		}
+		e.hold.restarted = true
 		m.fail(event.id, errors.New("server restarting"))
 	case "error":
 		if message.Reason == "endpoint_workspace_not_found" && m.pending != nil && m.pending.id == event.id && m.pending.generation != "" {
@@ -768,7 +766,7 @@ func (m *machineClient) fail(id string, err error) {
 }
 
 func (m *machineClient) failAt(id string, err error, now time.Time) {
-	m.holdDisconnected(m.endpoints[id])
+	m.holdDisconnected(m.endpoints[id], false)
 	m.idleDisconnect(id, err)
 	m.pruneDisconnect(id)
 	m.runawayDisconnect(id)

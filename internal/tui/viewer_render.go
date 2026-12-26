@@ -121,12 +121,18 @@ func (v *Viewer) releaseKeys(ui *App) {
 // ReleaseHeldKeys delivers the keys waiting for a focus frame.
 func (v *Viewer) ReleaseHeldKeys(a *App) { v.with(a, v.releaseKeys) }
 
+// PlainPane is the pane that gets a letter typed now, 0 if there is none.
+func (v *Viewer) PlainPane(a *App) (pane int) {
+	v.with(a, func(ui *App) { pane = ui.plainPane() })
+	return pane
+}
+
 // InputToPane handles a key held during a handoff like any other if it just
 // reaches its pane; the focus cannot move within this step of the app loop.
 func (v *Viewer) InputToPane(a *App, data []byte, pane int) (ok bool) {
 	v.with(a, func(ui *App) {
 		v.releaseKeys(ui)
-		if ui.fr.Pending() || !ui.plainInput() || ui.focusedPane() != pane {
+		if ui.plainPane() != pane {
 			return
 		}
 		events := append(append(ui.fr.Push(data), ui.fr.FlushTimeout()...), ui.fr.FlushTimeout()...) // Escape can take two

@@ -127,7 +127,7 @@ func (m *machineClient) startClipboardPaste(id string) error {
 			}
 			e.paste = nil
 			if e.connection != connection || e.snapshot == nil || e.snapshot.State.FocusedPane() != pane || textOnly && !modalClipboardView(e.snapshot) || copySearch && (e.snapshot.Copy == nil || !strings.HasSuffix(e.snapshot.CopyHint, "  enter search  esc cancel")) {
-				m.notify("clipboard paste cancelled: target pane changed")
+				m.notify("clipboard paste cancelled, with the keys typed after it: target pane changed")
 				return
 			}
 			if err != nil {
@@ -171,7 +171,7 @@ func (m *machineClient) sendModalPaste(id, text string) error {
 		return nil
 	}
 	e := m.endpoints[id]
-	if e.connection == nil {
+	if e.connection == nil || e.hold != nil {
 		return fmt.Errorf("clipboard paste: machine is not connected")
 	}
 	if !endpoint.Allows(e.connection.writer.available, endpoint.RequiredGeneration("paste"), e.connection.writer.methods, "paste") {

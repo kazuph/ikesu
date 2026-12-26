@@ -311,7 +311,7 @@ func (s *Server) holdDisplayInput() (resume func()) {
 			s.app.Do(func() {
 				for _, c := range clients {
 					if c.holdsInput {
-						c.post(clientMsg{Type: "input_resume", InputHeld: c.inputHeld})
+						c.post(clientMsg{Type: "input_resume", InputHeld: c.inputHeld, TargetPane: c.heldPane})
 					}
 				}
 			})
