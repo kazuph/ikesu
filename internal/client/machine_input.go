@@ -82,13 +82,14 @@ func readMachineInputWithState(in *os.File, ctx context.Context, state *machineI
 		defer close(events)
 		framer := &state.framer
 		buf := make([]byte, 64*1024)
+		var idle idleWait
 		for {
 			timeout := -1
 			if framer.Pending() {
 				timeout = framer.TimeoutMs()
 			}
 			fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}, {Fd: wakeFD, Events: unix.POLLIN}}
-			ready, err := unix.Poll(fds, timeout)
+			ready, err := idle.poll(fds, timeout)
 			if err == unix.EINTR {
 				continue
 			}
