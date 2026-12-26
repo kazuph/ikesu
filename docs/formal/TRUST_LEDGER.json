@@ -2792,7 +2792,7 @@
         "path": "internal/cli/decision_watch_catalog_test.go",
         "decl": "TestDecisionWatchAllMachinesFollowsCatalogOverSSH",
         "ordinal": 5,
-        "text": "reader.SetReadDeadline(time.Now().Add(5 * time.Second))"
+        "text": "reader.SetReadDeadline(time.Now().Add(eventLimit))"
       },
       {
         "kind": "discarded-error",
@@ -39494,7 +39494,7 @@
   ],
   "specs": {
     "github.com/kazuph/ikesu/internal/cli": {
-      "sha256": "ff313e89f8be22119e894f2ea52a8bf81fe75cf3117fbed322d28a247a76595e",
+      "sha256": "157ddbec180a760f696c72e5c49cd08acc0ed6daf3e2ce46555cd87981f47d31",
       "files": [
         "internal/cli/agent_explain_test.go",
         "internal/cli/agent_prompt_test.go",
