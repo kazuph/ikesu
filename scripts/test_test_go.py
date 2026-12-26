@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -74,7 +75,9 @@ class RunnerCleanup(unittest.TestCase):
         output.mkdir()
         if log_directory:
             (output / '01-race.jsonl').mkdir()
-        test_name = '^TestLastPaneExitFinalWorkspaceShowsHomeWithViewers$' if success else '^TestLiveHandoffUnresponsiveImporterRetainsPane$'
+        # Several handoffs in a row outlast every limit below; one alone does
+        # not on a fast machine.
+        test_name = '^TestLastPaneExitFinalWorkspaceShowsHomeWithViewers$' if success else '^Test(LiveHandoff|GuardHandoff|Jobs)'
         command = [sys.executable, 'scripts/test-go.py', '--output', str(output),
                    '--run', test_name,
                    '--mode', 'both' if log_directory else 'normal',
@@ -88,6 +91,10 @@ class RunnerCleanup(unittest.TestCase):
                 first = process.stdout.readline()
                 log.write(first)
             self.assertTrue(first.startswith('OWNERSHIP_ROOT='), first)
+            # Keep reading: the summary can be longer than the pipe holds.
+            rest = []
+            reader = threading.Thread(target=lambda: rest.append(process.stdout.read()), daemon=True)
+            reader.start()
             ownership_root = Path(first.strip().split('=', 1)[1])
             watched = ownership_root / 'unrelated-reader.log'
             watched.write_text('unrelated reader must survive\n')
@@ -120,8 +127,10 @@ class RunnerCleanup(unittest.TestCase):
             if interrupt:
                 process.send_signal(signal.SIGTERM)
             code = process.wait(timeout=60)
-            log.write(process.stdout.read())
+            reader.join()
+            log.write(rest[0])
             process.stdout.close()
+        self.assertTrue((output / 'summary.json').exists(), rest[0][-3000:])
         summary = json.loads((output / 'summary.json').read_text())
         self.assertEqual(code, 0) if success else self.assertNotEqual(code, 0)
         self.assertFalse(summary['errors']) if success else self.assertTrue(summary['errors'])
@@ -181,6 +190,92 @@ class RunnerCleanup(unittest.TestCase):
         self.exercise('log-directory', [], log_directory=True)
 
 
+class RunnerLeftovers(unittest.TestCase):
+    """The runner must see leftovers whatever language ps answers in."""
+
+    def run_with(self, body, **environment):
+        temporary = tempfile.TemporaryDirectory(prefix='ikesu-leftover-proof-', dir='/tmp')
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        (root / 'scripts').mkdir()
+        shutil.copy2(ROOT / 'scripts/test-go.py', root / 'scripts/test-go.py')
+        (root / 'go.mod').write_text('module leftoverproof\n\ngo 1.25\n')
+        (root / 'proof_test.go').write_text('package proof\nimport ("os"; "os/exec"; "strconv"; "syscall"; "testing"; "time")\n'
+                                            'func TestLeftover(t *testing.T) { n, _ := strconv.Atoi(os.Getenv("LEFTOVER")); time.Sleep(time.Duration(n)*time.Second) }\n'
+                                            'func TestProof(t *testing.T) {\n' + body + '\n}\n')
+        env = dict(os.environ, LANG='ja_JP.UTF-8', PROOF_PID=str(root / 'pid'), **environment)
+        env.pop('LC_ALL', None)
+        result = subprocess.run([sys.executable, str(root / 'scripts/test-go.py'), '--mode', 'normal', '--label', 'leftover-proof',
+                                 '--run', 'TestProof', '--output', str(root / 'results')], cwd=root, env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
+        return result, json.loads((root / 'results/summary.json').read_text()), root / 'pid'
+
+    # Like a leftover ikesu server: its own session, and its parent is gone.
+    # (macOS hides the environment of its own programs, such as sleep; those
+    # are found only while their parent is still seen.)
+    LEAVE = ('c := exec.Command(os.Args[0], "-test.run=^TestLeftover$"); c.Env = append(os.Environ(), "LEFTOVER="+os.Getenv("PROOF_SECONDS"))\n'
+             'c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}\n'
+             'if err := c.Start(); err != nil { t.Fatal(err) }\n'
+             'if err := os.WriteFile(os.Getenv("PROOF_PID"), []byte(strconv.Itoa(c.Process.Pid)), 0600); err != nil { t.Fatal(err) }\n')
+
+    def check_left(self, body):
+        result, summary, pid_file = self.run_with(body, PROOF_SECONDS='347')
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(len(summary['stopped_processes']), 1, result.stdout)
+        self.assertIn('-test.run=^TestLeftover$', summary['stopped_processes'][0]['command'])
+        self.assertEqual(summary['remaining_processes'], [])
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(pid_file.read_text()), 0)
+        return summary
+
+    def test_passing_test_that_leaves_a_process_fails_the_run(self):
+        summary = self.check_left(self.LEAVE)
+        self.assertRegex(summary['errors'][0]['message'], r'tests left 1 processes running: .*TestLeftover')
+
+    def test_failing_test_leaves_nothing_behind(self):
+        self.check_left(self.LEAVE + 't.Fatal("intentional failure")')
+
+    def test_process_that_ends_by_itself_is_no_leftover(self):
+        result, summary, _ = self.run_with(self.LEAVE, PROOF_SECONDS='1')
+        self.assertEqual((result.returncode, summary['stopped_processes']), (0, []), result.stdout)
+        self.assertGreater(len(summary['owned_processes']), 0, 'the runner did not even see go test')
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'only macOS hides the environment of its programs')
+    def test_programs_of_the_system_are_named_when_they_cannot_be_checked(self):
+        body = ('c := exec.Command("sleep", "9"); c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}\n'
+                'if err := c.Start(); err != nil { t.Fatal(err) }\n'
+                'if err := os.WriteFile(os.Getenv("PROOF_PID"), []byte(strconv.Itoa(c.Process.Pid)), 0600); err != nil { t.Fatal(err) }\n')
+        result, summary, pid_file = self.run_with(body)
+        pid = int(pid_file.read_text())
+        self.assertIn('確かめられない種類があります', result.stdout)
+        stopped = [event['pid'] for event in summary['stopped_processes']]
+        if pid not in stopped:  # found when its parent was still seen
+            self.assertIn(pid, [item['pid'] for item in summary['unidentified_processes']], result.stdout)
+            os.kill(pid, 0)  # listed, not stopped
+
+    def test_interrupt_while_reading_processes_is_not_dropped(self):
+        owner = runner.OwnedProcesses()
+        self.addCleanup(shutil.rmtree, owner.root)
+        original = owner.environment_reader.read
+
+        def interrupted(pid):
+            owner.environment_reader.read = original
+            raise runner.RunInterrupted('signal 15')
+        owner.environment_reader.read = interrupted
+        with self.assertRaises(runner.RunInterrupted):
+            owner.scan()
+        self.assertFalse(issubclass(runner.RunInterrupted, Exception))
+
+    def test_unreadable_process_list_is_not_an_empty_one(self):
+        owner = runner.OwnedProcesses()
+        self.addCleanup(shutil.rmtree, owner.root)
+        original = runner.ps
+        self.addCleanup(setattr, runner, 'ps', original)
+        runner.ps = lambda *arguments: '1 0 S 土 12/26 14:52:25 2026\n'
+        with self.assertRaisesRegex(RuntimeError, 'cannot read the process list'):
+            owner.cleanup([])
+
+
 class RunnerModeIsolation(unittest.TestCase):
     def test_failed_normal_mode_does_not_kill_race_mode(self):
         with tempfile.TemporaryDirectory(prefix='ikesu-mode-proof-', dir='/tmp') as temporary:
@@ -226,6 +321,7 @@ func TestModes(t *testing.T) {
                 self.assertEqual([(row['mode'], row['exit']) for row in summary['results']],
                                  [('normal',1),('race',0)], ''.join(transcript))
                 self.assertEqual(summary['remaining_processes'], [])
+                self.assertEqual(summary['stopped_processes'], [])
                 print('MODE_ISOLATION_RESULT=normal_failed_race_completed', flush=True)
             finally:
                 process.stdout.close()
