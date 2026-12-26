@@ -206,7 +206,7 @@ class RunnerLeftovers(unittest.TestCase):
         env = dict(os.environ, LANG='ja_JP.UTF-8', PROOF_PID=str(root / 'pid'), **environment)
         env.pop('LC_ALL', None)
         result = subprocess.run([sys.executable, str(root / 'scripts/test-go.py'), '--mode', 'normal', '--label', 'leftover-proof',
-                                 '--run', 'TestProof', '--output', str(root / 'results')], cwd=root, env=env,
+                                 '--run', 'TestProof', '--output', str(root / 'results'), '.'], cwd=root, env=env,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
         return result, json.loads((root / 'results/summary.json').read_text()), root / 'pid'
 
@@ -269,11 +269,51 @@ class RunnerLeftovers(unittest.TestCase):
     def test_unreadable_process_list_is_not_an_empty_one(self):
         owner = runner.OwnedProcesses()
         self.addCleanup(shutil.rmtree, owner.root)
-        original = runner.ps
-        self.addCleanup(setattr, runner, 'ps', original)
-        runner.ps = lambda *arguments: '1 0 S 土 12/26 14:52:25 2026\n'
+        me = f'{os.getpid()} 1 S Sat Dec 26 14:52:25 2026\n'
+        original = runner.subprocess.run
+        self.addCleanup(setattr, runner.subprocess, 'run', original)
+        for output, code in ((me + '1 0 S 土 12/26 14:52:25 2026\n', 0), (me + '77 1 S\n', 0),
+                             (me, 1), ('', 0), ('1 0 S Sat Dec 26 14:52:25 2026\n', 0)):
+            with self.subTest(output=output, code=code):
+                runner.subprocess.run = lambda *arguments, **options: subprocess.CompletedProcess(arguments, code, output, '')
+                with self.assertRaisesRegex(RuntimeError, 'cannot read the process list'):
+                    owner.cleanup([])
+                with self.assertRaisesRegex(RuntimeError, 'cannot read the process list'):
+                    owner.unidentified()
+        runner.subprocess.run = lambda *arguments, **options: subprocess.CompletedProcess(arguments, 0, me, '')
         with self.assertRaisesRegex(RuntimeError, 'cannot read the process list'):
-            owner.cleanup([])
+            owner.scan([os.getpid() + 1])
+
+    def test_nothing_runs_between_the_last_check_and_the_kill(self):
+        owner = runner.OwnedProcesses()
+        process = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], env=owner.environment())
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        steps, ps, can_stop, kill = [], runner.ps, owner.can_stop, os.kill
+        for target, name, value in ((runner, 'ps', ps), (runner.os, 'kill', kill)):
+            self.addCleanup(setattr, target, name, value)
+        runner.ps = lambda *arguments: (steps.append('ps'), ps(*arguments))[1]
+
+        def checked(*arguments):
+            answer = can_stop(*arguments)
+            steps.append('checked')
+            return answer
+        owner.can_stop = checked
+        runner.os.kill = lambda *arguments: (steps.append('kill'), kill(*arguments))[1]
+        owner.cleanup([process])
+        self.assertEqual(steps[steps.index('kill') - 1], 'checked', steps)
+
+    def test_orphan_without_the_token_is_listed(self):
+        owner = runner.OwnedProcesses()
+        self.addCleanup(shutil.rmtree, owner.root)
+        # Its parent ends at once and it gets an environment of its own.
+        code = ('import subprocess, sys; print(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], '
+                'env={"PATH": "/usr/bin:/bin"}, start_new_session=True, stdout=subprocess.DEVNULL).pid)')
+        pid = int(subprocess.check_output([sys.executable, '-c', code], text=True))
+        try:
+            self.assertIn(pid, [item['pid'] for item in owner.unidentified()])
+        finally:
+            os.kill(pid, 9)
 
 
 class RunnerModeIsolation(unittest.TestCase):
