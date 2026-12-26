@@ -702,7 +702,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/childenv | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/claudeteam | 0 | 2 | 1 | 3 | 2 | 1 | 3 |
 | github.com/kazuph/ikesu/internal/cli | 35 | 54 | 7 | 7 | 54 | 7 | 7 |
-| github.com/kazuph/ikesu/internal/client | 72 | 43 | 404 | 431 | 44 | 404 | 431 |
+| github.com/kazuph/ikesu/internal/client | 73 | 43 | 403 | 444 | 44 | 403 | 444 |
 | github.com/kazuph/ikesu/internal/config | 0 | 5 | 4 | 5 | 5 | 4 | 5 |
 | github.com/kazuph/ikesu/internal/copybuf | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/detect | 1 | 3 | 3 | 3 | 3 | 3 | 3 |
@@ -741,7 +741,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 841 | 979 | 881 | 1224 | 995 | 883 | 1229 |
+| 合計 | 842 | 979 | 880 | 1237 | 995 | 882 | 1242 |
 
 ## 有界全数検査 (1 件)
 
