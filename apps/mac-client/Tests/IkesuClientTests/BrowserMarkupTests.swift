@@ -251,18 +251,48 @@ final class BrowserMarkupTests: XCTestCase {
         _ = await js(setScenes)
         try await waitUntil("the mark after a reload") { await badges() == ["", "💬", ""] }
 
+        // While it is on its way a comment cannot be deleted: a failed send keeps it.
+        var finishSend: ((Bool, String) -> Void)?
+        browser.onSendReviewTextToPane = { _, _, finish in finishSend = finish }
+        browser.sendComments(browser.queuedComments, to: "p1")
+        let id = browser.queuedComments[0].id
+        browser.handleBridgeMessage(type: "delete_pin", body: ["type": "delete_pin", "commentId": id.uuidString])
+        finishSend?(false, "busy")
+        XCTAssertEqual(browser.queuedComments.map(\.id), [id])
+
+        // Another comment on its way does not stop this one from being edited in place.
+        let other = BrowserReviewComment(selection: BrowserSelectionContext(quote: "x", pageURL: "about:blank", pageTitle: ""), comment: "別件")
+        browser.addQueuedComment(other)
+        browser.sendComments([other], to: "p1")
+        _ = await js("document.querySelector('.thumb-badge').click(); 1")
+        try await waitUntil("the box during another send") { browser.isCommentPopoverOpen }
+        box = try XCTUnwrap(browser.activePopoverVC)
+        box.setDraftText("文字を3倍に")
+        box.addButton.performClick(nil)
+        finishSend?(true, "")
+        XCTAssertEqual(browser.queuedComments.map(\.id), [id])
+        XCTAssertEqual(browser.queuedComments.map(\.comment), ["文字を3倍に"])
+
         var sent = ""
         browser.onSendReviewTextToPane = { _, text, finish in sent = text; finish(true, "") }
         browser.sendComments(browser.queuedComments, to: "p1")
         XCTAssertTrue(sent.contains("対象ファイル: \(video.path)"), sent)
         XCTAssertTrue(sent.contains("箇所: シーン 0:00\n再生位置: 0.40秒"), sent)
         XCTAssertFalse(sent.contains("位置: 画面の"), sent)
-        XCTAssertTrue(sent.hasSuffix("コメント:\n文字を2倍に"), sent)
+        XCTAssertTrue(sent.hasSuffix("コメント:\n文字を3倍に"), sent)
         try await waitUntil("the sent mark") { await badges() == ["", "✔", ""] }
         _ = await js("document.querySelector('.thumb-badge').click(); 1")
         try await waitUntil("the mark to go") { await badges() == ["", "", ""] }
-        XCTAssertTrue(browser.pinnedComments.isEmpty)
+        XCTAssertFalse(browser.pinnedComments.contains { $0.comment.id == id })
         XCTAssertTrue(browser.commentCountBadge.isHidden)
+
+        // Another page cannot open a comment on the video by naming it.
+        browser.webView.loadHTMLString("<html><body>other</body></html>", baseURL: URL(string: "https://example.com/"))
+        try await waitUntil("another page") { browser.webView.url?.host == "example.com" && !browser.webView.isLoading }
+        browser.handleBridgeMessage(type: "scene_comment", body: [
+            "type": "scene_comment", "sceneTime": 0.4, "pageURL": video.absoluteString
+        ])
+        XCTAssertFalse(browser.isCommentPopoverOpen)
     }
 
     @MainActor

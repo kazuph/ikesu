@@ -138,6 +138,7 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
     var onCancel: (() -> Void)?
     /// Set when the box edits a comment already on the list.
     var onDelete: (() -> Void)?
+    var startsWithScreenshot = true
 
     let titleLabel = NSTextField(labelWithString: "選択箇所にコメント")
     let locationLabel = NSTextField(labelWithString: "")
@@ -351,7 +352,7 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
         attachButton.toolTip = "画像を追加（入力欄に ⌘V か ⌘P でスクショを貼り付けも可）"
         attachButton.target = self
         attachButton.action = #selector(chooseImage)
-        includeScreenshot.state = .on
+        includeScreenshot.state = startsWithScreenshot ? .on : .off
         includeScreenshot.isHidden = capturedScreenshot == nil
         includeScreenshot.toolTip = "コメントを始めた時のブラウザ表示を PNG で一緒に送ります"
         removeButton.image = NSImage(systemSymbolName: "xmark.circle", accessibilityDescription: "選択した画像を外す")

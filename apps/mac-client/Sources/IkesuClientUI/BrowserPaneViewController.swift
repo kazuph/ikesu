@@ -255,6 +255,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         var queue: [BrowserReviewComment] = []
         var nextNumber = 1
         var sending = false
+        /// The comments in the message on its way: neither edited nor deleted until it is settled.
+        var sendingIDs: Set<UUID> = []
     }
     private var reviews: [String: ReviewState] = [:]
     private var review: ReviewState {
@@ -2252,6 +2254,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         popoverVC.contextImages = images
         if let editing {
             popoverVC.setDraftText(editing.comment)
+            popoverVC.startsWithScreenshot = editing.screenshot != nil
             popoverVC.onDelete = { [weak self] in
                 closeThisPopover()
                 guard let self, self.review === sourceReview else { return }
@@ -2273,7 +2276,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             }
             do {
                 // Sent, being sent or deleted since the box opened: what is written now is a new comment.
-                let kept = self.review.sending ? nil : self.review.queue.first { $0.id == editing?.id }
+                let kept = self.review.queue.first { $0.id == editing?.id && !self.review.sendingIDs.contains($0.id) }
                 return BrowserReviewComment(id: kept?.id ?? UUID(), createdAt: kept?.createdAt ?? Date(),
                                             selection: context, comment: text,
                                             attachments: (kept?.attachments ?? []) + (try ReviewImage.save(popoverVC.images)),
@@ -2408,6 +2411,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     private func removeQueuedComment(id: UUID) {
+        guard !review.sendingIDs.contains(id) else {
+            commentTray.showStatus(success: false, message: "送信中のコメントは、送信が終わってから削除してください")
+            return
+        }
         review.queue.removeAll { $0.id == id }
         review.pins.removeAll { $0.comment.id == id }
         refreshDocumentPins()
@@ -2493,10 +2500,12 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
         let ids = Set(items.map(\.id))
         state.sending = true
+        state.sendingIDs = ids
         commentTray.setSending(true)
         send(pane, BrowserCommentPromptFormatter.format(comments: items)) { [weak self] ok, msg in
             guard let self else { return }
             state.sending = false
+            state.sendingIDs = []
             if ok {
                 state.queue.removeAll { ids.contains($0.id) }
                 for i in state.pins.indices where ids.contains(state.pins[i].comment.id) {
@@ -2511,10 +2520,12 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             }
             self.commentTray.updateComments(self.queuedComments)
             for pin in state.pins where ids.contains(pin.comment.id) {
-                if pin.comment.selection.location == nil, pin.comment.selection.pageURL == self.commentPageURL(of: self.webView) {
+                if pin.comment.selection.location == nil, pin.comment.selection.sceneTime == nil,
+                   pin.comment.selection.pageURL == self.commentPageURL(of: self.webView) {
                     self.upsertPinInWebView(pin, openBubble: false)
                 }
             }
+            self.syncSceneCommentsToWebView(self.webView)
             self.refreshDocumentPins()
             self.commentTray.showStatus(success: true, message: "✅ \(pane) へ \(items.count)件のコメントを送信しました")
         }
@@ -2590,7 +2601,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             presentCommentPopover(for: parsed.context)
         case "scene_comment":
             // Asked for by name on one thumbnail, so comment mode need not be on.
-            guard let parsed = parseSelectionPayload(body, allowEmptyQuote: true),
+            // Only the video viewer has scenes; any page can post this message.
+            guard let shown = resolvedOriginalLocalURL(for: webView),
+                  shown == videoViewerOriginalURLByWebView[ObjectIdentifier(webView)],
+                  let parsed = parseSelectionPayload(body, allowEmptyQuote: true),
                   let time = parsed.context.sceneTime else { return }
             onRequestRefreshPanes?()
             let editing = queuedComments.last {

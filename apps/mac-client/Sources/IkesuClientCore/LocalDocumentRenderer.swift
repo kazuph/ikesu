@@ -365,6 +365,7 @@ public enum LocalDocumentRenderer {
             // The comments on this video, kept by the app: {id, time, comment, isSent}.
             var sceneComments = [];
             var pressed = -1;
+            var moves = 0;
 
             var viewer = document.getElementById('ikesu-viewer');
             var fsButton = document.getElementById('ikesu-fullscreen');
@@ -390,6 +391,7 @@ public enum LocalDocumentRenderer {
                   b.classList.remove('active');
                 }
               });
+              if (seek) moves++;
               if (seek && video) {
                 video.currentTime = items[idx].time;
               }
@@ -417,10 +419,11 @@ public enum LocalDocumentRenderer {
               if (!item) return;
               if (video) video.pause();
               selectIndex(idx, true);
-              var done = false;
+              var done = false, move = moves;
               function post() {
                 var btn = strip.querySelectorAll('.thumb-btn')[idx];
-                if (done || items[idx] !== item || !btn) return;
+                // Another scene was chosen while this one was on its way.
+                if (done || move !== moves || items[idx] !== item || !btn) return;
                 done = true;
                 btn.scrollIntoView({ block: 'nearest', behavior: 'instant' });
                 revealThumb(btn, true);
