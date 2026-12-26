@@ -21907,6 +21907,14 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/server",
         "function": "Server",
+        "fingerprint": "3e03d8d32bf7aa21",
+        "message": "may require checklocks annotation for storeMu, used with lock held 100% of the time",
+        "count": 4
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server",
         "fingerprint": "5a6c92d179ebe7cb",
         "message": "may require checklocks annotation for pluginQueueMu, used with lock held 100% of the time",
         "count": 3
@@ -21918,6 +21926,14 @@
         "fingerprint": "5bfc88ad06b65074",
         "message": "may require checklocks annotation for saveMu, used with lock held 100% of the time",
         "count": 3
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server",
+        "fingerprint": "68e09a4757af0022",
+        "message": "may require checklocks annotation for ledgerMu, used with lock held 92% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -21947,8 +21963,8 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/server",
         "function": "Server",
-        "fingerprint": "ba41e9782b5e56ae",
-        "message": "may require checklocks annotation for ledgerMu, used with lock held 90% of the time",
+        "fingerprint": "aca8b644183041a0",
+        "message": "may require checklocks annotation for ledgerMu, used with lock held 95% of the time",
         "count": 1
       },
       {
@@ -21981,15 +21997,7 @@
         "function": "Server",
         "fingerprint": "cbe23680703cce8c",
         "message": "may require checklocks annotation for ledgerMu, used with lock held 100% of the time",
-        "count": 3
-      },
-      {
-        "analyzer": "checklocks",
-        "package": "github.com/kazuph/ikesu/internal/server",
-        "function": "Server",
-        "fingerprint": "cd09d53c76158a0c",
-        "message": "may require checklocks annotation for ledgerMu, used with lock held 94% of the time",
-        "count": 1
+        "count": 4
       },
       {
         "analyzer": "checklocks",
@@ -22101,6 +22109,14 @@
         "function": "errMailTargetNotAgent",
         "fingerprint": "45fd49f144779880",
         "message": "may require checklocks annotation for mailDelivery, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "errStoreShutdown",
+        "fingerprint": "cd71159d0ec5a84f",
+        "message": "may require checklocks annotation for storeMu, used with lock held 100% of the time",
         "count": 1
       },
       {
@@ -28821,6 +28837,14 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/server",
         "function": "Server",
+        "fingerprint": "3e03d8d32bf7aa21",
+        "message": "may require checklocks annotation for storeMu, used with lock held 100% of the time",
+        "count": 4
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server",
         "fingerprint": "5a6c92d179ebe7cb",
         "message": "may require checklocks annotation for pluginQueueMu, used with lock held 100% of the time",
         "count": 3
@@ -28832,6 +28856,14 @@
         "fingerprint": "5bfc88ad06b65074",
         "message": "may require checklocks annotation for saveMu, used with lock held 100% of the time",
         "count": 3
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server",
+        "fingerprint": "68e09a4757af0022",
+        "message": "may require checklocks annotation for ledgerMu, used with lock held 92% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -28861,8 +28893,8 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/server",
         "function": "Server",
-        "fingerprint": "ba41e9782b5e56ae",
-        "message": "may require checklocks annotation for ledgerMu, used with lock held 90% of the time",
+        "fingerprint": "aca8b644183041a0",
+        "message": "may require checklocks annotation for ledgerMu, used with lock held 95% of the time",
         "count": 1
       },
       {
@@ -28895,15 +28927,7 @@
         "function": "Server",
         "fingerprint": "cbe23680703cce8c",
         "message": "may require checklocks annotation for ledgerMu, used with lock held 100% of the time",
-        "count": 3
-      },
-      {
-        "analyzer": "checklocks",
-        "package": "github.com/kazuph/ikesu/internal/server",
-        "function": "Server",
-        "fingerprint": "cd09d53c76158a0c",
-        "message": "may require checklocks annotation for ledgerMu, used with lock held 94% of the time",
-        "count": 1
+        "count": 4
       },
       {
         "analyzer": "checklocks",
@@ -29015,6 +29039,14 @@
         "function": "errMailTargetNotAgent",
         "fingerprint": "45fd49f144779880",
         "message": "may require checklocks annotation for mailDelivery, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "errStoreShutdown",
+        "fingerprint": "cd71159d0ec5a84f",
+        "message": "may require checklocks annotation for storeMu, used with lock held 100% of the time",
         "count": 1
       },
       {
@@ -36730,6 +36762,8 @@
         "internal/server/stage5_close_failure_test.go",
         "internal/server/stale_mail_test.go",
         "internal/server/stopping_api_test.go",
+        "internal/server/store_open.go",
+        "internal/server/store_open_test.go",
         "internal/server/timeout_ms.go",
         "internal/server/timeout_ms_test.go",
         "internal/server/upgrade_job.go",
@@ -38812,6 +38846,8 @@
         "internal/server/stage5_close_failure_test.go",
         "internal/server/stale_mail_test.go",
         "internal/server/stopping_api_test.go",
+        "internal/server/store_open.go",
+        "internal/server/store_open_test.go",
         "internal/server/timeout_ms.go",
         "internal/server/timeout_ms_test.go",
         "internal/server/upgrade_job.go",
