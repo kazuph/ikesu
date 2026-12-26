@@ -1994,7 +1994,7 @@
         "path": "internal/bridge/android/runtime.go",
         "decl": "Run",
         "ordinal": 1,
-        "text": "core.WriteDaemonInfo(cfg.StateDir, core.DaemonInfo{PID: os.Getpid(), Bridge: \"android\", Version: cfg.Version, Executable: exePath, StateDir: realStateDir})"
+        "text": "core.WriteDaemonInfo(cfg.StateDir, core.DaemonInfo{PID: os.Getpid(), Bridge: \"android\", Version: cfg.Version, Executable: exePath, StateDir: realStateDir, Started: time.Now().UnixMilli()})"
       },
       {
         "kind": "discarded-error",
@@ -2258,7 +2258,7 @@
       {
         "kind": "discarded-error",
         "path": "internal/bridge/core/daemon.go",
-        "decl": "LockHeld",
+        "decl": "LockState",
         "ordinal": 1,
         "text": "unix.Flock(int(f.Fd()), unix.LOCK_UN)"
       },
@@ -2895,16 +2895,37 @@
       {
         "kind": "discarded-error",
         "path": "internal/cli/upgrade_bridge.go",
-        "decl": "runner.startUpgradedBridge",
+        "decl": "runner.awaitUpgradedBridge",
+        "ordinal": 1,
+        "text": "os.Remove(filepath.Join(dir, bridgeRestartMarker))"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/cli/upgrade_bridge.go",
+        "decl": "runner.requestUpgradedBridge",
         "ordinal": 1,
         "text": "os.Remove(filepath.Join(dir, \"starting.json\"))"
       },
       {
         "kind": "discarded-error",
         "path": "internal/cli/upgrade_bridge.go",
-        "decl": "runner.startUpgradedBridge",
-        "ordinal": 2,
+        "decl": "runner.restartUpgradedBridge",
+        "ordinal": 1,
         "text": "os.Remove(filepath.Join(dir, bridgeRestartMarker))"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "launchTestBridge",
+        "ordinal": 1,
+        "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "launchTestBridge",
+        "ordinal": 2,
+        "text": "cmd.Process.Kill()"
       },
       {
         "kind": "discarded-error",
@@ -6989,6 +7010,13 @@
       },
       {
         "kind": "discarded-error",
+        "path": "tests/e2e/bridge_upgrade_test.go",
+        "decl": "TestBridgeRefreshReplacesBridgesOfAnOlderVersion",
+        "ordinal": 1,
+        "text": "syscall.Kill(info.PID, syscall.SIGTERM)"
+      },
+      {
+        "kind": "discarded-error",
         "path": "tests/e2e/cleanup_test.go",
         "decl": "session.stopServer",
         "ordinal": 1,
@@ -7217,6 +7245,13 @@
         "decl": "writeExitedGuardRequestAs",
         "ordinal": 1,
         "text": "in.Close()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "tests/e2e/guard_space_grants_test.go",
+        "decl": "TestConcurrentBridgeRefreshes",
+        "ordinal": 1,
+        "text": "syscall.Kill(info.PID, syscall.SIGTERM)"
       },
       {
         "kind": "discarded-error",
@@ -8675,6 +8710,48 @@
         "decl": "upgradeLocal",
         "ordinal": 1,
         "text": "result 2 of os.Executable()"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge.go",
+        "decl": "runner.lastBridgeStop",
+        "ordinal": 1,
+        "text": "result 2 of filepath.Glob(filepath.Join(dispatch.JobLogDir(r.o.Session), \"*-\"+info.Bridge+\"-decisions.log\"))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge.go",
+        "decl": "runner.lastBridgeStop",
+        "ordinal": 2,
+        "text": "result 2 of f.Seek(0, io.SeekEnd)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge.go",
+        "decl": "runner.lastBridgeStop",
+        "ordinal": 3,
+        "text": "result 2 of f.ReadAt(tail[:], max(0, size-int64(len(tail))))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "TestBridgeRefreshSparesTheBridgeOfAnotherDirectory",
+        "ordinal": 3,
+        "text": "result 3 of guard.ApprovalProcess(info.PID)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "bridgeServer",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(api.Success(req.ID, result))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "bridgeServer",
+        "ordinal": 3,
+        "text": "result 2 of conn.Write(append(data, '\\n'))"
       },
       {
         "kind": "discarded-result",
@@ -13746,6 +13823,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "tests/e2e/bridge_upgrade_test.go",
+        "decl": "TestBridgeRefreshReplacesBridgesOfAnOlderVersion",
+        "ordinal": 2,
+        "text": "result 2 of w.Write([]byte(`{\"ok\":true,\"user_id\":\"U0\",\"messages\":[]}`))"
+      },
+      {
+        "kind": "discarded-result",
         "path": "tests/e2e/cleanup_test.go",
         "decl": "session.stopServer",
         "ordinal": 2,
@@ -13981,6 +14065,13 @@
         "decl": "TestScriptFileDecisionWithRealSession",
         "ordinal": 2,
         "text": "result 2 of json.MarshalIndent(d, \"\", \"  \")"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "tests/e2e/guard_space_grants_test.go",
+        "decl": "TestConcurrentBridgeRefreshes",
+        "ordinal": 2,
+        "text": "result 2 of s.cli(\"run\", \"cancel\", manual.Job)"
       },
       {
         "kind": "discarded-result",
@@ -15544,6 +15635,48 @@
         "decl": "upgradeLocal",
         "ordinal": 1,
         "text": "result 2 of os.Executable()"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge.go",
+        "decl": "runner.lastBridgeStop",
+        "ordinal": 1,
+        "text": "result 2 of filepath.Glob(filepath.Join(dispatch.JobLogDir(r.o.Session), \"*-\"+info.Bridge+\"-decisions.log\"))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge.go",
+        "decl": "runner.lastBridgeStop",
+        "ordinal": 2,
+        "text": "result 2 of f.Seek(0, io.SeekEnd)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge.go",
+        "decl": "runner.lastBridgeStop",
+        "ordinal": 3,
+        "text": "result 2 of f.ReadAt(tail[:], max(0, size-int64(len(tail))))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "TestBridgeRefreshSparesTheBridgeOfAnotherDirectory",
+        "ordinal": 3,
+        "text": "result 3 of guard.ApprovalProcess(info.PID)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "bridgeServer",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(api.Success(req.ID, result))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "bridgeServer",
+        "ordinal": 3,
+        "text": "result 2 of conn.Write(append(data, '\\n'))"
       },
       {
         "kind": "discarded-result",
@@ -20608,6 +20741,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "tests/e2e/bridge_upgrade_test.go",
+        "decl": "TestBridgeRefreshReplacesBridgesOfAnOlderVersion",
+        "ordinal": 2,
+        "text": "result 2 of w.Write([]byte(`{\"ok\":true,\"user_id\":\"U0\",\"messages\":[]}`))"
+      },
+      {
+        "kind": "discarded-result",
         "path": "tests/e2e/cleanup_test.go",
         "decl": "session.stopServer",
         "ordinal": 2,
@@ -20766,6 +20906,13 @@
         "decl": "TestScriptFileDecisionWithRealSession",
         "ordinal": 2,
         "text": "result 2 of json.MarshalIndent(d, \"\", \"  \")"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "tests/e2e/guard_space_grants_test.go",
+        "decl": "TestConcurrentBridgeRefreshes",
+        "ordinal": 2,
+        "text": "result 2 of s.cli(\"run\", \"cancel\", manual.Job)"
       },
       {
         "kind": "discarded-result",
@@ -35340,6 +35487,7 @@
         "internal/cli/update_disabled_test.go",
         "internal/cli/upgrade.go",
         "internal/cli/upgrade_bridge.go",
+        "internal/cli/upgrade_bridge_stop_test.go",
         "internal/cli/upgrade_bridge_test.go",
         "internal/cli/upgrade_error_test.go",
         "internal/cli/upgrade_remote.go",
@@ -37109,6 +37257,7 @@
       "github.com/kazuph/ikesu/tests/e2e": [
         "tests/e2e/agent_attach_test.go",
         "tests/e2e/brew_guard_test.go",
+        "tests/e2e/bridge_upgrade_test.go",
         "tests/e2e/cleanup_test.go",
         "tests/e2e/client_upgrade_faults_darwin_test.go",
         "tests/e2e/client_upgrade_test.go",
@@ -37428,6 +37577,7 @@
         "internal/cli/update_disabled_test.go",
         "internal/cli/upgrade.go",
         "internal/cli/upgrade_bridge.go",
+        "internal/cli/upgrade_bridge_stop_test.go",
         "internal/cli/upgrade_bridge_test.go",
         "internal/cli/upgrade_error_test.go",
         "internal/cli/upgrade_remote.go",
@@ -39191,6 +39341,7 @@
       "github.com/kazuph/ikesu/tests/e2e": [
         "tests/e2e/agent_attach_test.go",
         "tests/e2e/brew_guard_test.go",
+        "tests/e2e/bridge_upgrade_test.go",
         "tests/e2e/cleanup_test.go",
         "tests/e2e/client_upgrade_test.go",
         "tests/e2e/client_version_row_test.go",
@@ -39476,7 +39627,7 @@
   ],
   "specs": {
     "github.com/kazuph/ikesu/internal/cli": {
-      "sha256": "157ddbec180a760f696c72e5c49cd08acc0ed6daf3e2ce46555cd87981f47d31",
+      "sha256": "f4eb9be119ebe2d7132b9b44266ec61b939088a8733164d8d213ad9e5590c0d4",
       "files": [
         "internal/cli/agent_explain_test.go",
         "internal/cli/agent_prompt_test.go",
@@ -39515,6 +39666,7 @@
         "internal/cli/run_hint_test.go",
         "internal/cli/session_test.go",
         "internal/cli/update_disabled_test.go",
+        "internal/cli/upgrade_bridge_stop_test.go",
         "internal/cli/upgrade_bridge_test.go",
         "internal/cli/upgrade_error_test.go",
         "internal/cli/upgrade_watch_test.go"
