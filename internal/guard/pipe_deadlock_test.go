@@ -16,9 +16,7 @@ import (
 // pipeline leaves children that hold the output open, so a timeout stops the
 // whole group: the test ends and nothing is left behind. An interactive shell
 // cannot run this way, because a new group is not in the terminal's foreground.
-//
-//nolint:staticcheck // ST1008: (err, output) order is shared by every caller in this package.
-func runGuardPipeScript(t *testing.T, root, shell string, env []string, script string) (error, string) {
+func runGuardPipeScript(t *testing.T, root, shell string, env []string, script string) (string, error) {
 	t.Helper()
 	file := filepath.Join(root, "script.sh")
 	if err := os.WriteFile(file, []byte(script), 0600); err != nil {
@@ -34,7 +32,7 @@ func runGuardPipeScript(t *testing.T, root, shell string, env []string, script s
 	if ctx.Err() != nil {
 		t.Fatalf("shell timed out: %v\n%s", err, output)
 	}
-	return err, string(output)
+	return string(output), err
 }
 
 // The guard checks a command between two commands of one pipeline. Bash 3.2
@@ -61,7 +59,7 @@ func TestBashRuntimePipelineDoesNotDeadlock(t *testing.T) {
 			eachBash(t, func(t *testing.T, shell string) {
 				root := t.TempDir()
 				env := prepareGuardOptionsFixture(t, root, binary, shell)
-				err, output := runGuardPipeScript(t, root, shell, env, "printf -v big %200000s x\n"+script+"\necho survived > result\n")
+				output, err := runGuardPipeScript(t, root, shell, env, "printf -v big %200000s x\n"+script+"\necho survived > result\n")
 				if err != nil {
 					t.Fatalf("shell did not survive: %v\n%s", err, output)
 				}
@@ -93,7 +91,7 @@ func TestBashRuntimePipelineRefusalStops(t *testing.T) {
 			eachBash(t, func(t *testing.T, shell string) {
 				root := t.TempDir()
 				env := prepareGuardOptionsFixture(t, root, binary, shell)
-				err, output := runGuardPipeScript(t, root, shell, env, "printf -v big %200000s x\n"+script+"\necho ran > after\n")
+				output, err := runGuardPipeScript(t, root, shell, env, "printf -v big %200000s x\n"+script+"\necho ran > after\n")
 				assertGuardOptionsStopped(t, root, err, output)
 			})
 		})
@@ -107,7 +105,7 @@ func TestBashRuntimePipelineRefusalStops(t *testing.T) {
 			eachBash(t, func(t *testing.T, shell string) {
 				root := t.TempDir()
 				env := prepareGuardOptionsFixture(t, root, binary, shell)
-				err, output := runGuardPipeScript(t, root, shell, env, "ulimit -n "+strconv.Itoa(limit)+"\ncommand rm \"$PWD/home/../victim\"\necho ran > after\n")
+				output, err := runGuardPipeScript(t, root, shell, env, "ulimit -n "+strconv.Itoa(limit)+"\ncommand rm \"$PWD/home/../victim\"\necho ran > after\n")
 				if err == nil {
 					t.Fatalf("the shell went on without a check\n%s", output)
 				}
@@ -130,7 +128,7 @@ func TestBashRuntimeCheckKeepsDescriptorNine(t *testing.T) {
 	eachBash(t, func(t *testing.T, shell string) {
 		root := t.TempDir()
 		env := prepareGuardOptionsFixture(t, root, binary, shell)
-		err, output := runGuardPipeScript(t, root, shell, env, "exec 9> nine\ncommand echo one >&9\ncommand echo shown\ncommand echo two >&9\n")
+		output, err := runGuardPipeScript(t, root, shell, env, "exec 9> nine\ncommand echo one >&9\ncommand echo shown\ncommand echo two >&9\n")
 		if data, readErr := os.ReadFile(filepath.Join(root, "nine")); err != nil || readErr != nil || string(data) != "one\ntwo\n" || output != "shown\n" {
 			t.Fatalf("nine=%q output=%q err=%v readErr=%v", data, output, err, readErr)
 		}
@@ -146,7 +144,7 @@ func TestBashRuntimeRefusalReasonReachesStdout(t *testing.T) {
 	eachBash(t, func(t *testing.T, shell string) {
 		root := t.TempDir()
 		env := prepareGuardOptionsFixture(t, root, binary, shell)
-		err, output := runGuardPipeScript(t, root, shell, env, "exec 2>/dev/null\ncommand rm \"$PWD/home/../victim\"\necho ran > after\n")
+		output, err := runGuardPipeScript(t, root, shell, env, "exec 2>/dev/null\ncommand rm \"$PWD/home/../victim\"\necho ran > after\n")
 		assertGuardOptionsStopped(t, root, err, output)
 		if !strings.Contains(output, "標準エラーが捨てられている") {
 			t.Fatalf("no notice on stdout: %q", output)
