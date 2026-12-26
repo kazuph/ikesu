@@ -3,7 +3,9 @@ package client
 import (
 	"context"
 	"errors"
+	"net"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -75,9 +77,7 @@ func TestKeysTypedDuringAHandoffAreSentOnceAfterIt(t *testing.T) {
 	message(msg{Type: "restart", InputHeld: true, TargetPane: 7})
 	typeKeys(t, m, "c")
 	next := reconnected(e)
-	if err := m.endHold("local"); err != nil {
-		t.Fatal(err)
-	}
+	m.endHold(e)
 	typeKeys(t, m, "d")
 	if got := sentOn(t, next); got != "b@7 \x1b[200~p\rq\x1b[201~@7 c@7 d" {
 		t.Fatalf("sent %q after the handoff", got)
@@ -146,9 +146,7 @@ func TestHeldKeysAreDroppedWithANotice(t *testing.T) {
 			message(msg{Type: "input_hold"})
 			typeKeys(t, m, "secret")
 			step(m, e, message)
-			if err := m.endHold("local"); err != nil {
-				t.Fatal(err)
-			}
+			m.endHold(e)
 			if got := sentOn(t, e.connection); strings.ContainsAny(got, "@z") || strings.Contains(got, "s e c") {
 				t.Fatalf("sent %q", got)
 			}
@@ -234,9 +232,7 @@ func TestKeysHeldThroughTwoHandoffs(t *testing.T) {
 	typeKeys(t, m, "b")
 	message(msg{Type: "restart", InputHeld: true, TargetPane: 7})
 	last := reconnected(e)
-	if err := m.endHold("local"); err != nil {
-		t.Fatal(err)
-	}
+	m.endHold(e)
 	if got := sentOn(t, last); got != "a@7 b@7" || m.notice != "" {
 		t.Fatalf("sent %q, notice %q", got, m.notice)
 	}
@@ -252,24 +248,37 @@ func TestRestartOfAnOlderServerKeepsLaterKeys(t *testing.T) {
 	}
 	typeKeys(t, m, "a")
 	next := reconnected(e)
-	if err := m.endHold("local"); err != nil {
-		t.Fatal(err)
-	}
+	m.endHold(e)
 	if got := sentOn(t, next); got != "a@7" {
 		t.Fatalf("sent %q", got)
 	}
 }
 
-// The answer came too late: nobody knows what the server read, so nothing is
-// sent, and it is said even if nothing was held.
+// The answer came too late, but the server says that it handled every key
+// before the hold: nothing is missing, and the later keys go on.
+func TestALateAnswerWithNothingUnreadKeepsTheKeys(t *testing.T) {
+	m, e, message := holdFixture(t)
+	typeKeys(t, m, "a")
+	sent := e.connection.lastSentInput()
+	message(msg{Type: "input_hold"})
+	message(msg{Type: "restart", ProcessedInput: sent, TargetPane: 7})
+	typeKeys(t, m, "b")
+	next := reconnected(e)
+	m.endHold(e)
+	if got := sentOn(t, next); sent == 0 || got != "b@7" || m.notice != "" {
+		t.Fatalf("sent %q, notice %q", got, m.notice)
+	}
+}
+
+// With a key unread nothing after it is sent, and it is said even if nothing
+// was held.
 func TestALateAnswerIsSaidWithoutHeldKeys(t *testing.T) {
 	m, e, message := holdFixture(t)
+	typeKeys(t, m, "a")
 	message(msg{Type: "input_hold"})
-	message(msg{Type: "restart"})
+	message(msg{Type: "restart", TargetPane: 7})
 	next := reconnected(e)
-	if err := m.endHold("local"); err != nil {
-		t.Fatal(err)
-	}
+	m.endHold(e)
 	if got := sentOn(t, next); got != "" || m.notice != endpoint.HeldInputLost {
 		t.Fatalf("sent %q, notice %q", got, m.notice)
 	}
@@ -287,9 +296,7 @@ func TestKeysTypedOnAnOutdatedScreenAreDropped(t *testing.T) {
 			if kind == "restart" {
 				reconnected(e)
 			}
-			if err := m.endHold("local"); err != nil {
-				t.Fatal(err)
-			}
+			m.endHold(e)
 			if got := sentOn(t, e.connection); strings.Contains(got, "j") || m.notice != endpoint.HeldInputLost {
 				t.Fatalf("%s, pane %d: sent %q, notice %q", kind, pane, got, m.notice)
 			}
@@ -313,13 +320,12 @@ func TestHeldKeysDoNotFollowAProfileToAnotherServer(t *testing.T) {
 				message(msg{Type: "restart", InputHeld: true, TargetPane: 7})
 			}
 			m.retireEndpoint("local", "disconnected", "machine is disconnected")
+			e.profile.Target = "another-server"
 			if e.hold != nil || m.notice != endpoint.HeldInputLost {
 				t.Fatalf("hold %+v, notice %q", e.hold, m.notice)
 			}
 			other := reconnected(e)
-			if err := m.endHold("local"); err != nil {
-				t.Fatal(err)
-			}
+			m.endHold(e)
 			e.shownPane = 7 // the other server shows its own pane 7
 			m.notice = ""
 			if err := m.input(input.Event{Kind: input.KindPaste, Text: "p"}); err != nil || m.notice != endpoint.HeldInputLost {
@@ -368,9 +374,9 @@ func TestKeysTypedIntoAModeAreNotHeldForThePane(t *testing.T) {
 	}
 }
 
-// A paste is one thing: if the replacement begins or ends in the middle of it,
-// nothing of it is sent.
-func TestAPasteAcrossAReplacementIsDropped(t *testing.T) {
+// A paste is one thing: if the server is replaced in the middle of it, all of it
+// goes to the pane it began for, once, and the server checks that.
+func TestAPasteAcrossAReplacementGoesToItsPane(t *testing.T) {
 	start := input.Event{Kind: input.KindUnknown, Raw: []byte("\x1b[200~")}
 	end := input.Event{Kind: input.KindPaste, Text: "p"}
 	steps := []func(*machineClient, *managedEndpoint, func(msg)){
@@ -380,15 +386,13 @@ func TestAPasteAcrossAReplacementIsDropped(t *testing.T) {
 		},
 		func(m *machineClient, e *managedEndpoint, _ func(msg)) {
 			reconnected(e)
-			if err := m.endHold("local"); err != nil {
-				t.Fatal(err)
-			}
+			m.endHold(e)
 		},
 	}
 	for from := 0; from <= len(steps); from++ {
 		for to := from; to <= len(steps); to++ {
 			m, e, message := holdFixture(t)
-			sent := ""
+			sent, connection := "", e.connection
 			for n := 0; n <= len(steps); n++ {
 				if n == from {
 					if err := m.input(start); err != nil {
@@ -397,29 +401,54 @@ func TestAPasteAcrossAReplacementIsDropped(t *testing.T) {
 				}
 				if n == to {
 					// Within one phase the paste is whole.
-					m.notice = ""
-					if err := m.input(end); err != nil || (m.notice == "") != (from == to) {
+					if from != to {
+						e.shownPane = 9 // the screen changed meanwhile
+					}
+					if err := m.input(end); err != nil || m.notice != "" {
 						t.Fatalf("began in phase %d, ended in %d: %v, notice %q", from, to, err, m.notice)
 					}
+					e.shownPane = 7
 				}
 				if n < len(steps) {
 					steps[n](m, e, message)
 				}
-				sent += sentOn(t, e.connectionOrNone())
 			}
-			if got := strings.Contains(sent, "p\x1b[201~"); got != (from == to) {
+			sent = sentOn(t, connection) + " " + sentOn(t, e.connection)
+			if strings.Count(sent, "\x1b[200~p\x1b[201~") != 1 || from != to && !strings.Contains(sent, "\x1b[200~p\x1b[201~@7") {
 				t.Fatalf("began in phase %d, ended in %d: sent %q", from, to, sent)
 			}
 		}
 	}
 }
 
-func (e *managedEndpoint) connectionOrNone() *endpointConnection {
-	if e.connection == nil {
-		return &endpointConnection{}
+// A display that comes back late answers a server that is gone. It must still
+// read that the server was replaced, or it neither upgrades nor keeps the keys.
+func TestALateAnswerDoesNotHideTheReplacement(t *testing.T) {
+	ours, theirs := net.Pipe()
+	theirs.Close()
+	w := &writer{conn: closedPipe{ours}, available: endpoint.Current().Generation, methods: endpoint.Current().Methods}
+	err := w.send(msg{Type: endpoint.InputHeldMessage})
+	if !isClosedRenderAck(err) {
+		t.Fatalf("the connection fails with %v", err)
 	}
-	return e.connection
+	m, e, message := holdFixture(t)
+	e.connection.writeErr = err
+	message(msg{Type: "input_hold"})
+	typeKeys(t, m, "a")
+	message(msg{Type: "restart", TargetPane: 7})
+	if !e.restarting || e.hold == nil || m.notice != "" {
+		t.Fatalf("restarting %v, hold %+v, notice %q", e.restarting, e.hold, m.notice)
+	}
+	next := reconnected(e)
+	m.endHold(e)
+	if got := sentOn(t, next); got != "a@7" {
+		t.Fatalf("sent %q", got)
+	}
 }
+
+type closedPipe struct{ net.Conn }
+
+func (closedPipe) Write([]byte) (int, error) { return 0, syscall.EPIPE }
 
 // Text for a dialog has no pane; sent during a hold nobody would read it.
 func TestDialogPasteDuringAHoldIsRefused(t *testing.T) {
@@ -517,7 +546,7 @@ func TestAPasteDoesNotFollowTheScreenToAnotherMachine(t *testing.T) {
 }
 
 // A handoff that begins and fails during a paste is a gap in it as well.
-func TestAPasteAcrossAFailedHandoffIsDropped(t *testing.T) {
+func TestAPasteAcrossAFailedHandoffGoesToItsPane(t *testing.T) {
 	m, e, message := holdFixture(t)
 	if err := m.input(input.Event{Kind: input.KindUnknown, Raw: []byte("\x1b[200~")}); err != nil {
 		t.Fatal(err)
@@ -527,7 +556,47 @@ func TestAPasteAcrossAFailedHandoffIsDropped(t *testing.T) {
 	if err := m.input(input.Event{Kind: input.KindPaste, Text: "p"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := sentOn(t, e.connection); got != "input_held" || m.notice != endpoint.HeldInputLost {
+	if got := sentOn(t, e.connection); got != "input_held \x1b[200~p\x1b[201~@7" || m.notice != "" {
+		t.Fatalf("sent %q, notice %q", got, m.notice)
+	}
+}
+
+// What began in a dialog or a mode has no pane to go to on the next server.
+func TestAPasteIntoAModeEndsWithItsServer(t *testing.T) {
+	m, e, message := holdFixture(t)
+	e.shownPane = -1
+	if err := m.input(input.Event{Kind: input.KindUnknown, Raw: []byte("\x1b[200~")}); err != nil {
+		t.Fatal(err)
+	}
+	message(msg{Type: "input_hold"})
+	message(msg{Type: "restart", InputHeld: true, TargetPane: 7})
+	next := reconnected(e)
+	m.endHold(e)
+	e.shownPane, m.notice = 7, ""
+	if err := m.input(input.Event{Kind: input.KindPaste, Text: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := sentOn(t, next); got != "" || m.notice != endpoint.HeldInputLost {
+		t.Fatalf("sent %q, notice %q", got, m.notice)
+	}
+}
+
+// Whole pastes made while another machine is being shown wait for it.
+func TestAPasteWaitsForTheMachineBeingShown(t *testing.T) {
+	m, _, _ := holdFixture(t)
+	remote := &managedEndpoint{shownPane: 3}
+	reconnected(remote)
+	m.endpoints["remote"] = remote
+	m.pending = &pendingMachine{id: "remote", deadline: time.Now().Add(time.Minute)}
+	typeKeys(t, m, "\x1b[200~p\x1b[201~")
+	keys := m.pending.keys
+	m.pending, m.active = nil, "remote"
+	for _, event := range keys {
+		if err := m.input(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := sentOn(t, remote.connection); got != "\x1b[200~p\x1b[201~" || m.notice != "" {
 		t.Fatalf("sent %q, notice %q", got, m.notice)
 	}
 }
@@ -543,9 +612,7 @@ func TestKeysTypedAfterTheLimitAreMissedAloud(t *testing.T) {
 	}
 	typeKeys(t, m, "a")
 	next := reconnected(e)
-	if err := m.endHold("local"); err != nil {
-		t.Fatal(err)
-	}
+	m.endHold(e)
 	if got := sentOn(t, next); got != "" || m.notice != endpoint.HeldInputLost {
 		t.Fatalf("sent %q, notice %q", got, m.notice)
 	}
@@ -612,9 +679,7 @@ func TestTwoServersThatNameDifferentPanesGetNothing(t *testing.T) {
 	message(msg{Type: "input_hold"})
 	message(msg{Type: "restart", InputHeld: true, TargetPane: 7})
 	next := reconnected(e)
-	if err := m.endHold("local"); err != nil {
-		t.Fatal(err)
-	}
+	m.endHold(e)
 	if got := sentOn(t, next); got != "" || m.notice != endpoint.HeldInputLost {
 		t.Fatalf("sent %q, notice %q", got, m.notice)
 	}

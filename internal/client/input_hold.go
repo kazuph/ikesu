@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/base64"
-	"errors"
 	"time"
 
 	"github.com/kazuph/ikesu/internal/endpoint"
@@ -14,8 +13,6 @@ import (
 // Longer than any replacement: 17.3 s measured with 40 panes and six handoffs
 // in a row, 120 s if every wait of the server and the reconnect runs out.
 const inputHoldLimit, inputHoldBytes = 3 * time.Minute, 64 << 10
-
-var errInputLost = errors.New(endpoint.HeldInputLost)
 
 // inputHold keeps what is typed while a server is replaced, in memory only. It
 // is sent once, after the replacement, or dropped with a notice.
@@ -32,13 +29,22 @@ func (e *managedEndpoint) beginHold() {
 	e.holds, e.hold = e.holds+1, &inputHold{expires: time.Now().Add(inputHoldLimit)}
 }
 
-// answered takes what the server says about the keys before the hold. Two in a
-// row that name different panes: nobody knows.
-func (h *inputHold) answered(message msg) {
-	if h != nil {
-		pane := cmp.Or(message.TargetPane, -1)
-		h.lost, h.pane = h.lost || !message.InputHeld || h.pane != 0 && h.pane != pane, pane
+// answered takes a server's word. Two servers that name different panes: nobody knows.
+func (e *managedEndpoint) answered(message msg) {
+	if h := e.hold; h != nil {
+		pane, unread := cmp.Or(message.TargetPane, -1), message.ProcessedInput < e.connection.lastSentInput()
+		h.lost, h.pane = h.lost || !message.InputHeld && unread || h.pane != 0 && h.pane != pane, pane
 	}
+}
+
+// missInput says that something typed did not arrive, by the next client too.
+func (m *machineClient) missInput() error {
+	m.notify(endpoint.HeldInputLost)
+	if upgrade := m.settings.upgrade; upgrade != nil {
+		upgrade.state.sayOnce(inputUnconfirmed)
+	}
+	_ = m.paint()
+	return nil // what is typed after it goes on
 }
 
 // plainPane is the pane a letter typed on this screen goes to, -1 if a prefix,
@@ -56,7 +62,7 @@ func (e *managedEndpoint) holdInput(item clipboardItem) bool {
 	if e.hold == nil || mouse || string(item.data) == "\x1b[I" || string(item.data) == "\x1b[O" {
 		return false
 	}
-	item.data, item.pane = bytes.Clone(item.data), e.shownPane
+	item.data, item.pane = bytes.Clone(item.data), cmp.Or(item.pane, e.shownPane)
 	e.hold.size += len(item.data)
 	e.hold.items = append(e.hold.items, item)
 	if e.hold.lost = e.hold.lost || e.hold.size > inputHoldBytes; e.hold.lost {
@@ -80,35 +86,26 @@ func (m *machineClient) holdDisconnected(e *managedEndpoint, all bool) {
 }
 
 // endHold queues what was typed meanwhile, before any later key is read.
-func (m *machineClient) endHold(id string) (err error) {
-	e := m.endpoints[id]
+func (m *machineClient) endHold(e *managedEndpoint) {
 	h := e.hold
 	if e.hold = nil; h == nil || len(h.items) == 0 && !h.lost {
-		return nil
+		return
 	}
-	if h.lost || e.guardApproval.takesKeys() || !time.Now().Before(h.expires) {
-		err = errInputLost
+	ok := !h.lost && !e.guardApproval.takesKeys() && time.Now().Before(h.expires)
+	for i := 0; ok && i < len(h.items); i++ { // another pane: typed on a screen that was out of date
+		ok = (h.pane == 0 || h.pane == h.items[i].pane) && e.sendHeld(h.items[i])
 	}
-	for i := 0; err == nil && i < len(h.items); i++ {
-		if err = errInputLost; h.pane == 0 || h.pane == h.items[i].pane { // else typed on a screen that was out of date
-			err = m.sendHeld(e, h.items[i])
-		}
+	if !ok {
+		_ = m.missInput()
 	}
-	if err != nil {
-		m.notify(endpoint.HeldInputLost)
-	}
-	if errors.Is(err, errInputLost) {
-		return nil
-	}
-	return err
 }
 
 // sendHeld sends input to its pane or nowhere. A shortcut may move the focus.
-func (m *machineClient) sendHeld(e *managedEndpoint, item clipboardItem) error {
-	if w := e.connection.writer; item.action != "" || item.pane <= 0 || !endpoint.Allows(w.available, 1, w.methods, endpoint.InputHeldMessage) {
-		return errInputLost
+func (e *managedEndpoint) sendHeld(item clipboardItem) bool {
+	if c := e.connection; c == nil || item.action != "" || item.pane <= 0 || !endpoint.Allows(c.writer.available, 1, c.writer.methods, endpoint.InputHeldMessage) {
+		return false
 	}
 	err := e.connection.enqueue(msg{Type: "input", Data: base64.StdEncoding.EncodeToString(item.data), TargetPane: item.pane})
 	e.heldSent = e.connection.lastSentInput()
-	return err
+	return err == nil
 }

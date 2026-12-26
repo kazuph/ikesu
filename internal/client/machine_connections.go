@@ -543,9 +543,7 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 			}
 		}
 		if e.hold != nil && e.hold.restarted && e.connection != nil {
-			if err := m.endHold(event.id); err != nil {
-				m.fail(event.id, err)
-			}
+			m.endHold(e)
 		}
 	case endpoint.GraphicsFileMessage, endpoint.GraphicsRetiredMessage:
 		if err := m.graphicsFileEvent(event.id, message); err != nil {
@@ -670,21 +668,16 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 			e.beginHold()
 		}
 		e.hold.restarted = false
-		if err := e.connection.enqueue(msg{Type: endpoint.InputHeldMessage}); err != nil {
-			m.fail(event.id, err)
-		}
+		_ = e.connection.enqueue(msg{Type: endpoint.InputHeldMessage}) // too late if it fails: "restart" is still to be read
 	case "input_resume":
-		e.hold.answered(message)
-		if err := m.endHold(event.id); err != nil {
-			m.fail(event.id, err)
-		}
-		_ = m.paint()
+		e.answered(message)
+		m.endHold(e)
 	case "restart":
 		if event.id == "local" {
 			e.restarting = true
 		}
 		if e.hold != nil {
-			e.hold.answered(message)
+			e.answered(message)
 		} else { // an older server: it may have left keys unread
 			e.beginHold()
 			m.notify(endpoint.HeldInputLost)

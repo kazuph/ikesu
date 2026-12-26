@@ -319,7 +319,6 @@ type clientConn struct {
 	heldAnswer     chan struct{} // app loop; tells the waiting handoff
 	unanswered     int           // app loop; an answer to an earlier handoff does not count
 	inputHeld      bool          // app loop; every key before the answer was handled
-	heldPane       int           // app loop; the pane a letter would go to then
 	heldRefused    bool          // app loop; no more held keys: a line with a hole is worse than none
 	conn           net.Conn
 	wmu            sync.Mutex
@@ -1011,6 +1010,11 @@ func (s *Server) detachClient(c *clientConn, reason string) <-chan struct{} {
 	return s.dropConnAsync(c)
 }
 
+// heldMsg says on the app loop what was handled, and where a letter would go now.
+func (c *clientConn) heldMsg(a *tui.App, kind string) clientMsg {
+	return clientMsg{Type: kind, InputHeld: c.inputHeld, ProcessedInput: c.viewer.ProcessedInput(), TargetPane: c.viewer.PlainPane(a)}
+}
+
 // closeClientsAsync is closeClients for the app loop: it queues the message
 // and detaches without waiting. flushClosedClients waits for the writes.
 func (s *Server) closeClientsAsync(kind string) {
@@ -1018,7 +1022,7 @@ func (s *Server) closeClientsAsync(kind string) {
 		if kind == "restart" && !c.holdsInput {
 			c.post(clientMsg{Type: "error", Reason: endpoint.HeldInputLost})
 		}
-		c.post(clientMsg{Type: kind, InputHeld: c.inputHeld, TargetPane: c.heldPane})
+		c.post(c.heldMsg(s.app, kind))
 		ch := s.dropConnAsync(c)
 		s.mu.Lock()
 		s.closedPumps = append(s.closedPumps, ch)
@@ -1492,7 +1496,7 @@ func (s *Server) attach(conn net.Conn) {
 			s.app.Do(func() {
 				if c.unanswered--; c.unanswered == 0 {
 					c.viewer.ReleaseHeldKeys(s.app) // what a pane accepted is carried over
-					c.inputHeld, c.heldPane = true, c.viewer.PlainPane(s.app)
+					c.inputHeld = true
 					c.heldAnswer <- struct{}{}
 				}
 			})

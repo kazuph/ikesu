@@ -46,8 +46,7 @@ func (a *App) shortcut(k uv.Key) bool {
 			specs = append(specs, a.sidebarConfig.ActionBindings(name)...)
 		}
 	}
-	spaces := a.sidebarConfig.UI.NativeMenus && k.Mod == 0 && (k.Code == uv.KeyF9 || k.Code == uv.KeyF10)
-	return spaces || a.prefixMatches(k) || slices.ContainsFunc(specs, func(spec string) bool {
+	return a.sidebarConfig.UI.NativeMenus && k.Mod == 0 && (k.Code == uv.KeyF9 || k.Code == uv.KeyF10) || a.prefixMatches(k) || slices.ContainsFunc(specs, func(spec string) bool {
 		chord, err := config.ParseChord(spec)
 		return spec != "" && err == nil && chord.Match(k, false)
 	})

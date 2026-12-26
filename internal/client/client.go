@@ -499,7 +499,7 @@ func (w *writer) sendLocked(m msg) error {
 		m.Config = &wireConfig
 	}
 	err := json.NewEncoder(w.conn).Encode(m)
-	if m.Type == "rendered" && errors.Is(err, syscall.EPIPE) {
+	if (m.Type == "rendered" || m.Type == endpoint.InputHeldMessage) && errors.Is(err, syscall.EPIPE) {
 		return &closedRenderAck{err}
 	}
 	return err
