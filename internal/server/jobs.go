@@ -55,7 +55,7 @@ func (s *Server) seedJobSeq() {
 	last, err := store.MaxJobSeq()
 	if err == nil {
 		s.jobProcs.mu.Lock()
-		s.jobProcs.seq = max(s.jobProcs.seq, int(last))
+		s.jobProcs.seq = max(s.jobProcs.seq, int(last), int(dispatch.MaxJobFileSeq(dispatch.JobLogDir(s.session))))
 		s.jobProcs.mu.Unlock()
 	}
 }

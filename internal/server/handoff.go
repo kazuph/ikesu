@@ -189,7 +189,7 @@ func (s *Server) liveHandoff(ctx context.Context, req *api.Request) api.Response
 	defer s.handoffMu.Unlock()
 	if path := dispatch.DBPath(s.session); !missing(path) {
 		if _, err := s.db(); err != nil { // the next server would run without its sessions, jobs and mail
-			return api.Failure(req.ID, "handoff_failed", fmt.Sprintf("the database does not open: %v. Release its lock or repair its permissions, then try again. If the file is damaged, move %s and its -wal and -shm files away: the history in it is lost, the panes stay", err, path))
+			return api.Failure(req.ID, "handoff_failed", fmt.Sprintf("the database does not open: %v. Look for a lock and at the permissions first, then try again. If the file itself is damaged, move %s and its -wal and -shm files away together: the panes stay, but its sessions, jobs and mail are no longer shown", err, path))
 		}
 	}
 	if err := s.pausePluginWorker(); err != nil {
