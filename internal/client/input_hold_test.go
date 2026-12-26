@@ -268,3 +268,31 @@ func TestClientUpgradeWaitsForHeldKeys(t *testing.T) {
 		t.Fatalf("the client upgrades and forgets the held keys: %v", err)
 	}
 }
+
+// A server may announce its replacement while the client waits to upgrade.
+func TestClientUpgradeWaitsForAHoldThatBeginsMeanwhile(t *testing.T) {
+	m, reader, _ := upgradeInputFixture(t)
+	e := m.endpoints["local"]
+	go func() { // the writer
+		for range e.connection.wake {
+			e.connection.queueMu.Lock()
+			e.connection.queue = nil
+			e.connection.queueMu.Unlock()
+		}
+	}()
+	defer close(e.connection.wake)
+	typeKeys(t, m, "a")
+	e.connection.queueMu.Lock()
+	e.connection.queue = nil
+	e.connection.queueMu.Unlock()
+	m.events = make(chan endpointEvent)
+	go func() {
+		m.events <- endpointEvent{id: "local", message: msg{Type: "input_hold"}}
+	}()
+	incoming := make(chan input.Event)
+	close(incoming)
+	var wait upgradeWait
+	if err := m.prepareUpgrade(t.Context(), reader, incoming); !errors.As(err, &wait) {
+		t.Fatalf("the client leaves in the middle of a handoff: %v", err)
+	}
+}
