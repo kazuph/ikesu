@@ -77,7 +77,18 @@ def list_processes():
         if len(parts) != 8 or not (parts[0].isdigit() and parts[1].isdigit()):
             raise RuntimeError(f'cannot read the process list: unexpected line {line!r}')
         pid = int(parts[0])
-        rows[pid] = (int(parts[1]), parts[2], (*parts[3:], start_time(pid)))
+        exact = start_time(pid)
+        if exact is None:
+            # Recorded without its start, a process would look like another
+            # one the next time. One that ended meanwhile is no longer listed.
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                continue
+            exact = start_time(pid)
+            if exact is None:
+                raise RuntimeError(f'cannot read the process list: no start time of process {pid}')
+        rows[pid] = (int(parts[1]), parts[2], (*parts[3:], exact))
     if result.returncode != 0 or os.getpid() not in rows:
         raise RuntimeError(f'cannot read the process list: exit {result.returncode}, {len(rows)} lines, '
                            + result.stderr.strip()[:200])
@@ -162,7 +173,7 @@ class OwnedProcesses:
                     TMPDIR=str(self.root / 'tmp'), GOTMPDIR=str(self.root / 'tmp'))
 
     def can_stop(self, pid, identity):
-        if identity[-1] is None or start_time(pid) != identity[-1]:
+        if start_time(pid) != identity[-1]:
             return False
         try:
             token = self.environment_reader.read(pid).get(b'GO_TEST_RUN_OWNER')

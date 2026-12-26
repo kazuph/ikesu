@@ -299,7 +299,7 @@ class RunnerLeftovers(unittest.TestCase):
             steps.append('checked')
             return answer
         owner.can_stop = checked
-        runner.os.kill = lambda *arguments: (steps.append('kill'), kill(*arguments))[1]
+        runner.os.kill = lambda pid, number: (number and steps.append('kill'), kill(pid, number))[1]
         owner.cleanup([process])
         self.assertEqual(steps[steps.index('kill') - 1], 'checked', steps)
 
@@ -322,6 +322,43 @@ class RunnerLeftovers(unittest.TestCase):
             self.addCleanup(setattr, runner, 'ps', original)
             runner.ps = lambda *arguments: ''
             self.assertIn((pid, '(unknown)'), [(item['pid'], item['executable']) for item in owner.unidentified()])
+
+    def test_start_time_missed_once_does_not_change_a_process(self):
+        owner = runner.OwnedProcesses()
+        process = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], env=owner.environment())
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        original, missed = runner.start_time, []
+        self.addCleanup(setattr, runner, 'start_time', original)
+
+        def once(pid):
+            if pid == process.pid and not missed:
+                missed.append(pid)
+                return None
+            return original(pid)
+        runner.start_time = once
+        first = runner.list_processes()[process.pid]
+        self.assertEqual((missed, first[2]), ([process.pid], runner.list_processes()[process.pid][2]))
+        runner.start_time = lambda pid: None if pid == process.pid else original(pid)
+        with self.assertRaisesRegex(RuntimeError, 'no start time of process'):
+            runner.list_processes()
+        runner.start_time = original
+        began = time.monotonic()
+        owner.cleanup([process])
+        self.assertLess(time.monotonic() - began, 5)
+        self.assertEqual([event['pid'] for event in owner.stopped], [process.pid])
+
+    def test_ended_process_keeps_its_start_time_until_it_is_waited_for(self):
+        process = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
+        running = runner.start_time(process.pid)
+        process.kill()
+        deadline = time.monotonic() + 5
+        while not runner.list_processes()[process.pid][1].startswith('Z'):
+            self.assertLess(time.monotonic(), deadline)
+        self.assertEqual(runner.start_time(process.pid), running)
+        process.wait()
+        self.assertIsNone(runner.start_time(process.pid))
+        self.assertNotIn(process.pid, runner.list_processes())
 
     def test_reused_pid_is_not_stopped(self):
         # A process of this run ended, and in the same second its PID went to
