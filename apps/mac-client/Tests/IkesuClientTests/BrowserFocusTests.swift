@@ -169,6 +169,55 @@ final class BrowserFocusTests: XCTestCase {
         try h.assertControlTabCyclesBrowser("image viewer after the space was applied again")
     }
 
+    /// A real click anywhere in the browser pane gives it the keys: on the
+    /// picture, the empty space around a fitted picture, the bars and buttons.
+    @MainActor
+    func testAnyClickInTheBrowserGivesItTheKeys() async throws {
+        let h = try Harness()
+        h.split.openURLInBrowser(try h.image("I"), inNewTab: false)
+        try await h.settle()
+        h.window.orderFrontRegardless() // AppKit delivers clicks only to a window on screen.
+        defer { h.window.orderOut(nil) }
+        h.window.simulateBecomeKey()
+        h.window.layoutIfNeeded()
+        let pane = h.browser.view
+        let viewer = try XCTUnwrap(h.browser.markup)
+        func center(_ view: NSView) -> NSPoint { view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil) }
+        func click(_ point: NSPoint) throws {
+            func event(_ type: NSEvent.EventType) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: h.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            }
+            // A button waits for the release while it handles the press.
+            h.window.postEvent(try event(.leftMouseUp), atStart: false)
+            h.window.sendEvent(try event(.leftMouseDown))
+            while let left = h.window.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) {
+                h.window.sendEvent(left)
+            }
+        }
+        let canvas = viewer.canvas.convert(viewer.canvas.bounds, to: viewer)
+        let margin = viewer.convert(NSPoint(x: canvas.minX > 20 ? 10 : viewer.bounds.maxX - 10, y: viewer.bounds.midY), to: nil)
+        XCTAssertFalse(canvas.contains(viewer.convert(margin, from: nil)), "no empty space beside the picture: \(canvas) in \(viewer.bounds)")
+        let places: [(String, NSPoint)] = [
+            ("the picture", center(viewer.canvas)),
+            ("the space around the picture", margin),
+            ("the empty tab bar", pane.convert(NSPoint(x: pane.bounds.midX, y: pane.isFlipped ? 14 : pane.bounds.maxY - 14), to: nil)),
+            ("the comment button", center(h.browser.commentModeButton)),
+            ("the pencil", center(h.browser.pencilButton)),
+        ]
+        for (name, point) in places {
+            h.terminal.focus()
+            h.assertBorder(.terminal, "before clicking \(name)")
+            try click(point)
+            h.assertBorder(.browser, "clicked \(name) (hit \(String(describing: h.window.contentView?.hitTest(point))))")
+        }
+        // The URL field keeps the keys it takes, and the terminal still gets its own clicks.
+        try click(center(h.browser.urlField))
+        XCTAssertNotNil(h.browser.urlField.currentEditor(), "the URL field lost the keys")
+        try click(center(h.terminalView))
+        h.assertBorder(.terminal, "clicked the terminal")
+    }
+
     @MainActor
     func testReloadingAnImageKeepsTheKeysInItsViewer() async throws {
         let h = try Harness()

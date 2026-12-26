@@ -233,6 +233,15 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         browserFocusBorder.show(side == .browser, on: browserPane.view)
     }
 
+    /// A click in the browser pane gives it the keys, also where nothing takes
+    /// them by itself: around a fitted picture, on the bars and on buttons.
+    func giveKeysToClickedBrowser(at point: NSPoint) {
+        let pane = browserPane.view
+        guard !isBrowserCollapsed, responderSide != .browser, pane.window === view.window,
+              pane.bounds.contains(pane.convert(point, from: nil)) else { return }
+        browserPane.focusBrowserContent()
+    }
+
     override func viewDidLayout() {
         super.viewDidLayout()
         if splitView.bounds.size != lastAppliedSize {

@@ -132,7 +132,11 @@ class IkesuWindow: NSWindow {
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if !routeControlTab(event) { super.sendEvent(event) }
+        guard !routeControlTab(event) else { return }
+        super.sendEvent(event)
+        if event.type == .leftMouseDown {
+            (contentViewController as? MainSplitViewController)?.giveKeysToClickedBrowser(at: event.locationInWindow)
+        }
     }
 }
 
