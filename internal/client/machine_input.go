@@ -40,9 +40,6 @@ func (s *machineInputState) noteStuck(read bool) {
 func normalizeMachineInput(decoded []input.Event) []input.Event {
 	filtered := decoded[:0]
 	for _, event := range decoded {
-		if event.Kind == input.KindUnknown && string(event.Raw) == "\x1b[200~" {
-			continue
-		}
 		if event.Kind == input.KindKey && event.Key.Code == uv.KeyEscape && event.Key.Mod == 0 {
 			// Forward an unambiguous Escape to avoid a second framing wait.
 			event.Raw = []byte("\x1b[27u")
@@ -136,6 +133,21 @@ func eventBytes(event input.Event) []byte {
 
 func (m *machineClient) input(event input.Event) error {
 	defer benchstage.Span("client.input")()
+	if start := event.Kind == input.KindUnknown && string(event.Raw) == "\x1b[200~"; start || event.Kind == input.KindPaste {
+		e := m.endpoints[m.active]
+		at := [4]any{m.active, e.attempt, e.holds, e.hold != nil}
+		if start {
+			m.pasteAt = at
+			return nil
+		} else if m.pasteAt[0] != nil && m.pasteAt != at { // it began for another machine or server
+			m.notify(endpoint.HeldInputLost)
+			if upgrade := m.settings.upgrade; upgrade != nil {
+				upgrade.state.sayOnce(inputUnconfirmed)
+			}
+			_ = m.paint()
+			return nil // what was typed after it goes on
+		}
+	}
 	beforeW, beforeH := m.mouse.cellW, m.mouse.cellH
 	if pixelSize, ok := event.Report.(uv.PixelSizeEvent); ok {
 		if pixelSize.Width > 0 {

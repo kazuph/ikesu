@@ -25,11 +25,14 @@ func (a *App) prefixMatches(k uv.Key) bool {
 	return err == nil && chord.Match(k, false)
 }
 
-// plainInput reports that a typed character goes to the focused pane: no
-// prefix, menu, dialog or mode takes it (see handleKey).
-func (a *App) plainInput() bool {
-	return !a.prefix && !a.resizeMode && !a.workspaceNavigate && a.sidebarHeadingFocus == "" && !(a.st.Mobile() && a.mobileSwitcher) &&
-		a.cm == nil && a.popupCopy == nil && a.menu == nil && a.settings == nil && a.help == nil && a.dialog == nil && a.navigator == nil && a.prune == nil
+// plainPane is the focused pane, 0 while a prefix, menu, dialog, mode or half
+// a key takes what is typed (see handleKey).
+func (a *App) plainPane() int {
+	if a.fr.Pending() || a.prefix || a.resizeMode || a.workspaceNavigate || a.sidebarHeadingFocus != "" || a.st.Mobile() && a.mobileSwitcher ||
+		a.cm != nil || a.popupCopy != nil || a.menu != nil || a.settings != nil || a.help != nil || a.dialog != nil || a.navigator != nil || a.prune != nil {
+		return 0
+	}
+	return max(a.focusedPane(), 0)
 }
 
 // shortcut reports the prefix or a key configuredKey takes without it.
@@ -43,7 +46,8 @@ func (a *App) shortcut(k uv.Key) bool {
 			specs = append(specs, a.sidebarConfig.ActionBindings(name)...)
 		}
 	}
-	return a.prefixMatches(k) || slices.ContainsFunc(specs, func(spec string) bool {
+	spaces := a.sidebarConfig.UI.NativeMenus && k.Mod == 0 && (k.Code == uv.KeyF9 || k.Code == uv.KeyF10)
+	return spaces || a.prefixMatches(k) || slices.ContainsFunc(specs, func(spec string) bool {
 		chord, err := config.ParseChord(spec)
 		return spec != "" && err == nil && chord.Match(k, false)
 	})

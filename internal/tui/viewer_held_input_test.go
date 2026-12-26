@@ -28,7 +28,13 @@ func TestInputToPaneRefusesAnythingButPlainInput(t *testing.T) {
 		if ui.prefix {
 			t.Fatal("a refused key had an effect")
 		}
+		ui.sidebarConfig.UI.NativeMenus = true
 	})
+	for _, key := range []string{"\x1b[20~", "\x1b[21~"} { // the phone's space keys, bound nowhere
+		if viewer.InputToPane(app, []byte(key), pane) {
+			t.Fatalf("%q is taken", key)
+		}
+	}
 	for name, set := range map[string]func(*App, bool){
 		"prefix":   func(ui *App, on bool) { ui.prefix = on },
 		"resize":   func(ui *App, on bool) { ui.resizeMode = on },

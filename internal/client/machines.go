@@ -66,9 +66,9 @@ type managedEndpoint struct {
 	restarting               bool
 	upgradePending           bool
 	upgradeRetryAt           time.Time
-	resumeInput              bool
 	hold                     *inputHold
-	shownPane                int    // the focused pane of the last frame written
+	holds                    int    // how many began
+	shownPane                int    // plainPane of the last frame written
 	heldSent                 uint64 // the last held key sent after a replacement
 }
 
@@ -103,6 +103,7 @@ type pendingMachine struct {
 }
 
 type machineClient struct {
+	pasteAt            [4]any // the machine, its connection and its hold when the paste began
 	playing            map[int]bool
 	runawayOpen        runawaySelection
 	runawayInspect     runawaySelection
@@ -249,12 +250,6 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 	defer m.trace.Close()
 	m.koiKitty = kitty.SupportsImages(in, out)
 	m.endpoints["local"] = &managedEndpoint{profile: machine.Profile{ID: "local", Label: machine.LocalLabel, Session: session, Enabled: true}}
-	if len(settings.retryLocal) != 0 {
-		m.endpoints["local"].restarting = true
-		m.endpoints["local"].resumeInput = true
-		m.endpoints["local"].hold = &inputHold{expires: time.Now().Add(inputHoldLimit), restarted: true, items: []clipboardItem{{data: settings.retryLocal}}}
-		settings.retryLocal = nil
-	}
 	m.held = settings.retryHeld
 	settings.retryHeld = nil
 	m.initMachineForms()
@@ -551,7 +546,7 @@ func (m *machineClient) nextDeadline() time.Time {
 		include(e.retry.next)
 		include(m.resourcesDeadline(e))
 		include(e.upgradeRetryAt)
-		if e.hold != nil && len(e.hold.items) != 0 {
+		if e.hold != nil {
 			include(e.hold.expires)
 		}
 		if id != "local" {
@@ -615,8 +610,12 @@ func (m *machineClient) advance(now time.Time) {
 	}
 	autoDisconnectAfter := m.autoDisconnectAfter()
 	for id, e := range m.endpoints {
-		if e.hold != nil {
-			e.hold.drop(!now.Before(e.hold.expires))
+		if e.hold != nil && !now.Before(e.hold.expires) {
+			m.holdDisconnected(e, true)
+			if e.restarting { // later keys are lost too, and it is said
+				e.beginHold()
+				e.hold.restarted, e.hold.pane = true, -1
+			}
 		}
 		if e.autoDisconnected {
 			continue
