@@ -76,5 +76,46 @@ func (m *machineClient) prepareUpgrade(ctx context.Context, reader *machineInput
 			}
 		}
 	}
+	m.awaitInputRead(ctx)
 	return nil
+}
+
+const inputReadWait, inputReadMark = 2 * time.Second, "client-upgrade"
+
+// awaitInputRead waits until the servers handled the keys sent to them. A
+// server that writes to a display that is gone closes the connection, and with
+// it the keys it has not read. It answers this check after everything before.
+func (m *machineClient) awaitInputRead(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, inputReadWait)
+	defer cancel()
+	waiting, unknown := map[string]bool{}, false
+	for id, e := range m.endpoints {
+		if e.connection == nil || e.processedInput >= e.connection.lastSentInput() {
+			continue
+		}
+		if err := e.connection.enqueue(msg{Type: "oyagoi_check", WorkspaceGeneration: inputReadMark}); err != nil {
+			unknown = true // a server without the check
+			continue
+		}
+		waiting[id] = true
+	}
+	for len(waiting) != 0 {
+		select {
+		case event := <-m.events: // the next client gets a new screen
+			if !waiting[event.id] || event.attempt != m.endpoints[event.id].attempt {
+				continue
+			}
+			read := event.message.Type == "oyagoi_check_result" && event.message.WorkspaceGeneration == inputReadMark
+			if read || event.err != nil {
+				unknown = unknown || !read
+				delete(waiting, event.id)
+			}
+		case <-ctx.Done():
+			unknown = true
+			clear(waiting)
+		}
+	}
+	if unknown {
+		m.settings.upgrade.state.Dropped += ": 直前に打った文字が届いたか確認できません。画面を確かめてください"
+	}
 }

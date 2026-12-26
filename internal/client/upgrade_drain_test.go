@@ -268,3 +268,70 @@ func TestRollbackKeepsAPasteAPasteWhereverItIsCut(t *testing.T) {
 		}
 	}
 }
+
+// The client closes its connection only after the server handled the keys: a
+// server that still has to write to it would drop those it has not read.
+func TestUpgradeWaitsUntilTheServerReadTheKeys(t *testing.T) {
+	check := func(message msg) bool { return message.Type == "oyagoi_check" }
+	answer := func(m *machineClient, asked msg) {
+		m.events <- endpointEvent{id: "local", message: msg{Type: "oyagoi_check_result"}} // an earlier probe
+		m.events <- endpointEvent{id: "local", attempt: 9, err: errors.New("an old connection")}
+		m.events <- endpointEvent{id: "local", message: msg{Type: "snapshot"}}
+		m.events <- endpointEvent{id: "local", message: msg{Type: "oyagoi_check_result", WorkspaceGeneration: asked.WorkspaceGeneration}}
+	}
+	for name, test := range map[string]struct {
+		server  func(*machineClient, msg)
+		methods []string
+		handled bool
+		notice  bool
+		quick   bool
+	}{
+		"read":                   {server: answer, quick: true},
+		"no answer":              {server: func(*machineClient, msg) {}, notice: true},
+		"the server is gone":     {server: func(m *machineClient, _ msg) { m.events <- endpointEvent{id: "local", err: io.EOF} }, notice: true, quick: true},
+		"a server without check": {methods: []string{"input"}, notice: true, quick: true},
+		"known to be handled":    {handled: true, quick: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			server, stream := shutdownSocketPair(t)
+			peer := endpoint.Current()
+			if test.methods != nil {
+				peer.Methods = test.methods
+			}
+			c := &endpointConnection{sentInput: 1, writer: &writer{conn: stream, available: peer.Generation, methods: peer.Methods}, wake: make(chan struct{}, 1)}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			go func() { _ = c.writeQueued(ctx) }()
+			e := &managedEndpoint{connection: c}
+			if test.handled {
+				e.processedInput = 1
+			}
+			m := &machineClient{ctx: ctx, events: make(chan endpointEvent), settings: &localSettings{upgrade: &upgradeCandidate{}}, active: "local", endpoints: map[string]*managedEndpoint{"local": e}}
+			asked := make(chan msg, 1)
+			go func() {
+				var message msg
+				if json.NewDecoder(server).Decode(&message) == nil && check(message) {
+					asked <- message
+					test.server(m, message)
+				}
+			}()
+			incoming := make(chan input.Event)
+			close(incoming)
+			start := time.Now()
+			if err := m.prepareUpgrade(ctx, &machineInputState{}, incoming); err != nil {
+				t.Fatal(err)
+			}
+			took := time.Since(start)
+			if test.server != nil && len(asked) != 1 {
+				t.Fatal("the client leaves without asking")
+			}
+			if dropped := m.settings.upgrade.state.Dropped; (dropped != "") != test.notice {
+				t.Fatalf("notice %q", dropped)
+			}
+			if test.quick && took > time.Second || took > inputReadWait+time.Second {
+				t.Fatalf("took %v", took)
+			}
+		})
+	}
+}
