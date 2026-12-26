@@ -308,6 +308,51 @@ func (s *Store) Decisions(status string) ([]api.Decision, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.decodeDecisions(ids, rows, status)
+}
+
+// BriefDecisions reads the records of the pending decisions and those with a
+// delivery, and only the status of the others, which are most of them.
+func (s *Store) BriefDecisions() ([]api.Decision, map[string]string, error) {
+	ids, resolved, rows, err := s.firstBriefRows()
+	if err != nil {
+		return nil, nil, err
+	}
+	decisions, err := s.decodeDecisions(ids, rows, "")
+	return decisions, resolved, err
+}
+
+func (s *Store) firstBriefRows() ([]string, map[string]string, []decisionRow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.queryLocked(`SELECT d.decision_id,d.status,m.id IS NOT NULL FROM decisions d
+ LEFT JOIN codex_question_mail c ON c.decision_id=d.decision_id
+ LEFT JOIN dispatches m ON m.id=c.dispatch_id
+ ORDER BY d.created_unix_ms,d.decision_id`)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	defer st.Close()
+	var ids []string
+	resolved := map[string]string{}
+	for st.Step() {
+		id, status := st.ColumnText(0), st.ColumnText(1)
+		if status == "pending" || st.ColumnInt64(2) != 0 {
+			ids = append(ids, id)
+		} else {
+			resolved[id] = status
+		}
+	}
+	if err := st.Err(); err != nil {
+		return nil, nil, nil, err
+	}
+	rows, err := s.decisionRowsLocked(ids, "")
+	return ids, resolved, rows, err
+}
+
+// decodeDecisions decodes rows, the first batch of ids, and reads the others.
+func (s *Store) decodeDecisions(ids []string, rows []decisionRow, status string) ([]api.Decision, error) {
+	var err error
 	result := make([]api.Decision, 0, len(ids))
 	for {
 		for _, row := range rows {

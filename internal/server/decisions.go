@@ -171,17 +171,39 @@ func (s *Server) decisionReadOffLoop(req *api.Request) api.Response {
 		if err := req.DecodeParams(&p); err != nil {
 			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
 		}
-		ds, err := store.Decisions(p.Status)
+		var ds []api.Decision
+		var resolved map[string]string
+		if p.Brief && p.Status == "" {
+			ds, resolved, err = store.BriefDecisions()
+		} else {
+			ds, err = store.Decisions(p.Status)
+		}
 		if err != nil {
 			return decisionFailure(req.ID, err)
 		}
+		view := s.guardDecisionView(req.PeerPID)
+		var late []string
 		s.app.Do(func() {
-			view := s.guardDecisionView(req.PeerPID)
 			for i := range ds {
 				ds[i] = view(s.withLateDelivery(ds[i]))
 			}
+			for id := range resolved {
+				if s.withLateDelivery(api.Decision{DecisionID: id}).Delivery != nil {
+					late = append(late, id)
+				}
+			}
 		})
-		return api.Success(req.ID, api.DecisionListResult{Type: "decision_list", Decisions: ds})
+		// The store does not know these deliveries, so it left the records out.
+		for _, id := range late {
+			d, err := store.Decision(id)
+			if err != nil {
+				return decisionFailure(req.ID, err)
+			}
+			s.app.Do(func() { d = view(s.withLateDelivery(d)) })
+			ds = append(ds, d)
+			delete(resolved, id)
+		}
+		return api.Success(req.ID, api.DecisionListResult{Type: "decision_list", Decisions: ds, Resolved: resolved})
 	}
 	var p api.DecisionTargetParams
 	if err := req.DecodeParams(&p); err != nil {
