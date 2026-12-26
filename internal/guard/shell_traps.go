@@ -212,7 +212,7 @@ func knownTrapCall(i Input) bool {
 // other form, value or shell is judged as it is written.
 const bashPinTrap = `_ikesu_guard_pin_trap() {
  # The caller's _ikesu_guard_judged gets the line to judge.
- local _ikesu_guard_pin_name="${1#"trap 'rm -rf -- \"\$"}" _ikesu_guard_pin_value _ikesu_guard_pin_ref
+ local _ikesu_guard_pin_name="${1#"trap 'rm -rf -- \"\$"}" _ikesu_guard_pin_value _ikesu_guard_pin_ref _ikesu_guard_pin_slash=/
  _ikesu_guard_pin_name="${_ikesu_guard_pin_name%"\"' EXIT"}"
  [[ $1 == "trap 'rm -rf -- \"\$$_ikesu_guard_pin_name\"' EXIT" ]] || return 0
  case "$_ikesu_guard_pin_name" in ''|[0-9]*|*[!A-Za-z0-9_]*|_ikesu_*) return 0;; esac
@@ -225,6 +225,11 @@ const bashPinTrap = `_ikesu_guard_pin_trap() {
  case "$_ikesu_guard_pin_value" in /tmp/*|/private/tmp/*|/var/folders/*/*/T/*|/private/var/folders/*/*/T/*) ;; *) return 0;; esac
  case "${_ikesu_guard_pin_value##*/}" in ?*.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]*) ;; *) return 0;; esac
  [[ -d $_ikesu_guard_pin_value && ! -L $_ikesu_guard_pin_value && -O $_ikesu_guard_pin_value ]] || return 0
+ # A link on the way could lead out of the temporary folder. Only macOS's own
+ # /tmp and /var, which are links into /private, may differ.
+ _ikesu_guard_pin_ref="${_ikesu_guard_pin_value//"$_ikesu_guard_pin_slash$_ikesu_guard_pin_slash"/$_ikesu_guard_pin_slash}"
+ _ikesu_guard_pin_ref="${_ikesu_guard_pin_ref%/*}"
+ case "$(builtin cd -P -- "$_ikesu_guard_pin_ref" 2>/dev/null && builtin pwd -P)" in "$_ikesu_guard_pin_ref"|"/private$_ikesu_guard_pin_ref") ;; *) return 0;; esac
  _ikesu_guard_pin_ref="_ikesu_guard_trap_pin_$_ikesu_guard_pin_name"
  if [[ -z ${!_ikesu_guard_pin_ref+x} ]]; then
   builtin printf -v "$_ikesu_guard_pin_ref" '%s' "$_ikesu_guard_pin_value"

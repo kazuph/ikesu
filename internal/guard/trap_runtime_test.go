@@ -315,8 +315,10 @@ func TestBashRuntimeCleanupTrapFixed(t *testing.T) {
 			return err == nil
 		}
 		for name, script := range map[string]string{
-			"top":         temp + trap + "exit 7\n",
-			"nounset":     "set -euo pipefail\n" + temp + trap + "exit 7\n",
+			"top":     temp + trap + "exit 7\n",
+			"nounset": "set -euo pipefail\n" + temp + trap + "exit 7\n",
+			// TMPDIR ends with a slash on macOS, so premerge's path has two.
+			"two-slashes": strings.Replace(temp, "BASE/", "BASE//", 1) + trap + "exit 7\n",
 			"in-subshell": "work() (\n" + temp + trap + "exit 7\n)\nwork\nexit $?\n",
 			"listing":     temp + trap + "[[ $(trap -p EXIT) == \"trap -- 'rm -rf -- \\\"\\$D\\\"' EXIT\" ]] || exit 9\nexit 7\n",
 		} {
@@ -365,18 +367,21 @@ func TestBashRuntimeCleanupTrapFixed(t *testing.T) {
 		})
 		// Everything else is asked, as before.
 		for name, script := range map[string]string{
-			"unset":          "unset D\n" + trap,
-			"empty":          "D=\n" + trap,
-			"home":           "D=$HOME\n" + trap,
-			"root":           "D=/\n" + trap,
-			"tmp":            "D=/tmp\n" + trap,
-			"plain-name":     "D=BASE/folder\nmkdir \"$D\"\n" + trap,
-			"parent":         "D=BASE/x/../keep.AbC123\nmkdir BASE/x\n" + trap,
-			"space":          "D='BASE/a b.AbC123'\nmkdir \"$D\"\n" + trap,
-			"glob":           "D='BASE/*.AbC123'\n" + trap,
-			"missing":        "D=BASE/gone.AbC123\n" + trap,
-			"file":           "D=BASE/file.AbC123\n: > \"$D\"\n" + trap,
-			"link":           "D=BASE/link.AbC123\nln -s \"$HOME\" \"$D\"\n" + trap,
+			"unset":           "unset D\n" + trap,
+			"empty":           "D=\n" + trap,
+			"home":            "D=$HOME\n" + trap,
+			"root":            "D=/\n" + trap,
+			"tmp":             "D=/tmp\n" + trap,
+			"plain-name":      "D=BASE/folder\nmkdir \"$D\"\n" + trap,
+			"parent":          "D=BASE/x/../keep.AbC123\nmkdir BASE/x\n" + trap,
+			"space":           "D='BASE/a b.AbC123'\nmkdir \"$D\"\n" + trap,
+			"glob":            "D='BASE/*.AbC123'\n" + trap,
+			"missing":         "D=BASE/gone.AbC123\n" + trap,
+			"file":            "D=BASE/file.AbC123\n: > \"$D\"\n" + trap,
+			"link":            "D=BASE/link.AbC123\nln -s \"$HOME\" \"$D\"\n" + trap,
+			"link-on-the-way": "ln -s " + quote(wd) + " BASE/link\nD=BASE/link/" + filepath.Base(outside) + "\n" + trap,
+			// The judge follows the link above by itself; only the hook asks here.
+			"link-inside":    "mkdir -p BASE/real/x.AbC123\nln -s BASE/real BASE/link\nD=BASE/link/x.AbC123\n" + trap,
 			"outside-temp":   "D=" + quote(outside) + "\n" + trap,
 			"unquoted":       temp + "trap 'rm -rf -- $D' EXIT\n",
 			"indirect":       temp + "V=D\ntrap 'rm -rf -- \"${!V}\"' EXIT\n",
