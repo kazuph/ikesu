@@ -31,6 +31,9 @@ func TestUpgradeKeepsKeysTypedMeanwhile(t *testing.T) {
 
 // It takes about seven seconds: the typing goes on for a second after two real
 // handoffs, or after a build of the next version, a handoff and a client restart.
+// typeThroughHandoffs takes about seven seconds: the typing goes on for a second
+// after two real handoffs, or after a build of the next version, a handoff and a
+// client restart.
 func typeThroughHandoffs(t *testing.T, servers ...string) {
 	t.Helper()
 	s := startEnv(t, nil)
