@@ -667,7 +667,7 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 		m.fail(event.id, errors.New("server exited"))
 	case "input_hold":
 		if e.hold == nil { // else the server is replaced again before it got the keys
-			e.hold = newInputHold()
+			e.beginHold()
 		}
 		e.hold.restarted = false
 		if err := e.connection.enqueue(msg{Type: endpoint.InputHeldMessage}); err != nil {
@@ -686,7 +686,7 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 		if e.hold != nil {
 			e.hold.answered(message)
 		} else { // an older server: it may have left keys unread
-			e.hold = newInputHold()
+			e.beginHold()
 			m.notify(endpoint.HeldInputLost)
 		}
 		e.hold.restarted = true

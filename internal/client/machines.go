@@ -67,9 +67,8 @@ type managedEndpoint struct {
 	upgradePending           bool
 	upgradeRetryAt           time.Time
 	hold                     *inputHold
+	holds                    int    // how many began
 	shownPane                int    // plainPane of the last frame written
-	pasteAttempt             uint64 // the connection and the hold when the paste began
-	pasteHold                *inputHold
 	heldSent                 uint64 // the last held key sent after a replacement
 }
 
@@ -104,6 +103,7 @@ type pendingMachine struct {
 }
 
 type machineClient struct {
+	pasteAt            [4]any // the machine, its connection and its hold when the paste began
 	playing            map[int]bool
 	runawayOpen        runawaySelection
 	runawayInspect     runawaySelection
@@ -612,6 +612,10 @@ func (m *machineClient) advance(now time.Time) {
 	for id, e := range m.endpoints {
 		if e.hold != nil && !now.Before(e.hold.expires) {
 			m.holdDisconnected(e, true)
+			if e.restarting { // later keys are lost too, and it is said
+				e.beginHold()
+				e.hold.restarted, e.hold.pane = true, -1
+			}
 		}
 		if e.autoDisconnected {
 			continue

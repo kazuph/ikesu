@@ -1,6 +1,7 @@
 package client
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -320,8 +321,9 @@ func TestHeldKeysDoNotFollowAProfileToAnotherServer(t *testing.T) {
 				t.Fatal(err)
 			}
 			e.shownPane = 7 // the other server shows its own pane 7
-			if err := m.input(input.Event{Kind: input.KindPaste, Text: "p"}); !errors.Is(err, errInputLost) {
-				t.Fatalf("a paste that began on the first server: %v", err)
+			m.notice = ""
+			if err := m.input(input.Event{Kind: input.KindPaste, Text: "p"}); err != nil || m.notice != endpoint.HeldInputLost {
+				t.Fatalf("a paste that began on the first server: %v, notice %q", err, m.notice)
 			}
 			if got := sentOn(t, other); got != "" {
 				t.Fatalf("the other server got %q", got)
@@ -395,8 +397,9 @@ func TestAPasteAcrossAReplacementIsDropped(t *testing.T) {
 				}
 				if n == to {
 					// Within one phase the paste is whole.
-					if err := m.input(end); (err == nil) != (from == to) || err != nil && !errors.Is(err, errInputLost) {
-						t.Fatalf("began in phase %d, ended in %d: %v", from, to, err)
+					m.notice = ""
+					if err := m.input(end); err != nil || (m.notice == "") != (from == to) {
+						t.Fatalf("began in phase %d, ended in %d: %v, notice %q", from, to, err, m.notice)
 					}
 				}
 				if n < len(steps) {
@@ -436,6 +439,7 @@ func TestAnExpiredHoldEnds(t *testing.T) {
 	message(msg{Type: "restart", InputHeld: true, TargetPane: 7})
 	m.notice = ""
 	typeKeys(t, m, "a")
+	e.restarting = false // as for a remote machine
 	m.advance(e.hold.expires)
 	if e.hold != nil || m.notice != endpoint.HeldInputLost {
 		t.Fatalf("hold %+v, notice %q", e.hold, m.notice)
@@ -453,7 +457,7 @@ func TestAnExpiredHoldEnds(t *testing.T) {
 
 func TestClientUpgradeWaitsForHeldKeys(t *testing.T) {
 	m, reader, _ := upgradeInputFixture(t)
-	m.endpoints["local"].hold = newInputHold()
+	m.endpoints["local"].beginHold()
 	incoming := make(chan input.Event)
 	close(incoming)
 	var wait upgradeWait
@@ -487,5 +491,131 @@ func TestClientUpgradeWaitsForAHoldThatBeginsMeanwhile(t *testing.T) {
 	var wait upgradeWait
 	if err := m.prepareUpgrade(t.Context(), reader, incoming); !errors.As(err, &wait) {
 		t.Fatalf("the client leaves in the middle of a handoff: %v", err)
+	}
+}
+
+// The machine on the screen changes in the middle of a paste, after an earlier
+// whole paste into the one that is shown then.
+func TestAPasteDoesNotFollowTheScreenToAnotherMachine(t *testing.T) {
+	m, e, _ := holdFixture(t)
+	typeKeys(t, m, "\x1b[200~whole\x1b[201~")
+	remote := &managedEndpoint{attempt: e.attempt, snapshot: e.snapshot}
+	reconnected(remote)
+	m.endpoints["remote"] = remote
+	m.active = "remote"
+	if err := m.input(input.Event{Kind: input.KindUnknown, Raw: []byte("\x1b[200~")}); err != nil {
+		t.Fatal(err)
+	}
+	m.active = "local"
+	if err := m.input(input.Event{Kind: input.KindPaste, Text: "remote text"}); err != nil {
+		t.Fatal(err)
+	}
+	typeKeys(t, m, "a")
+	if got := sentOn(t, e.connection) + sentOn(t, remote.connection); got != "\x1b[200~whole\x1b[201~ a" || m.notice != endpoint.HeldInputLost {
+		t.Fatalf("sent %q, notice %q", got, m.notice)
+	}
+}
+
+// A handoff that begins and fails during a paste is a gap in it as well.
+func TestAPasteAcrossAFailedHandoffIsDropped(t *testing.T) {
+	m, e, message := holdFixture(t)
+	if err := m.input(input.Event{Kind: input.KindUnknown, Raw: []byte("\x1b[200~")}); err != nil {
+		t.Fatal(err)
+	}
+	message(msg{Type: "input_hold"})
+	message(msg{Type: "input_resume", InputHeld: true, TargetPane: 7})
+	if err := m.input(input.Event{Kind: input.KindPaste, Text: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := sentOn(t, e.connection); got != "input_held" || m.notice != endpoint.HeldInputLost {
+		t.Fatalf("sent %q, notice %q", got, m.notice)
+	}
+}
+
+// The server stays away for longer than the limit: keys typed after it are
+// lost, but not silently.
+func TestKeysTypedAfterTheLimitAreMissedAloud(t *testing.T) {
+	m, e, message := holdFixture(t)
+	message(msg{Type: "restart", InputHeld: true, TargetPane: 7})
+	m.advance(e.hold.expires)
+	if m.notice == endpoint.HeldInputLost {
+		t.Fatal("nothing was typed yet")
+	}
+	typeKeys(t, m, "a")
+	next := reconnected(e)
+	if err := m.endHold("local"); err != nil {
+		t.Fatal(err)
+	}
+	if got := sentOn(t, next); got != "" || m.notice != endpoint.HeldInputLost {
+		t.Fatalf("sent %q, notice %q", got, m.notice)
+	}
+}
+
+// The connection breaks at the moment the display may type again.
+func TestHeldKeysThatCannotBeSentAreMissedAloud(t *testing.T) {
+	m, e, message := holdFixture(t)
+	message(msg{Type: "input_hold"})
+	typeKeys(t, m, "a")
+	e.connection.writeErr = errors.New("closed")
+	message(msg{Type: "input_resume", InputHeld: true, TargetPane: 7})
+	if m.notice != endpoint.HeldInputLost || e.hold != nil {
+		t.Fatalf("notice %q, hold %+v", m.notice, e.hold)
+	}
+}
+
+// The upgrade finds a paste that may not be sent among other keys: those are
+// sent, and the next client says that something is missing.
+func TestClientUpgradeSendsTheKeysAfterADroppedPaste(t *testing.T) {
+	m, reader, sent := upgradeInputFixture(t)
+	if err := m.input(input.Event{Kind: input.KindUnknown, Raw: []byte("\x1b[200~")}); err != nil {
+		t.Fatal(err)
+	}
+	m.endpoints["local"].attempt++
+	incoming := make(chan input.Event)
+	close(incoming)
+	reader.unsent = []input.Event{{Kind: input.KindPaste, Text: "p"}, typedKey("a"), typedKey("b")}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond) // no writer here: the queue stays
+	defer cancel()
+	err := m.prepareUpgrade(ctx, reader, incoming)
+	if got := sent(); !errors.Is(err, context.DeadlineExceeded) || got != "ab" || len(m.held) != 0 {
+		t.Fatalf("%v: sent %q, left %+v", err, got, m.held)
+	}
+	if dropped := m.settings.upgrade.state.Dropped; !strings.Contains(dropped, inputUnconfirmed) {
+		t.Fatalf("the next client is told %q", dropped)
+	}
+}
+
+// Beyond the limit nothing is kept in memory.
+func TestTooMuchHeldInputIsNotKept(t *testing.T) {
+	m, e, message := holdFixture(t)
+	message(msg{Type: "input_hold"})
+	big := "\x1b[200~" + strings.Repeat("x", inputHoldBytes/2) + "\x1b[201~"
+	for range 5 {
+		typeKeys(t, m, big)
+	}
+	if len(e.hold.items) != 0 || !e.hold.lost {
+		t.Fatalf("%d items kept", len(e.hold.items))
+	}
+	message(msg{Type: "input_resume", InputHeld: true, TargetPane: 7})
+	if got := sentOn(t, e.connection); got != "input_held" || m.notice != endpoint.HeldInputLost {
+		t.Fatalf("sent %q, notice %q", got, m.notice)
+	}
+}
+
+// One server would have put the keys in another pane than the next one.
+func TestTwoServersThatNameDifferentPanesGetNothing(t *testing.T) {
+	m, e, message := holdFixture(t)
+	message(msg{Type: "input_hold"})
+	typeKeys(t, m, "a")
+	message(msg{Type: "restart", InputHeld: true, TargetPane: 8})
+	reconnected(e)
+	message(msg{Type: "input_hold"})
+	message(msg{Type: "restart", InputHeld: true, TargetPane: 7})
+	next := reconnected(e)
+	if err := m.endHold("local"); err != nil {
+		t.Fatal(err)
+	}
+	if got := sentOn(t, next); got != "" || m.notice != endpoint.HeldInputLost {
+		t.Fatalf("sent %q, notice %q", got, m.notice)
 	}
 }

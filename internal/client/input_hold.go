@@ -28,12 +28,16 @@ type inputHold struct {
 	items     []clipboardItem
 }
 
-func newInputHold() *inputHold { return &inputHold{expires: time.Now().Add(inputHoldLimit)} }
+func (e *managedEndpoint) beginHold() {
+	e.holds, e.hold = e.holds+1, &inputHold{expires: time.Now().Add(inputHoldLimit)}
+}
 
-// answered takes what the server says about the keys before the hold.
+// answered takes what the server says about the keys before the hold. Two in a
+// row that name different panes: nobody knows.
 func (h *inputHold) answered(message msg) {
 	if h != nil {
-		h.lost, h.pane = h.lost || !message.InputHeld, cmp.Or(message.TargetPane, -1)
+		pane := cmp.Or(message.TargetPane, -1)
+		h.lost, h.pane = h.lost || !message.InputHeld || h.pane != 0 && h.pane != pane, pane
 	}
 }
 
@@ -55,7 +59,9 @@ func (e *managedEndpoint) holdInput(item clipboardItem) bool {
 	item.data, item.pane = bytes.Clone(item.data), e.shownPane
 	e.hold.size += len(item.data)
 	e.hold.items = append(e.hold.items, item)
-	e.hold.lost = e.hold.lost || e.hold.size > inputHoldBytes
+	if e.hold.lost = e.hold.lost || e.hold.size > inputHoldBytes; e.hold.lost {
+		e.hold.items = nil
+	}
 	return true
 }
 
@@ -88,8 +94,10 @@ func (m *machineClient) endHold(id string) (err error) {
 			err = m.sendHeld(e, h.items[i])
 		}
 	}
+	if err != nil {
+		m.notify(endpoint.HeldInputLost)
+	}
 	if errors.Is(err, errInputLost) {
-		m.notify(err.Error())
 		return nil
 	}
 	return err
