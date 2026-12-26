@@ -31,11 +31,13 @@ type managedEndpoint struct {
 	snapshotFromPreviousEndpoint bool
 
 	runawayAlerts    []endpoint.RunawayAlert
+	resources        machineResources
 	oyagoiProjection *oyagoiProjection
 	oyagoiCheck      *oyagoiSelection
 	guardApproval    approvalState
 	approvalInput    map[string]time.Time
 	approvalPrefix   bool
+	prefixInput      uint64 // the input number of that prefix key
 	processedInput   uint64
 	inputOrder       *inputOrder // numbering of keys across this endpoint's connections
 	selection        *paintedSelection
@@ -134,6 +136,7 @@ type machineClient struct {
 	localKeysOwners  []keyOwner
 
 	clientVersion     string
+	upgradeInputNoted bool // the log says why the upgrade waits
 	failedUpgrades    map[upgradeIdentity]bool
 	trace             *latency.Trace
 	drawSeq, probeSeq uint64
@@ -274,7 +277,9 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 		}
 		if state.Rollback {
 			m.failedUpgrades[state.Attempt] = true
-			m.notify("upgrade: " + state.Reason)
+			m.notify("upgrade: " + state.Reason + state.Dropped)
+		} else if state.Dropped != "" {
+			m.notify("upgrade" + state.Dropped)
 		}
 	}
 	// A new screen for the phone opens where the phone's last screen was.
@@ -404,6 +409,11 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 			}
 			if result, done := m.event(event); done {
 				if result == pumpUpgrade {
+					if readerState.pending.Load() && m.awaitUpgradeInput(readerState) {
+						m.settings.upgrade = nil // the reader goes on: a stop restarts a paste's timeout
+						m.deferUpgrade()
+						continue
+					}
 					stopInput()
 					ctx, cancel := context.WithTimeout(m.ctx, attachTimeout)
 					err := m.prepareUpgrade(ctx, readerState, inputEvents)
@@ -426,7 +436,6 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 						_ = m.paint()
 						continue
 					}
-					m.settings.upgrade.state.PendingInput = readerState.framer.PendingBytes()
 				}
 				return result
 			}
@@ -543,6 +552,7 @@ func (m *machineClient) nextDeadline() time.Time {
 			include(e.connection.remoteProbeAt)
 		}
 		include(e.retry.next)
+		include(m.resourcesDeadline(e))
 		include(e.upgradeRetryAt)
 		if id != "local" {
 			include(e.autoDisconnectDeadline(autoDisconnectAfter))

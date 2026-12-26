@@ -162,6 +162,9 @@ func ParseWithTextID(agent string, screen []string, textID string) *Prompt {
 	if first < 0 {
 		return nil
 	}
+	if agent == "claude" && inputBoxBelow(lines[first:]) {
+		return nil
+	}
 	start := 0
 	for i := 0; i < first; i++ {
 		if solidRule(lines[i]) {
@@ -512,6 +515,27 @@ func claudeAskCurrent(done []bool, rows []string) int {
 		return -1
 	}
 	return max(next, 0)
+}
+
+// inputBoxBelow reports Claude's message box under a numbered list: a line
+// starting with the cursor between two rules. A question takes the place of
+// that box, so the list above it is part of a finished reply.
+func inputBoxBelow(lines []string) bool {
+	for i := 1; i+1 < len(lines); i++ {
+		if !solidRule(lines[i-1]) || !strings.HasPrefix(strings.TrimSpace(lines[i]), "❯") || numbered.MatchString(lines[i]) {
+			continue
+		}
+		// A message being written can take several lines.
+		for _, line := range lines[i+1:] {
+			if numbered.MatchString(line) {
+				break
+			}
+			if solidRule(line) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func solidRule(s string) bool {

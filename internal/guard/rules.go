@@ -69,22 +69,6 @@ type Input struct {
 	runtimeLine       bool
 	trapRegistration  bool
 	trapBody          bool
-	// TrapText says the line is a trap text about to run. FunctionNames and
-	// FunctionBodies list the shell's own functions (declare -F and -f) for a
-	// line that may register or run a trap. Bash's hook passes all three as
-	// arguments: a script can preset, or make read-only, any variable.
-	TrapText       bool   `json:"-"`
-	FunctionNames  string `json:"-"`
-	FunctionBodies string `json:"-"`
-	trapFunctions  map[string]string
-	// TrapDeferred is set when a trap was let through on its current values, so
-	// the shell must have the text judged again right before it runs.
-	TrapDeferred *bool `json:"-"`
-	// TrapUnsteady is set when the line registers a trap that may change values.
-	// HasDeferredTrap and HasUnsteadyTrap say the shell registered one before.
-	TrapUnsteady    *bool `json:"-"`
-	HasDeferredTrap bool  `json:"-"`
-	HasUnsteadyTrap bool  `json:"-"`
 	// ClaudeRoot returns the settings folder of the Claude Code process that is
 	// running this guard ("" when there is none). A line can change its own
 	// CLAUDE_CONFIG_DIR and HOME, so they do not say which settings are Claude's.
@@ -123,6 +107,7 @@ type Input struct {
 	dangerLine           string // RawLine with confirmed local AWS calls blanked for danger words.
 	callOffset           int    // lineCommands が解析した文字列の中での、この命令の位置（表示用の行の割り当て専用）
 	judgement            *lineJudgement
+	variableScope        *variableScope    // 承認画面に変数の中身を出すための写し（表示専用。判定には使わない）
 	TriggerCommand       string            `json:"-"` // Display only; never used by policy or approval keys.
 	CwdUncertain         bool              `json:"-"`
 	AuthorizationEnv     map[string]string `json:"-"`

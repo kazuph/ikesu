@@ -57,6 +57,27 @@ func (e *Emulator) handlePrint(r rune) {
 	e.grapheme = utf8.AppendRune(e.grapheme, r)
 }
 
+// joinsNextCharacter reports whether the buffered text ends in a character that
+// takes any next one into its cluster, even the replacement for a broken one:
+// a Prepend, such as an Arabic number sign.
+func (e *Emulator) joinsNextCharacter() bool {
+	if len(e.grapheme) == 1 {
+		return false // ASCII
+	}
+	rest := utf8.AppendRune(e.grapheme, utf8.RuneError)
+	for len(rest) > utf8.RuneLen(utf8.RuneError) {
+		cluster, _ := ansi.FirstGraphemeCluster(rest, ansi.GraphemeWidth)
+		if len(cluster) == 0 {
+			return false
+		}
+		if len(cluster) == len(rest) {
+			return true
+		}
+		rest = rest[len(cluster):]
+	}
+	return false
+}
+
 // flushGrapheme flushes the current grapheme buffer, if any, and handles the
 // grapheme as a single unit.
 func (e *Emulator) flushGrapheme() {

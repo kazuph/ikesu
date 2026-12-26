@@ -18,15 +18,17 @@ import (
 type AskRecord struct {
 	SpaceGrants     []api.GuardSpaceGrant `json:"space_grants,omitempty"`
 	SpaceGrantHours int                   `json:"space_grant_hours,omitempty"`
-	Impact          string                `json:"impact,omitempty"`
-	TS              string                `json:"ts"`
-	TSEpoch         int64                 `json:"ts_epoch"`
-	DecisionID      string                `json:"decision_id,omitempty"`
-	Rule            string                `json:"rule"`
-	Reason          string                `json:"reason,omitempty"`
-	Command         string                `json:"command"`
-	Units           []AskUnit             `json:"units,omitempty"`
-	Cwd             string                `json:"cwd,omitempty"`
+	// 1時間より短い許可の長さ（分）。
+	SpaceGrantMinutes int       `json:"space_grant_minutes,omitempty"`
+	Impact            string    `json:"impact,omitempty"`
+	TS                string    `json:"ts"`
+	TSEpoch           int64     `json:"ts_epoch"`
+	DecisionID        string    `json:"decision_id,omitempty"`
+	Rule              string    `json:"rule"`
+	Reason            string    `json:"reason,omitempty"`
+	Command           string    `json:"command"`
+	Units             []AskUnit `json:"units,omitempty"`
+	Cwd               string    `json:"cwd,omitempty"`
 	// Repo は cwd を含むリポジトリ。リポジトリの外なら空で、この版からは空でも項目を書く。
 	Repo       string `json:"repo"`
 	PaneID     string `json:"pane_id,omitempty"`
@@ -206,7 +208,7 @@ func recordAsk(root string, i Input, m Marker, v Verdict, via, command, outcome 
 	now := time.Now()
 	r := AskRecord{
 		TS: now.UTC().Format(time.RFC3339), TSEpoch: now.Unix(),
-		Rule: v.Rule, Reason: i.redact(v.Reason), Command: truncateRunes(i.redact(command), 4000),
+		Rule: v.Rule, Reason: i.redact(i.hideSecretVariables(v.Reason)), Command: truncateRunes(i.redact(command), 4000),
 		Units: askUnits(i.commandUnits(command)),
 		Cwd:   i.redact(i.Cwd), Repo: i.redact(repoOf(i.Cwd)),
 		PaneID: m.Pane, Workspace: m.Workspace, Agent: m.Agent, Via: via, Outcome: outcome,
@@ -214,11 +216,11 @@ func recordAsk(root string, i Input, m Marker, v Verdict, via, command, outcome 
 		Tier:   v.Tier, Dest: v.Dest, TierRule: v.TierRule,
 		RequestReason: truncateRunes(i.redact(requestReason(i)), requestReasonLimit),
 		AskedHuman:    boolPtr(askedHumanOutcome(outcome) && d != nil && d.DecisionID != ""),
-		Detail:        truncateRunes(i.redact(detail), 1000),
+		Detail:        truncateRunes(i.redact(i.hideSecretVariables(detail)), 1000),
 	}
 	switch outcome {
 	case OutcomeSpaceGrantAllow:
-		r.AllowedBy, r.SpaceGrants, r.Impact = v.AllowedBy, v.spaceGrants, truncateRunes(i.redact(v.spaceImpact), 2000)
+		r.AllowedBy, r.SpaceGrants, r.Impact = v.AllowedBy, v.spaceGrants, truncateRunes(i.redact(i.hideSecretLines(v.spaceImpact)), 2000)
 	case OutcomeL1Allow:
 		r.AllowedBy = "l1-default"
 	case OutcomeApprove, OutcomeDayAllow:

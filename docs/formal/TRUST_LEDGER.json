@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "71e91a4b7bf14a709ac0af533d8628675486b6b2b36d9af982ccaf4e6ca4ed2c",
+      "sha256": "9d1390e9103b275500ad0192762d3f6d916065ba2857e76eab4a3a00c2270411",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -359,6 +359,7 @@
         "third_party/vt/reflow_stream_test.go",
         "third_party/vt/repeat_bound_test.go",
         "third_party/vt/repeat_multibyte_test.go",
+        "third_party/vt/resize_hidden_test.go",
         "third_party/vt/runtime_ascii.go",
         "third_party/vt/runtime_ascii_alias_legacy_test.go",
         "third_party/vt/runtime_ascii_flat.go",
@@ -398,6 +399,7 @@
         "third_party/vt/scrollback_styled_contract_test.go",
         "third_party/vt/scrollback_test.go",
         "third_party/vt/terminal.go",
+        "third_party/vt/testdata/fuzz/FuzzEmulatorChunking/4efe4407ac537b81",
         "third_party/vt/utf8.go",
         "third_party/vt/utf8_run_flat.go",
         "third_party/vt/utf8_run_legacy.go",
@@ -449,7 +451,7 @@
       ]
     },
     "file_hashes": {
-      ".github/workflows/ci.yml": "c87fa333056545482619ea7f86a370fb2740e3eaf824c3c50b6ce4a245b846f6",
+      ".github/workflows/ci.yml": "8c1f486217390843240c77a5fe749767cf6d4f8917394fdcd3d31ea4f68ad74a",
       ".golangci.yml": "8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0",
       "docs/formal/lean/Audit.lean": "f64f877493d67b988b9d37e8f35d81f0544f0c07174bc512251fbedb9a901949",
       "docs/formal/lean/IkesuLayout.lean": "9f0a209d249a66d8e6f047a209ffaad1b98f7c7b7d2bfd41be13cc6f7fd77128",
@@ -472,7 +474,7 @@
       "go.mod": "d4b54270f338bfd779015d12a7e46bbef7458c52e8b9f649e78c639492173b02",
       "go.sum": "d7df7ee2753ddf6b148b3d2bcabf1332fb58d7fbf51799fc2805006339c2edf7",
       "scripts/assure.sh": "305db196e75f0211852a44a3d55c705b646fa8af491edb49656aa7447a3ff8b4",
-      "scripts/test-go.py": "62de7ac0ee77a71bb85dd6c6ae050ba801c88a1edc47c2d81ae27c7878989bdf",
+      "scripts/test-go.py": "f8f948e1009c2cf32ca79fe65c009bd5f7d0fadccbfd7c33b6fe5f772bf35f66",
       "tools/assure/go.mod": "251ff8c717a725160e85716cb428102597d179049114d05d0d3e23ad3d38b825",
       "tools/assure/go.sum": "08717fa3d648dbf05ce81bd0fe6e307b4555056689bf9e136221d5bd46146061"
     },
@@ -491,6 +493,13 @@
       "decl": "",
       "ordinal": 0,
       "text": "b7435f0e31172836c581d7cc2e2d5267f60654036156f4d65ffa71d03c3e2d44"
+    },
+    {
+      "kind": "assembly",
+      "path": "internal/machinestat/stat_darwin.s",
+      "decl": "",
+      "ordinal": 0,
+      "text": "f6816dce8a01b5d4f4e64dc0a16629745ed8cb7cf47c93f463cad7e2d37a37b6"
     },
     {
       "kind": "cgo-directive",
@@ -533,6 +542,20 @@
       "decl": "(package)",
       "ordinal": 6,
       "text": "go:cgo_import_dynamic ikesu_approver_CFRelease CFRelease \"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation\""
+    },
+    {
+      "kind": "cgo-directive",
+      "path": "internal/machinestat/stat_darwin.go",
+      "decl": "(package)",
+      "ordinal": 1,
+      "text": "go:cgo_import_dynamic ikesu_machinestat_mach_host_self mach_host_self \"/usr/lib/libSystem.B.dylib\""
+    },
+    {
+      "kind": "cgo-directive",
+      "path": "internal/machinestat/stat_darwin.go",
+      "decl": "(package)",
+      "ordinal": 2,
+      "text": "go:cgo_import_dynamic ikesu_machinestat_host_statistics64 host_statistics64 \"/usr/lib/libSystem.B.dylib\""
     },
     {
       "kind": "golangci-exclusion",
@@ -743,6 +766,13 @@
       "decl": "syscall_syscall9",
       "ordinal": 1,
       "text": "go:linkname syscall_syscall9 syscall.syscall9"
+    },
+    {
+      "kind": "linkname",
+      "path": "internal/machinestat/stat_darwin.go",
+      "decl": "syscall_syscall6",
+      "ordinal": 1,
+      "text": "go:linkname syscall_syscall6 syscall.syscall6"
     },
     {
       "kind": "nolint",
@@ -1320,6 +1350,13 @@
     },
     {
       "kind": "unsafe-import",
+      "path": "internal/machinestat/stat_darwin.go",
+      "decl": "import",
+      "ordinal": 1,
+      "text": "\"unsafe\""
+    },
+    {
+      "kind": "unsafe-import",
       "path": "internal/monitor/process_darwin.go",
       "decl": "import",
       "ordinal": 1,
@@ -1548,6 +1585,20 @@
       "decl": "PeerIdentityOf",
       "ordinal": 4,
       "text": "unsafe.Sizeof SAFETY: 返却されたバイト数を固定長配列の実サイズと比較してから PID と世代を読む。\nerrno != 0 || size != uint32(unsafe.Sizeof(token)) || int(token[5]) != pid || token[7] == 0"
+    },
+    {
+      "kind": "unsafe-use",
+      "path": "internal/machinestat/stat_darwin.go",
+      "decl": "hostStatistics",
+      "ordinal": 1,
+      "text": "unsafe.Pointer SAFETY: a non-empty array whose length in 32-bit words is passed as count.\nstatus, _, _ := syscall_syscall6(hostStatistics64Addr, hostPort(), flavor, uintptr(unsafe.Pointer(\u0026words[0])), uintptr(unsafe.Pointer(\u0026count)), 0, 0)"
+    },
+    {
+      "kind": "unsafe-use",
+      "path": "internal/machinestat/stat_darwin.go",
+      "decl": "hostStatistics",
+      "ordinal": 2,
+      "text": "unsafe.Pointer SAFETY: a live uint32 the synchronous call reads and updates.\nstatus, _, _ := syscall_syscall6(hostStatistics64Addr, hostPort(), flavor, uintptr(unsafe.Pointer(\u0026words[0])), uintptr(unsafe.Pointer(\u0026count)), 0, 0)"
     },
     {
       "kind": "unsafe-use",
@@ -1943,7 +1994,7 @@
         "path": "internal/bridge/android/runtime.go",
         "decl": "Run",
         "ordinal": 1,
-        "text": "core.WriteDaemonInfo(cfg.StateDir, core.DaemonInfo{PID: os.Getpid(), Bridge: \"android\", Version: cfg.Version, Executable: exePath, StateDir: realStateDir})"
+        "text": "core.WriteDaemonInfo(cfg.StateDir, core.DaemonInfo{PID: os.Getpid(), Bridge: \"android\", Version: cfg.Version, Executable: exePath, StateDir: realStateDir, Started: time.Now().UnixMilli()})"
       },
       {
         "kind": "discarded-error",
@@ -2207,7 +2258,7 @@
       {
         "kind": "discarded-error",
         "path": "internal/bridge/core/daemon.go",
-        "decl": "LockHeld",
+        "decl": "LockState",
         "ordinal": 1,
         "text": "unix.Flock(int(f.Fd()), unix.LOCK_UN)"
       },
@@ -2741,7 +2792,7 @@
         "path": "internal/cli/decision_watch_catalog_test.go",
         "decl": "TestDecisionWatchAllMachinesFollowsCatalogOverSSH",
         "ordinal": 5,
-        "text": "reader.SetReadDeadline(time.Now().Add(5 * time.Second))"
+        "text": "reader.SetReadDeadline(time.Now().Add(eventLimit))"
       },
       {
         "kind": "discarded-error",
@@ -2844,16 +2895,37 @@
       {
         "kind": "discarded-error",
         "path": "internal/cli/upgrade_bridge.go",
-        "decl": "runner.startUpgradedBridge",
+        "decl": "runner.awaitUpgradedBridge",
+        "ordinal": 1,
+        "text": "os.Remove(filepath.Join(dir, bridgeRestartMarker))"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/cli/upgrade_bridge.go",
+        "decl": "runner.requestUpgradedBridge",
         "ordinal": 1,
         "text": "os.Remove(filepath.Join(dir, \"starting.json\"))"
       },
       {
         "kind": "discarded-error",
         "path": "internal/cli/upgrade_bridge.go",
-        "decl": "runner.startUpgradedBridge",
-        "ordinal": 2,
+        "decl": "runner.restartUpgradedBridge",
+        "ordinal": 1,
         "text": "os.Remove(filepath.Join(dir, bridgeRestartMarker))"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "launchTestBridge",
+        "ordinal": 1,
+        "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "launchTestBridge",
+        "ordinal": 2,
+        "text": "cmd.Process.Kill()"
       },
       {
         "kind": "discarded-error",
@@ -2986,14 +3058,14 @@
         "path": "internal/client/machine_connections.go",
         "decl": "machineClient.event",
         "ordinal": 13,
-        "text": "e.connection.enqueue(msg{Type: \"rendered\", Rendered: regions, FocusEpoch: e.epoch})"
+        "text": "m.paint()"
       },
       {
         "kind": "discarded-error",
         "path": "internal/client/machine_connections.go",
         "decl": "machineClient.event",
         "ordinal": 14,
-        "text": "m.paint()"
+        "text": "e.connection.enqueue(msg{Type: \"rendered\", Rendered: regions, FocusEpoch: e.epoch})"
       },
       {
         "kind": "discarded-error",
@@ -3007,14 +3079,14 @@
         "path": "internal/client/machine_connections.go",
         "decl": "machineClient.event",
         "ordinal": 16,
-        "text": "e.connection.enqueue(msg{Type: \"preferences_error\", Reason: err.Error()})"
+        "text": "m.paint()"
       },
       {
         "kind": "discarded-error",
         "path": "internal/client/machine_connections.go",
         "decl": "machineClient.event",
         "ordinal": 17,
-        "text": "m.paint()"
+        "text": "e.connection.enqueue(msg{Type: \"preferences_error\", Reason: err.Error()})"
       },
       {
         "kind": "discarded-error",
@@ -3049,6 +3121,13 @@
         "path": "internal/client/machine_connections.go",
         "decl": "machineClient.event",
         "ordinal": 21,
+        "text": "m.paint()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/client/machine_connections.go",
+        "decl": "machineClient.event",
+        "ordinal": 22,
         "text": "m.paint()"
       },
       {
@@ -3554,6 +3633,13 @@
         "decl": "undeterminedSeenRecently",
         "ordinal": 2,
         "text": "f.Truncate(0)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/guard/pipe_deadlock_test.go",
+        "decl": "runInGroup",
+        "ordinal": 1,
+        "text": "syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)"
       },
       {
         "kind": "discarded-error",
@@ -5547,6 +5633,13 @@
         "kind": "discarded-error",
         "path": "internal/server/server.go",
         "decl": "Server.attach",
+        "ordinal": 10,
+        "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_section_invalid\"})"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/server.go",
+        "decl": "Server.attach",
         "ordinal": 2,
         "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_action_unsupported: visibility\", Peer: s.endpointPeer})"
       },
@@ -5569,35 +5662,35 @@
         "path": "internal/server/server.go",
         "decl": "Server.attach",
         "ordinal": 5,
-        "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_preferences_invalid\"})"
+        "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_resources_invalid\"})"
       },
       {
         "kind": "discarded-error",
         "path": "internal/server/server.go",
         "decl": "Server.attach",
         "ordinal": 6,
-        "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_visibility_invalid: missing visible state\"})"
+        "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_preferences_invalid\"})"
       },
       {
         "kind": "discarded-error",
         "path": "internal/server/server.go",
         "decl": "Server.attach",
         "ordinal": 7,
-        "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_section_invalid\"})"
+        "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_visibility_invalid: missing visible state\"})"
       },
       {
         "kind": "discarded-error",
         "path": "internal/server/server.go",
         "decl": "Server.attach",
         "ordinal": 8,
-        "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_panel_invalid\"})"
+        "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_section_invalid\"})"
       },
       {
         "kind": "discarded-error",
         "path": "internal/server/server.go",
         "decl": "Server.attach",
         "ordinal": 9,
-        "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_section_invalid\"})"
+        "text": "c.send(clientMsg{Type: \"error\", Reason: \"endpoint_panel_invalid\"})"
       },
       {
         "kind": "discarded-error",
@@ -6924,6 +7017,13 @@
       },
       {
         "kind": "discarded-error",
+        "path": "tests/e2e/bridge_upgrade_test.go",
+        "decl": "TestBridgeRefreshReplacesBridgesOfAnOlderVersion",
+        "ordinal": 1,
+        "text": "syscall.Kill(info.PID, syscall.SIGTERM)"
+      },
+      {
+        "kind": "discarded-error",
         "path": "tests/e2e/cleanup_test.go",
         "decl": "session.stopServer",
         "ordinal": 1,
@@ -7152,6 +7252,13 @@
         "decl": "writeExitedGuardRequestAs",
         "ordinal": 1,
         "text": "in.Close()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "tests/e2e/guard_space_grants_test.go",
+        "decl": "TestConcurrentBridgeRefreshes",
+        "ordinal": 1,
+        "text": "syscall.Kill(info.PID, syscall.SIGTERM)"
       },
       {
         "kind": "discarded-error",
@@ -8095,6 +8202,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/bridge/core/core_test.go",
+        "decl": "TestBuildDialogSpecAndApprovalParsing",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(spec)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/bridge/core/rich.go",
         "decl": "validatePublicCandidate",
         "ordinal": 1,
@@ -8603,6 +8717,48 @@
         "decl": "upgradeLocal",
         "ordinal": 1,
         "text": "result 2 of os.Executable()"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge.go",
+        "decl": "runner.lastBridgeStop",
+        "ordinal": 1,
+        "text": "result 2 of filepath.Glob(filepath.Join(dispatch.JobLogDir(r.o.Session), \"*-\"+info.Bridge+\"-decisions.log\"))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge.go",
+        "decl": "runner.lastBridgeStop",
+        "ordinal": 2,
+        "text": "result 2 of f.Seek(0, io.SeekEnd)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge.go",
+        "decl": "runner.lastBridgeStop",
+        "ordinal": 3,
+        "text": "result 2 of f.ReadAt(tail[:], max(0, size-int64(len(tail))))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "TestBridgeRefreshSparesTheBridgeOfAnotherDirectory",
+        "ordinal": 3,
+        "text": "result 3 of guard.ApprovalProcess(info.PID)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "bridgeServer",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(api.Success(req.ID, result))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "bridgeServer",
+        "ordinal": 3,
+        "text": "result 2 of conn.Write(append(data, '\\n'))"
       },
       {
         "kind": "discarded-result",
@@ -9415,6 +9571,20 @@
         "decl": "TestCompareStatusesWindowsAndMalformed",
         "ordinal": 1,
         "text": "result 2 of json.Marshal(r)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/dangerous_grant_test.go",
+        "decl": "TestDangerousGrant",
+        "ordinal": 2,
+        "text": "result 3 of lineVerdict(Config{}, i, line)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/dangerous_grant_test.go",
+        "decl": "TestDangerousGrant",
+        "ordinal": 3,
+        "text": "result 3 of lineVerdict(Config{}, i, line)"
       },
       {
         "kind": "discarded-result",
@@ -10244,6 +10414,34 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/guard/shown_variables_test.go",
+        "decl": "TestVariablesDoNotChangeJudgement",
+        "ordinal": 2,
+        "text": "result 3 of lineVerdict(Config{}, i, line)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/shown_variables_test.go",
+        "decl": "TestVariablesDoNotChangeJudgement",
+        "ordinal": 3,
+        "text": "result 2 of json.Marshal(p)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/shown_variables_test.go",
+        "decl": "TestVariablesSecretValue",
+        "ordinal": 2,
+        "text": "result 2 of json.Marshal(p)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/shown_variables_test.go",
+        "decl": "TestVariablesUnknownValue",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(p)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/guard/space_grants_test.go",
         "decl": "TestGuardSpaceFirmlinkPaths",
         "ordinal": 2,
@@ -10489,6 +10687,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/guard/written_secrets_test.go",
+        "decl": "TestWrittenSecretsStayOutOfEverySurface",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(p)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/herdrimport/import_test.go",
         "decl": "TestExactSupplementAndConflict",
         "ordinal": 1,
@@ -10577,6 +10782,20 @@
         "decl": "TestManagedSSHPrivateConfigPreservesUserKeepaliveAndCleansUp",
         "ordinal": 1,
         "text": "result 2 of os.ReadFile(path)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/machinestat/stat_darwin.go",
+        "decl": "hostPort",
+        "ordinal": 2,
+        "text": "result 3 of syscall_syscall6(machHostSelfAddr, 0, 0, 0, 0, 0, 0)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/machinestat/stat_darwin.go",
+        "decl": "hostStatistics",
+        "ordinal": 2,
+        "text": "result 3 of syscall_syscall6(hostStatistics64Addr, hostPort(), flavor, uintptr(unsafe.Pointer(\u0026words[0])), uintptr(unsafe.Pointer(\u0026count)), 0, 0)"
       },
       {
         "kind": "discarded-result",
@@ -13611,6 +13830,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "tests/e2e/bridge_upgrade_test.go",
+        "decl": "TestBridgeRefreshReplacesBridgesOfAnOlderVersion",
+        "ordinal": 2,
+        "text": "result 2 of w.Write([]byte(`{\"ok\":true,\"user_id\":\"U0\",\"messages\":[]}`))"
+      },
+      {
+        "kind": "discarded-result",
         "path": "tests/e2e/cleanup_test.go",
         "decl": "session.stopServer",
         "ordinal": 2,
@@ -13846,6 +14072,13 @@
         "decl": "TestScriptFileDecisionWithRealSession",
         "ordinal": 2,
         "text": "result 2 of json.MarshalIndent(d, \"\", \"  \")"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "tests/e2e/guard_space_grants_test.go",
+        "decl": "TestConcurrentBridgeRefreshes",
+        "ordinal": 2,
+        "text": "result 2 of s.cli(\"run\", \"cancel\", manual.Job)"
       },
       {
         "kind": "discarded-result",
@@ -14208,7 +14441,7 @@
         "kind": "discarded-result",
         "path": "tests/guardmarker/claude_harness_test.go",
         "decl": "TestClaudeHarnessCommandsRunOutsideGuard",
-        "ordinal": 4,
+        "ordinal": 5,
         "text": "result 2 of os.ReadFile(logPath)"
       },
       {
@@ -14894,6 +15127,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/bridge/core/core_test.go",
+        "decl": "TestBuildDialogSpecAndApprovalParsing",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(spec)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/bridge/core/rich.go",
         "decl": "validatePublicCandidate",
         "ordinal": 1,
@@ -15402,6 +15642,48 @@
         "decl": "upgradeLocal",
         "ordinal": 1,
         "text": "result 2 of os.Executable()"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge.go",
+        "decl": "runner.lastBridgeStop",
+        "ordinal": 1,
+        "text": "result 2 of filepath.Glob(filepath.Join(dispatch.JobLogDir(r.o.Session), \"*-\"+info.Bridge+\"-decisions.log\"))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge.go",
+        "decl": "runner.lastBridgeStop",
+        "ordinal": 2,
+        "text": "result 2 of f.Seek(0, io.SeekEnd)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge.go",
+        "decl": "runner.lastBridgeStop",
+        "ordinal": 3,
+        "text": "result 2 of f.ReadAt(tail[:], max(0, size-int64(len(tail))))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "TestBridgeRefreshSparesTheBridgeOfAnotherDirectory",
+        "ordinal": 3,
+        "text": "result 3 of guard.ApprovalProcess(info.PID)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "bridgeServer",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(api.Success(req.ID, result))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "bridgeServer",
+        "ordinal": 3,
+        "text": "result 2 of conn.Write(append(data, '\\n'))"
       },
       {
         "kind": "discarded-result",
@@ -16207,6 +16489,20 @@
         "decl": "TestCompareStatusesWindowsAndMalformed",
         "ordinal": 1,
         "text": "result 2 of json.Marshal(r)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/dangerous_grant_test.go",
+        "decl": "TestDangerousGrant",
+        "ordinal": 2,
+        "text": "result 3 of lineVerdict(Config{}, i, line)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/dangerous_grant_test.go",
+        "decl": "TestDangerousGrant",
+        "ordinal": 3,
+        "text": "result 3 of lineVerdict(Config{}, i, line)"
       },
       {
         "kind": "discarded-result",
@@ -17036,6 +17332,34 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/guard/shown_variables_test.go",
+        "decl": "TestVariablesDoNotChangeJudgement",
+        "ordinal": 2,
+        "text": "result 3 of lineVerdict(Config{}, i, line)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/shown_variables_test.go",
+        "decl": "TestVariablesDoNotChangeJudgement",
+        "ordinal": 3,
+        "text": "result 2 of json.Marshal(p)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/shown_variables_test.go",
+        "decl": "TestVariablesSecretValue",
+        "ordinal": 2,
+        "text": "result 2 of json.Marshal(p)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/shown_variables_test.go",
+        "decl": "TestVariablesUnknownValue",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(p)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/guard/space_grants_test.go",
         "decl": "TestGuardSpaceFirmlinkPaths",
         "ordinal": 2,
@@ -17278,6 +17602,13 @@
         "decl": "TestCurlBodyOptionsAndAbbreviations",
         "ordinal": 2,
         "text": "result 3 of lineVerdict(Config{}, i, tc.line)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/written_secrets_test.go",
+        "decl": "TestWrittenSecretsStayOutOfEverySurface",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(p)"
       },
       {
         "kind": "discarded-result",
@@ -20417,6 +20748,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "tests/e2e/bridge_upgrade_test.go",
+        "decl": "TestBridgeRefreshReplacesBridgesOfAnOlderVersion",
+        "ordinal": 2,
+        "text": "result 2 of w.Write([]byte(`{\"ok\":true,\"user_id\":\"U0\",\"messages\":[]}`))"
+      },
+      {
+        "kind": "discarded-result",
         "path": "tests/e2e/cleanup_test.go",
         "decl": "session.stopServer",
         "ordinal": 2,
@@ -20575,6 +20913,13 @@
         "decl": "TestScriptFileDecisionWithRealSession",
         "ordinal": 2,
         "text": "result 2 of json.MarshalIndent(d, \"\", \"  \")"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "tests/e2e/guard_space_grants_test.go",
+        "decl": "TestConcurrentBridgeRefreshes",
+        "ordinal": 2,
+        "text": "result 2 of s.cli(\"run\", \"cancel\", manual.Job)"
       },
       {
         "kind": "discarded-result",
@@ -20937,7 +21282,7 @@
         "kind": "discarded-result",
         "path": "tests/guardmarker/claude_harness_test.go",
         "decl": "TestClaudeHarnessCommandsRunOutsideGuard",
-        "ordinal": 4,
+        "ordinal": 5,
         "text": "result 2 of os.ReadFile(logPath)"
       },
       {
@@ -21514,6 +21859,22 @@
       },
       {
         "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/machinestat",
+        "function": "cpuTicks",
+        "fingerprint": "3430fa889e46af9d",
+        "message": "may require checklocks annotation for Mutex, used with lock held 100% of the time",
+        "count": 2
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/machinestat",
+        "function": "cpuTicks",
+        "fingerprint": "f19ebb3dccd074c7",
+        "message": "may require checklocks annotation for Mutex, used with lock held 93% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/plugin",
         "function": "Engine",
         "fingerprint": "e687595ba8401d71",
@@ -21931,6 +22292,22 @@
       {
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "resourceState",
+        "fingerprint": "7ee0ec792d444aba",
+        "message": "may require checklocks annotation for send, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "resourceState",
+        "fingerprint": "fdd83048eb3f8a14",
+        "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
+        "count": 2
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
         "function": "sharedPeerPoller",
         "fingerprint": "bc6c859f174304d5",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
@@ -22211,6 +22588,30 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestAnswerViewLetsYouLeaveAndKeepsTheDraft",
+        "fingerprint": "47973468cbccc3e7",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `h.m.endpoints[...]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestAnswerViewLetsYouLeaveAndKeepsTheDraft",
+        "fingerprint": "842cd79236b0c276",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `guardApproval` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `h.m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 3 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestAnswerViewLetsYouLeaveAndKeepsTheDraft",
+        "fingerprint": "bdd05da78876bbfc",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `h.m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 5 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestApprovalReasonWrapKeepsWideCharactersInElevenCellPane",
         "fingerprint": "4c221b637e23df6a",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `DisplayPaneRects()` in position 0 - \u003c位置\u003e: result 0 of `DisplayPaneRects()` sliced into via the assignment(s): - `model.New(...)` to `app` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 4 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -22348,6 +22749,14 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestGuardApprovalFollowsRemoteMachineSelection",
+        "fingerprint": "1bc2181cec5be6c1",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `ActiveWorkspace()` in position 0 - \u003c位置\u003e: result 0 of `ActiveWorkspace()` accessed field `ID` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 18 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestGuardApprovalFollowsRemoteMachineSelection",
         "fingerprint": "6834ef47c878ce90",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `guardApproval` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `m.endpoints[...]` to `remote` at \u003c位置\u003e",
         "count": 1
@@ -22358,14 +22767,6 @@
         "function": "TestGuardApprovalFollowsRemoteMachineSelection",
         "fingerprint": "6e6e91ef8e6cca44",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `guardApproval` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/client",
-        "function": "TestGuardApprovalFollowsRemoteMachineSelection",
-        "fingerprint": "df8033c42a142d88",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `ActiveWorkspace()` in position 0 - \u003c位置\u003e: result 0 of `ActiveWorkspace()` accessed field `ID` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 16 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -22516,16 +22917,16 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestKoiClientPixelMouseZeroCellDropsAndResumes",
-        "fingerprint": "151452d8aef4e3a8",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Push()` in position 0 - \u003c位置\u003e: result 0 of `Push()` sliced into (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "fingerprint": "235d67d8023073ea",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `mouse`",
         "count": 1
       },
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestKoiClientPixelMouseZeroCellDropsAndResumes",
-        "fingerprint": "235d67d8023073ea",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `mouse`",
+        "fingerprint": "5cdfa3398f73061d",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Push()` in position 0 - \u003c位置\u003e: result 0 of `Push()` sliced into (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -22758,6 +23159,14 @@
         "function": "TestMachineReconnectHidesNewUntilFreshSnapshot",
         "fingerprint": "6d1b5a5dc0043589",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `attempt` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `m.endpoints[...]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestMachineResourcesAreMeasuredOnlyWhileDrawn",
+        "fingerprint": "0e2d7a4d5fcd40b0",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -23587,6 +23996,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestUpgradeForgetsAStaleInputFlag",
+        "fingerprint": "d771ccd1358a080b",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `paste` via the assignment(s): - `upgradeInputFixture(t)` to `m` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestViewActionNeedsTheServer",
         "fingerprint": "37aaefc0140ddf42",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `viewFixture(...)` to `m` at \u003c位置\u003e",
@@ -23750,6 +24167,14 @@
         "function": "TestWorkspaceSearchDoesNotOpenOverDialogOrWithoutBinding",
         "fingerprint": "9fcf403e692ac454",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `searchFixture(t)` to `m` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestWorkspaceSearchFindsPaneAndSpaceNumbers",
+        "fingerprint": "1ab97f8f404309a4",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `searchFixture(t)` to `m` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -24291,6 +24716,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.leavesApproval",
+        "fingerprint": "9240572ef384630f",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; passed as arg `e` to `leavesApproval()` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `h.m.endpoints[...]` to `e` at \u003c位置\u003e - \u003c位置\u003e: function parameter `e` accessed field `snapshot` (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 4
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.legacyLocal",
         "fingerprint": "35712bb40c9f20f8",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -24356,8 +24789,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.paint",
-        "fingerprint": "d1818ad0cf6c6528",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `guardApproval` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 9 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "d46c97b51918082b",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `guardApproval` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 8 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -25068,8 +25501,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "pumpMachines",
-        "fingerprint": "a3c8e6743e3acac6",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` accessed field `identity` via the assignment(s): - `nil` to `m.settings.upgrade` at \u003c位置\u003e, - `m.settings.upgrade` to `candidate` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "1c9e1384327d02a1",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` accessed field `identity` via the assignment(s): - `nil` to `m.settings.upgrade` at \u003c位置\u003e, - `m.settings.upgrade` to `candidate` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -25571,6 +26004,22 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/guard",
+        "function": "Input.knownPath",
+        "fingerprint": "273848cfc85a2d99",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `IsDir()` via the assignment(s): - `os.Stat(...)` to `info` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/guard",
+        "function": "Input.writtenPath",
+        "fingerprint": "982026f5ad500d59",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `IsDir()` via the assignment(s): - `os.Stat(...)` to `info` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/guard",
         "function": "TestApprovalKeysAndSuppression",
         "fingerprint": "5a545dae38a6458c",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `Mode()` via the assignment(s): - `os.Stat(f)` to `st` at \u003c位置\u003e",
@@ -25982,6 +26431,14 @@
         "function": "Tab.PaneRects",
         "fingerprint": "debfecddf0973233",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `TabRef()` in position 0 - \u003c位置\u003e: result 0 of `TabRef()` used as receiver to call `PaneRects()` - \u003c位置\u003e: read by method receiver `t` accessed field `Zoomed`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/render",
+        "function": "TestBusyGPUIsMarkedAlone",
+        "fingerprint": "7574d820202a9920",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `gpuItems()` in position 0 - \u003c位置\u003e: result 0 of `gpuItems()` sliced into",
         "count": 1
       },
       {
@@ -26788,8 +27245,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/screenprompt",
         "function": "ParseWithTextID",
-        "fingerprint": "6d9f640da27b7ef3",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `out` returned from `unglue()` in position 0 - \u003c位置\u003e: result 0 of `unglue()` sliced into via the assignment(s): - `unglue(...)` to `lines` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 11 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "d3c05b5d43bffa24",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `out` returned from `unglue()` in position 0 - \u003c位置\u003e: result 0 of `unglue()` sliced into via the assignment(s): - `unglue(...)` to `lines` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 12 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -27014,6 +27471,14 @@
         "function": "TestAPIPeerMonitoringSharesPoller",
         "fingerprint": "e85cdb0730516f2b",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `server` called `Close()`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "TestBrowserHandoffKeepsEachSpaceOpenState",
+        "fingerprint": "c8db940d59531a1d",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `handoffSnapshot()` in position 0 - \u003c位置\u003e: result 0 of `handoffSnapshot()` accessed field `WorkspaceURLs` via the assignment(s): - `hub.handoffSnapshot()` to `snap` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -28749,6 +29214,22 @@
       {
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "resourceState",
+        "fingerprint": "7ee0ec792d444aba",
+        "message": "may require checklocks annotation for send, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "resourceState",
+        "fingerprint": "fdd83048eb3f8a14",
+        "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
+        "count": 2
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
         "function": "sharedPeerPoller",
         "fingerprint": "bc6c859f174304d5",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
@@ -29029,6 +29510,30 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestAnswerViewLetsYouLeaveAndKeepsTheDraft",
+        "fingerprint": "47973468cbccc3e7",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `h.m.endpoints[...]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestAnswerViewLetsYouLeaveAndKeepsTheDraft",
+        "fingerprint": "842cd79236b0c276",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `guardApproval` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `h.m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 3 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestAnswerViewLetsYouLeaveAndKeepsTheDraft",
+        "fingerprint": "bdd05da78876bbfc",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `h.m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 5 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestApprovalReasonWrapKeepsWideCharactersInElevenCellPane",
         "fingerprint": "4c221b637e23df6a",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `DisplayPaneRects()` in position 0 - \u003c位置\u003e: result 0 of `DisplayPaneRects()` sliced into via the assignment(s): - `model.New(...)` to `app` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 4 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -29166,6 +29671,14 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestGuardApprovalFollowsRemoteMachineSelection",
+        "fingerprint": "1bc2181cec5be6c1",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `ActiveWorkspace()` in position 0 - \u003c位置\u003e: result 0 of `ActiveWorkspace()` accessed field `ID` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 18 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestGuardApprovalFollowsRemoteMachineSelection",
         "fingerprint": "6834ef47c878ce90",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `guardApproval` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `m.endpoints[...]` to `remote` at \u003c位置\u003e",
         "count": 1
@@ -29176,14 +29689,6 @@
         "function": "TestGuardApprovalFollowsRemoteMachineSelection",
         "fingerprint": "6e6e91ef8e6cca44",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `guardApproval` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/client",
-        "function": "TestGuardApprovalFollowsRemoteMachineSelection",
-        "fingerprint": "df8033c42a142d88",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `ActiveWorkspace()` in position 0 - \u003c位置\u003e: result 0 of `ActiveWorkspace()` accessed field `ID` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 16 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -29334,16 +29839,16 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestKoiClientPixelMouseZeroCellDropsAndResumes",
-        "fingerprint": "151452d8aef4e3a8",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Push()` in position 0 - \u003c位置\u003e: result 0 of `Push()` sliced into (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "fingerprint": "235d67d8023073ea",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `mouse`",
         "count": 1
       },
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestKoiClientPixelMouseZeroCellDropsAndResumes",
-        "fingerprint": "235d67d8023073ea",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `mouse`",
+        "fingerprint": "5cdfa3398f73061d",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Push()` in position 0 - \u003c位置\u003e: result 0 of `Push()` sliced into (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -29576,6 +30081,14 @@
         "function": "TestMachineReconnectHidesNewUntilFreshSnapshot",
         "fingerprint": "6d1b5a5dc0043589",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `attempt` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `m.endpoints[...]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestMachineResourcesAreMeasuredOnlyWhileDrawn",
+        "fingerprint": "0e2d7a4d5fcd40b0",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -30405,6 +30918,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestUpgradeForgetsAStaleInputFlag",
+        "fingerprint": "d771ccd1358a080b",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `paste` via the assignment(s): - `upgradeInputFixture(t)` to `m` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestViewActionNeedsTheServer",
         "fingerprint": "37aaefc0140ddf42",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `viewFixture(...)` to `m` at \u003c位置\u003e",
@@ -30568,6 +31089,14 @@
         "function": "TestWorkspaceSearchDoesNotOpenOverDialogOrWithoutBinding",
         "fingerprint": "9fcf403e692ac454",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `searchFixture(t)` to `m` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestWorkspaceSearchFindsPaneAndSpaceNumbers",
+        "fingerprint": "1ab97f8f404309a4",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `searchFixture(t)` to `m` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -31109,6 +31638,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.leavesApproval",
+        "fingerprint": "9240572ef384630f",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; passed as arg `e` to `leavesApproval()` via the assignment(s): - `newRightMachineHarness(t)` to `h` at \u003c位置\u003e, - `h.m.endpoints[...]` to `e` at \u003c位置\u003e - \u003c位置\u003e: function parameter `e` accessed field `snapshot` (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 4
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.legacyLocal",
         "fingerprint": "35712bb40c9f20f8",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -31174,8 +31711,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.paint",
-        "fingerprint": "d1818ad0cf6c6528",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `guardApproval` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 9 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "d46c97b51918082b",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `guardApproval` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 8 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -31886,8 +32423,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "pumpMachines",
-        "fingerprint": "a3c8e6743e3acac6",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` accessed field `identity` via the assignment(s): - `nil` to `m.settings.upgrade` at \u003c位置\u003e, - `m.settings.upgrade` to `candidate` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "1c9e1384327d02a1",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` accessed field `identity` via the assignment(s): - `nil` to `m.settings.upgrade` at \u003c位置\u003e, - `m.settings.upgrade` to `candidate` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -32397,6 +32934,22 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/guard",
+        "function": "Input.knownPath",
+        "fingerprint": "273848cfc85a2d99",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `IsDir()` via the assignment(s): - `os.Stat(...)` to `info` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/guard",
+        "function": "Input.writtenPath",
+        "fingerprint": "982026f5ad500d59",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `IsDir()` via the assignment(s): - `os.Stat(...)` to `info` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/guard",
         "function": "TestApprovalKeysAndSuppression",
         "fingerprint": "5a545dae38a6458c",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `Mode()` via the assignment(s): - `os.Stat(f)` to `st` at \u003c位置\u003e",
@@ -32808,6 +33361,14 @@
         "function": "Tab.PaneRects",
         "fingerprint": "debfecddf0973233",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `TabRef()` in position 0 - \u003c位置\u003e: result 0 of `TabRef()` used as receiver to call `PaneRects()` - \u003c位置\u003e: read by method receiver `t` accessed field `Zoomed`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/render",
+        "function": "TestBusyGPUIsMarkedAlone",
+        "fingerprint": "7574d820202a9920",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `gpuItems()` in position 0 - \u003c位置\u003e: result 0 of `gpuItems()` sliced into",
         "count": 1
       },
       {
@@ -33614,8 +34175,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/screenprompt",
         "function": "ParseWithTextID",
-        "fingerprint": "6d9f640da27b7ef3",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `out` returned from `unglue()` in position 0 - \u003c位置\u003e: result 0 of `unglue()` sliced into via the assignment(s): - `unglue(...)` to `lines` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 11 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "d3c05b5d43bffa24",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `out` returned from `unglue()` in position 0 - \u003c位置\u003e: result 0 of `unglue()` sliced into via the assignment(s): - `unglue(...)` to `lines` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 12 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -33840,6 +34401,14 @@
         "function": "TestAPIPeerMonitoringSharesPoller",
         "fingerprint": "e85cdb0730516f2b",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `server` called `Close()`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "TestBrowserHandoffKeepsEachSpaceOpenState",
+        "fingerprint": "c8db940d59531a1d",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `handoffSnapshot()` in position 0 - \u003c位置\u003e: result 0 of `handoffSnapshot()` accessed field `WorkspaceURLs` via the assignment(s): - `hub.handoffSnapshot()` to `snap` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -34941,6 +35510,7 @@
         "internal/cli/update_disabled_test.go",
         "internal/cli/upgrade.go",
         "internal/cli/upgrade_bridge.go",
+        "internal/cli/upgrade_bridge_stop_test.go",
         "internal/cli/upgrade_bridge_test.go",
         "internal/cli/upgrade_error_test.go",
         "internal/cli/upgrade_remote.go",
@@ -34963,6 +35533,7 @@
         "internal/client/approval_group_test.go",
         "internal/client/approval_input.go",
         "internal/client/approval_integration_test.go",
+        "internal/client/approval_leave_test.go",
         "internal/client/approval_render.go",
         "internal/client/approval_review_test.go",
         "internal/client/approval_scroll_test.go",
@@ -35034,6 +35605,8 @@
         "internal/client/machine_render.go",
         "internal/client/machine_render_error_test.go",
         "internal/client/machine_resize_test.go",
+        "internal/client/machine_resources.go",
+        "internal/client/machine_resources_test.go",
         "internal/client/machine_right.go",
         "internal/client/machine_right_test.go",
         "internal/client/machine_selection.go",
@@ -35324,6 +35897,7 @@
         "internal/guard/coverage.go",
         "internal/guard/coverage_test.go",
         "internal/guard/danger_line_reason_test.go",
+        "internal/guard/dangerous_grant_test.go",
         "internal/guard/day_record_test.go",
         "internal/guard/day_scope.go",
         "internal/guard/day_scope_test.go",
@@ -35377,6 +35951,7 @@
         "internal/guard/owner_cache_test.go",
         "internal/guard/param_panic_test.go",
         "internal/guard/path_rejection_test.go",
+        "internal/guard/pipe_deadlock_test.go",
         "internal/guard/plain_line_test.go",
         "internal/guard/policy_test.go",
         "internal/guard/presentation_privacy_test.go",
@@ -35441,6 +36016,9 @@
         "internal/guard/shim.go",
         "internal/guard/shim_path_test.go",
         "internal/guard/shim_recursion_test.go",
+        "internal/guard/shown_value.go",
+        "internal/guard/shown_variables.go",
+        "internal/guard/shown_variables_test.go",
         "internal/guard/snapshot_stat_darwin.go",
         "internal/guard/space_authorize.go",
         "internal/guard/space_grants_test.go",
@@ -35470,7 +36048,10 @@
         "internal/guard/wide_scan.go",
         "internal/guard/wide_scan_test.go",
         "internal/guard/worktree_curl_test.go",
-        "internal/guard/worktree_glob_test.go"
+        "internal/guard/worktree_glob_test.go",
+        "internal/guard/write_executable_test.go",
+        "internal/guard/written_secrets.go",
+        "internal/guard/written_secrets_test.go"
       ],
       "github.com/kazuph/ikesu/internal/guard_test": [
         "internal/guard/handoff_test.go",
@@ -35558,6 +36139,12 @@
         "internal/machine/sync_progress.go",
         "internal/machine/sync_progress_test.go",
         "internal/machine/upgrade.go"
+      ],
+      "github.com/kazuph/ikesu/internal/machinestat": [
+        "internal/machinestat/disk.go",
+        "internal/machinestat/machinestat.go",
+        "internal/machinestat/machinestat_test.go",
+        "internal/machinestat/stat_darwin.go"
       ],
       "github.com/kazuph/ikesu/internal/model": [
         "internal/model/apply.go",
@@ -35745,6 +36332,8 @@
         "internal/render/koi_vertical_test.go",
         "internal/render/machine_collapse_test.go",
         "internal/render/machine_grouping_test.go",
+        "internal/render/machine_resources.go",
+        "internal/render/machine_resources_test.go",
         "internal/render/machine_right.go",
         "internal/render/machine_right_rule_row_test.go",
         "internal/render/machine_sidebar_balance_test.go",
@@ -36009,6 +36598,7 @@
         "internal/screenprompt/codex_question.go",
         "internal/screenprompt/codex_question_test.go",
         "internal/screenprompt/history_test.go",
+        "internal/screenprompt/idle_report_test.go",
         "internal/screenprompt/mcp.go",
         "internal/screenprompt/mcp_test.go",
         "internal/screenprompt/multi_toggle_test.go",
@@ -36193,6 +36783,8 @@
         "internal/server/letta_packet_test.go",
         "internal/server/listeners.go",
         "internal/server/loop_stall.go",
+        "internal/server/machine_resources.go",
+        "internal/server/machine_resources_test.go",
         "internal/server/mail.go",
         "internal/server/mail_ack_shutdown_test.go",
         "internal/server/mail_agent_gate_test.go",
@@ -36689,6 +37281,7 @@
       "github.com/kazuph/ikesu/tests/e2e": [
         "tests/e2e/agent_attach_test.go",
         "tests/e2e/brew_guard_test.go",
+        "tests/e2e/bridge_upgrade_test.go",
         "tests/e2e/cleanup_test.go",
         "tests/e2e/client_upgrade_faults_darwin_test.go",
         "tests/e2e/client_upgrade_test.go",
@@ -36712,6 +37305,7 @@
         "tests/e2e/guard_script_file_test.go",
         "tests/e2e/guard_script_pane_test.go",
         "tests/e2e/guard_space_grants_test.go",
+        "tests/e2e/guard_variables_test.go",
         "tests/e2e/handoff_keyboard_test.go",
         "tests/e2e/handoff_ledger_test.go",
         "tests/e2e/handoff_metadata_expiry_test.go",
@@ -36745,6 +37339,7 @@
         "tests/e2e/run_cwd_test.go",
         "tests/e2e/runtime_reason_startup_test.go",
         "tests/e2e/sqlite_startup_test.go",
+        "tests/e2e/upgrade_paste_test.go",
         "tests/e2e/window_title_summary_test.go",
         "tests/e2e/worktree_handoff_order_test.go"
       ],
@@ -37007,6 +37602,7 @@
         "internal/cli/update_disabled_test.go",
         "internal/cli/upgrade.go",
         "internal/cli/upgrade_bridge.go",
+        "internal/cli/upgrade_bridge_stop_test.go",
         "internal/cli/upgrade_bridge_test.go",
         "internal/cli/upgrade_error_test.go",
         "internal/cli/upgrade_remote.go",
@@ -37029,6 +37625,7 @@
         "internal/client/approval_group_test.go",
         "internal/client/approval_input.go",
         "internal/client/approval_integration_test.go",
+        "internal/client/approval_leave_test.go",
         "internal/client/approval_render.go",
         "internal/client/approval_review_test.go",
         "internal/client/approval_scroll_test.go",
@@ -37100,6 +37697,8 @@
         "internal/client/machine_render.go",
         "internal/client/machine_render_error_test.go",
         "internal/client/machine_resize_test.go",
+        "internal/client/machine_resources.go",
+        "internal/client/machine_resources_test.go",
         "internal/client/machine_right.go",
         "internal/client/machine_right_test.go",
         "internal/client/machine_selection.go",
@@ -37388,6 +37987,7 @@
         "internal/guard/coverage.go",
         "internal/guard/coverage_test.go",
         "internal/guard/danger_line_reason_test.go",
+        "internal/guard/dangerous_grant_test.go",
         "internal/guard/day_record_test.go",
         "internal/guard/day_scope.go",
         "internal/guard/day_scope_test.go",
@@ -37441,6 +38041,7 @@
         "internal/guard/owner_cache_test.go",
         "internal/guard/param_panic_test.go",
         "internal/guard/path_rejection_test.go",
+        "internal/guard/pipe_deadlock_test.go",
         "internal/guard/plain_line_test.go",
         "internal/guard/policy_test.go",
         "internal/guard/presentation_privacy_test.go",
@@ -37505,6 +38106,9 @@
         "internal/guard/shim.go",
         "internal/guard/shim_path_test.go",
         "internal/guard/shim_recursion_test.go",
+        "internal/guard/shown_value.go",
+        "internal/guard/shown_variables.go",
+        "internal/guard/shown_variables_test.go",
         "internal/guard/snapshot_stat_linux.go",
         "internal/guard/space_authorize.go",
         "internal/guard/space_grants_test.go",
@@ -37530,7 +38134,10 @@
         "internal/guard/wide_scan.go",
         "internal/guard/wide_scan_test.go",
         "internal/guard/worktree_curl_test.go",
-        "internal/guard/worktree_glob_test.go"
+        "internal/guard/worktree_glob_test.go",
+        "internal/guard/write_executable_test.go",
+        "internal/guard/written_secrets.go",
+        "internal/guard/written_secrets_test.go"
       ],
       "github.com/kazuph/ikesu/internal/guard_test": [
         "internal/guard/handoff_test.go",
@@ -37618,6 +38225,13 @@
         "internal/machine/sync_progress.go",
         "internal/machine/sync_progress_test.go",
         "internal/machine/upgrade.go"
+      ],
+      "github.com/kazuph/ikesu/internal/machinestat": [
+        "internal/machinestat/disk.go",
+        "internal/machinestat/machinestat.go",
+        "internal/machinestat/machinestat_test.go",
+        "internal/machinestat/stat_linux.go",
+        "internal/machinestat/stat_linux_test.go"
       ],
       "github.com/kazuph/ikesu/internal/model": [
         "internal/model/apply.go",
@@ -37804,6 +38418,8 @@
         "internal/render/koi_vertical_test.go",
         "internal/render/machine_collapse_test.go",
         "internal/render/machine_grouping_test.go",
+        "internal/render/machine_resources.go",
+        "internal/render/machine_resources_test.go",
         "internal/render/machine_right.go",
         "internal/render/machine_right_rule_row_test.go",
         "internal/render/machine_sidebar_balance_test.go",
@@ -38068,6 +38684,7 @@
         "internal/screenprompt/codex_question.go",
         "internal/screenprompt/codex_question_test.go",
         "internal/screenprompt/history_test.go",
+        "internal/screenprompt/idle_report_test.go",
         "internal/screenprompt/mcp.go",
         "internal/screenprompt/mcp_test.go",
         "internal/screenprompt/multi_toggle_test.go",
@@ -38252,6 +38869,8 @@
         "internal/server/letta_packet_test.go",
         "internal/server/listeners.go",
         "internal/server/loop_stall.go",
+        "internal/server/machine_resources.go",
+        "internal/server/machine_resources_test.go",
         "internal/server/mail.go",
         "internal/server/mail_ack_shutdown_test.go",
         "internal/server/mail_agent_gate_test.go",
@@ -38748,6 +39367,7 @@
       "github.com/kazuph/ikesu/tests/e2e": [
         "tests/e2e/agent_attach_test.go",
         "tests/e2e/brew_guard_test.go",
+        "tests/e2e/bridge_upgrade_test.go",
         "tests/e2e/cleanup_test.go",
         "tests/e2e/client_upgrade_test.go",
         "tests/e2e/client_version_row_test.go",
@@ -38771,6 +39391,7 @@
         "tests/e2e/guard_script_file_test.go",
         "tests/e2e/guard_script_pane_test.go",
         "tests/e2e/guard_space_grants_test.go",
+        "tests/e2e/guard_variables_test.go",
         "tests/e2e/handoff_keyboard_test.go",
         "tests/e2e/handoff_ledger_test.go",
         "tests/e2e/handoff_metadata_expiry_test.go",
@@ -38804,6 +39425,7 @@
         "tests/e2e/run_cwd_test.go",
         "tests/e2e/runtime_reason_startup_test.go",
         "tests/e2e/sqlite_startup_test.go",
+        "tests/e2e/upgrade_paste_test.go",
         "tests/e2e/window_title_summary_test.go",
         "tests/e2e/worktree_handoff_order_test.go"
       ],
@@ -39032,7 +39654,7 @@
   ],
   "specs": {
     "github.com/kazuph/ikesu/internal/cli": {
-      "sha256": "ff313e89f8be22119e894f2ea52a8bf81fe75cf3117fbed322d28a247a76595e",
+      "sha256": "f4eb9be119ebe2d7132b9b44266ec61b939088a8733164d8d213ad9e5590c0d4",
       "files": [
         "internal/cli/agent_explain_test.go",
         "internal/cli/agent_prompt_test.go",
@@ -39071,6 +39693,7 @@
         "internal/cli/run_hint_test.go",
         "internal/cli/session_test.go",
         "internal/cli/update_disabled_test.go",
+        "internal/cli/upgrade_bridge_stop_test.go",
         "internal/cli/upgrade_bridge_test.go",
         "internal/cli/upgrade_error_test.go",
         "internal/cli/upgrade_watch_test.go"
@@ -39093,7 +39716,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/render": {
-      "sha256": "ae52950f19924e2d54d955f719625f9b73b2e8b0a4b3f416e32b38adc0b4673d",
+      "sha256": "b11045ea988bfcfbbd18a6b66ce0efa2a8f8b61b205c4dabea33a96eb4018d68",
       "files": [
         "internal/render/agent_priority_test.go",
         "internal/render/agent_ui_contract_test.go",
@@ -39155,6 +39778,7 @@
         "internal/render/koi_vertical_test.go",
         "internal/render/machine_collapse_test.go",
         "internal/render/machine_grouping_test.go",
+        "internal/render/machine_resources_test.go",
         "internal/render/machine_right_rule_row_test.go",
         "internal/render/machine_sidebar_balance_test.go",
         "internal/render/machine_sidebar_modes_test.go",

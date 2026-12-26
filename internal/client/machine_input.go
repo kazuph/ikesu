@@ -26,6 +26,15 @@ type machineInputState struct {
 	framer  input.Framer
 	unsent  []input.Event
 	pending atomic.Bool
+	stuckAt atomic.Int64 // when the last byte came, while that is part of a character
+}
+
+func (s *machineInputState) noteStuck(read bool) {
+	if !s.framer.Stuck() {
+		s.stuckAt.Store(0)
+	} else if read || s.stuckAt.Load() == 0 {
+		s.stuckAt.Store(time.Now().UnixNano())
+	}
 }
 
 func normalizeMachineInput(decoded []input.Event) []input.Event {
@@ -100,6 +109,7 @@ func readMachineInputWithState(in *os.File, ctx context.Context, state *machineI
 				state.pending.Store(true)
 				decoded = framer.Push(buf[:n])
 			}
+			state.noteStuck(ready != 0)
 			filtered := normalizeMachineInput(decoded)
 			for index, event := range filtered {
 				select {
@@ -439,7 +449,7 @@ func (m *machineClient) input(event input.Event) error {
 				if event.Kind == input.KindMouseWheel {
 					return nil
 				}
-				if (hit.Header || hit.IsHeaderButton()) && hit.Machine != "local" && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseRight {
+				if (hit.Header || hit.Resources || hit.IsHeaderButton()) && hit.Machine != "local" && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseRight {
 					e := m.endpoints[hit.Machine]
 					open := m.forms.OpenMachine
 					if e.connection == nil {
@@ -475,7 +485,7 @@ func (m *machineClient) input(event input.Event) error {
 					}
 					return m.createWorkspace(hit.Machine)
 				}
-				if hit.Header && event.Kind == input.KindMouseClick {
+				if (hit.Header || hit.Resources) && event.Kind == input.KindMouseClick {
 					// A ▾/▸ header folds that machine's rows: space rows on the left,
 					// agent or job rows on the right.
 					toggled := (!hit.Right || hit.Fold) && event.Mouse.Button == uv.MouseLeft

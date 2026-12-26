@@ -122,10 +122,7 @@ func approvalTitle(i Input, v Verdict) string {
 		}
 	}
 	reason := strings.NewReplacer("\r", " ", "\n", " ").Replace(v.Reason)
-	if note := noGrantReason(v); note != "" {
-		if v.Rule == "aws" {
-			reason, _, _ = strings.Cut(reason, awsProfileOffer) // 「任せる」を選べるとは言わない
-		}
+	if note := dangerNote(v); note != "" {
 		if reason != "" && !strings.HasSuffix(reason, "。") {
 			reason += "。"
 		}
@@ -135,24 +132,29 @@ func approvalTitle(i Input, v Verdict) string {
 	return title
 }
 
-// noGrantReason は、L3 の承認画面に「任せる」も1日許可も出ない理由。判定理由がもう言っているときと、
-// L3 でないときは空。
-func noGrantReason(v Verdict) string {
-	const always = "ため、「任せる」は出さず毎回確認します。"
-	if v.Tier != TierL3 {
-		return ""
-	}
+// dangerNote は、L3 の承認画面に添える、危険と見た理由（規則の理由だけでは分からないとき）。
+func dangerNote(v Verdict) string {
 	switch {
-	case v.ownTier != 0 && v.ownTier < TierL3:
-		return "同じ行に毎回確認する内容（規則 " + v.tierRuleName() + "）がある" + always
-	case strings.HasSuffix(v.Reason, always):
+	case v.Tier != TierL3:
 		return ""
+	case v.ownTier != 0 && v.ownTier < TierL3:
+		return "同じ行に危険な内容（規則 " + v.tierRuleName() + "）があります。"
+	case v.Rule == "aws":
+		return "" // 規則の理由に書いてある
 	case v.Dest == DestProd:
-		return "本番に影響する可能性がある" + always
+		return "本番に影響する可能性があります。"
 	case v.Dest == DestUnknown:
-		return "宛先が開発用だと確かめられない" + always
+		return "宛先が開発用だと確かめられません。"
 	}
-	return "L3（本番・元に戻せない・宛先や中身が不明・guard の変更のどれか）に当たる" + always
+	return ""
+}
+
+// noGrantReason は、「任せる」を出せない理由。任せる先のスペースを確かめられないときだけ。
+func noGrantReason(classes []string) string {
+	if len(classes) > 0 {
+		return ""
+	}
+	return "どのスペースからの実行か確かめられないため、「任せる」は選べません。"
 }
 
 // Await is backed by the existing decision API. It never runs a command.
@@ -203,7 +205,7 @@ func authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 	// countImpact は承認画面に出す影響を数える。返事の後にもう一度数え、グロブが新しく
 	// 一致したファイルなど、見せていない対象が増えていないかを確かめる。
 	countImpact := func() (commandImpact, bool) {
-		if len(classes) != 0 {
+		if len(classes) != 0 && longGrants(v.Tier) {
 			return spaceGrantImpact(i, v)
 		}
 		if i.judgement != nil && i.judgement.commands > 1 {
@@ -291,7 +293,7 @@ func authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 		case needChanged:
 			changed := impact.changed()
 			if now, ok := countImpact(); !ok {
-				changed = append(changed, "スペース許可の対象範囲")
+				changed = append(changed, "対象の範囲")
 			} else {
 				changed = append(changed, impact.added(now)...)
 			}
@@ -336,7 +338,7 @@ func authorize(c Config, root string, i Input, via string, errOut io.Writer, awa
 		_ = recordAsk(root, i, m, stopped, via, approvalCommand(i), OutcomeBlocked, nil, time.Now(), markerErr.Error(), errOut)
 		return false
 	case stopSpaceImpact:
-		fmt.Fprintln(errOut, "❌ 実行を停止しました: スペース許可の対象が変わりました")
+		fmt.Fprintln(errOut, "❌ 実行を停止しました: 対象の範囲を確かめられません")
 		return false
 	case stopLog, stopRecord, stopWrite:
 		return false
@@ -442,10 +444,13 @@ func askHuman(c Config, i Input, m Marker, v Verdict, classes []string, reason s
 		selected := i
 		selected.RawLine = ""
 		trigger = approvalCommand(selected)
+		if source := i.variableCallSource(); source != "" {
+			trigger = source
+		}
 	}
 	targetCommand := ""
 	if trigger != command && !wholeCommand(command, i) {
-		targetCommand = i.redact(trigger)
+		targetCommand = i.redact(i.hideSecretVariables(trigger))
 	}
 	body := ""
 	if parent := i.Env["IKESU_GUARD_PARENT_COMMAND"]; parent != "" && reason == i.Env["IKESU_GUARD_PARENT_REASON"] {
@@ -466,7 +471,7 @@ func askHuman(c Config, i Input, m Marker, v Verdict, classes []string, reason s
 		if body != "" {
 			body += "\n\n"
 		}
-		body += i.redact(text)
+		body += i.redact(i.hideSecretLines(text))
 	}
 	// 行の判定で読んだスクリプトは中身を見せ、承認をその中身に結びつける。スクリプトの中身は
 	// 1行ずつ伏せ字にする（scriptsText）。
@@ -477,8 +482,10 @@ func askHuman(c Config, i Input, m Marker, v Verdict, classes []string, reason s
 		}
 		body += scriptsText(impact.scripts)
 	}
+	units := i.commandUnits(command)
+	variables := i.showVariables(command, units)
 	var e error
-	*d, e = await(api.DecisionCreateParams{Kind: "command_guard", Title: approvalTitle(i, v), Body: &body, AllowText: true, GuardExecution: approvedInvocationClaim(i), GuardExecutions: lineApprovalClaims(i), Origin: &api.DecisionOrigin{OutsidePane: m.OutsidePane, PaneID: m.Pane, Agent: m.Agent, Cwd: i.redact(i.Cwd), Command: i.redact(command), TargetCommand: targetCommand, Reason: i.redact(reason), GuardRule: v.Rule, GuardReason: i.redact(v.Reason), NoGrantReason: noGrantReason(v), CommandUnits: i.commandUnits(command)}, Options: decisionOptions(v, classes...), GuardGrantClasses: classes, TimeoutMS: &ms}, timeout)
+	*d, e = await(api.DecisionCreateParams{Kind: "command_guard", Title: i.hideSecretVariables(approvalTitle(i, v)), Body: &body, AllowText: true, GuardExecution: approvedInvocationClaim(i), GuardExecutions: lineApprovalClaims(i), Origin: &api.DecisionOrigin{OutsidePane: m.OutsidePane, PaneID: m.Pane, Agent: m.Agent, Cwd: i.redact(i.Cwd), Command: i.redact(command), TargetCommand: targetCommand, Reason: i.redact(reason), GuardRule: v.Rule, GuardReason: i.redact(i.hideSecretVariables(v.Reason)), NoGrantReason: noGrantReason(classes), CommandUnits: units, CommandVariables: variables}, Options: decisionOptions(v, classes...), GuardGrantClasses: classes, TimeoutMS: &ms}, timeout)
 	if e != nil {
 		return &decideAnswer{AwaitErr: true, Created: d.DecisionID != ""}, e
 	}
@@ -533,31 +540,42 @@ func lineApprovalClaims(i Input) []api.GuardExecutionClaim {
 	return lineClaims(i.judgement)
 }
 
-// decisionOptions は確認の選択肢。L3 は承認と却下だけで、1日許可もスペース許可も出さない（L3 は
-// 毎回聞く。サーバーは選択肢に無い id を拒否するので、サーバー側の許可の書き込みも起きない）。
+// decisionOptions は確認の選択肢。スペースの中の確認には必ず「任せる」を出す（2026-12-25 店長の
+// 決定）。L3 の長さは10・20・30分だけ（サーバーは選択肢に無い id を拒否する）。
 func decisionOptions(v Verdict, classes ...string) []api.DecisionOption {
 	options := []api.DecisionOption{{ID: "approve", Label: "承認", Role: "approve"}}
-	if offersGrants(v.Tier) {
-		// When the space grants are offered they replace the day permit: both
-		// let later commands through, and two overlapping "trust it for a
-		// while" choices were confusing (owner, 2026-12-14). The durations
-		// share one Group so answering UIs show one 任せる button with an
-		// hours pulldown (1h first, the default) instead of a wrapping row of
-		// buttons (owner, 2026-12-16).
-		if len(classes) > 0 {
-			button := "任せる（このスペースの " + strings.Join(classes, "・") + "）"
-			for _, id := range api.GuardSpaceOptions {
-				hours := int(api.GuardSpaceDuration(id) / time.Hour)
-				options = append(options, api.DecisionOption{
-					ID: id, Label: strconv.Itoa(hours) + "時間" + button, Role: "approve",
-					Group: api.GuardSpaceGroup, GroupLabel: button,
-				})
+	// When the space grants are offered they replace the day permit: both
+	// let later commands through, and two overlapping "trust it for a
+	// while" choices were confusing (owner, 2026-12-14). The durations
+	// share one Group so answering UIs show one 任せる button with an
+	// hours pulldown (1h first, the default) instead of a wrapping row of
+	// buttons (owner, 2026-12-16).
+	if len(classes) > 0 {
+		// The "l2."/"l3." of a class is for the records, not for the person.
+		var names []string
+		for _, class := range classes {
+			if name := strings.TrimPrefix(strings.TrimPrefix(class, "l3."), "l2."); !slices.Contains(names, name) {
+				names = append(names, name)
 			}
-		} else {
-			options = append(options, api.DecisionOption{ID: "day_allow", Label: "1日許可", Role: "approve"})
 		}
+		button := "任せる（このスペースの " + strings.Join(names, "・") + "）"
+		for _, id := range spaceOptions(v.Tier) {
+			options = append(options, api.DecisionOption{
+				ID: id, Label: spaceDurationLabel(api.GuardSpaceDuration(id)) + button, Role: "approve",
+				Group: api.GuardSpaceGroup, GroupLabel: button,
+			})
+		}
+	} else if longGrants(v.Tier) {
+		options = append(options, api.DecisionOption{ID: "day_allow", Label: "1日許可", Role: "approve"})
 	}
 	return append(options, api.DecisionOption{ID: "reject", Label: "却下", Role: "reject"})
+}
+
+func spaceDurationLabel(d time.Duration) string {
+	if d < time.Hour {
+		return strconv.Itoa(int(d/time.Minute)) + "分"
+	}
+	return strconv.Itoa(int(d/time.Hour)) + "時間"
 }
 
 func PrintBlock(w io.Writer, i Input, v Verdict) {

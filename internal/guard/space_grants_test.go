@@ -108,6 +108,7 @@ func TestGuardSpaceGrantClass(t *testing.T) {
 }
 
 func TestGuardSpaceGrantAuthorization(t *testing.T) {
+	t.Parallel()
 	root, env := tierAuthorizeRoot(t)
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "sub"), 0700); err != nil {
@@ -136,8 +137,8 @@ func TestGuardSpaceGrantAuthorization(t *testing.T) {
 				(!strings.Contains(p.Options[idx].Label, "このスペース") || len(p.GuardGrantClasses) == 0) {
 				t.Errorf("opaque grant options: %+v", p)
 			}
-			if idx := slices.Index(got, api.GuardSpace12h); idx < 0 && len(p.GuardGrantClasses) != 0 {
-				t.Errorf("grant classes without space options: %+v", p)
+			if short := slices.Contains(got, api.GuardSpace10m); len(p.GuardGrantClasses) != 0 && short == slices.Contains(got, api.GuardSpace12h) {
+				t.Errorf("grant classes need short or long space options: %+v", p)
 			}
 			return api.Decision{Status: "cancelled"}, nil
 		}
@@ -148,9 +149,8 @@ func TestGuardSpaceGrantAuthorization(t *testing.T) {
 	// The space grants replace the day permit where they are offered.
 	l2SpaceOpts := append(append([]string{"approve"}, api.GuardSpaceOptions...), "reject")
 	l2Opts := []string{"approve", "day_allow", "reject"}
-	plainOpts := []string{"approve", "reject"}
-	// L3 は毎回聞く（2026-12-14 店長の決定）: rm・mv・委ねる（source）は L3 なので、grant class が
-	// あってもスペース許可の選択肢を出さない。L3 の ask を含む行も同じ。
+	plainOpts := append(append([]string{"approve"}, api.GuardSpaceShortOptions...), "reject")
+	// L3（rm・mv・source・trap など）と、L3 の ask を含む行は、10・20・30分だけ任せられる。
 	fire(i, rm, false, plainOpts)
 	fire(i, rm+"; "+mv, false, plainOpts)
 	fire(i, rm+"; aws --profile p --endpoint-url https://example.com s3 ls", false, plainOpts)
@@ -166,7 +166,7 @@ func TestGuardSpaceGrantAuthorization(t *testing.T) {
 	i.SpaceIdentity.SpaceGrants = []api.GuardSpaceGrant{{Class: "rm", Expires: time.Now().Add(time.Hour)}}
 	fire(i, rm, false, plainOpts)
 	fire(i, rm+"; "+l1, false, plainOpts)
-	// L2 の許可は L2 の行を通す。L3 の ask を含む行は、どの class の許可があっても通さない。
+	// L2 の許可は L2 の行を通す。L3 の ask を含む行は、L2 までの許可では通さない。
 	i.SpaceIdentity.SpaceGrants = []api.GuardSpaceGrant{{Class: "http-write", Expires: time.Now().Add(time.Hour)}, {Class: "rm", Expires: time.Now().Add(time.Hour)}}
 	fire(i, http+"; "+l1, true, nil)
 	fire(i, rm+"; "+http, false, plainOpts)

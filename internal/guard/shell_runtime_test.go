@@ -54,6 +54,7 @@ func TestShellRuntimeHelper(t *testing.T) {
 // Bash under the guard, for each of two Bash versions. The cases already run
 // in parallel; the runner's parallel limit is what bounds the time.
 func TestBashRuntimeSnapshotAndFailureStops(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	for name, shell := range map[string]string{"system": "/bin/bash", "homebrew": "/opt/homebrew/bin/bash"} {
@@ -264,6 +265,7 @@ printf after > "$IKESU_RUNTIME_ROOT/after"
 `
 
 func TestBashRuntimeShellOptions(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	const safeScript = `x=1
@@ -324,6 +326,7 @@ f
 }
 
 func TestShellRuntimeNounsetStartup(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	for _, tc := range []struct {
@@ -362,6 +365,7 @@ printf reached > "$IKESU_RUNTIME_ROOT/zshenv-result"
 }
 
 func TestBashRuntimeWrappedFailureRunsUserERR(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	for name, shell := range map[string]string{"system": "/bin/bash", "homebrew": "/opt/homebrew/bin/bash"} {
@@ -408,6 +412,7 @@ func TestBashRuntimeWrappedFailureRunsUserERR(t *testing.T) {
 }
 
 func TestBashRuntimeClearsInternalERR(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	for name, shell := range map[string]string{"system": "/bin/bash", "homebrew": "/opt/homebrew/bin/bash"} {
@@ -533,6 +538,7 @@ func assertGuardOptionsStopped(t *testing.T, root string, err error, output stri
 }
 
 func TestBashRuntimePipefailWithUnreadSnapshot(t *testing.T) {
+	t.Parallel()
 	for name, shell := range map[string]string{"system": "/bin/bash", "homebrew": "/opt/homebrew/bin/bash"} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := os.Stat(shell); err != nil {
@@ -559,7 +565,7 @@ func testBashRuntimePipefailWithUnreadSnapshot(t *testing.T, shell string) {
 				t.Fatal(err)
 			}
 			startup := a.bashStartup(filepath.Dir(a.RuntimePath()))
-			right := a.identity() + " builtin exec " + quote(a.RuntimePath()) + ` guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" --trap-text "$_ikesu_guard_trap_text" --trap-state "${_ikesu_guard_trap_state-}${_ikesu_guard_trap_unsteady:+unsteady}" --function-names "$_ikesu_guard_function_names" --function-bodies "$_ikesu_guard_function_bodies" -- "$1"`
+			right := a.identity() + " builtin exec " + quote(a.RuntimePath()) + ` guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" -- "$1"`
 			if strings.Count(startup, right) != 1 {
 				t.Fatal("could not locate snapshot consumer")
 			}

@@ -38,169 +38,7 @@ func trapRegistrationCommands(i Input) ([]Input, error) {
 	if len(args) < 2 || args[0] == "-" || args[0] == "" || args[0] == ":" || unsignedNumber(args[0]) {
 		return nil, nil
 	}
-	commands, err := trapActionCommands(i, args[0])
-	if !steadyTrap(i, args[0]) {
-		// It may change a value while a deferred text is running.
-		if i.TrapUnsteady != nil {
-			*i.TrapUnsteady = true
-		}
-		if i.HasDeferredTrap && err == nil {
-			err = fmt.Errorf("値を変えるトラップを、実行の直前に判定し直すトラップと一緒に使う形は承認が必要です")
-		}
-		return commands, err
-	}
-	if err == nil {
-		return commands, nil
-	}
-	if now, ok := deferredTrapCommands(i, args); ok {
-		*i.TrapDeferred = true
-		return now, nil
-	}
-	if i.TrapUnsteady != nil {
-		*i.TrapUnsteady = true // approved by a person, but not read in full
-	}
-	return commands, err
-}
-
-// deferredTrapCommands judges a trap text by what it would do right now. Bash's
-// trap wrapper has such a text judged again, with the values and functions of
-// that moment, right before it runs; the values may change until then. It is
-// refused where that second check is not certain: another shell, a DEBUG trap,
-// a trap from the startup files, or a text that changes variables itself. It
-// is also refused next to a trap that changes values: a signal could run that
-// one between the second check and the last command of this text.
-func deferredTrapCommands(i Input, args []string) ([]Input, bool) {
-	if i.LineVia != "bash-debug" || !i.runtimeLine || i.trapBody || i.trapRegistration || i.scriptBody || i.evalDepth != 0 || i.TrapDeferred == nil || i.HasUnsteadyTrap {
-		return nil, false
-	}
-	for _, signal := range args[1:] {
-		if trapSignal(signal) == "DEBUG" {
-			return nil, false
-		}
-	}
-	i.trapBody = true
-	i.evalDepth++
-	commands, err := lineCommands(i, args[0])
-	if err != nil {
-		return nil, false
-	}
-	for _, cmd := range commands {
-		if cmd.Unresolved || cmd.CwdUncertain {
-			return nil, false
-		}
-	}
-	return commands, true
-}
-
-func steadyTrap(i Input, text string) bool {
-	tree, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(text), "guard trap")
-	return err == nil && steadyTrapText(i, tree)
-}
-
-// steadyVariable reports an ordinary named variable. Bash changes the others
-// by itself, so the check would see another value than the text does.
-func steadyVariable(name string) bool {
-	if name == "" || name == "_" || strings.Trim(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") != "" || name[0] >= '0' && name[0] <= '9' {
-		return false
-	}
-	for _, prefix := range []string{"BASH", "COMP_", "READLINE_", "EPOCH"} {
-		if strings.HasPrefix(name, prefix) {
-			return false
-		}
-	}
-	return !has([]string{"FUNCNAME", "LINENO", "PIPESTATUS", "RANDOM", "SRANDOM", "SECONDS", "DIRSTACK", "GROUPS", "HISTCMD",
-		"IFS", "OPTARG", "OPTIND", "SHELLOPTS", "SHLVL", "REPLY", "COPROC"}, name)
-}
-
-// steadyTrapText reports whether every variable the text reads still has its
-// current value when the text reaches it: nothing in it assigns, declares,
-// substitutes, changes folder, or runs code that cannot be read. An unquoted
-// variable is split by the IFS of that moment, which the check does not see.
-func steadyTrapText(i Input, tree *syntax.File) bool {
-	steady := true
-	own := i
-	own.shellFunctions = nil // their bodies are read on their own
-	syntax.Walk(tree, func(node syntax.Node) bool {
-		switch n := node.(type) {
-		case *syntax.Assign, *syntax.DeclClause, *syntax.ForClause, *syntax.ArithmExp, *syntax.ArithmCmd, *syntax.LetClause,
-			*syntax.FuncDecl, *syntax.CoprocClause, *syntax.CmdSubst, *syntax.ProcSubst:
-			steady = false
-		case *syntax.Stmt:
-			if n.Background || n.Coprocess {
-				steady = false
-			}
-		case *syntax.Word:
-			for _, part := range n.Parts {
-				if _, unquoted := part.(*syntax.ParamExp); unquoted {
-					steady = false
-				}
-			}
-		case *syntax.ParamExp:
-			if n.Param == nil || !steadyVariable(n.Param.Value) || n.Excl || n.Index != nil || n.Slice != nil || n.Names != 0 ||
-				n.Exp != nil && (n.Exp.Op == syntax.AssignUnset || n.Exp.Op == syntax.AssignUnsetOrNull) {
-				steady = false
-			}
-		case *syntax.BinaryTest:
-			if n.Op == syntax.TsReMatch {
-				steady = false // sets BASH_REMATCH
-			}
-		case *syntax.CallExpr:
-			if len(n.Args) == 0 {
-				break
-			}
-			name, ok := claudeLiteral(n.Args[0])
-			if !ok || callMayChangeEnv(own, n) || has([]string{"set", "shift", "shopt", "exec", "wait", "hash"}, name) ||
-				has([]string{"command", "builtin"}, name) {
-				steady = false
-			}
-		}
-		return steady
-	})
-	return steady
-}
-
-// trapFunctionCommands judges the body of a user function a trap text calls.
-func trapFunctionCommands(i Input, caller *syntax.File, name string) ([]Input, error) {
-	refused := fmt.Errorf("トラップから呼ぶ関数 %s の中身を安全に確定できません", name)
-	body, ok := i.trapFunctions[name]
-	if !ok || i.evalDepth >= scriptDepthLimit || !steadyTrapText(i, caller) {
-		return nil, refused
-	}
-	tree, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(body), "guard trap function")
-	if err != nil || !steadyTrapText(i, tree) {
-		return nil, refused
-	}
-	i.evalDepth++
-	commands, err := lineCommands(i, body)
-	if err != nil {
-		return commands, err
-	}
-	for _, cmd := range commands {
-		if cmd.Unresolved || cmd.CwdUncertain {
-			return commands, refused
-		}
-	}
-	return commands, nil
-}
-
-// parseTrapFunctions maps each function of a declare -f listing to its body.
-func parseTrapFunctions(listing string) map[string]string {
-	if listing == "" {
-		return nil
-	}
-	tree, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(listing), "trap functions")
-	if err != nil {
-		return nil
-	}
-	bodies := map[string]string{}
-	for _, stmt := range tree.Stmts {
-		fn, ok := stmt.Cmd.(*syntax.FuncDecl)
-		if !ok || fn.Name == nil || len(stmt.Redirs) != 0 {
-			return nil
-		}
-		bodies[fn.Name.Value] = listing[fn.Body.Pos().Offset():fn.Body.End().Offset()]
-	}
-	return bodies
+	return trapActionCommands(i, args[0])
 }
 
 func unsignedNumber(s string) bool {
@@ -224,13 +62,12 @@ func withShellFunctions(i Input) Input {
 	i.shellFunctions = map[string]bool{}
 	// The hook leaves out the functions the guard generated, by where they
 	// were defined; a user's function with the same name stays in the list.
-	for _, name := range strings.Fields(i.Env["IKESU_GUARD_SHELL_FUNCTIONS"] + "\n" + i.FunctionNames) {
+	for _, name := range strings.Fields(i.Env["IKESU_GUARD_SHELL_FUNCTIONS"]) {
 		if !strings.HasPrefix(name, "_ikesu_guard_") {
 			i.shellFunctions[name] = true
 		}
 	}
-	i.trapBody = i.TrapText || i.Env["IKESU_GUARD_TRAP_BODY"] == "1"
-	i.trapFunctions = parseTrapFunctions(i.FunctionBodies)
+	i.trapBody = i.Env["IKESU_GUARD_TRAP_BODY"] == "1"
 	i.trapNames = trapCalledNames(i.Env["IKESU_GUARD_TRAPS"], 0)
 	return i
 }
@@ -467,13 +304,6 @@ const bashTrapWrapper = `trap() {
  builtin readonly "_ikesu_guard_trap_body_$_ikesu_guard_trap_n" "_ikesu_guard_trap_names_$_ikesu_guard_trap_n" "_ikesu_guard_trap_defs_$_ikesu_guard_trap_n"
  [[ ${_ikesu_guard_finalized-} == 1 ]] || builtin readonly "_ikesu_guard_trap_early_$_ikesu_guard_trap_n"
  _ikesu_guard_trap_rc=0
- # The guard let this text through on its current values: judge it again.
- [[ -z ${_ikesu_guard_trap_deferred-} ]] || builtin printf -v "_ikesu_guard_trap_again_$_ikesu_guard_trap_n" 1
- [[ -z ${_ikesu_guard_trap_deferred-} ]] || builtin readonly "_ikesu_guard_trap_again_$_ikesu_guard_trap_n"
- _ikesu_guard_trap_deferred=
- # No line judged the traps of a startup file one by one: take them as ones
- # that change values.
- [[ ${_ikesu_guard_finalized-} == 1 || -n ${_ikesu_guard_trap_unsteady-} ]] || builtin readonly _ikesu_guard_trap_unsteady=1
  for _ikesu_guard_trap_sig in "$@"; do
   case "$_ikesu_guard_trap_sig" in
   [Dd][Ee][Bb][Uu][Gg]|[Ss][Ii][Gg][Dd][Ee][Bb][Uu][Gg]) builtin trap -- "$_ikesu_guard_trap_text" "$_ikesu_guard_trap_sig" || _ikesu_guard_trap_rc=$?; continue;;

@@ -47,7 +47,7 @@ func TestClaudeRmGuardBootstrap(t *testing.T) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "rm"), []byte("#!/bin/sh\n"), 0700); err != nil {
+	if err := WriteExecutableForTest(filepath.Join(dir, "rm"), []byte("#!/bin/sh\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	check("only rm")
@@ -98,7 +98,7 @@ func TestClaudeRmGuardBootstrap(t *testing.T) {
 		}
 	}
 	// Anything else in the folder would come before the real command on PATH.
-	if err := os.WriteFile(filepath.Join(dir, "aws"), []byte("#!/bin/sh\n"), 0700); err != nil {
+	if err := WriteExecutableForTest(filepath.Join(dir, "aws"), []byte("#!/bin/sh\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if got := ClaudePrefixLine(base, good); got != good {
@@ -161,7 +161,7 @@ func TestClaudeReturnToPrefixCall(t *testing.T) {
 	}
 }
 
-// An approval without 任せる says why.
+// A dangerous approval says why it is one, and never mentions 任せる.
 func TestApprovalTitleSaysWhyNoGrant(t *testing.T) {
 	t.Parallel()
 	base, _, _ := tierPane(t, false)
@@ -173,22 +173,22 @@ func TestApprovalTitleSaysWhyNoGrant(t *testing.T) {
 		{`aws --profile team-ro configure list`, "configure は"},
 		{`aws --profile team-ro --endpoint-url https://s3.example.com s3 ls`, "--endpoint-url で接続先を変えている"},
 		{`aws --version`, "--profile の指定が無い"},
-		{`aws --profile team-ro s3 ls; aws --profile team-ro s3 rb s3://b`, "同じ行に毎回確認する内容（規則 aws）がある"},
-		{`aws --profile team-ro s3 ls; rm -rf "$X"`, "同じ行に毎回確認する内容（規則 rm-paths）がある"},
-		{`rm -rf "$X"; sudo ls`, "必要です。L3（"},
+		{`aws --profile team-ro s3 ls; aws --profile team-ro s3 rb s3://b`, "同じ行に危険な内容（規則 aws）があります"},
+		{`aws --profile team-ro s3 ls; rm -rf "$X"`, "同じ行に危険な内容（規則 rm-paths）があります"},
+		{`rm -rf "$X"; sudo ls`, "削除操作は確認が必要です"},
 		{`aws --profile team-ro s3 cp -- a b`, "「--」があり"},
 		{`aws --profile team-ro s3 ls remove_x=1`, "元に戻せない操作（remove）"},
-		{`npx wrangler deploy --env production`, "本番に影響する可能性がある"},
-		{`npx wrangler deploy --env live`, "宛先が開発用だと確かめられない"},
+		{`npx wrangler deploy --env production`, "本番に影響する可能性があります"},
+		{`npx wrangler deploy --env live`, "宛先が開発用だと確かめられません"},
 	} {
 		i, v, _ := lineVerdict(Config{}, base, tc.line)
 		title := approvalTitle(i, v)
-		if v.Tier != TierL3 || !strings.Contains(title, tc.want) || !strings.Contains(title, "「任せる」は出さず毎回確認します。") || strings.Contains(title, "を選べます") || strings.Count(title, "（規則: ") != 1 || strings.Count(title, "毎回確認します。") != 1 {
+		if v.Tier != TierL3 || !strings.Contains(title, tc.want) || strings.Contains(title, "任せる") || strings.Count(title, "（規則: ") != 1 {
 			t.Errorf("%q tier=%d title=%q want %q", tc.line, v.Tier, title, tc.want)
 		}
 	}
 	i, v, _ := lineVerdict(Config{}, base, `aws --profile team-ro s3 ls`)
-	if title := approvalTitle(i, v); v.Tier != TierL2 || !strings.Contains(title, "を選べます") || strings.Contains(title, "毎回確認") {
+	if title := approvalTitle(i, v); v.Tier != TierL2 || !strings.Contains(title, "プロファイル team-ro") || strings.Contains(title, "任せる") {
 		t.Errorf("L2 title=%q", title)
 	}
 	in := base

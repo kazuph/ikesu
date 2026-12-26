@@ -26,7 +26,7 @@ func (r *runner) guardCLI(a []string) int {
 		inner := &runner{o: r.o}
 		inner.o.Stderr = stop
 		code := inner.guardCommand(a)
-		stop.Finish(code != 0 && code != guardLineTrapDeferred && code != guardLineTrapUnsteady)
+		stop.Finish(code != 0)
 		return code
 	}
 	if len(a) > 0 && a[0] == "exec" {
@@ -132,14 +132,6 @@ func lineStdoutID(a []string) string {
 	}
 	return guard.NoStdoutIdentity
 }
-
-// Exit statuses of guard line for an allowed line that registers a trap: one
-// the shell hook must have judged again when it runs, and one that may change
-// values, next to which no trap is let through that way.
-const (
-	guardLineTrapDeferred = 10
-	guardLineTrapUnsteady = 11
-)
 
 // runningClaudeRoot is the settings folder of the Claude Code this guard runs
 // under, read from that process itself. The outermost one counts: a line an
@@ -445,7 +437,7 @@ func (r *runner) guardCommand(a []string) int {
 			a = a[1:]
 			continue
 		}
-		option := flag == "--cwd" || flag == "--launch-dir" || flag == "--launch-cwd" || flag == "--via" || flag == "--shell-pid" && sub == "line" || (flag == "--trap-text" || flag == "--trap-state" || flag == "--function-names" || flag == "--function-bodies") && sub == "line" || flag == "--stdout-id" && (sub == "line" || sub == "exec")
+		option := flag == "--cwd" || flag == "--launch-dir" || flag == "--launch-cwd" || flag == "--via" || flag == "--shell-pid" && sub == "line" || flag == "--stdout-id" && (sub == "line" || sub == "exec")
 		if option && (sub == "check" || !after) {
 			if len(a) < 2 {
 				return usageErr(r, "guard option requires a value")
@@ -460,15 +452,6 @@ func (r *runner) guardCommand(a []string) int {
 				viaGiven = true
 			case "--shell-pid":
 				shellPID = a[1]
-			case "--trap-text":
-				i.TrapText = a[1] == "1"
-			case "--trap-state":
-				i.HasDeferredTrap = strings.Contains(a[1], "deferred")
-				i.HasUnsteadyTrap = strings.Contains(a[1], "unsteady")
-			case "--function-names":
-				i.FunctionNames = a[1]
-			case "--function-bodies":
-				i.FunctionBodies = a[1]
 			}
 			a = a[2:]
 			continue
@@ -485,14 +468,12 @@ func (r *runner) guardCommand(a []string) int {
 		return writeJSON(guard.Evaluate(c.GuardConfig(), i))
 	}
 	if sub == "line" {
-		trapDeferred, trapUnsteady := false, false
 		if viaGiven {
 			i.LineVia = via
 		}
 		if via == "bash-debug" {
 			i = guard.WithShellVariables(i, os.Stdin)
 			i = guard.WithShellPID(i, shellPID)
-			i.TrapDeferred, i.TrapUnsteady = &trapDeferred, &trapUnsteady
 		}
 		i.ShellParentDirenv = func() (string, string) { return guard.ShellParentDirenv(shellPID) }
 		if len(argv) != 1 {
@@ -500,12 +481,6 @@ func (r *runner) guardCommand(a []string) int {
 		}
 		if !guard.AuthorizeLine(c.GuardConfig(), root, i, argv[0], r.errOut(), await) {
 			return 1
-		}
-		if trapDeferred {
-			return guardLineTrapDeferred
-		}
-		if trapUnsteady {
-			return guardLineTrapUnsteady
 		}
 		return 0
 	}

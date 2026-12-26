@@ -28,6 +28,7 @@ func lineCommands(i Input, line string) ([]Input, error) {
 	}
 	i.GuardRoot = guardDirectory(i)
 	i.lineAssigned, i.lineClobbered = lineAssignments(i, tree)
+	i.variableScope = newVariableScope(i, line)
 	i.awsEnvUncertain = i.awsEnvUncertain || lineMayChangeEnv(i, tree, awsProfileEnvName)
 	i.proxyEnvUncertain = i.proxyEnvUncertain || lineMayChangeEnv(i, tree, proxyEnvName)
 	originalCwd := i.Cwd
@@ -87,7 +88,9 @@ func lineCommands(i Input, line string) ([]Input, error) {
 			if fn.Name.Value == "TRAPDEBUG" {
 				setError(fmt.Errorf("判定のトラップの変更には承認が必要です"))
 			} else {
-				nested, e := trapActionCommands(i, trapBodyText(fn.Body, line))
+				registration := i
+				registration.callOffset = int(fn.Pos().Offset())
+				nested, e := trapActionCommands(registration, trapBodyText(fn.Body, line))
 				for n := range nested {
 					nested[n].callOffset = int(fn.Pos().Offset())
 				}
@@ -229,16 +232,8 @@ func lineCommands(i Input, line string) ([]Input, error) {
 				setError(errSpaceTrap)
 			}
 		}
-		if i.trapBody && strings.HasPrefix(unwrapped.Command, "_ikesu_guard_") {
-			// Left out of the function list, so its body cannot be read.
-			setError(fmt.Errorf("トラップから guard の内部の名前を呼ぶ形は承認が必要です"))
-		}
 		if i.trapBody && i.shellFunctions[unwrapped.Command] {
-			nested, e := trapFunctionCommands(i, tree, unwrapped.Command)
-			commands = append(commands, nested...)
-			if e != nil {
-				setError(e)
-			}
+			setError(fmt.Errorf("トラップから利用者の関数を呼ぶ形は承認が必要です"))
 		}
 		if unwrapped.Command == "trap" {
 			if next.Command != unwrapped.Command {
@@ -524,6 +519,7 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 	i.wideScanLine = !i.runtimeLine
 	commands, err := lineCommands(i, line)
 	j.commands = len(commands)
+	i.variableScope = newVariableScope(i, line)
 	i.RawLine = line
 	var emulatorCalls map[int]bool
 	var dangerLine string
@@ -629,7 +625,13 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 			own.RawLine = ""
 			key := grantKey{Temp: temporaryKey(c, own), Day: "day:" + physical(command.Cwd)}
 			grants = append(grants, key)
-			asks = append(asks, makeSpaceAsk(command, v, key))
+			ask := makeSpaceAsk(command, v, key)
+			if command.scriptResult != nil && ask.tier == TierL3 {
+				// One verdict stands for the whole file, so its rule would name
+				// too little: what is delegated is running dangerous scripts.
+				ask.rule = "shell-script"
+			}
+			asks = append(asks, ask)
 		}
 		if blocksRun(v.Decision) && !blocksRun(best.Decision) || best.Decision == "allow" && (v.Decision == "ask" || v.Rule == awsEmulatorRule) {
 			i, best = command, v
