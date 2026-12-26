@@ -47,8 +47,7 @@ func (m *machineClient) missInput() error {
 	return nil // what is typed after it goes on
 }
 
-// plainPane is the pane a letter typed on this screen goes to, -1 if a prefix,
-// a mode, a menu or a dialog takes it.
+// plainPane is the pane a letter typed on this screen goes to, -1 if a mode or a menu takes it.
 func plainPane(in *render.Input) int {
 	if in.Prefix || in.ModeHint != "" || in.Copy != nil || in.Dialog != nil || in.Menu != nil || in.Help != nil || in.Settings != nil || in.Navigator != nil || in.State.Mobile() && in.MobileSwitcher {
 		return -1
@@ -73,11 +72,14 @@ func (e *managedEndpoint) holdInput(item clipboardItem) bool {
 
 // holdDisconnected runs when a connection ends. Without "restart" nobody knows
 // what the server handled, and keys already sent on are not sent again. With
-// all, the next connection is not for the keys either.
+// all, the next connection is not for the keys either. An open paste is no better.
 func (m *machineClient) holdDisconnected(e *managedEndpoint, all bool) {
 	lost := e.heldSent > e.processedInput
-	if e.heldSent = 0; e.hold != nil && (all || !e.hold.restarted) {
-		lost = lost || e.hold.lost || len(e.hold.items) != 0
+	if e.heldSent = 0; all || e.hold == nil || !e.hold.restarted {
+		if m.pasteAt[0] == e {
+			m.pastePane = -1
+		}
+		lost = lost || e.hold != nil && (e.hold.lost || len(e.hold.items) != 0)
 		e.hold = nil
 	}
 	if lost {

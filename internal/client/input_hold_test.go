@@ -564,19 +564,49 @@ func TestAPasteAcrossAFailedHandoffGoesToItsPane(t *testing.T) {
 // A connection that ends without a word may come back to a server with other
 // panes of the same numbers.
 func TestAPasteAcrossALostConnectionIsDropped(t *testing.T) {
-	m, e, _ := holdFixture(t)
-	if err := m.input(input.Event{Kind: input.KindUnknown, Raw: []byte("\x1b[200~")}); err != nil {
-		t.Fatal(err)
-	}
-	m.fail("local", errors.New("EOF"))
-	e.attempt++
-	next := reconnected(e)
-	e.shownPane, m.notice = 7, ""
-	if err := m.input(input.Event{Kind: input.KindPaste, Text: "p"}); err != nil {
-		t.Fatal(err)
-	}
-	if got := sentOn(t, next); got != "" || m.notice != endpoint.HeldInputLost {
-		t.Fatalf("sent %q, notice %q", got, m.notice)
+	const begin, hold, resume, restart, back, lost = "begin", "hold", "resume", "restart", "back", "lost"
+	for _, test := range []struct {
+		steps []string
+		want  string
+	}{
+		{[]string{begin, lost, back}, ""},
+		{[]string{begin, hold, lost, back}, ""},
+		{[]string{begin, hold, resume, lost, back}, ""},
+		{[]string{hold, begin, resume, lost, back}, ""},
+		{[]string{begin, hold, restart, back, lost, back}, ""},
+		{[]string{hold, begin, lost, lost, back}, ""},
+		// Announced: it may take a few attempts to come back.
+		{[]string{begin, hold, restart, back}, "\x1b[200~p\x1b[201~@7"},
+		{[]string{begin, hold, restart, lost, lost, back}, "\x1b[200~p\x1b[201~@7"},
+		{[]string{hold, begin, restart, lost, back}, "\x1b[200~p\x1b[201~@7"},
+	} {
+		m, e, message := holdFixture(t)
+		for _, step := range test.steps {
+			switch step {
+			case begin:
+				if err := m.input(input.Event{Kind: input.KindUnknown, Raw: []byte("\x1b[200~")}); err != nil {
+					t.Fatal(err)
+				}
+			case hold:
+				message(msg{Type: "input_hold"})
+			case resume:
+				message(msg{Type: "input_resume", InputHeld: true, TargetPane: 7})
+			case restart:
+				message(msg{Type: "restart", InputHeld: true, TargetPane: 7})
+			case lost:
+				m.fail("local", errors.New("EOF"))
+			case back:
+				reconnected(e)
+				m.endHold(e)
+			}
+		}
+		e.shownPane, m.notice = 7, ""
+		if err := m.input(input.Event{Kind: input.KindPaste, Text: "p"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := sentOn(t, e.connection); got != test.want || (m.notice == endpoint.HeldInputLost) != (test.want == "") {
+			t.Errorf("%v: sent %q, notice %q", test.steps, got, m.notice)
+		}
 	}
 }
 

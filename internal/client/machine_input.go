@@ -136,15 +136,15 @@ func (m *machineClient) input(event input.Event) error {
 	defer benchstage.Span("client.input")()
 	if start := event.Kind == input.KindUnknown && string(event.Raw) == "\x1b[200~"; start || event.Kind == input.KindPaste {
 		e := m.endpoints[m.active]
-		began, at := m.pasteAt, [4]any{m.active + " " + e.profile.Target + " " + e.profile.Session, e.attempt, e.holds, e.hold != nil}
+		began, at := m.pasteAt, [4]any{e, e.attempt, e.holds, e.hold != nil}
 		if m.pasteAt = at; start {
 			m.pastePane = cmp.Or(e.shownPane, -1)
 			return nil
 		}
 		m.pasteAt[0] = nil // an event may come again after a switch
 		if began[0] != nil && began != at {
-			if lost := began[1] != at[1] && began[2] == at[2] && began[3] == false; lost || began[0] != at[0] || m.pastePane < 0 {
-				return m.missInput() // lost: the connection ended without a word
+			if began[0] != at[0] || m.pastePane < 0 {
+				return m.missInput()
 			}
 			m.pasteTo = m.pastePane // its server was replaced: there or nowhere
 			defer func() { m.pasteTo = 0 }()
