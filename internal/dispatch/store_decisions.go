@@ -301,7 +301,8 @@ const decisionBatch = 100
 // Decisions reads the records in batches and decodes them with the store
 // unlocked: every record ever kept takes seconds, and the app loop waits for
 // the lock to start a job. A list of one batch is of one moment; in a longer
-// one, a decision resolved meanwhile may already show its answer.
+// one, a decision resolved meanwhile shows its answer, or is left out when
+// another status is asked for.
 func (s *Store) Decisions(status string) ([]api.Decision, error) {
 	ids, rows, err := s.firstDecisionRows(status)
 	if err != nil {
@@ -321,7 +322,7 @@ func (s *Store) Decisions(status string) ([]api.Decision, error) {
 			return result, nil
 		}
 		s.mu.Lock()
-		rows, err = s.decisionRowsLocked(ids)
+		rows, err = s.decisionRowsLocked(ids, status)
 		s.mu.Unlock()
 		if err != nil {
 			return nil, err
@@ -353,12 +354,13 @@ func (s *Store) firstDecisionRows(status string) ([]string, []decisionRow, error
 	if err := st.Err(); err != nil {
 		return nil, nil, err
 	}
-	rows, err := s.decisionRowsLocked(ids)
+	rows, err := s.decisionRowsLocked(ids, status)
 	return ids, rows, err
 }
 
-// decisionRowsLocked reads the first batch of ids.
-func (s *Store) decisionRowsLocked(ids []string) ([]decisionRow, error) {
+// decisionRowsLocked reads the first batch of ids, without those that have
+// left the status asked for.
+func (s *Store) decisionRowsLocked(ids []string, status string) ([]decisionRow, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -366,7 +368,12 @@ func (s *Store) decisionRowsLocked(ids []string) ([]decisionRow, error) {
 	for _, id := range ids[:min(decisionBatch, len(ids))] {
 		args = append(args, id)
 	}
-	st, err := s.queryLocked(decisionSelect+` WHERE d.decision_id IN (?`+strings.Repeat(",?", len(args)-1)+`) ORDER BY d.created_unix_ms,d.decision_id`, args...)
+	q := decisionSelect + ` WHERE d.decision_id IN (?` + strings.Repeat(",?", len(args)-1) + `)`
+	if status != "" {
+		q += ` AND d.status=?`
+		args = append(args, status)
+	}
+	st, err := s.queryLocked(q+` ORDER BY d.created_unix_ms,d.decision_id`, args...)
 	if err != nil {
 		return nil, err
 	}
