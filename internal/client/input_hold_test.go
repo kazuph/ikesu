@@ -561,6 +561,25 @@ func TestAPasteAcrossAFailedHandoffGoesToItsPane(t *testing.T) {
 	}
 }
 
+// A connection that ends without a word may come back to a server with other
+// panes of the same numbers.
+func TestAPasteAcrossALostConnectionIsDropped(t *testing.T) {
+	m, e, _ := holdFixture(t)
+	if err := m.input(input.Event{Kind: input.KindUnknown, Raw: []byte("\x1b[200~")}); err != nil {
+		t.Fatal(err)
+	}
+	m.fail("local", errors.New("EOF"))
+	e.attempt++
+	next := reconnected(e)
+	e.shownPane, m.notice = 7, ""
+	if err := m.input(input.Event{Kind: input.KindPaste, Text: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := sentOn(t, next); got != "" || m.notice != endpoint.HeldInputLost {
+		t.Fatalf("sent %q, notice %q", got, m.notice)
+	}
+}
+
 // What began in a dialog or a mode has no pane to go to on the next server.
 func TestAPasteIntoAModeEndsWithItsServer(t *testing.T) {
 	m, e, message := holdFixture(t)

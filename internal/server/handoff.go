@@ -307,14 +307,10 @@ func (s *Server) holdDisplayInput() (resume func()) {
 		}
 	}
 	return func() {
-		if !s.handedOff {
-			s.app.Do(func() {
-				for _, c := range clients {
-					if c.holdsInput {
-						c.post(c.heldMsg(s.app, "input_resume"))
-					}
-				}
-			})
+		for _, c := range clients {
+			if c.holdsInput && !s.handedOff {
+				s.app.Do(func() { c.post(c.heldMsg(s.app, "input_resume")) })
+			}
 		}
 	}
 }

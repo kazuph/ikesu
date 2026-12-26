@@ -1,6 +1,8 @@
 package server
 
 import (
+	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -155,6 +157,24 @@ func TestOlderDisplayIsToldAboutTheReplacement(t *testing.T) {
 	}
 	if !told {
 		t.Fatal("the display is not told")
+	}
+}
+
+// A display that has just connected has no viewer yet.
+func TestReplacementClosesAConnectionWithoutAViewer(t *testing.T) {
+	ours, theirs := net.Pipe()
+	defer theirs.Close()
+	c := &clientConn{conn: ours}
+	s := &Server{clients: map[*clientConn]bool{c: true}}
+	s.closeClientsAsync("restart")
+	for in := json.NewDecoder(theirs); ; {
+		var message clientMsg
+		if err := in.Decode(&message); err != nil {
+			t.Fatal(err)
+		}
+		if message.Type == "restart" {
+			return
+		}
 	}
 }
 

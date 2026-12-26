@@ -1019,10 +1019,13 @@ func (c *clientConn) heldMsg(a *tui.App, kind string) clientMsg {
 // and detaches without waiting. flushClosedClients waits for the writes.
 func (s *Server) closeClientsAsync(kind string) {
 	for _, c := range s.displayClients() {
-		if kind == "restart" && !c.holdsInput {
+		message := clientMsg{Type: kind}
+		if c.holdsInput {
+			message = c.heldMsg(s.app, kind)
+		} else if kind == "restart" {
 			c.post(clientMsg{Type: "error", Reason: endpoint.HeldInputLost})
 		}
-		c.post(c.heldMsg(s.app, kind))
+		c.post(message)
 		ch := s.dropConnAsync(c)
 		s.mu.Lock()
 		s.closedPumps = append(s.closedPumps, ch)
