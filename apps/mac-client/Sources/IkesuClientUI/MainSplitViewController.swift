@@ -235,11 +235,15 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
 
     /// A click in the browser pane gives it the keys, also where nothing takes
     /// them by itself: around a fitted picture, on the bars and on buttons.
-    func giveKeysToClickedBrowser(at point: NSPoint) {
-        let pane = browserPane.view
-        guard !isBrowserCollapsed, responderSide != .browser, pane.window === view.window,
-              pane.bounds.contains(pane.convert(point, from: nil)) else { return }
+    func giveKeysToClickedBrowser() {
+        guard !isBrowserCollapsed, responderSide != .browser else { return }
         browserPane.focusBrowserContent()
+    }
+
+    func browserPaneContains(_ point: NSPoint) -> Bool {
+        let pane = browserPane.view
+        guard !isBrowserCollapsed, pane.window === view.window, let hit = view.window?.contentView?.superview?.hitTest(point) else { return false }
+        return hit.isDescendant(of: pane)
     }
 
     override func viewDidLayout() {

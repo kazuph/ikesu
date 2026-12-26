@@ -133,10 +133,12 @@ class IkesuWindow: NSWindow {
 
     override func sendEvent(_ event: NSEvent) {
         guard !routeControlTab(event) else { return }
+        // Handling a press can last until the release and move the panes (a
+        // drag of the divider), so where it landed is asked first.
+        let split = event.type == .leftMouseDown ? contentViewController as? MainSplitViewController : nil
+        let inBrowser = split?.browserPaneContains(event.locationInWindow) ?? false
         super.sendEvent(event)
-        if event.type == .leftMouseDown {
-            (contentViewController as? MainSplitViewController)?.giveKeysToClickedBrowser(at: event.locationInWindow)
-        }
+        if inBrowser { split?.giveKeysToClickedBrowser() }
     }
 }
 

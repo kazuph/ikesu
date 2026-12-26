@@ -169,6 +169,11 @@ final class BrowserFocusTests: XCTestCase {
         try h.assertControlTabCyclesBrowser("image viewer after the space was applied again")
     }
 
+    private final class PressHandler: NSView {
+        var onPress: (() -> Void)?
+        override func mouseDown(with event: NSEvent) { onPress?() }
+    }
+
     /// A real click anywhere in the browser pane gives it the keys: on the
     /// picture, the empty space around a fitted picture, the bars and buttons.
     @MainActor
@@ -216,6 +221,17 @@ final class BrowserFocusTests: XCTestCase {
         XCTAssertNotNil(h.browser.urlField.currentEditor(), "the URL field lost the keys")
         try click(center(h.terminalView))
         h.assertBorder(.terminal, "clicked the terminal")
+
+        // Dragging the divider into the terminal widens the browser over the
+        // point pressed while the press is handled: that was not a click in it.
+        let paneLeft = pane.convert(pane.bounds, to: nil).minX
+        let grip = PressHandler(frame: NSRect(x: h.terminalView.bounds.maxX - 40, y: 100, width: 40, height: 40))
+        grip.onPress = { h.split.splitView.setPosition(paneLeft - 200, ofDividerAt: 0) }
+        h.terminalView.addSubview(grip)
+        let pressed = center(grip)
+        try click(pressed)
+        XCTAssertGreaterThan(pressed.x, pane.convert(pane.bounds, to: nil).minX, "the browser did not widen over the press")
+        h.assertBorder(.terminal, "dragged the divider")
     }
 
     @MainActor
