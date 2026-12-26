@@ -104,7 +104,9 @@ func Run(ctx context.Context, cfg Config, getenv func(string) string, logFn func
 	logFn("watch 開始 (ikesu decision watch --all-machines)")
 
 	<-ctx.Done()
+	logFn("停止: decision watch と送信が終わるのを待ちます")
 	d.Stop()
+	logFn("停止しました")
 	return nil
 }
 
