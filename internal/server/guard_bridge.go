@@ -198,11 +198,14 @@ func (s *Server) guardDecisionForPeer(d api.Decision, peer int) api.Decision {
 	return s.guardDecisionView(peer)(d)
 }
 
+// guardSeesPane は、peer から任せる選択肢を隠すべきか。テストは、調べた回数を数えるために差し替える。
+var guardSeesPane = func(s *Server, peer int) bool { return !s.guardBridgeMatches(peer) && s.guardInsidePane(peer) }
+
 // guardDecisionView は、1回の返事に載せる判断待ちの全部に使う guardDecisionForPeer。peer の居場所は、
 // 要る判断待ちが初めて来た時に1回だけ調べる。一覧の全件で調べ直すと、画面の処理が何秒も止まる。
 // 結果を次の要求へ持ち越さないよう、要求のたびに作り直す。
 func (s *Server) guardDecisionView(peer int) func(api.Decision) api.Decision {
-	inside := sync.OnceValue(func() bool { return !s.guardBridgeMatches(peer) && s.guardInsidePane(peer) })
+	inside := sync.OnceValue(func() bool { return guardSeesPane(s, peer) })
 	return func(d api.Decision) api.Decision {
 		if d.Kind != "command_guard" || !slices.ContainsFunc(d.Options, isSpaceOption) || !inside() {
 			return d

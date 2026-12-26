@@ -1,7 +1,6 @@
 package server
 
 import (
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -23,37 +22,18 @@ func delegableDecision(t *testing.T, f approverFixture) api.Decision {
 	return d
 }
 
-// 一覧の全件に同じ調べた結果を使い、次の一覧ではまた調べる。
-func TestGuardDecisionViewLooksOncePerRequest(t *testing.T) {
-	f := newApproverFixture(t)
-	d := delegableDecision(t, f)
-	visible := func(d api.Decision) bool { return strings.Contains(string(api.MarshalParams(d)), "任せる") }
-	outside := exec.Command("/bin/sleep", "30")
-	outside.SysProcAttr = detachedAttr()
-	if err := outside.Start(); err != nil {
-		t.Fatal(err)
-	}
-	peer := outside.Process.Pid
-	view := f.s.guardDecisionView(peer)
-	first := visible(view(d))
-	_ = outside.Process.Kill()
-	_ = outside.Wait()
-	if !first || !visible(view(d)) {
-		t.Fatal("the rest of one list was looked up again")
-	}
-	if visible(f.s.guardDecisionView(peer)(d)) {
-		t.Fatal("the next request used the answer of the one before")
-	}
-}
-
 // ペインの外からの一覧の直後でも、ペインの中からは任せる選択肢が1件も見えず、任せられない。
-func TestGuardDecisionListsDoNotShareTheirPeer(t *testing.T) {
+// 相手の居場所は、一覧のたびに1回だけ調べる。
+func TestGuardDecisionListsLookForTheirPeerOnce(t *testing.T) {
 	f := newApproverFixture(t)
 	const count = 3
 	var last api.Decision
 	for range count {
 		last = delegableDecision(t, f)
 	}
+	looked, look := 0, guardSeesPane
+	guardSeesPane = func(s *Server, peer int) bool { looked++; return look(s, peer) }
+	defer func() { guardSeesPane = look }()
 	onLoop := func(req *api.Request) (resp api.Response) {
 		f.do(func() { resp = f.s.decisionRequestFromDisplay(req, nil) })
 		return resp
@@ -65,9 +45,13 @@ func TestGuardDecisionListsDoNotShareTheirPeer(t *testing.T) {
 		want int
 	}{{f.detached, count}, {f.child, 0}, {f.detached, count}, {f.orphan, 0}, {f.detached, count}, {0, 0}} {
 		for name, list := range map[string]func(*api.Request) api.Response{"off the loop": f.s.decisionReadOffLoop, "on the loop": onLoop} {
+			looked = 0
 			resp := list(&api.Request{ID: "l", Method: api.MethodDecisionList, PeerPID: tc.peer, Params: api.MarshalParams(api.DecisionListParams{})})
 			if got := strings.Count(string(resp.Result), "任せる"); resp.Err != nil || got != tc.want {
 				t.Fatalf("list %d %s shows %d delegations, want %d: %+v", n, name, got, tc.want, resp.Err)
+			}
+			if looked != 1 {
+				t.Fatalf("list %d %s looked for its peer %d times", n, name, looked)
 			}
 		}
 		if tc.want == 0 {
