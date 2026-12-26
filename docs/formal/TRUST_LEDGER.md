@@ -18,7 +18,7 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `156445f1ffc709eb88e84cf705c9732207e4a47e1201de2e8a946a13a8361df8`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
+基盤全体の SHA-256 は `a247511b767fe06f54ce94921cac966b76ef365cd65c4975b13d0c5c2469c97c`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
 
 - .github/workflows/ci.yml `8c1f486217390843240c77a5fe749767cf6d4f8917394fdcd3d31ea4f68ad74a`
 - .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
@@ -401,6 +401,7 @@ Go 1.27.5、スキーマ 2
 - third_party/vt/reflow_stream_test.go
 - third_party/vt/repeat_bound_test.go
 - third_party/vt/repeat_multibyte_test.go
+- third_party/vt/resize_hidden_test.go
 - third_party/vt/runtime_ascii.go
 - third_party/vt/runtime_ascii_alias_legacy_test.go
 - third_party/vt/runtime_ascii_flat.go
@@ -681,9 +682,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1955 ファイル。
+- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1956 ファイル。
 
-- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、1962 ファイル。
+- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、1963 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
