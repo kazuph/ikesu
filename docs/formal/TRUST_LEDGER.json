@@ -10610,6 +10610,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/guard/trap_runtime_test.go",
+        "decl": "TestBashRuntimeCleanupTrapFixed",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadFile(filepath.Join(root, \"dir\"))"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/guard/units_test.go",
         "decl": "TestCommandUnitsBestLineIsAsk",
         "ordinal": 2,
@@ -17525,6 +17532,13 @@
         "decl": "runTierCases",
         "ordinal": 2,
         "text": "result 3 of lineVerdict(Config{}, i, line)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/guard/trap_runtime_test.go",
+        "decl": "TestBashRuntimeCleanupTrapFixed",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadFile(filepath.Join(root, \"dir\"))"
       },
       {
         "kind": "discarded-result",
