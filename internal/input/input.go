@@ -185,6 +185,9 @@ func (f *Framer) Pending() bool {
 	return len(f.buf) > 0 || f.paste || f.discard != seqOther
 }
 
+// Pasting reports whether a paste is arriving; its idle timeout ends it.
+func (f *Framer) Pasting() bool { return f.paste }
+
 // drain decodes as many complete events as possible from f.buf. At timeout
 // (forced=true) incomplete non-SGR sequences are decoded as-is so unknown
 // output drops through KindUnknown rather than stalling forever.

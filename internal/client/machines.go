@@ -136,6 +136,7 @@ type machineClient struct {
 	localKeysOwners  []keyOwner
 
 	clientVersion     string
+	upgradeInputSince time.Time // when an upgrade first waited for unfinished input
 	failedUpgrades    map[upgradeIdentity]bool
 	trace             *latency.Trace
 	drawSeq, probeSeq uint64
@@ -276,6 +277,8 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 		}
 		if state.Rollback {
 			m.failedUpgrades[state.Attempt] = true
+		}
+		if state.Reason != "" {
 			m.notify("upgrade: " + state.Reason)
 		}
 	}
@@ -406,10 +409,8 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 			}
 			if result, done := m.event(event); done {
 				if result == pumpUpgrade {
-					if readerState.pending.Load() {
-						// Ask again later. Stopping the reader each time would
-						// restart the wait that ends an unfinished paste.
-						m.settings.upgrade = nil
+					if readerState.pending.Load() && m.awaitUpgradeInput(readerState.pasting.Load(), time.Now()) {
+						m.settings.upgrade = nil // the reader goes on: a stop restarts a paste's timeout
 						m.deferUpgrade()
 						continue
 					}

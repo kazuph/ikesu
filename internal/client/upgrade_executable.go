@@ -39,8 +39,7 @@ type upgradeState struct {
 	Selections    map[string]upgradeSelection `json:"selections"`
 	Rollback      bool                        `json:"rollback,omitempty"`
 	Reason        string                      `json:"reason,omitempty"`
-	// PendingInput comes only from clients up to 0.4.411. What a user typed or
-	// pasted must not enter an environment, which other processes can read.
+	// Only from clients up to 0.4.411: other processes can read an environment.
 	PendingInput []byte `json:"pending_input,omitempty"`
 }
 
@@ -68,17 +67,29 @@ func execUpgrade(path string, state *upgradeState) error {
 	return syscall.Exec(path, os.Args, append(os.Environ(), variable))
 }
 
-const pasteStart = "\x1b[200~"
+const pasteStart, pasteEnd = "\x1b[200~", "\x1b[201~"
+
+// pasteFraming keeps of an older client's input only the paste markers, whole
+// or cut: taking over again, it must not read the rest as keys for the shell.
+func pasteFraming(pending []byte) string {
+	text, pasting := bytes.CutPrefix(pending, []byte(pasteStart))
+	for n := len(pasteEnd) - 1; pasting; n-- {
+		if bytes.HasSuffix(text, []byte(pasteEnd[:n])) {
+			return pasteStart + pasteEnd[:n]
+		}
+	}
+	if bytes.HasPrefix([]byte(pasteStart), pending) {
+		return string(pending)
+	}
+	return ""
+}
 
 func (s upgradeState) environment() (string, error) {
-	pasting := bytes.HasPrefix(s.PendingInput, []byte(pasteStart))
-	s.PendingInput = nil
-	if pasting {
-		// An older client handed over the start of a paste and now takes over
-		// again. It must read the rest as a paste, not as keys for the shell.
-		s.PendingInput = []byte(pasteStart)
-		s.Reason += "; 貼り付けの前半は届いていません"
+	framing := pasteFraming(s.PendingInput)
+	if len(framing) != len(s.PendingInput) {
+		s.Reason += "; 入力途中だった分は届いていません"
 	}
+	s.PendingInput = []byte(framing)
 	data, err := json.Marshal(s)
 	return upgradeEnv + "=" + string(data), err
 }

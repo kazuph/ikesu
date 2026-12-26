@@ -2,17 +2,23 @@ package client
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
-
 	"io"
-
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/input"
+	"github.com/kazuph/ikesu/internal/model"
+	"github.com/kazuph/ikesu/internal/render"
+	"github.com/kazuph/ikesu/internal/teststate"
+	"github.com/kazuph/ikesu/internal/tui"
 )
 
 func TestUpgradeWaitEmptyPreservesBlockedSocketQueue(t *testing.T) {
@@ -74,63 +80,147 @@ func TestUpgradeWaitEmptyCompletesAfterDelivery(t *testing.T) {
 	<-done
 }
 
-// Half a paste must neither be handed to the next client nor be cut in two:
-// the upgrade waits, and the keys typed before it go out before it.
-func TestUpgradeWaitsForTheEndOfAPaste(t *testing.T) {
-	_, stream := shutdownSocketPair(t)
+func upgradeInputFixture(t *testing.T) (*machineClient, *machineInputState, func() string) {
+	t.Helper()
+	teststate.Setenv(t, "IKESU_STATE_DIR", t.TempDir())
 	peer := endpoint.Current()
-	c := &endpointConnection{writer: &writer{conn: stream, available: peer.Generation, methods: peer.Methods}, wake: make(chan struct{}, 1)}
-	reader := &machineInputState{}
+	c := &endpointConnection{writer: &writer{available: peer.Generation, methods: peer.Methods}, wake: make(chan struct{}, 1)}
+	m := &machineClient{ctx: t.Context(), session: "paste", settings: &localSettings{upgrade: &upgradeCandidate{}}, active: "local", regions: &render.Output{},
+		size: tui.Winsize{Cols: 80, Rows: 24}, endpoints: map[string]*managedEndpoint{"local": {connection: c, snapshot: &render.Input{State: model.New(".", 80, 24)}}}}
+	if err := os.MkdirAll(api.SessionDir("paste"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sent := func() string {
+		var text strings.Builder
+		for _, message := range c.queue {
+			data, err := base64.StdEncoding.DecodeString(message.Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text.Write(data)
+		}
+		return text.String()
+	}
+	return m, &machineInputState{}, sent
+}
+
+func typedKey(key string) input.Event {
+	return (&input.Framer{}).Push([]byte(key))[0]
+}
+
+// Half a paste must neither be handed to the next client nor be cut in two:
+// the upgrade waits. The keys typed before it go out before it, once.
+func TestUpgradeWaitsForTheEndOfAPaste(t *testing.T) {
+	m, reader, sent := upgradeInputFixture(t)
 	reader.framer.Push([]byte("\x1b[200~first half"))
-	m := &machineClient{ctx: t.Context(), settings: &localSettings{}, active: "local", endpoints: map[string]*managedEndpoint{"local": {connection: c}}}
-	incoming := make(chan input.Event)
+	m.held = []input.Event{typedKey("a")}
+	reader.unsent = []input.Event{typedKey("c")}
+	incoming := make(chan input.Event, 1)
+	incoming <- typedKey("b")
 	close(incoming)
-	var wait upgradeWait
-	if err := m.prepareUpgrade(t.Context(), reader, incoming); !errors.As(err, &wait) {
-		t.Fatalf("upgrade went on during a paste: %v", err)
+	for range 2 { // asked again while the paste still arrives
+		if err := m.prepareUpgrade(t.Context(), reader, incoming); !errors.Is(err, upgradeInputWait) {
+			t.Fatalf("upgrade went on during a paste: %v", err)
+		}
+		m.upgradeInputSince = m.upgradeInputSince.Add(-2 * upgradeInputLimit) // no limit for a paste
 	}
-	if len(m.held) != 0 {
-		t.Fatalf("keys left for after the paste: %+v", m.held)
+	if sent() != "abc" || len(m.held)+len(reader.unsent) != 0 {
+		t.Fatalf("sent %q, left %+v %+v", sent(), m.held, reader.unsent)
 	}
-	if reason := upgradeFailureReason(wait); !strings.Contains(reason, "still arriving") {
-		t.Fatalf("the log says %q", reason)
+	for _, event := range reader.framer.Push([]byte(", second half\x1b[201~d")) {
+		if err := m.input(event); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if got := reader.framer.Push([]byte(", second half\x1b[201~")); len(got) != 1 || got[0].Text != "first half, second half" {
-		t.Fatalf("paste after the attempt = %+v", got)
+	if want := "abc\x1b[200~first half, second half\x1b[201~d"; sent() != want {
+		t.Fatalf("sent %q, want %q", sent(), want)
+	}
+	log, err := os.ReadFile(filepath.Join(api.SessionDir("paste"), "client-upgrade.log"))
+	if err != nil || strings.Count(string(log), "input is still arriving") != 1 || strings.Contains(string(log), "half") {
+		t.Fatalf("log %q: %v", log, err)
 	}
 }
 
-// Input an older client handed over never goes into an environment again. If
-// it was the start of a paste, that client learns so much on a rollback: it
-// reads the rest as a paste, whose line ends run nothing.
-func TestUpgradeEnvironmentHasNoInput(t *testing.T) {
-	for pending, want := range map[string]string{"\x1b[200~secret": "paste", "secret\xe3\x81": "key", "": "key"} {
-		state := upgradeState{Session: "s", PendingInput: []byte(pending), Reason: "why"}
+// The first bytes of a character whose rest never comes stop an upgrade only
+// for a while, and the next client says that something is missing.
+func TestUpgradeGivesUpAnUnfinishedKey(t *testing.T) {
+	m, reader, _ := upgradeInputFixture(t)
+	reader.framer.Push([]byte("\xe3\x81"))
+	reader.framer.FlushTimeout()
+	incoming := make(chan input.Event)
+	close(incoming)
+	if err := m.prepareUpgrade(t.Context(), reader, incoming); !errors.Is(err, upgradeInputWait) {
+		t.Fatalf("upgrade did not wait at all: %v", err)
+	}
+	m.upgradeInputSince = m.upgradeInputSince.Add(-upgradeInputLimit)
+	if err := m.prepareUpgrade(t.Context(), reader, incoming); err != nil {
+		t.Fatalf("upgrade still waits: %v", err)
+	}
+	variable, err := m.settings.upgrade.state.environment()
+	if err != nil || !strings.Contains(variable, "入力途中の文字を捨てました") || strings.Contains(variable, "pending_input") {
+		t.Fatalf("environment %q: %v", variable, err)
+	}
+}
+
+// A reader stopped while it hands events over leaves its flag set; the
+// upgrade must not wait for input that is not there.
+func TestUpgradeForgetsAStaleInputFlag(t *testing.T) {
+	m, reader, _ := upgradeInputFixture(t)
+	reader.pending.Store(true)
+	reader.pasting.Store(true)
+	m.endpoints["local"].paste = &clipboardPaste{} // defers the upgrade for another reason
+	incoming := make(chan input.Event)
+	close(incoming)
+	var wait upgradeWait
+	if err := m.prepareUpgrade(t.Context(), reader, incoming); !errors.As(err, &wait) || wait == upgradeInputWait {
+		t.Fatalf("deferred for %v", err)
+	}
+	if reader.pending.Load() || reader.pasting.Load() {
+		t.Fatal("the next attempt waits for input that is not there")
+	}
+}
+
+// An older client hands over what it read, and takes over again when the new
+// one cannot start. Wherever the paste was cut, its content is in no
+// environment, its line ends run nothing, and the key after it is a key.
+func TestRollbackKeepsAPasteAPasteWhereverItIsCut(t *testing.T) {
+	const content = "secret\rrm\r"
+	const stream = pasteStart + content + pasteEnd + "x"
+	for cut := 1; cut < len(stream)-1; cut++ {
+		var old, again input.Framer
+		if len(old.Push([]byte(stream[:cut]))) > 1 {
+			t.Fatalf("cut %d is no unfinished paste", cut)
+		}
+		state := upgradeState{PendingInput: old.PendingBytes(), Reason: "why"}
 		variable, err := state.environment()
 		if err != nil {
-			t.Fatalf("environment %q: %v", variable, err)
+			t.Fatal(err)
 		}
 		var next upgradeState
 		if err := json.Unmarshal([]byte(strings.TrimPrefix(variable, upgradeEnv+"=")), &next); err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(next.PendingInput), "secret") || !strings.Contains(next.Reason, "why") {
-			t.Fatalf("handed over %q, %q", next.PendingInput, next.Reason)
+		if strings.ContainsAny(string(next.PendingInput), "secrtm\r") {
+			t.Fatalf("cut %d: %q is in the environment", cut, next.PendingInput)
 		}
-		var framer input.Framer
-		framer.Push(next.PendingInput)
-		events := framer.Push([]byte("rm\r"))
-		if want == "key" {
-			if len(events) != 3 {
-				t.Errorf("after %q: %+v", pending, events)
+		if lost := cut > len(pasteStart); lost != strings.Contains(next.Reason, "届いていません") {
+			t.Errorf("cut %d: reason %q", cut, next.Reason)
+		}
+		var pastes, keys []string
+		for _, event := range append(again.Push(next.PendingInput), again.Push([]byte(stream[cut:]))...) {
+			if event.Kind == input.KindPaste {
+				pastes = append(pastes, event.Text)
+			} else if event.Kind == input.KindKey {
+				keys = append(keys, string(event.Raw))
 			}
-			continue
 		}
-		if len(events) != 0 || !strings.Contains(next.Reason, "貼り付けの前半") {
-			t.Errorf("the rest of a paste became keys: %+v, reason %q", events, next.Reason)
+		if len(pastes) != 1 || !strings.HasSuffix(content, pastes[0]) || len(keys) != 1 || keys[0] != "x" || again.Pending() {
+			t.Errorf("cut %d (%q left): pastes %q, keys %q, pending %v", cut, stream[cut:], pastes, keys, again.Pending())
 		}
-		if events = framer.Push([]byte("\x1b[201~")); len(events) != 1 || events[0].Kind != input.KindPaste {
-			t.Errorf("the rest of a paste = %+v", events)
+	}
+	for _, other := range []string{"secret", "\xe3\x81", "\x1b]52;c;c2Vj", "\x1b[115"} {
+		if got := pasteFraming([]byte(other)); got != "" {
+			t.Errorf("%q leaves %q", other, got)
 		}
 	}
 }

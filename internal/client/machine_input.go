@@ -26,6 +26,7 @@ type machineInputState struct {
 	framer  input.Framer
 	unsent  []input.Event
 	pending atomic.Bool
+	pasting atomic.Bool
 }
 
 func normalizeMachineInput(decoded []input.Event) []input.Event {
@@ -100,6 +101,7 @@ func readMachineInputWithState(in *os.File, ctx context.Context, state *machineI
 				state.pending.Store(true)
 				decoded = framer.Push(buf[:n])
 			}
+			state.pasting.Store(framer.Pasting())
 			filtered := normalizeMachineInput(decoded)
 			for index, event := range filtered {
 				select {
