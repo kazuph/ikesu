@@ -50,7 +50,7 @@ func TestScriptFileReviewBashIdentity(t *testing.T) {
 					t.Fatal(e)
 				}
 			} else {
-				if e := os.WriteFile(fake, []byte("#!/bin/sh\nexit 0\n"), 0700); e != nil {
+				if e := WriteExecutableForTest(fake, []byte("#!/bin/sh\nexit 0\n"), 0700); e != nil {
 					t.Fatal(e)
 				}
 			}
