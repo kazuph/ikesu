@@ -806,7 +806,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             || responder === findField.currentEditor()
     }
 
-    private func focusBrowserContent() {
+    func focusBrowserContent() {
         if let viewer = visibleMarkup {
             view.window?.makeFirstResponder(viewer.canvas)
         } else {
