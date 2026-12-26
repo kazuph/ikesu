@@ -171,11 +171,6 @@ func validateHandoffStorage(fd int) error {
 	return nil
 }
 
-func missing(path string) bool {
-	_, err := os.Stat(path)
-	return errors.Is(err, fs.ErrNotExist)
-}
-
 // The app loop remains frozen during the transaction. The retiring server
 // owns its descriptors until the importer has accepted state and started.
 func (s *Server) liveHandoff(ctx context.Context, req *api.Request) api.Response {
@@ -187,7 +182,8 @@ func (s *Server) liveHandoff(ctx context.Context, req *api.Request) api.Response
 		return api.Failure(req.ID, "handoff_failed", "handoff already in progress")
 	}
 	defer s.handoffMu.Unlock()
-	if path := dispatch.DBPath(s.session); !missing(path) {
+	path := dispatch.DBPath(s.session)
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
 		// The next server opens it anew: a connection from before proves nothing.
 		probe, err := dispatch.Open(path)
 		if err == nil {

@@ -42,8 +42,7 @@ var jobIDRe = regexp.MustCompile(`^j(\d+)$`)
 
 var jobFileRe = regexp.MustCompile(`^j(\d+)[-.]`)
 
-// MaxJobFileSeq is MaxJobSeq for the files of jobs. A job that runs on keeps
-// them when the database is moved away.
+// MaxJobFileSeq is MaxJobSeq for the files of jobs: they stay without the database.
 func MaxJobFileSeq(dir string) (highest int64, err error) {
 	files, err := os.ReadDir(dir)
 	if err != nil && !os.IsNotExist(err) { // there is none before the first job

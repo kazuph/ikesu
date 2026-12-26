@@ -41,13 +41,13 @@ func (j *jobProcsT) nextID() string {
 	return fmt.Sprintf("j%04d", j.seq)
 }
 
-func (j *jobProcsT) unseeded() bool {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	return j.seq == 0
-}
-
 func (s *Server) seedJobSeq() error {
+	s.jobProcs.mu.Lock()
+	seeded := s.jobProcs.seq != 0
+	s.jobProcs.mu.Unlock()
+	if seeded { // the numbers in use are known
+		return nil
+	}
 	store, err := s.db()
 	if err != nil {
 		return err
@@ -135,10 +135,8 @@ func (s *Server) runStartJob(id string, p api.RunStartParams, upgrade bool, brid
 		return api.Failure(id, api.ErrJobStore, err.Error())
 	}
 	cmdText := strings.Join(p.Argv, " ")
-	if s.jobProcs.unseeded() { // no job yet, or the numbers in use could not be read at startup
-		if err := s.seedJobSeq(); err != nil {
-			return api.Failure(id, api.ErrJobStore, err.Error())
-		}
+	if err := s.seedJobSeq(); err != nil {
+		return api.Failure(id, api.ErrJobStore, err.Error())
 	}
 	jobID := s.jobProcs.nextID()
 	logPath := s.jobLogPath(jobID, label)

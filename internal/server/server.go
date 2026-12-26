@@ -211,6 +211,7 @@ type Server struct {
 	dbOnce             sync.Once
 	store              *dispatch.Store
 	uncheckedFrom      atomic.Int64 // see markUncheckedPanes; 0 for none
+	olderPanes         map[int]bool // by ledgerMu: numbers from there on that the database had
 	mailCh             chan mailWrite
 	mailWG             sync.WaitGroup
 	mailQueryMu        sync.Mutex

@@ -302,3 +302,31 @@ func TestPanesAddedWithoutTheDatabaseAreMarked(t *testing.T) {
 		t.Fatalf("the panes from p%d on are marked, %v", s.uncheckedFrom.Load(), err)
 	}
 }
+
+// Another use may open the database between the end of a pane and its deletion.
+func TestPaneClosedAsTheDatabaseOpensKeepsTheOlderSession(t *testing.T) {
+	teststate.Lock(t)
+	s := newTestServer(t, "closing")
+	path := dispatch.DBPath(s.session)
+	store, err := dispatch.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.PutPaneSession(dispatch.PaneSession{Session: s.session, PaneID: 4, SessionID: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	s.uncheckedFrom.Store(2)
+	if _, err := s.db(); err != nil { // p4 has ended: nothing is in the way
+		t.Fatal(err)
+	}
+	s.ledgerDel(4)
+	s.ledgerDel(3)
+	s.ledgerWG.Wait()
+	if rows, err := store.PaneSessions(s.session); err != nil || len(rows) != 1 {
+		t.Fatalf("rows %+v, %v", rows, err)
+	}
+	if err := s.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+}

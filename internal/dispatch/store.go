@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
@@ -257,22 +258,24 @@ type Store struct {
 
 	path     string // set while EnsureOpen may open it
 	check    func(*Store) error
-	openErr  error // of the last attempt, at failedAt
+	opened   atomic.Bool // also after Close: then the methods fail
+	openErr  error       // of the last attempt, at failedAt
 	failedAt time.Time
 }
 
-// The first attempt waits for a lock like every later statement. The next ones
-// run on every use, also in the app loop: they wait only for a moment, and not
-// more often than reopenPause.
+// Later attempts run on any use, also in the app loop: they wait only for a moment.
 var openWait, reopenWait, reopenPause = 5 * time.Second, 100 * time.Millisecond, time.Second
 
 // Later returns a store that EnsureOpen opens, unless check refuses what is in
 // it. Until then its methods fail.
 func Later(path string, check func(*Store) error) *Store { return &Store{path: path, check: check} }
 
-// EnsureOpen opens the store unless it is open. A failure is not final: a later
-// use tries again. One caller opens it, the others wait for the result.
+// EnsureOpen opens the store unless it is open. After a failure a later use tries
+// again. One caller opens it. Once it is open nobody waits here for a long read.
 func (s *Store) EnsureOpen() error {
+	if s.opened.Load() {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db != nil {
@@ -297,18 +300,12 @@ func (s *Store) EnsureOpen() error {
 		return err
 	}
 	s.db = opened.db
+	s.opened.Store(true)
 	return nil
 }
 
 // Opened reports whether the store can be used now, without trying to open it.
-func (s *Store) Opened() bool {
-	if s == nil {
-		return false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.db != nil
-}
+func (s *Store) Opened() bool { return s != nil && s.opened.Load() }
 
 // Open opens the database read-write, creating it (and its directory)
 // when absent. WAL mode, a 5 s busy timeout, and synchronous=NORMAL keep
@@ -325,6 +322,7 @@ func open(path string, wait time.Duration) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{db: conn}
+	s.opened.Store(true)
 	fail := func(err error) (*Store, error) {
 		conn.Close()
 		return nil, err

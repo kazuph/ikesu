@@ -159,11 +159,16 @@ func (s *Server) checkUncheckedPanes(store *dispatch.Store) error {
 	}
 	reserved, err := store.ReservedPaneIDs(s.session)
 	for id := range reserved {
-		if id >= from && s.sup.Get(id) != nil {
+		if id < from {
+			delete(reserved, id)
+		} else if s.sup.Get(id) != nil {
 			return fmt.Errorf("it has records of an older pane p%d, and a new p%d was made while it did not open: close the new p%d to use it again", id, id, id)
 		}
 	}
 	if err == nil {
+		s.ledgerMu.Lock()
+		s.olderPanes = reserved // one closed just now is still to be deleted
+		s.ledgerMu.Unlock()
 		s.uncheckedFrom.Store(0)
 	}
 	return err
@@ -180,6 +185,11 @@ func (s *Server) enqueueLedger(w ledgerWrite) {
 		}
 	}
 	s.ledgerMu.Lock()
+	if w.delete && s.olderPanes[w.row.PaneID] {
+		s.ledgerMu.Unlock()
+		return
+	}
+	delete(s.olderPanes, w.row.PaneID) // the number is given out again
 	if !s.ledgerGiveUpAt.IsZero() && !time.Now().Before(s.ledgerGiveUpAt) {
 		s.ledgerMu.Unlock()
 		logLedgerShutdownDrop(1)
