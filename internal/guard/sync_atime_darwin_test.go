@@ -20,7 +20,7 @@ func quietAssetsWithExecutable(t *testing.T) (*Assets, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(exe, b, 0o700); err != nil {
+	if err := WriteExecutableForTest(exe, b, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	a := NewAssets(root, "p_1", exe, Config{Targets: []string{"git"}})

@@ -36,7 +36,7 @@ func TestForwardingShimProcessSubstitutionRejected(t *testing.T) {
 	t.Parallel()
 	for _, body := range []string{`<(printf exec) /bin/ikesu guard exec --via shim -- rm "$@"`, `exec /bin/ikesu <(printf guard) exec --via shim -- rm "$@"`} {
 		path := filepath.Join(t.TempDir(), "shim")
-		if err := os.WriteFile(path, []byte("#!/bin/bash\n"+body+"\n"), 0700); err != nil {
+		if err := WriteExecutableForTest(path, []byte("#!/bin/bash\n"+body+"\n"), 0700); err != nil {
 			t.Fatal(err)
 		}
 		if isForwardingShim(path) {

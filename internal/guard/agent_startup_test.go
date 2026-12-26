@@ -25,7 +25,7 @@ func TestSharedAgentGuardEnforcesToolShell(t *testing.T) {
 			}
 			write := func(path, body string) {
 				t.Helper()
-				if err := os.WriteFile(filepath.Join(root, path), []byte(body), 0700); err != nil {
+				if err := WriteExecutableForTest(filepath.Join(root, path), []byte(body), 0700); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -70,7 +70,7 @@ func TestSharedAgentStartup(t *testing.T) {
 	}
 	write := func(path, body string) {
 		t.Helper()
-		if err := os.WriteFile(path, []byte(body), 0700); err != nil {
+		if err := WriteExecutableForTest(path, []byte(body), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
