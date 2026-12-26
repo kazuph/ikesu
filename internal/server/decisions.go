@@ -176,8 +176,9 @@ func (s *Server) decisionReadOffLoop(req *api.Request) api.Response {
 			return decisionFailure(req.ID, err)
 		}
 		s.app.Do(func() {
+			view := s.guardDecisionView(req.PeerPID)
 			for i := range ds {
-				ds[i] = s.guardDecisionForPeer(s.withLateDelivery(ds[i]), req.PeerPID)
+				ds[i] = view(s.withLateDelivery(ds[i]))
 			}
 		})
 		return api.Success(req.ID, api.DecisionListResult{Type: "decision_list", Decisions: ds})
@@ -275,11 +276,9 @@ func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientCon
 		if err != nil {
 			return decisionFailure(req.ID, err)
 		}
+		view := s.guardDecisionView(req.PeerPID)
 		for i := range ds {
-			ds[i] = s.withLateDelivery(ds[i])
-		}
-		for i := range ds {
-			ds[i] = s.guardDecisionForPeer(ds[i], req.PeerPID)
+			ds[i] = view(s.withLateDelivery(ds[i]))
 		}
 		return api.Success(req.ID, api.DecisionListResult{Type: "decision_list", Decisions: ds})
 	case api.MethodDecisionAnswer:
