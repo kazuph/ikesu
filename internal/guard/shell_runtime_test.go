@@ -517,10 +517,6 @@ func runGuardOptionsScript(t *testing.T, root, shell string, env, options []stri
 	defer cancel()
 	cmd := exec.CommandContext(ctx, shell, append(append([]string{}, options...), file)...)
 	cmd.Env, cmd.Dir = env, root
-	// A stuck pipeline leaves children that hold the output open, so a timeout
-	// stops the whole group. Nothing is left behind and the test ends.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	output, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
 		t.Fatalf("shell timed out: %v\n%s", err, output)
