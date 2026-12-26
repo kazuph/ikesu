@@ -90,6 +90,19 @@ func TestAgyPresenceRealFD(t *testing.T) {
 			if ok != tc.want || (ok && got != id) {
 				t.Fatalf("got %q %v", got, ok)
 			}
+			// A child that ended after the list was read changes nothing.
+			gone := exec.Command("/bin/sh", "-c", "exit 0")
+			if err := gone.Run(); err != nil {
+				t.Fatal(err)
+			}
+			dead := platform.ForegroundProcess{PID: gone.Process.Pid, Name: "agy"}
+			withDead := platform.ForegroundJob{ProcessGroupID: pid, Processes: append([]platform.ForegroundProcess{dead}, job.Processes...)}
+			if again, state2 := observeAgyPresence(home, withDead); again != got || state2 != state {
+				t.Fatalf("with an ended child: %q %v, want %q %v", again, state2, got, state)
+			}
+			if _, state := observeAgyPresence(home, platform.ForegroundJob{ProcessGroupID: pid, Processes: []platform.ForegroundProcess{dead}}); state != AgyPresenceUnknown {
+				t.Fatalf("only an ended process: state=%v", state)
+			}
 			if _, state := observeAgyPresence(filepath.Join(home, "elsewhere"), job); state == AgyPresenceUnique {
 				t.Fatal("accepted wrong home")
 			}
