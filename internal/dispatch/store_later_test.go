@@ -99,7 +99,7 @@ func TestStoreDoesNotRetryAtOnceNorAfterClose(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.EnsureOpen(); first == nil || err != first {
+	if err := s.EnsureOpen(); first == nil || !errors.Is(err, first) {
 		t.Fatalf("got %v, then %v", first, err)
 	}
 	s.mu.Lock()
