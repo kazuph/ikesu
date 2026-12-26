@@ -40155,7 +40155,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/tui": {
-      "sha256": "1a43e48547f801592d8a9c2db6ababf414f0e347f04a379b3f0247095e46176e",
+      "sha256": "d91d13c6d94f9920bc7212582d731fdad53e19f7561de159abbc408dea108b89",
       "files": [
         "internal/tui/agent_ui_dialog_test.go",
         "internal/tui/agent_ui_load_test.go",
