@@ -21829,6 +21829,14 @@
       {
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/dispatch",
+        "function": "TestDecisionListIsDecodedUnlocked",
+        "fingerprint": "14f11569ed7b1e41",
+        "message": "\u0026(*({freevar:s}).mu) already unlocked or locked differently (locks: no locks held)",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/dispatch",
         "function": "jobIDRe",
         "fingerprint": "0aaac93fb242a7e2",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
@@ -28875,6 +28883,14 @@
         "fingerprint": "cd870a2fe72d6ac2",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
         "count": 4
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/dispatch",
+        "function": "TestDecisionListIsDecodedUnlocked",
+        "fingerprint": "14f11569ed7b1e41",
+        "message": "\u0026(*({freevar:s}).mu) already unlocked or locked differently (locks: no locks held)",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -36059,6 +36075,7 @@
         "internal/dispatch/codex_answer.go",
         "internal/dispatch/codex_answer_test.go",
         "internal/dispatch/decision_details_test.go",
+        "internal/dispatch/decision_list_lock_test.go",
         "internal/dispatch/delivery_failure.go",
         "internal/dispatch/delivery_failure_test.go",
         "internal/dispatch/job_cleanup.go",
@@ -38158,6 +38175,7 @@
         "internal/dispatch/codex_answer.go",
         "internal/dispatch/codex_answer_test.go",
         "internal/dispatch/decision_details_test.go",
+        "internal/dispatch/decision_list_lock_test.go",
         "internal/dispatch/delivery_failure.go",
         "internal/dispatch/delivery_failure_test.go",
         "internal/dispatch/job_cleanup.go",
