@@ -11,7 +11,9 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/kazuph/ikesu/internal/api"
+	"github.com/kazuph/ikesu/internal/detect"
 	"github.com/kazuph/ikesu/internal/dispatch"
+	"github.com/kazuph/ikesu/internal/platform"
 	"github.com/kazuph/ikesu/internal/runtime"
 	"github.com/kazuph/ikesu/internal/screenprompt"
 )
@@ -167,14 +169,53 @@ func (s *Server) mailWorker() {
 	}
 }
 
+func agentProcessStarts(job platform.ForegroundJob, agent string) (map[int]time.Time, bool) {
+	if job.Incomplete || job.ProcessGroupID <= 0 || agent == "" {
+		return nil, false
+	}
+	starts := map[int]time.Time{}
+	for _, proc := range job.Processes {
+		arg0 := ""
+		if len(proc.Argv) > 0 {
+			arg0 = proc.Argv[0]
+		}
+		if detect.Identify(proc.Name, arg0) != agent {
+			continue
+		}
+		st, ok := platform.ProcStart(proc.PID)
+		if !ok {
+			return nil, false
+		}
+		starts[proc.PID] = st
+	}
+	return starts, len(starts) > 0
+}
+
+func sameAgentProcessStarts(job platform.ForegroundJob, agent string, expectedPGID int, expected map[int]time.Time) bool {
+	if job.Incomplete || job.ProcessGroupID != expectedPGID {
+		return false
+	}
+	now, ok := agentProcessStarts(job, agent)
+	if !ok || len(now) != len(expected) {
+		return false
+	}
+	for pid, wantStart := range expected {
+		gotStart, exists := now[pid]
+		if !exists || !gotStart.Equal(wantStart) {
+			return false
+		}
+	}
+	return true
+}
+
 // No app-loop callback is allowed while holding the delivery fence: handoff
-// acquires it on that loop. Failure handling runs after this method returns.
+// acquires it on that loop. Slow foreground/FD/transcript checks run outside
+// mailDelivery so a slow pane cannot stall other panes or live handoff; the
+// fence re-verifies ownership and screen state right before queueing.
 func (s *Server) deliverMailWrite(w mailWrite) (bool, error) {
-	s.mailDelivery.Lock()
-	defer s.mailDelivery.Unlock()
 	if s.closing.Load() == 2 {
 		return false, nil
-	} // importer owns the still-queued notice
+	}
 	p := s.sup.Get(w.pane)
 	if p == nil || p != w.owner {
 		return false, fmt.Errorf("mail destination missing")
@@ -206,16 +247,51 @@ func (s *Server) deliverMailWrite(w mailWrite) (bool, error) {
 	if w.codexSession == "" && !mailForegroundReady(p) {
 		return false, errMailTargetNotAgent
 	}
+	revBefore := p.OutputRevision()
 	expectedAgent := foregroundAgent(p)
+	jobBefore := p.LiveForegroundJob()
+	expectedPGID := jobBefore.ProcessGroupID
+	var expectedStarts map[int]time.Time
+	hasProcessIdentity := false
+	if expectedAgent != "" {
+		if starts, ok := agentProcessStarts(jobBefore, expectedAgent); ok {
+			expectedStarts = starts
+			hasProcessIdentity = true
+		} else if isAgyMailTarget(p) {
+			return false, runtime.ErrMailInputActive
+		}
+	}
 	// Hold mail/nudges whenever an agy pane is displaying or awaiting an
 	// ask_question so Enter cannot auto-confirm the highlighted choice.
-	if isAgyMailTarget(p) && s.agyAskBlockingDelivery(w.pane, p) {
+	var boundAgySession string
+	enforceAgyBound := false
+	if isAgyMailTarget(p) {
+		sid, blocked := s.agyAskBlockingDeliveryBound(w.pane, p, "", false)
+		if blocked {
+			return false, runtime.ErrMailInputActive
+		}
+		boundAgySession = sid
+		enforceAgyBound = true
+	}
+
+	s.mailDelivery.Lock()
+	defer s.mailDelivery.Unlock()
+	if s.closing.Load() == 2 {
+		return false, nil
+	} // importer owns the still-queued notice
+	if s.sup.Get(w.pane) != p || p.Snapshot().Dead {
+		return false, fmt.Errorf("mail destination missing")
+	}
+	if isAgyMailTarget(p) && (p.OutputRevision() != revBefore || agyScreenHasAsk(p)) {
 		return false, runtime.ErrMailInputActive
 	}
-	// Every mail write re-verifies foreground identity and agy/codex prompt
-	// state right after POLLOUT (before body bytes and again before CR) so a
-	// destination switch or newly appeared ask never receives stray Enter.
+	// Every mail write re-verifies foreground process generation, agent kind,
+	// and bound agy/codex session right after POLLOUT (before body bytes and
+	// again before trailing CR) so a conversation/process switch or newly
+	// appeared ask never receives stray bytes or CR.
 	paneID, paneRef, codexSess := w.pane, p, w.codexSession
+	wantAgent, wantPGID, wantStarts, checkIdentity := expectedAgent, expectedPGID, expectedStarts, hasProcessIdentity
+	wantAgySess, checkAgyBound := boundAgySession, enforceAgyBound
 	valid := func() bool {
 		if paneRef.Snapshot().Dead {
 			return false
@@ -231,13 +307,23 @@ func (s *Server) deliverMailWrite(w mailWrite) (bool, error) {
 		if fg == "" {
 			return false
 		}
-		if expectedAgent != "" && fg != expectedAgent {
+		if wantAgent != "" && fg != wantAgent {
 			return false
 		}
-		if isAgyMailTarget(paneRef) {
-			return !s.agyAskBlockingDelivery(paneID, paneRef)
+		if checkIdentity {
+			if !sameAgentProcessStarts(paneRef.LiveForegroundJob(), wantAgent, wantPGID, wantStarts) {
+				return false
+			}
 		}
-		return true
+		if isAgyMailTarget(paneRef) {
+			if !checkAgyBound {
+				// Target switched into agy after enqueue: reject immediately.
+				return false
+			}
+			_, blocked := s.agyAskBlockingDeliveryBound(paneID, paneRef, wantAgySess, true)
+			return !blocked
+		}
+		return !checkAgyBound
 	}
 	done, err := p.WriteMailChecked(w.payload, valid)
 	if err != nil {
@@ -319,10 +405,10 @@ type handedOffMail struct {
 // guarded writes excluded from carriedDones are NOT included in handedOffMail
 // so another segment's completion on the importer can never acknowledge them.
 func (s *Server) handOffMailLocked(wait time.Duration) ([]handedOffMail, []*unackedMailWrite) {
-	return s.handOffMailWithCarriedLocked(wait, nil)
+	return s.handOffMailWithCarriedLocked(wait, nil, nil)
 }
 
-func (s *Server) handOffMailWithCarriedLocked(wait time.Duration, carriedDones map[<-chan error]bool) ([]handedOffMail, []*unackedMailWrite) {
+func (s *Server) handOffMailWithCarriedLocked(wait time.Duration, carriedDones, excludedDones map[<-chan error]bool) ([]handedOffMail, []*unackedMailWrite) {
 	s.mailHandedOff = true
 	s.mailMu.Lock()
 	pending := make([]*unackedMailWrite, 0, len(s.mailUnacked))
@@ -339,6 +425,12 @@ func (s *Server) handOffMailWithCarriedLocked(wait time.Duration, carriedDones m
 	defer deadline.Stop()
 	var out []handedOffMail
 	for _, u := range pending {
+		// Guarded writes still paused in the writer cannot resolve until
+		// TakePendingInputs runs and are explicitly excluded from raw transfer;
+		// skip waiting for the shared handoff deadline on them (P2-I).
+		if excludedDones != nil && u.done != nil && excludedDones[u.done] {
+			continue
+		}
 		transferred := true // unresolved: its bytes cannot have been written here
 		resolved := false
 		select {
@@ -352,13 +444,12 @@ func (s *Server) handOffMailWithCarriedLocked(wait time.Duration, carriedDones m
 			}
 		}
 		if resolved {
-			if u.result != nil && !errors.Is(u.result, runtime.ErrPTYInputTransferred) && !errors.Is(u.result, runtime.ErrPTYInputPartialAborted) {
-				continue // not written anywhere; it stays queued
+			if u.result != nil && !errors.Is(u.result, runtime.ErrPTYInputTransferred) {
+				continue // not fully written anywhere; it stays queued
 			}
 			transferred = errors.Is(u.result, runtime.ErrPTYInputTransferred)
 		} else if carriedDones != nil && !carriedDones[u.done] {
-			// Excluded from raw-byte handoff transfer (e.g. unstarted or
-			// partially-written guarded mail): never tie to importer's dones[pane].
+			// Excluded from raw-byte handoff transfer: never tie to importer's dones[pane].
 			continue
 		}
 		out = append(out, handedOffMail{Pane: u.w.pane, MsgID: u.w.msgID, MsgIDs: u.w.msgIDs, Room: u.w.room, ToAgent: u.w.toAgent, CodexSession: u.w.codexSession, Transferred: transferred})
@@ -453,25 +544,6 @@ func (s *Server) adoptHandedOffMail(mail []handedOffMail, dones map[int]<-chan e
 }
 
 func (s *Server) completeMailWrite(w mailWrite, err error, u *unackedMailWrite) {
-	if errors.Is(err, runtime.ErrPTYInputPartialAborted) {
-		// Body bytes already reached the PTY while trailing guarded CR was
-		// aborted at handoff: acknowledge to prevent duplicate body replay
-		// without sending an unverified CR.
-		fmt.Fprintf(os.Stderr, "ikesu mail: partial guarded write aborted at handoff on pane p%d; suppressing duplicate replay\n", w.pane)
-		s.mailDelivery.Lock()
-		s.untrackUnackedMail(u)
-		ackErr := s.acknowledgeMailWrite(w)
-		if ackErr != nil {
-			s.mailAwaitingAck = append(s.mailAwaitingAck, w)
-		}
-		s.mailDelivery.Unlock()
-		if ackErr != nil {
-			fmt.Fprintf(os.Stderr, "ikesu mail acknowledgement: %v\n", ackErr)
-			return
-		}
-		s.mailDone(w)
-		return
-	}
 	if err == nil || errors.Is(err, runtime.ErrPTYInputTransferred) {
 		s.mailDelivery.Lock()
 		if u != nil && u.ackedAtHandoff {
@@ -498,11 +570,16 @@ func (s *Server) completeMailWrite(w mailWrite, err error, u *unackedMailWrite) 
 		s.mailDone(w)
 		return
 	}
-	// Not written: the message stays queued in the ledger for redelivery.
+	if errors.Is(err, runtime.ErrPTYInputPartialAborted) {
+		// Remaining bytes (such as trailing CR) were aborted because the guard
+		// invalidated mid-write. Never mark undelivered messages delivered.
+		fmt.Fprintf(os.Stderr, "ikesu mail: partial guarded write aborted on pane p%d; message kept queued\n", w.pane)
+	}
+	// Not fully written: the message stays queued in the ledger for redelivery.
 	s.untrackUnackedMail(u)
 	s.failMissingJobWrite(w)
 	s.mailDone(w)
-	if errors.Is(err, runtime.ErrPTYInputStale) {
+	if errors.Is(err, runtime.ErrPTYInputStale) || errors.Is(err, runtime.ErrPTYInputPartialAborted) {
 		s.deferMailForPane(w.pane, w.owner)
 	}
 }

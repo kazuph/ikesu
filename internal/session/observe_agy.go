@@ -98,13 +98,22 @@ func ObserveAgyPresence(job platform.ForegroundJob, env []string) (string, AgyPr
 // verified absent, only agy processes' own launch flags are inspected and any
 // conflicting or unreadable flags fail closed.
 func ObserveAgyLiveSession(home string, job platform.ForegroundJob) (string, bool) {
+	id, _, ok := ObserveAgyLiveSessionState(home, job)
+	return id, ok
+}
+
+// ObserveAgyLiveSessionState behaves like ObserveAgyLiveSession and also
+// returns the underlying presence state so callers can distinguish a verified
+// absent state (brand-new idle agy with no lock and no conflicting flags) from
+// unreadable (AgyPresenceUnknown) or conflicting (AgyPresenceAmbiguous) states.
+func ObserveAgyLiveSessionState(home string, job platform.ForegroundJob) (string, AgyPresenceState, bool) {
 	if !filepath.IsAbs(home) || job.Incomplete {
-		return "", false
+		return "", AgyPresenceUnknown, false
 	}
 	id, state := observeAgyPresence(home, job)
 	switch state {
 	case AgyPresenceUnique:
-		return id, id != ""
+		return id, AgyPresenceUnique, id != ""
 	case AgyPresenceAbsent:
 		var launchID string
 		for _, p := range job.Processes {
@@ -113,21 +122,21 @@ func ObserveAgyLiveSession(home string, job platform.ForegroundJob) (string, boo
 			}
 			value, _, ok := ObserveNativeResume(p)
 			if !ok {
-				return "", false
+				return "", AgyPresenceUnknown, false
 			}
 			if value == "" {
 				continue
 			}
 			if launchID != "" && launchID != value {
-				return "", false
+				return "", AgyPresenceAmbiguous, false
 			}
 			launchID = value
 		}
-		return launchID, launchID != ""
+		return launchID, AgyPresenceAbsent, launchID != ""
 	case AgyPresenceUnknown, AgyPresenceAmbiguous:
-		return "", false
+		return "", state, false
 	}
-	return "", false
+	return "", AgyPresenceUnknown, false
 }
 
 // SelectAgySession reconciles live FD evidence, an exact launch flag and a

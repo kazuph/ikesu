@@ -34,13 +34,10 @@ var ErrPTYInputStale = errors.New("pane input dropped: it was no longer valid wh
 var ErrPTYInputTransferred = errors.New("pane input transferred to the next server")
 
 // ErrPTYInputPartialAborted reports a guarded write whose body was partially or
-// wholly written before handoff, so its remaining guarded bytes (such as CR)
-// were neither transferred raw nor marked undelivered for full body replay.
-var ErrPTYInputPartialAborted = errors.New("pane input partially written before handoff; remaining guarded bytes aborted")
-
-// ptyPartialRecheckWait bounds the polling pause while a partially written
-// guarded write (or its trailing CR) waits for an active ask prompt to end.
-const ptyPartialRecheckWait = 25 * time.Millisecond
+// wholly written when its guard became invalid or handoff intervened, so its
+// remaining guarded bytes (such as trailing CR) were aborted immediately rather
+// than blocking subsequent user input or sending an unverified CR.
+var ErrPTYInputPartialAborted = errors.New("pane input partially written; remaining guarded bytes aborted")
 
 var errPaneClosed = errors.New("pane closed: input not accepted")
 var errHandedOff = errors.New("pane handed off: input not accepted by this server")
@@ -197,18 +194,77 @@ func (w *ptyWriter) prepend(data []byte, done chan error) {
 	w.signal()
 }
 
-// pendingForHandoff returns the raw bytes eligible for handoff transfer and
-// the exact set of completion channels carried with those bytes. Any guarded
-// segment (valid != nil), whether unstarted or partially written with unverified
-// remaining bytes (such as trailing CR), is omitted so the next server never
-// writes unverified bytes blindly.
-func (w *ptyWriter) pendingForHandoff() ([]byte, map[<-chan error]bool) {
+// prependGuarded puts carried bytes from a legacy server ahead of everything
+// with started=false and a post-POLLOUT guard so unverified legacy mail bytes
+// cannot deliver an Enter into an active ask prompt. If data ends with CR and
+// has preceding body bytes, body and trailing CR are split into a linked
+// mailGroup so CR is also re-verified after the body writes.
+func (w *ptyWriter) prependGuarded(data []byte, done chan error, valid func() bool) {
+	if len(data) == 0 {
+		if done != nil {
+			done <- nil
+		}
+		return
+	}
+	if valid == nil {
+		w.prepend(data, done)
+		return
+	}
+	w.mu.Lock()
+	if w.stopped != nil {
+		err := w.stopped
+		w.mu.Unlock()
+		if done != nil {
+			done <- err
+		}
+		return
+	}
+	if len(data) > 1 && data[len(data)-1] == '\r' {
+		w.nextGrp++
+		grp := w.nextGrp
+		body := append([]byte(nil), data[:len(data)-1]...)
+		submit := []byte{'\r'}
+		w.segments = append([]ptySegment{
+			{data: body, valid: valid, mailGroup: grp},
+			{data: submit, done: done, valid: valid, mailGroup: grp, afterBody: true},
+		}, w.segments...)
+	} else {
+		w.segments = append([]ptySegment{{data: append([]byte(nil), data...), done: done, valid: valid}}, w.segments...)
+	}
+	w.queued += len(data)
+	w.mu.Unlock()
+	w.signal()
+}
+
+// hasPartialGuarded reports whether any queued guarded write has already
+// written part of its body (or is waiting to write its trailing CR).
+func (w *ptyWriter) hasPartialGuarded() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, s := range w.segments {
+		if s.valid != nil && (s.started || s.afterBody) {
+			return true
+		}
+	}
+	return false
+}
+
+// pendingForHandoff returns:
+//   - the raw bytes eligible for handoff transfer (unguarded segments only),
+//   - the exact set of completion channels carried with those bytes, and
+//   - the exact set of completion channels excluded from transfer because they
+//     belong to guarded segments.
+func (w *ptyWriter) pendingForHandoff() ([]byte, map[<-chan error]bool, map[<-chan error]bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	var bytes []byte
 	carried := map[<-chan error]bool{}
+	excluded := map[<-chan error]bool{}
 	for _, s := range w.segments {
 		if s.valid != nil {
+			if s.done != nil {
+				excluded[s.done] = true
+			}
 			continue
 		}
 		bytes = append(bytes, s.data...)
@@ -216,7 +272,7 @@ func (w *ptyWriter) pendingForHandoff() ([]byte, map[<-chan error]bool) {
 			carried[s.done] = true
 		}
 	}
-	return bytes, carried
+	return bytes, carried, excluded
 }
 
 // finish removes every segment and reports err to their waiters. When handing
@@ -348,42 +404,29 @@ func (p *Pane) startPTYWriter() {
 						continue
 					}
 					if !ok {
-						if !head.started && !head.afterBody {
-							// Zero bytes written so far: drop this segment (and any
-							// linked trailing CR) with ErrPTYInputStale.
-							dropped := *head
+						// Always remove the invalidated segment (and any linked
+						// trailing CR) immediately so subsequent user Esc, answer
+						// keys, or interactive input are never blocked at head-of-line.
+						reportErr := ErrPTYInputStale
+						if head.started || head.afterBody {
+							reportErr = ErrPTYInputPartialAborted
+						}
+						dropped := *head
+						w.segments = w.segments[1:]
+						w.queued -= len(dropped.data)
+						var linkedDone chan error
+						if dropped.mailGroup != 0 && len(w.segments) > 0 && w.segments[0].mailGroup == dropped.mailGroup && w.segments[0].afterBody {
+							linked := w.segments[0]
 							w.segments = w.segments[1:]
-							w.queued -= len(dropped.data)
-							var linkedDone chan error
-							if dropped.mailGroup != 0 && len(w.segments) > 0 && w.segments[0].mailGroup == dropped.mailGroup && w.segments[0].afterBody {
-								linked := w.segments[0]
-								w.segments = w.segments[1:]
-								w.queued -= len(linked.data)
-								linkedDone = linked.done
-							}
-							w.mu.Unlock()
-							if dropped.done != nil {
-								dropped.done <- ErrPTYInputStale
-							}
-							if linkedDone != nil {
-								linkedDone <- ErrPTYInputStale
-							}
-							continue
+							w.queued -= len(linked.data)
+							linkedDone = linked.done
 						}
-						// Body bytes were already written; hold remaining bytes / CR
-						// without writing anything until the guard passes again or
-						// handoff/close interrupts.
 						w.mu.Unlock()
-						if p.pausing.Load() {
-							continue
+						if dropped.done != nil {
+							dropped.done <- reportErr
 						}
-						timer := time.NewTimer(ptyPartialRecheckWait)
-						select {
-						case <-timer.C:
-						case <-p.done:
-							timer.Stop()
-							w.stop(errPaneClosed)
-							return
+						if linkedDone != nil {
+							linkedDone <- reportErr
 						}
 						continue
 					}

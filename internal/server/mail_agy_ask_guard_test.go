@@ -220,28 +220,19 @@ func TestAgyMailIdleCancelVsNewPendingBeforeDraw(t *testing.T) {
 	}
 	defer store.Close()
 
-	// (A) First observe step 10 as active while non-idle (held), then return to
-	// strict idle (user pressed Esc to cancel without writing "\nA1: ") -> releases.
+	// (A) First deliver normally on strict idle (simulating a previously idle
+	// pane), then display a VISIBLE ask prompt (step 10), queue mail while ask
+	// is visible (must hold AND record seenActiveKey), then user cancels via
+	// Esc back to strict idle without "\nA1: " -> MUST release without deadlock!
 	writeServerAgyTranscript(t, home, sessionID, []string{
-		agyTranscriptAskJSON(t, 10, []map[string]any{
-			{
-				"question":        "キャンセルされた質問",
-				"options":         []string{"はい", "いいえ"},
-				"is_multi_select": false,
-			},
-		}),
+		`{"step_index":5,"source":"MODEL","type":"GENERIC","status":"DONE","content":"initial"}`,
 	})
-	paintScreen(p, "● Working\n──────────\nesc to cancel   auto · Gemini Neon · high\n")
-	if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("hold-step10\r"), msgID: 100}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
-		t.Fatalf("active step 10 must hold before cancel: written=%v err=%v", written, werr)
-	}
-	// Cancel back to strict idle -> step 10 is marked cancelled and mail delivers.
 	paintScreen(p, "────────────────────────────────────────\n>\n────────────────────────────────────────\n? for shortcuts   auto · Gemini Neon · high\n")
 	s.app.SetReported(1, "agy", "idle")
 	s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sessionID, Source: "observed:file"})
 
 	gen := s.app.State().PaneGeneration(1)
-	if _, err := store.InsertPaneMessage("default", "", "sender", "p1", "hello idle agy", nil, false, gen); err != nil {
+	if _, err := store.InsertPaneMessage("default", "", "sender", "p1", "initial-idle", nil, false, gen); err != nil {
 		t.Fatal(err)
 	}
 
@@ -251,6 +242,40 @@ func TestAgyMailIdleCancelVsNewPendingBeforeDraw(t *testing.T) {
 	go func() { s.mailWorker(); close(workerDone) }()
 	defer func() { close(s.mailCh); <-workerDone; s.app.Stop(); <-appDone }()
 
+	s.app.Do(func() { s.flushMailForPane(1) })
+	waitPromptCondition(t, func() bool {
+		data, _ := os.ReadFile(capture)
+		return strings.Contains(string(data), "initial-idle\r")
+	})
+
+	// Now a VISIBLE ask prompt (step 10) appears and mail arrives while it is visible.
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		`{"step_index":5,"source":"MODEL","type":"GENERIC","status":"DONE","content":"initial"}`,
+		agyTranscriptAskJSON(t, 10, []map[string]any{
+			{
+				"question":        "キャンセルされる可視質問",
+				"options":         []string{"はい", "いいえ"},
+				"is_multi_select": false,
+			},
+		}),
+	})
+	paintScreen(p, strings.Join([]string{
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n"))
+	if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("hold-visible-step10\r"), msgID: 100}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
+		t.Fatalf("visible step 10 must hold: written=%v err=%v", written, werr)
+	}
+	// User presses Esc -> screen returns to strict idle without "\nA1: ".
+	// Queued mail must NOT deadlock.
+	paintScreen(p, "────────────────────────────────────────\n>\n────────────────────────────────────────\n? for shortcuts   auto · Gemini Neon · high\n")
+	if _, err := store.InsertPaneMessage("default", "", "sender", "p1", "hello idle agy", nil, false, gen); err != nil {
+		t.Fatal(err)
+	}
 	s.app.Do(func() { s.flushMailForPane(1) })
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -262,23 +287,38 @@ func TestAgyMailIdleCancelVsNewPendingBeforeDraw(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("mail deadlocked on cancelled idle agy prompt: data=%q", data)
+			t.Fatalf("mail deadlocked on cancelled visible ask after returning to idle: data=%q", data)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	// (B1) While the screen STILL shows the old strict idle frame, a NEW pending
-	// ask_question (step 15) is written to transcript (not yet drawn on screen).
-	// deliverMailWrite MUST hold rather than auto-confirming the incoming question.
+	// (B1) While the screen STILL shows strict idle, a NEW pending ask_question
+	// (step 15) is written to transcript and ONLY an unrelated OSC title update
+	// arrives (no ask UI drawn yet) -> MUST still hold (never fooled by output time).
 	time.Sleep(15 * time.Millisecond)
 	writeServerAgyTranscript(t, home, sessionID, []string{
+		`{"step_index":5,"source":"MODEL","type":"GENERIC","status":"DONE","content":"initial"}`,
 		agyTranscriptAskJSON(t, 10, []map[string]any{
-			{"question": "キャンセルされた質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+			{"question": "キャンセルされる可視質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
 		}),
 		agyTranscriptAskJSON(t, 15, []map[string]any{
 			{"question": "新しく出た未描画の質問", "options": []string{"(Recommended) 進める", "止める"}, "is_multi_select": false},
 		}),
 	})
+	// Emit OSC title update on a fresh pane state too to cover first-observation case.
+	sFresh := newTestServer(t, "mail-agy-first-obs-osc")
+	sFresh.mailCh = make(chan mailWrite, 4)
+	sFresh.mailInFlight = map[int64]bool{}
+	sFresh.jobInFlight = map[string]bool{}
+	pFresh, _ := spawnAgyMailTestPaneWithPresence(t, sFresh, 24, home, sessionID)
+	defer sFresh.sup.KillAll()
+	paintScreen(pFresh, "────────────────────────────────────────\n>\n────────────────────────────────────────\n? for shortcuts   auto · Gemini Neon · high\n")
+	// Emit OSC-only output AFTER transcript write so output timestamp > modTime.
+	pFresh.ReplayHistory("\x1b]0;quota refresh\x07")
+	if written, werr := sFresh.deliverMailWrite(mailWrite{pane: 1, owner: pFresh, payload: []byte("must-hold-first-osc\r"), msgID: 102}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
+		t.Fatalf("first observation with unseen pending + OSC must hold: written=%v err=%v", written, werr)
+	}
+
 	if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("must-hold-new-pending\r"), msgID: 101}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
 		t.Fatalf("new pending ask written after idle must hold: written=%v err=%v", written, werr)
 	}
@@ -288,6 +328,35 @@ func TestAgyMailIdleCancelVsNewPendingBeforeDraw(t *testing.T) {
 	paintScreen(p, "────────────────────────────────────────\n>\n────────────────────────────────────────\n? for shortcuts   auto · Gemini Neon · high\nQuestion 1/1: Drawing...\n")
 	if agyScreenIsStrictlyIdle(p) {
 		t.Fatal("agyScreenIsStrictlyIdle returned true when content appeared below '? for shortcuts'")
+	}
+
+	// (C) Ambiguous presence (two .lock files held by the agy process) MUST fail
+	// closed even when the screen shows strictIdle (P1-E).
+	sAmb := newTestServer(t, "mail-agy-ambiguous-strict-idle")
+	sAmb.mailCh = make(chan mailWrite, 4)
+	sAmb.mailInFlight = map[int64]bool{}
+	sAmb.jobInFlight = map[string]bool{}
+	presDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
+	lockA := filepath.Join(presDir, "aaaaaaaa-1111-4222-8333-444444444444.lock")
+	lockB := filepath.Join(presDir, "bbbbbbbb-1111-4222-8333-444444444444.lock")
+	if err := os.WriteFile(lockA, []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lockB, []byte("b"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ambCap := filepath.Join(t.TempDir(), "amb-in")
+	ambScript := fmt.Sprintf("stty raw -echo; printf READY; exec 8<%q; exec 9<%q; exec %q > %q", lockA, lockB, agentLink(t, "agy", "/bin/cat"), ambCap)
+	pAmb, err := sAmb.sup.SpawnWith(1, t.TempDir(), 90, 24, []string{"HOME=" + home}, []string{agentLink(t, "agy", "/bin/sh"), "-c", ambScript})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sAmb.sup.KillAll()
+	waitPromptCondition(t, func() bool { return strings.Contains(pAmb.ScreenText(), "READY") })
+	waitForegroundAgent(t, pAmb, "agy")
+	paintScreen(pAmb, "────────────────────────────────────────\n>\n────────────────────────────────────────\n? for shortcuts   auto · Gemini Neon · high\n")
+	if written, werr := sAmb.deliverMailWrite(mailWrite{pane: 1, owner: pAmb, payload: []byte("ambiguous-must-hold\r"), msgID: 103}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
+		t.Fatalf("ambiguous presence on strict idle must fail closed: written=%v err=%v", written, werr)
 	}
 }
 
@@ -457,5 +526,45 @@ func TestMailPreWriteGuardRejectsAgentSwitchBeforeWrite(t *testing.T) {
 	// Mail must NOT have been marked delivered (stays pending in DB).
 	if !queuedIDs(t, store, "p1")[msg.ID] {
 		t.Fatal("mail for codex was marked delivered after pane switched to agy ask")
+	}
+}
+
+// Verifies P1-D: when an agy pane switches from conversation A to conversation B
+// (even though B is a normal non-ask screen on the same agy agent kind), the
+// bound session check rejects delivery so body/CR never crosses conversations.
+func TestAgyMailBoundSessionRejectsConversationSwitchToNormalAgyScreen(t *testing.T) {
+	teststate.Lock(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	sessionA := "c1111111-2222-4333-8444-555555555555"
+	sessionB := "c2222222-3333-4444-8555-666666666666"
+	writeServerAgyTranscript(t, home, sessionA, []string{
+		`{"step_index":1,"source":"MODEL","type":"GENERIC","status":"DONE","content":"A ok"}`,
+	})
+	writeServerAgyTranscript(t, home, sessionB, []string{
+		`{"step_index":1,"source":"MODEL","type":"GENERIC","status":"DONE","content":"B ok"}`,
+	})
+
+	s := newTestServer(t, "mail-agy-bound-session")
+	s.mailCh = make(chan mailWrite, 4)
+	s.mailInFlight = map[int64]bool{}
+	s.jobInFlight = map[string]bool{}
+	p, _ := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessionB)
+	defer s.sup.KillAll()
+
+	// Screen is a completely normal non-ask idle agy screen on session B.
+	paintScreen(p, "────────────────────────────────────────\n>\n────────────────────────────────────────\n? for shortcuts   auto · Gemini Neon · high\n")
+
+	// Without bound enforcement (or bound to sessionB), delivery is permitted.
+	if gotSess, blocked := s.agyAskBlockingDeliveryBound(1, p, sessionB, true); blocked || gotSess != sessionB {
+		t.Fatalf("bound to live sessionB unexpectedly blocked: sess=%q blocked=%v", gotSess, blocked)
+	}
+	// Bound to sessionA (e.g. body was written to A, then conversation switched to B
+	// before trailing CR): MUST block immediately even though B has no ask!
+	if gotSess, blocked := s.agyAskBlockingDeliveryBound(1, p, sessionA, true); !blocked || gotSess != sessionB {
+		t.Fatalf("bound to sessionA must block when live switched to sessionB: sess=%q blocked=%v", gotSess, blocked)
 	}
 }

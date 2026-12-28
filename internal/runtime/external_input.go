@@ -182,7 +182,15 @@ func (p *Pane) WriteScreenPromptChecked(data []byte, sequence *uint64, deadline 
 	}
 	accepted := p.ExternalInputSequence()
 	valid := func() bool {
-		return p.ExternalInputSequence() == accepted && (deadline.IsZero() || time.Now().Before(deadline)) && (extraValid == nil || extraValid())
+		if p.ExternalInputSequence() != accepted || (!deadline.IsZero() && !time.Now().Before(deadline)) {
+			return false
+		}
+		if extraValid != nil && !extraValid() {
+			return false
+		}
+		// Re-verify external input sequence and deadline after slow extraValid
+		// (FD/mutex/transcript I/O) so keystrokes arriving mid-check abort immediately.
+		return p.ExternalInputSequence() == accepted && (deadline.IsZero() || time.Now().Before(deadline))
 	}
 	done := make(chan error, 1)
 	if err := p.writer.enqueue(data, done, valid); err != nil {

@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"bytes"
-	"time"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -14,7 +13,6 @@ func (p *Pane) ReplayHistory(text string) {
 	defer p.mu.Unlock()
 	p.writeRecorded(historyDisplayBytes([]byte(text)))
 	p.revision.Add(1)
-	p.lastOutputUnixNano.Store(time.Now().UnixNano())
 }
 
 // Saved output may carry styles and links, but never terminal requests

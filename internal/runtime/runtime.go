@@ -62,7 +62,6 @@ type Pane struct {
 	processChanged         atomic.Bool
 	processIdentityChanged atomic.Bool
 	processRevision        atomic.Uint64
-	lastOutputUnixNano     atomic.Int64
 	// processPollSeq orders observations taken outside the app loop; the
 	// apply step drops an observation older than one already applied.
 	processPollSeq atomic.Uint64
@@ -446,7 +445,6 @@ func (p *Pane) flushPTYBatch(chunk []byte) {
 	p.scrollbarVisible = p.emu.ScrollbackLen() > 0
 	p.mu.Unlock()
 	p.revision.Add(1)
-	p.lastOutputUnixNano.Store(time.Now().UnixNano())
 	p.markProcessOutput()
 	p.notifyChanged()
 	p.deliverClipboard(clipboard, false)
@@ -1218,15 +1216,6 @@ func (s *Supervisor) LockedPanes() ([]int, bool) {
 // OutputRevision counts PTY output batches, so callers can reuse work done
 // for an unchanged screen.
 func (p *Pane) OutputRevision() uint64 { return p.revision.Load() }
-
-// LastOutputTime returns when the pane last recorded terminal output.
-func (p *Pane) LastOutputTime() time.Time {
-	ns := p.lastOutputUnixNano.Load()
-	if ns == 0 {
-		return time.Time{}
-	}
-	return time.Unix(0, ns)
-}
 
 // PreviewLine is one line that tells what the pane is doing: the nearest
 // text above an agent's input line (a row starting with "❯" or "›"),

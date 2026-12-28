@@ -451,29 +451,47 @@ func (s *Supervisor) TakePendingInputs() map[int][]byte {
 // without ending this server's input. A handoff sends the copy first and
 // calls TakePendingInputs only once the next server has it.
 func (s *Supervisor) PendingInputs() map[int][]byte {
-	inputs, _ := s.PendingInputsForHandoff()
+	inputs, _, _ := s.PendingInputsForHandoff()
 	return inputs
 }
 
-// PendingInputsForHandoff atomically computes both the raw bytes transferred
-// per pane and the exact set of writer completion channels carried with them,
-// ensuring guarded segments excluded from transfer are never paired with
-// another write's completion on the importer.
-func (s *Supervisor) PendingInputsForHandoff() (map[int][]byte, map[<-chan error]bool) {
+// HasPartialGuardedInput reports whether any pane has a guarded write that
+// already wrote part of its body and still has unverified remaining bytes (such
+// as a trailing CR). Handoff refuses before commit while this holds so neither
+// server can lose or double-own partial mail.
+func (s *Supervisor) HasPartialGuardedInput() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.panes {
+		if p.writer.hasPartialGuarded() {
+			return true
+		}
+	}
+	return false
+}
+
+// PendingInputsForHandoff atomically computes the raw bytes transferred per
+// pane, the exact set of writer completion channels carried with them, and the
+// exact set of guarded completion channels excluded from transfer.
+func (s *Supervisor) PendingInputsForHandoff() (map[int][]byte, map[<-chan error]bool, map[<-chan error]bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := map[int][]byte{}
 	carried := map[<-chan error]bool{}
+	excluded := map[<-chan error]bool{}
 	for id, p := range s.panes {
-		b, chans := p.writer.pendingForHandoff()
+		b, chans, excl := p.writer.pendingForHandoff()
 		if len(b) > 0 {
 			out[id] = b
 		}
 		for ch := range chans {
 			carried[ch] = true
 		}
+		for ch := range excl {
+			excluded[ch] = true
+		}
 	}
-	return out, carried
+	return out, carried, excluded
 }
 
 // RestorePendingInputs writes input carried from the previous server ahead
@@ -486,15 +504,36 @@ func (s *Supervisor) RestorePendingInputs(inputs map[int][]byte) {
 // pane, when the carried bytes were written (nil) or why they were not. A
 // pane missing here has no entry: its carried bytes are never written.
 func (s *Supervisor) RestorePendingInputsDone(inputs map[int][]byte) map[int]<-chan error {
+	return s.RestorePendingInputsGuarded(inputs, nil)
+}
+
+// RestorePendingInputsGuarded is RestorePendingInputsDone with an optional
+// per-pane post-POLLOUT guard. Panes for which guard returns a non-nil func
+// prepend their carried bytes with started=false so legacy raw-transferred
+// mail cannot write an unverified Enter into an active agy ask prompt.
+func (s *Supervisor) RestorePendingInputsGuarded(inputs map[int][]byte, guard func(paneID int, pane *Pane) func() bool) map[int]<-chan error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	dones := make(map[int]<-chan error, len(inputs))
-	for id, b := range inputs {
+	targets := make(map[int]*Pane, len(inputs))
+	for id := range inputs {
 		if p := s.panes[id]; p != nil {
-			done := make(chan error, 1)
-			p.writer.prepend(b, done)
-			dones[id] = done
+			targets[id] = p
 		}
+	}
+	s.mu.Unlock()
+	dones := make(map[int]<-chan error, len(targets))
+	for id, p := range targets {
+		b := inputs[id]
+		done := make(chan error, 1)
+		var valid func() bool
+		if guard != nil {
+			valid = guard(id, p)
+		}
+		if valid != nil {
+			p.writer.prependGuarded(b, done, valid)
+		} else {
+			p.writer.prepend(b, done)
+		}
+		dones[id] = done
 	}
 	return dones
 }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func writeAgyTranscript(t *testing.T, home, sessionID, name string, lines []string) string {
@@ -243,5 +244,106 @@ func TestAgyQuestionCacheFailClosedOnSameLenReplacePartialAndCorrupt(t *testing.
 	}
 	if gotPath, ok := AgyTranscriptPath(home, id2); ok {
 		t.Fatalf("non-regular transcript_full.jsonl fell back to %q", gotPath)
+	}
+}
+
+// Verifies P1-H:
+//  1. An append arriving between readFrom EOF and post-read Stat is never cached
+//     as consumed (both non-pending -> pending and pending -> answered directions).
+//  2. An in-place same-inode same-length rewrite whose trailing 256 bytes stay
+//     identical (only leading record changes, mtime advances) rescans from 0.
+func TestAgyQuestionCacheEOFRaceAppendAndSameInodeSameLenCommonTail(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+
+	// 1a. EOF-to-Stat append: non-pending -> pending must not cache old false.
+	id1 := "44444444-5555-4666-8777-888888888888"
+	baseLine := `{"step_index":1,"source":"MODEL","type":"GENERIC","status":"DONE","content":"hello"}`
+	askLine := agyAskLine(t, 2, "", []map[string]any{{"question": "EOF直後追記の質問", "options": []string{"はい", "いいえ"}}})
+	path1 := writeAgyTranscript(t, home, id1, "transcript_full.jsonl", []string{baseLine})
+
+	var cache1 AgyQuestionCache
+	injected := false
+	cache1.afterReadHook = func() {
+		if injected {
+			return
+		}
+		injected = true
+		appendFile(t, path1, askLine+"\n")
+	}
+	qs, pending, ok := cache1.ReadLatest(home, id1)
+	if !ok || !pending || len(qs) != 1 || qs[0].StepIndex != 2 {
+		t.Fatalf("EOF-race non-pending->pending missed appended ask: ok=%v pending=%v qs=%+v", ok, pending, qs)
+	}
+
+	// 1b. EOF-to-Stat append: pending -> answered must not cache old true.
+	injected = false
+	answerLine := `{"step_index":3,"source":"MODEL","type":"GENERIC","status":"DONE","content":"Duration: 1s\nA1: はい"}`
+	cache1.afterReadHook = func() {
+		if injected {
+			return
+		}
+		injected = true
+		appendFile(t, path1, answerLine+"\n")
+	}
+	// Touch mtime slightly so ReadLatest enters the read path (simulating growth/read).
+	appendFile(t, path1, `{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","content":"OK"}`+"\n")
+	_, pending, ok = cache1.ReadLatest(home, id1)
+	if !ok || pending {
+		t.Fatalf("EOF-race pending->answered missed appended answer: ok=%v pending=%v", ok, pending)
+	}
+
+	// 2. Same-inode, same-length rewrite with identical >300-byte common tail
+	// (both directions: non-pending -> pending and pending -> non-pending).
+	id2 := "55555555-6666-4777-8888-999999999999"
+	commonTail := `{"step_index":99,"source":"MODEL","type":"GENERIC","status":"DONE","content":"` + strings.Repeat("Z", 320) + `"}`
+	askHead := agyAskLine(t, 10, "", []map[string]any{{"question": "同長上書きテスト", "options": []string{"A", "B"}}})
+	nonAskPrefix := `{"step_index":10,"source":"MODEL","type":"GENERIC","status":"DONE","content":"`
+	nonAskSuffix := `"}`
+	padLen := len(askHead) - len(nonAskPrefix) - len(nonAskSuffix)
+	if padLen < 0 {
+		t.Fatalf("unexpected padLen %d", padLen)
+	}
+	nonAskHead := nonAskPrefix + strings.Repeat("x", padLen) + nonAskSuffix
+	if len(nonAskHead) != len(askHead) {
+		t.Fatalf("head lengths differ: %d vs %d", len(nonAskHead), len(askHead))
+	}
+
+	path2 := writeAgyTranscript(t, home, id2, "transcript_full.jsonl", []string{nonAskHead, commonTail})
+	var cache2 AgyQuestionCache
+	_, pending, ok = cache2.ReadLatest(home, id2)
+	if !ok || pending {
+		t.Fatalf("initial nonAsk+commonTail: ok=%v pending=%v", ok, pending)
+	}
+
+	// Rewrite in place (same inode, same exact byte length, identical 320-byte tail, newer mtime).
+	rewriteInPlace := func(head string, bump time.Duration) {
+		f, err := os.OpenFile(path2, os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString(head + "\n" + commonTail + "\n"); err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		mt := time.Now().Add(bump)
+		if err := os.Chtimes(path2, mt, mt); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rewriteInPlace(askHead, 2*time.Second)
+	qs, pending, ok = cache2.ReadLatest(home, id2)
+	if !ok || !pending || len(qs) != 1 {
+		t.Fatalf("same-inode same-len common-tail non-pending->pending missed: ok=%v pending=%v len=%d", ok, pending, len(qs))
+	}
+
+	rewriteInPlace(nonAskHead, 4*time.Second)
+	_, pending, ok = cache2.ReadLatest(home, id2)
+	if !ok || pending {
+		t.Fatalf("same-inode same-len common-tail pending->non-pending missed: ok=%v pending=%v", ok, pending)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/charmbracelet/x/vt"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/dispatch"
 	"github.com/kazuph/ikesu/internal/runtime"
@@ -354,6 +355,11 @@ func (s *Server) screenInputOnce(pid int, signature, data string, verify bool, n
 			// drops the key with ErrPTYInputStale instead of delivering it late.
 			paneRef := pane
 			acceptedRev := pane.OutputRevision()
+			agentKind := s.screenPromptAgent(pid, pane.Snapshot())
+			editTextID := ""
+			if w := s.screenPrompts.watches[pid]; w != nil && w.editingText && w.prompt != nil {
+				editTextID = w.prompt.TextID
+			}
 			if p.AgyQuestion {
 				origCopy := origPrompt
 				wantCursor := cursor
@@ -362,11 +368,7 @@ func (s *Server) screenInputOnce(pid int, signature, data string, verify bool, n
 				wantSig := signature
 				wantAgyID := agyIdentity
 				paneID := pid
-				extraValid = func() bool {
-					if paneRef.Snapshot().Dead {
-						return false
-					}
-					live := parseLiveAgyPromptForPane(paneRef)
+				verifyAgyView := func(live *screenprompt.Prompt) bool {
 					if !agyPromptMatchesView(origCopy, fullOpts, wantSig, live, wantEditing) {
 						return false
 					}
@@ -379,17 +381,89 @@ func (s *Server) screenInputOnce(pid int, signature, data string, verify bool, n
 					if wantText != nil && (!live.TextOpen || !agyTextMatches(live.TextValue, *wantText)) {
 						return false
 					}
+					return true
+				}
+				extraValid = func() bool {
+					if paneRef.Snapshot().Dead {
+						return false
+					}
+					revBefore := paneRef.OutputRevision()
+					live := parseLiveAgyPromptForPane(paneRef)
+					if !verifyAgyView(live) {
+						return false
+					}
 					if wantAgyID != "" {
+						var ok bool
 						if wantEditing {
-							return s.verifyAgyTranscriptEditLiveForPane(paneID, paneRef, live, wantAgyID)
+							ok = s.verifyAgyTranscriptEditLiveForPane(paneID, paneRef, live, wantAgyID)
+						} else {
+							ok = s.verifyAgyTranscriptLiveForPane(paneID, paneRef, live, wantAgyID)
 						}
-						return s.verifyAgyTranscriptLiveForPane(paneID, paneRef, live, wantAgyID)
+						if !ok {
+							return false
+						}
+					}
+					// If screen output arrived during slow FD/mutex/transcript
+					// verification, re-parse and verify once more so a cursor
+					// move or editor change mid-check cannot slip through (P1-G).
+					if paneRef.Snapshot().Dead {
+						return false
+					}
+					if paneRef.OutputRevision() != revBefore {
+						revAfter := paneRef.OutputRevision()
+						liveAfter := parseLiveAgyPromptForPane(paneRef)
+						if !verifyAgyView(liveAfter) {
+							return false
+						}
+						if wantAgyID != "" {
+							var ok bool
+							if wantEditing {
+								ok = s.verifyAgyTranscriptEditLiveForPane(paneID, paneRef, liveAfter, wantAgyID)
+							} else {
+								ok = s.verifyAgyTranscriptLiveForPane(paneID, paneRef, liveAfter, wantAgyID)
+							}
+							if !ok {
+								return false
+							}
+						}
+						if paneRef.OutputRevision() != revAfter {
+							return false
+						}
 					}
 					return true
 				}
 			} else {
+				wantSig := signature
+				wantCursor := cursor
+				wantCodexEdit := p.CodexQuestion
+				wantNotesOpen := notesOpen != nil && *notesOpen
+				wantCheck := check
 				extraValid = func() bool {
-					return !paneRef.Snapshot().Dead && paneRef.OutputRevision() == acceptedRev
+					if paneRef.Snapshot().Dead {
+						return false
+					}
+					// Fast path when no PTY output arrived since enqueue.
+					if paneRef.OutputRevision() == acceptedRev {
+						return true
+					}
+					// Unrelated OSC/title/status redraws advance OutputRevision
+					// without changing the prompt; re-parse off the app loop and
+					// allow only when the same prompt, cursor, editor state, and
+					// caller check still hold (P2-J).
+					live := parseLiveNonAgyPromptForPane(paneRef, agentKind, editTextID)
+					if live == nil || live.Signature() != wantSig {
+						return false
+					}
+					if wantCursor != nil && live.Cursor != *wantCursor {
+						return false
+					}
+					if wantCodexEdit && live.TextOpen != wantNotesOpen {
+						return false
+					}
+					if wantCheck != nil && wantCheck(live) != nil {
+						return false
+					}
+					return true
 				}
 			}
 		}
@@ -442,6 +516,42 @@ func parseLiveAgyPromptForPane(pane *runtime.Pane) *screenprompt.Prompt {
 		return screenprompt.ParseAgyTranscriptCandidate(screenLines)
 	}
 	return nil
+}
+
+func parseLiveNonAgyPromptForPane(pane *runtime.Pane, agent, textID string) *screenprompt.Prompt {
+	if pane == nil || pane.Snapshot().Dead {
+		return nil
+	}
+	visible, _ := pane.ReadLines("visible", true)
+	current := screenprompt.ParseWithTextID(agent, pane.DetectionScreenLines(), textID)
+	if !screenprompt.HasOptionRows(visible) {
+		return nil
+	}
+	expanded := screenprompt.ParseWithTextID(agent, pane.DetectionLines(), textID)
+	if agent == "claude" {
+		width := 0
+		pane.WithEmu(func(e *vt.Emulator) { width = e.Width() })
+		for _, prompt := range []*screenprompt.Prompt{current, expanded} {
+			if prompt != nil && prompt.Params.Origin != nil && prompt.Params.Origin.Tool != "" {
+				prompt.Params.Origin.ScreenColumns = width
+			}
+		}
+	}
+	if current != nil && current.MCPServer != "" {
+		return current
+	}
+	if expanded != nil && expanded.MCPServer != "" {
+		return nil
+	}
+	if agent == "claude" && current != nil && !current.AskTabs && expanded != nil && expanded.AskTabs && sameClaudeAsk(current, expanded) {
+		current.Flow, current.Total, current.AskTabs = expanded.Flow, expanded.Total, true
+		current.SetAskQuestion(expanded.Question)
+	}
+	footer := strings.ToLower(strings.Join(visible, " "))
+	if expanded != nil && expanded.Params.Kind == "tool_permission" && (current != nil && current.Params.Kind == "tool_permission" || current == nil && strings.Contains(footer, "esc") && strings.Contains(footer, "cancel")) {
+		return expanded
+	}
+	return current
 }
 
 // screenAnswerTyped notes that the answer to w sends no more keys, so that the

@@ -875,7 +875,24 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 			}
 		}
 		releaseGuardPruning()
-		s.adoptHandedOffMail(final.Mail, s.sup.RestorePendingInputsDone(final.PendingInputs))
+		transferredMailPanes := map[int]bool{}
+		for _, m := range final.Mail {
+			if m.Transferred {
+				transferredMailPanes[m.Pane] = true
+			}
+		}
+		var reportedAgyPanes map[int]bool
+		if len(transferredMailPanes) > 0 {
+			reportedAgyPanes = map[int]bool{}
+			s.app.Do(func() {
+				for pid := range transferredMailPanes {
+					if pane := s.sup.Get(pid); pane != nil && s.screenPromptAgent(pid, pane.Snapshot()) == "agy" {
+						reportedAgyPanes[pid] = true
+					}
+				}
+			})
+		}
+		s.adoptHandedOffMail(final.Mail, s.sup.RestorePendingInputsGuarded(final.PendingInputs, s.legacyHandoffInputGuard(transferredMailPanes, reportedAgyPanes)))
 		s.sup.StartImported()
 		s.sup.RestoreMailInputTimes(final.MailInputTimes)
 		s.sup.RestoreIdleActivities(final.IdleActivities)

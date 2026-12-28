@@ -48,14 +48,15 @@ type agyQuestionState struct {
 // retains the latest ask_question tool call so long clipped prompts recover
 // their complete text without rescanning large histories on every poll.
 type AgyQuestionCache struct {
-	path       string
-	info       os.FileInfo
-	size       int64
-	modTime    time.Time
-	tailOffset int64
-	tailLen    int
-	tailHash   [32]byte
-	state      agyQuestionState
+	path          string
+	info          os.FileInfo
+	size          int64
+	modTime       time.Time
+	tailOffset    int64
+	tailLen       int
+	tailHash      [32]byte
+	state         agyQuestionState
+	afterReadHook func() // test hook run between readFrom EOF and post-read Stat
 }
 
 // AgyTranscriptPath returns transcript_full.jsonl (preferred, untruncated) or
@@ -99,24 +100,43 @@ func (c *AgyQuestionCache) ReadLatestMeta(home, sessionID string) ([]AgyQuestion
 	if !ok {
 		return nil, false, time.Time{}, false
 	}
+	for range 2 {
+		qs, pending, modTime, retry, readOK := c.readLatestOnce(path)
+		if readOK {
+			return qs, pending, modTime, true
+		}
+		if !retry {
+			return nil, false, time.Time{}, false
+		}
+	}
+	return nil, false, time.Time{}, false
+}
+
+func (c *AgyQuestionCache) readLatestOnce(path string) ([]AgyQuestion, bool, time.Time, bool, bool) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, false, time.Time{}, false
+		return nil, false, time.Time{}, false, false
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return nil, false, time.Time{}, false
+		return nil, false, time.Time{}, false, false
+	}
+	beforePathInfo, err := os.Stat(path)
+	if err != nil || !os.SameFile(info, beforePathInfo) {
+		return nil, false, time.Time{}, true, false
 	}
 	sameFile := c.path == path && c.info != nil && os.SameFile(c.info, info)
 	if sameFile && c.size == info.Size() && c.modTime.Equal(info.ModTime()) {
-		return cloneAgyQuestions(c.state.questions), c.state.pending, c.modTime, true
+		return cloneAgyQuestions(c.state.questions), c.state.pending, c.modTime, false, true
 	}
 
 	// Build into a temporary copy so partial/unparseable/I/O failures never
-	// corrupt the committed cache state.
+	// corrupt the committed cache state. Resume incrementally only when the
+	// file strictly grew on the same inode with an intact tail sample; any
+	// same-length or shorter rewrite with changed mtime rescans from offset 0.
 	var next agyQuestionState
-	canResume := sameFile && info.Size() >= c.state.offset && c.state.offset > 0 && verifyTailSample(f, c.tailOffset, c.tailLen, c.tailHash)
+	canResume := sameFile && info.Size() > c.state.offset && c.state.offset > 0 && verifyTailSample(f, c.tailOffset, c.tailLen, c.tailHash)
 	if canResume {
 		next = agyQuestionState{
 			offset:    c.state.offset,
@@ -124,33 +144,45 @@ func (c *AgyQuestionCache) ReadLatestMeta(home, sessionID string) ([]AgyQuestion
 			pending:   c.state.pending,
 		}
 		if _, err := f.Seek(next.offset, io.SeekStart); err != nil {
-			return nil, false, time.Time{}, false
+			return nil, false, time.Time{}, false, false
 		}
 	} else if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return nil, false, time.Time{}, false
+		return nil, false, time.Time{}, false, false
 	}
 
 	if err := next.readFrom(f); err != nil {
-		return nil, false, time.Time{}, false
+		return nil, false, time.Time{}, false, false
 	}
-	// Re-stat after reading to ensure the file did not shrink or mutate mid-read.
+	if c.afterReadHook != nil {
+		c.afterReadHook()
+	}
+	// Re-stat both the open FD and the path after reading. Any size growth
+	// between EOF and Stat (afterInfo.Size() != next.offset), mtime change, or
+	// path replacement must never be cached as consumed.
 	afterInfo, err := f.Stat()
-	if err != nil || !afterInfo.Mode().IsRegular() || !os.SameFile(info, afterInfo) || afterInfo.Size() < next.offset {
-		return nil, false, time.Time{}, false
+	if err != nil || !afterInfo.Mode().IsRegular() || !os.SameFile(info, afterInfo) {
+		return nil, false, time.Time{}, true, false
+	}
+	afterPathInfo, err := os.Stat(path)
+	if err != nil || !os.SameFile(info, afterPathInfo) {
+		return nil, false, time.Time{}, true, false
+	}
+	if afterInfo.Size() != next.offset || !afterInfo.ModTime().Equal(info.ModTime()) {
+		return nil, false, time.Time{}, true, false
 	}
 	tailOffset, tailLen, tailHash, err := computeTailSample(f, next.offset)
 	if err != nil {
-		return nil, false, time.Time{}, false
+		return nil, false, time.Time{}, false, false
 	}
 	c.path = path
 	c.info = afterInfo
-	c.size = afterInfo.Size()
+	c.size = next.offset
 	c.modTime = afterInfo.ModTime()
 	c.tailOffset = tailOffset
 	c.tailLen = tailLen
 	c.tailHash = tailHash
 	c.state = next
-	return cloneAgyQuestions(c.state.questions), c.state.pending, c.modTime, true
+	return cloneAgyQuestions(c.state.questions), c.state.pending, c.modTime, false, true
 }
 
 func verifyTailSample(f *os.File, tailOffset int64, tailLen int, want [32]byte) bool {

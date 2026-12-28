@@ -233,17 +233,15 @@ func (s *Server) verifyAgyTranscriptEditLiveForPane(pid int, pane *runtime.Pane,
 	if !readOK || !pending || len(questions) == 0 {
 		return false
 	}
-	var target *session.AgyQuestion
+	matchCount := 0
+	var matchedID string
 	for i := range questions {
-		if agyQuestionIdentity(sessionID, questions[i]) == expectedIdentity {
-			target = &questions[i]
-			break
+		if matchAgyEditAgainstQuestion(current, questions[i]) {
+			matchCount++
+			matchedID = agyQuestionIdentity(sessionID, questions[i])
 		}
 	}
-	if target == nil {
-		return false
-	}
-	return matchAgyEditAgainstQuestion(current, *target)
+	return matchCount == 1 && matchedID == expectedIdentity
 }
 
 func matchAgyEditAgainstQuestion(current *screenprompt.Prompt, q session.AgyQuestion) bool {
@@ -329,6 +327,9 @@ func (s *Server) pollAgyTranscript(pid int, p *screenprompt.Prompt) (string, api
 				return
 			}
 			id, params, ok := readAgyTranscript(home, sessionID, &copyPrompt, &scan.cache)
+			if ok {
+				s.noteAgySeenActiveIdentity(pid, id)
+			}
 			result <- agyTranscriptResult{started: started, signature: signature, id: id, params: params, ok: ok}
 		}()
 	}

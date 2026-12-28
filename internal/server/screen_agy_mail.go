@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -17,9 +18,9 @@ import (
 type agyMailPaneState struct {
 	mu            sync.Mutex
 	cache         session.AgyQuestionCache
+	lastSessionID string
 	seenActiveKey string
 	cancelledKey  string
-	hadIdle       bool
 }
 
 func (s *Server) mailAgyState(pid int) *agyMailPaneState {
@@ -121,41 +122,147 @@ func (s *Server) agyMailBlockedOnLoop(pid int, pane *runtime.Pane) bool {
 	return agyScreenHasAsk(pane)
 }
 
+// noteAgySeenActive records that an ask_question for (sessionID, stepIndex)
+// was observed while active (either on screen or while non-idle) so a later
+// user Esc cancellation back to strict idle releases mail without deadlocking.
+func (s *Server) noteAgySeenActive(pid int, sessionID string, stepIndex int) {
+	if sessionID == "" || stepIndex <= 0 {
+		return
+	}
+	st := s.mailAgyState(pid)
+	st.mu.Lock()
+	if st.lastSessionID != sessionID {
+		st.lastSessionID = sessionID
+		st.seenActiveKey = ""
+		st.cancelledKey = ""
+	}
+	st.seenActiveKey = fmt.Sprintf("%s:%d", sessionID, stepIndex)
+	st.cancelledKey = ""
+	st.mu.Unlock()
+}
+
+func (s *Server) noteAgySeenActiveIdentity(pid int, identity string) {
+	if identity == "" {
+		return
+	}
+	var tuple []any
+	if err := json.Unmarshal([]byte(identity), &tuple); err != nil || len(tuple) < 3 {
+		return
+	}
+	sid, ok1 := tuple[1].(string)
+	stepF, ok2 := tuple[2].(float64)
+	if !ok1 || !ok2 {
+		return
+	}
+	s.noteAgySeenActive(pid, sid, int(stepF))
+}
+
+// recordVisibleAgyAsk opportunistically records the currently pending
+// transcript step as seenActive whenever an ask prompt is visibly displayed on
+// screen, even if mail arrived while the prompt was visible (P1-E).
+func (s *Server) recordVisibleAgyAsk(pid int, pane *runtime.Pane) {
+	home, sessionID, _, ok := resolveAgyLiveHomeAndSessionState(pane)
+	if !ok || home == "" || sessionID == "" {
+		return
+	}
+	st := s.mailAgyState(pid)
+	st.mu.Lock()
+	questions, pending, readOK := st.cache.ReadLatest(home, sessionID)
+	if readOK && pending && len(questions) > 0 {
+		if st.lastSessionID != sessionID {
+			st.lastSessionID = sessionID
+			st.seenActiveKey = ""
+			st.cancelledKey = ""
+		}
+		st.seenActiveKey = fmt.Sprintf("%s:%d", sessionID, questions[0].StepIndex)
+		st.cancelledKey = ""
+	}
+	st.mu.Unlock()
+}
+
+// legacyHandoffInputGuard returns a per-pane post-POLLOUT guard for raw bytes
+// carried from an older server (0.4.450 or earlier) that included unguarded
+// mail in PendingInputs. Panes without transferred mail (pure manual keystrokes)
+// return nil and keep their raw bytes untouched.
+func (s *Server) legacyHandoffInputGuard(transferredMailPanes, reportedAgyPanes map[int]bool) func(paneID int, pane *runtime.Pane) func() bool {
+	if len(transferredMailPanes) == 0 {
+		return nil
+	}
+	return func(paneID int, pane *runtime.Pane) func() bool {
+		if !transferredMailPanes[paneID] || pane == nil || pane.Snapshot().Dead {
+			return nil
+		}
+		wasReportedAgy := reportedAgyPanes[paneID]
+		return func() bool {
+			if pane.Snapshot().Dead {
+				return false
+			}
+			if isAgyMailTarget(pane) || wasReportedAgy {
+				return !s.agyAskBlockingDelivery(paneID, pane)
+			}
+			return true
+		}
+	}
+}
+
 // agyAskBlockingDelivery runs off the app loop (both before queueing a mail
-// write and inside the PTY writer's post-POLLOUT pre-write guard). It uses a
-// per-pane mutex so one slow pane never stalls other panes or handoff, checks
-// screen revision and foreground stability around slow FD/file I/O, and
-// distinguishes cancelled-to-idle prompts from newly written pending prompts
-// whose TUI has not finished painting yet.
+// write and inside the PTY writer's post-POLLOUT pre-write guard).
 func (s *Server) agyAskBlockingDelivery(pid int, pane *runtime.Pane) bool {
+	_, blocked := s.agyAskBlockingDeliveryBound(pid, pane, "", false)
+	return blocked
+}
+
+// agyAskBlockingDeliveryBound verifies agy ask safety and, when enforceBound is
+// true, requires the live agy session to still match boundSession (preventing
+// body bytes written to conversation A from sending CR into conversation B).
+// It returns the observed live session ID and whether delivery must be blocked.
+func (s *Server) agyAskBlockingDeliveryBound(pid int, pane *runtime.Pane, boundSession string, enforceBound bool) (string, bool) {
 	if !isAgyMailTarget(pane) {
-		return false
+		return "", enforceBound
 	}
 	revBefore := pane.OutputRevision()
 	if agyScreenHasAsk(pane) {
-		return true
+		s.recordVisibleAgyAsk(pid, pane)
+		return "", true
 	}
 	strictIdle := agyScreenIsStrictlyIdle(pane)
 	jobBefore := pane.LiveForegroundJob()
 	if jobBefore.Incomplete {
-		return true
+		return "", true
 	}
-	home, sessionID, ok := resolveAgyLiveHomeAndSessionFromJob(pane, jobBefore)
+	home, sessionID, state, ok := resolveAgyLiveHomeAndSessionStateFromJob(pane, jobBefore)
 	if !ok || home == "" || sessionID == "" {
-		// Even on strictIdle, require verified live agy session if the screen
-		// changed; if strictIdle and no session lock exists yet (brand-new idle
-		// agy before first conversation), allow only when no ask is visible.
-		if strictIdle && !jobBefore.Incomplete && pane.OutputRevision() == revBefore && !agyScreenHasAsk(pane) {
-			return false
+		// Only a verified AgyPresenceAbsent (brand-new idle agy with no
+		// presence lock and no conflicting launch flags) is allowed on strict
+		// idle; Unknown and Ambiguous ALWAYS fail closed even on strictIdle.
+		if enforceBound && boundSession != "" {
+			return "", true
 		}
-		return true
+		if strictIdle && state == session.AgyPresenceAbsent && !jobBefore.Incomplete && pane.OutputRevision() == revBefore && !agyScreenHasAsk(pane) {
+			jobAfter := pane.LiveForegroundJob()
+			if !jobAfter.Incomplete && jobAfter.ProcessGroupID == jobBefore.ProcessGroupID {
+				_, _, stateAfter, okAfter := resolveAgyLiveHomeAndSessionStateFromJob(pane, jobAfter)
+				if !okAfter && stateAfter == session.AgyPresenceAbsent {
+					return "", false
+				}
+			}
+		}
+		return "", true
+	}
+	if enforceBound && sessionID != boundSession {
+		return sessionID, true
 	}
 	st := s.mailAgyState(pid)
 	st.mu.Lock()
-	questions, pending, modTime, readOK := st.cache.ReadLatestMeta(home, sessionID)
+	if st.lastSessionID != sessionID {
+		st.lastSessionID = sessionID
+		st.seenActiveKey = ""
+		st.cancelledKey = ""
+	}
+	questions, pending, _, readOK := st.cache.ReadLatestMeta(home, sessionID)
 	if !readOK {
 		st.mu.Unlock()
-		return true
+		return sessionID, true
 	}
 	blocked := false
 	if pending && len(questions) > 0 {
@@ -165,46 +272,39 @@ func (s *Server) agyAskBlockingDelivery(pid int, pane *runtime.Pane) bool {
 			st.cancelledKey = ""
 			blocked = true
 		} else if st.seenActiveKey == key || st.cancelledKey == key {
-			// Known ask that transitioned from non-idle back to strict idle (cancelled).
+			// Known ask observed while active (non-idle or visibly displayed)
+			// that subsequently returned to strict idle (user cancelled via Esc).
 			st.cancelledKey = key
-			st.hadIdle = true
 			blocked = false
-		} else if st.hadIdle {
-			// Pane was already idle and a new pending ask appeared before TUI painted.
-			blocked = true
 		} else {
-			// First observation on a strict idle screen: treat as already-cancelled
-			// only if the idle output occurred at or after the transcript write.
-			lastOut := pane.LastOutputTime()
-			if !lastOut.IsZero() && !modTime.After(lastOut) {
-				st.cancelledKey = key
-				st.hadIdle = true
-				blocked = false
-			} else {
-				blocked = true
-			}
+			// Unseen pending ask while screen is still on strict idle (e.g.
+			// brand-new ask written before its TUI redraws, even if OSC/quota
+			// output arrived): always hold until displayed or answered.
+			blocked = true
 		}
 	} else {
 		st.seenActiveKey = ""
 		st.cancelledKey = ""
-		if strictIdle {
-			st.hadIdle = true
-		}
 		blocked = false
 	}
 	st.mu.Unlock()
 	if blocked {
-		return true
+		return sessionID, true
 	}
-	// Re-check screen revision, ask screen, and foreground after slow FD/file I/O.
+	// Re-check screen revision, ask screen, foreground group, and live session
+	// identity after slow FD/file I/O so an in-flight presence switch cannot slip through.
 	if agyScreenHasAsk(pane) || pane.OutputRevision() != revBefore || !isAgyMailTarget(pane) {
-		return true
+		return sessionID, true
 	}
 	jobAfter := pane.LiveForegroundJob()
 	if jobAfter.Incomplete || jobAfter.ProcessGroupID != jobBefore.ProcessGroupID {
-		return true
+		return sessionID, true
 	}
-	return false
+	_, sessionAfter, _, okAfter := resolveAgyLiveHomeAndSessionStateFromJob(pane, jobAfter)
+	if !okAfter || sessionAfter != sessionID {
+		return sessionID, true
+	}
+	return sessionID, false
 }
 
 // resolveAgyLiveHomeAndSession is the single live-evidence identifier shared
@@ -213,25 +313,30 @@ func (s *Server) agyAskBlockingDelivery(pid int, pane *runtime.Pane) bool {
 // launch flag when presence is verified absent) and never falls back to stale
 // stored SessionRecords or non-agy processes.
 func resolveAgyLiveHomeAndSession(pane *runtime.Pane) (string, string, bool) {
-	if pane == nil || pane.Snapshot().Dead {
-		return "", "", false
-	}
-	return resolveAgyLiveHomeAndSessionFromJob(pane, pane.LiveForegroundJob())
+	home, id, _, ok := resolveAgyLiveHomeAndSessionState(pane)
+	return home, id, ok
 }
 
-func resolveAgyLiveHomeAndSessionFromJob(pane *runtime.Pane, job platform.ForegroundJob) (string, string, bool) {
+func resolveAgyLiveHomeAndSessionState(pane *runtime.Pane) (string, string, session.AgyPresenceState, bool) {
+	if pane == nil || pane.Snapshot().Dead {
+		return "", "", session.AgyPresenceUnknown, false
+	}
+	return resolveAgyLiveHomeAndSessionStateFromJob(pane, pane.LiveForegroundJob())
+}
+
+func resolveAgyLiveHomeAndSessionStateFromJob(pane *runtime.Pane, job platform.ForegroundJob) (string, string, session.AgyPresenceState, bool) {
 	if pane == nil || job.Incomplete {
-		return "", "", false
+		return "", "", session.AgyPresenceUnknown, false
 	}
 	home := agyPaneHome(pane)
 	if home == "" {
-		return "", "", false
+		return "", "", session.AgyPresenceUnknown, false
 	}
-	id, ok := session.ObserveAgyLiveSession(home, job)
+	id, state, ok := session.ObserveAgyLiveSessionState(home, job)
 	if !ok || id == "" {
-		return home, "", false
+		return home, "", state, false
 	}
-	return home, id, true
+	return home, id, state, true
 }
 
 func agyPaneHome(pane *runtime.Pane) string {

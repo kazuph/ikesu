@@ -998,6 +998,40 @@ func TestAgySameOptionsTwoQuestionsNextDetectionAndEditGuard(t *testing.T) {
 	if s.verifyAgyTranscriptEditLiveForPane(1, p, q2EditClipped, idQ1) {
 		t.Fatal("verifyAgyTranscriptEditLiveForPane accepted clipped Submit All edit screen for non-final Q1")
 	}
+
+	// (3) P1-F: 3-question ask where BOTH Q1 and Q2 are non-final with identical
+	// options ("はい", "いいえ"). When editing with clipped header/body (showing
+	// only "enter Submit · esc Back"), both Q1 and Q2 match, so verification MUST
+	// refuse as ambiguous (never assume Q1).
+	sessionID3 := "a2222222-3333-4444-8555-777777777777"
+	writeServerAgyTranscript(t, home, sessionID3, []string{
+		agyTranscriptAskJSON(t, 95, []map[string]any{
+			{"question": "3問中の第1問です。", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+			{"question": "3問中の第2問です。", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+			{"question": "3問中の第3問です。", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+	s3, p3, _ := screenAgyTerminalWithPresence(t, 120, 24, home, sessionID3)
+	q1Of3IDBytes, err := json.Marshal([]any{"agy", sessionID3, 95, 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ambigClippedEdit := screenprompt.ParseAgyTranscriptCandidate([]string{
+		"  1. はい",
+		"  2. いいえ",
+		"> 3. Write-in...",
+		"",
+		"Your answer:",
+		"自由記述",
+		"enter Submit · esc Back",
+		"esc to cancel                         auto · Gemini Neon · high",
+	})
+	if ambigClippedEdit == nil || !ambigClippedEdit.TextOpen || ambigClippedEdit.IsEditorSubmitAll() {
+		t.Fatalf("expected non-final clipped edit candidate, got %+v", ambigClippedEdit)
+	}
+	if s3.verifyAgyTranscriptEditLiveForPane(1, p3, ambigClippedEdit, string(q1Of3IDBytes)) {
+		t.Fatal("verifyAgyTranscriptEditLiveForPane accepted ambiguous clipped non-final edit matching both Q1 and Q2")
+	}
 }
 
 // Verifies P1-7: if the question changes while the final Enter key is queued in
@@ -1148,7 +1182,7 @@ func TestAgyFinalEnterAbortedWhenQuestionChangesWhileWriterPausedOrOnHandoff(t *
 	waitPromptCondition(t, func() bool {
 		return p2.InputBacklog() > 0
 	})
-	pending, carried := s2.sup.PendingInputsForHandoff()
+	pending, carried, _ := s2.sup.PendingInputsForHandoff()
 	if len(pending[1]) != 0 || len(carried) != 0 {
 		t.Fatalf("guarded screen answer Enter leaked into PendingInputsForHandoff: pending=%q carried=%d", pending[1], len(carried))
 	}
@@ -1266,4 +1300,196 @@ func TestAgyNormalScreenSameTextNewStepUpdatesDecision(t *testing.T) {
 		time.Sleep(15 * time.Millisecond)
 	}
 	t.Fatal("timed out waiting for normal agy decision to update on new step_index 202")
+}
+
+// Verifies P1-G: if external input arrives OR the visible cursor moves while
+// the post-POLLOUT extraValid is blocked on st.mu (slow transcript I/O),
+// the automated Enter is dropped with 0 bytes written and delivery reports error.
+func TestAgyFinalVerifyAbortsWhenInputOrCursorChangesDuringSlowTranscriptLock(t *testing.T) {
+	for _, mode := range []string{"external_input", "cursor_moved"} {
+		t.Run(mode, func(t *testing.T) {
+			teststate.Lock(t)
+			home, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", home)
+			sessionID := "a6666666-7777-4888-8999-bbbbbbbbbbbb"
+			writeServerAgyTranscript(t, home, sessionID, []string{
+				agyTranscriptAskJSON(t, 300, []map[string]any{
+					{"question": "遅い照合中の変化テスト", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+				}),
+			})
+			s, p, written := screenAgyTerminalWithPresence(t, 120, 14, home, sessionID)
+			paintScreen(p, strings.Join([]string{
+				"> 1. はい",
+				"  2. いいえ",
+				"  3. Write-in...",
+				"",
+				"  ↑/↓ Navigate · enter Select · esc Skip",
+				"esc to cancel                         auto · Gemini Neon · high",
+			}, "\n"))
+			store, err := s.db()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decision api.Decision
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				scanScreen(s)
+				all, err := store.Decisions("pending")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(all) == 1 {
+					decision = all[0]
+					break
+				}
+				time.Sleep(15 * time.Millisecond)
+			}
+			if decision.DecisionID == "" {
+				t.Fatal("timed out waiting for decision")
+			}
+
+			// Pause writer so deliverScreenAnswer finishes its pre-enqueue check and
+			// queues Enter, then hold st.mu before resuming so extraValid blocks inside
+			// verifyAgyTranscriptLiveForPane AFTER its initial screen/sequence checks.
+			_, files, err := s.sup.PauseHandoff()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range files {
+				if err := f.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ansDone := make(chan api.Response, 1)
+			go func() { ansDone <- answerScreen(s, decision, "1", nil) }()
+			waitPromptCondition(t, func() bool { return p.InputBacklog() > 0 })
+
+			st := s.mailAgyState(1)
+			st.mu.Lock()
+			s.sup.ResumeHandoff()
+			time.Sleep(50 * time.Millisecond)
+
+			switch mode {
+			case "external_input":
+				p.RecordExternalInput()
+			case "cursor_moved":
+				paintScreen(p, strings.Join([]string{
+					"  1. はい",
+					"> 2. いいえ",
+					"  3. Write-in...",
+					"",
+					"  ↑/↓ Navigate · enter Select · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n"))
+				// Advance OutputRevision just as real PTY output does.
+				p.ReplayHistory("")
+			}
+			st.mu.Unlock()
+
+			select {
+			case <-ansDone:
+			case <-time.After(4 * time.Second):
+				t.Fatal("timed out waiting for answerScreen")
+			}
+			waitPromptCondition(t, func() bool {
+				var finished bool
+				var derr error
+				s.app.Do(func() {
+					if w := s.screenPrompts.watches[1]; w != nil {
+						finished, derr = w.deliveryFinished, w.deliveryErr
+					}
+				})
+				return finished && derr != nil
+			})
+			if got := readTestInput(t, written); got != "" {
+				t.Fatalf("mode=%s leaked Enter bytes %q despite mid-verify change", mode, got)
+			}
+		})
+	}
+}
+
+// Verifies P2-J: for non-agy prompts (e.g. Claude), an unrelated OSC/title
+// update advancing OutputRevision while the key is queued MUST still deliver
+// the answer, whereas a real prompt replacement MUST abort with 0 bytes.
+func TestNonAgyScreenAnswerAllowsUnrelatedOSCAndRejectsPromptChange(t *testing.T) {
+	t.Run("unrelated OSC still delivers", func(t *testing.T) {
+		teststate.Lock(t)
+		s, p, written := screenTerminal(t, "claude-permission", "claude")
+		scanScreen(s)
+		d := screenRecord(t, s)
+
+		_, files, err := s.sup.PauseHandoff()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range files {
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ansDone := make(chan api.Response, 1)
+		go func() { ansDone <- answerScreen(s, d, "1", nil) }()
+		waitPromptCondition(t, func() bool { return p.InputBacklog() > 0 })
+
+		// Emit OSC title only -> advances OutputRevision without altering the prompt.
+		p.ReplayHistory("\x1b]0;spinner tick\x07")
+		s.sup.ResumeHandoff()
+
+		select {
+		case resp := <-ansDone:
+			if resp.Err != nil {
+				t.Fatalf("unrelated OSC broke non-agy answer: %+v", resp.Err)
+			}
+		case <-time.After(4 * time.Second):
+			t.Fatal("timed out waiting for non-agy answer after OSC")
+		}
+		waitPromptCondition(t, func() bool { return readTestInput(t, written) == "1" })
+	})
+
+	t.Run("prompt replacement aborts with 0 bytes", func(t *testing.T) {
+		teststate.Lock(t)
+		s, p, written := screenTerminal(t, "claude-permission", "claude")
+		scanScreen(s)
+		d := screenRecord(t, s)
+
+		_, files, err := s.sup.PauseHandoff()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range files {
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ansDone := make(chan api.Response, 1)
+		go func() { ansDone <- answerScreen(s, d, "1", nil) }()
+		waitPromptCondition(t, func() bool { return p.InputBacklog() > 0 })
+
+		// Clear screen to replace/remove the prompt before resuming writer.
+		paintScreen(p, "Ready for next task.\n>\n")
+		p.ReplayHistory("")
+		s.sup.ResumeHandoff()
+
+		select {
+		case <-ansDone:
+		case <-time.After(4 * time.Second):
+			t.Fatal("timed out waiting for aborted non-agy answer")
+		}
+		waitPromptCondition(t, func() bool {
+			var finished bool
+			var derr error
+			s.app.Do(func() {
+				if w := s.screenPrompts.watches[1]; w != nil {
+					finished, derr = w.deliveryFinished, w.deliveryErr
+				}
+			})
+			return finished && derr != nil
+		})
+		if got := readTestInput(t, written); got != "" {
+			t.Fatalf("replaced non-agy prompt leaked key %q", got)
+		}
+	})
 }

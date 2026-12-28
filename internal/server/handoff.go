@@ -390,6 +390,9 @@ func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLi
 			s.sup.ResumeHandoff()
 		}
 	}()
+	if s.sup.HasPartialGuardedInput() {
+		return fmt.Errorf("guarded pane input partially written; retry handoff after completion")
+	}
 	guardState, err = s.sup.CaptureGuardState()
 	if err != nil {
 		return err
@@ -544,8 +547,8 @@ func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLi
 	// them before holding s.mu; mailDelivery is held and writers are paused,
 	// so PendingInputsForHandoff and handOffMailLocked classify guarded
 	// writes identically.
-	_, carriedDones := s.sup.PendingInputsForHandoff()
-	mail, mailPending := s.handOffMailWithCarriedLocked(handoffMailResolveWait, carriedDones)
+	_, carriedDones, excludedDones := s.sup.PendingInputsForHandoff()
+	mail, mailPending := s.handOffMailWithCarriedLocked(handoffMailResolveWait, carriedDones, excludedDones)
 	s.keepMailAcksForLegacyImporterLocked(identity, mailPending)
 	s.mu.Lock()
 	closing := s.closing.Swap(2)
