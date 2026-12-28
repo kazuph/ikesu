@@ -3007,7 +3007,6 @@ func TestAgyHistoryStaleCursorSanitizedForRecoveryWhilePreservingOffscreenCursor
 		"enter Submit · esc Back",
 		"esc to cancel                         auto · Gemini Neon · high",
 	}
-	visibleEmptyEditor := staleCursorExpanded[5:]
 
 	qReal := session.AgyQuestion{StepIndex: 80, Index: 1, Total: 1, Question: "本物のWrite-in質問", Options: []string{"本物の案A", "本物の案B"}}
 	qConflict := session.AgyQuestion{StepIndex: 81, Index: 1, Total: 1, Question: "矛盾する別質問", Options: []string{"別案1", "本物の案B"}}
@@ -3036,144 +3035,160 @@ func TestAgyHistoryStaleCursorSanitizedForRecoveryWhilePreservingOffscreenCursor
 		"esc to cancel                         auto · Gemini Neon · high",
 	})
 
-	// 1. Mail selection recovers option 1 & heading past stale history cursor.
-	sel, ok := agySelectAskLines(visibleEmptyEditor, staleCursorExpanded)
-	if !ok || !agyVisibleScreenMatchesPendingLines(sel, []session.AgyQuestion{qReal}) {
-		t.Fatalf("mail selection failed to recover past stale history cursor (R14 P1-E): ok=%v sel=%q", ok, sel)
-	}
-	if agyVisibleScreenMatchesPendingLines(sel, []session.AgyQuestion{qConflict}) {
-		t.Fatal("mail selection falsely matched conflicting prompt past stale history cursor (R14 P1-E)")
-	}
+	// 1-3. Run across ALL 5 history cursor markers (❯, ›, >, ▶, ▸) (R15 P1-4).
+	for _, mcase := range []struct {
+		name   string
+		marker string
+	}{
+		{name: "gt", marker: ">"},
+		{name: "heavy_angle", marker: "❯"},
+		{name: "single_angle", marker: "›"},
+		{name: "black_right_triangle", marker: "▶"},
+		{name: "small_right_triangle", marker: "▸"},
+	} {
+		t.Run("marker_"+mcase.name, func(t *testing.T) {
+			expanded := append([]string(nil), staleCursorExpanded...)
+			expanded[4] = mcase.marker + " 1. 本物の案A"
+			vis := expanded[5:]
 
-	// 2. Shared snapshot parser + real pane readScreenPromptObserved / parseLiveAgyPromptForPane /
-	//    verifyAgyTranscriptEditLiveForPane / agyPromptMatchesView.
-	t.Run("real_pane_stale_history_cursor_empty_editor", func(t *testing.T) {
-		teststate.Lock(t)
-		home, err := filepath.EvalSymlinks(t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv("HOME", home)
-		realSess := "eddddddd-1111-4aaa-8111-111111111101"
-		conflictSess := "eddddddd-2222-4bbb-8222-222222222202"
-		writeServerAgyTranscript(t, home, realSess, []string{
-			agyTranscriptAskJSON(t, 80, []map[string]any{
-				{"question": "本物のWrite-in質問", "options": []string{"本物の案A", "本物の案B"}, "is_multi_select": false},
-			}),
-		})
-		writeServerAgyTranscript(t, home, conflictSess, []string{
-			agyTranscriptAskJSON(t, 81, []map[string]any{
-				{"question": "矛盾する別質問", "options": []string{"別案1", "本物の案B"}, "is_multi_select": false},
-			}),
-		})
-		// 7-row viewport holds visibleEmptyEditor (7 lines) while the top 5 lines
-		// including stale "> 1. 本物の案A" sit in scrollback history.
-		s, p, _ := screenAgyTerminalWithPresence(t, 120, 7, home, realSess)
-		paintScreen(p, strings.Join(staleCursorExpanded, "\n"))
-		p.ReplayHistory("")
-
-		var obs *screenprompt.Prompt
-		s.app.Do(func() { obs, _, _, _, _ = s.readScreenPromptObserved(1) })
-		if obs == nil || len(obs.Params.Options) != 2 || obs.Params.Options[0].Label != "本物の案A" {
-			t.Fatalf("readScreenPromptObserved failed past stale history cursor (R14 P1-E): %+v", obs)
-		}
-		live := parseLiveAgyPromptForPane(p)
-		if live == nil || len(live.Params.Options) != 2 || live.Params.Options[0].Label != "本物の案A" {
-			t.Fatalf("parseLiveAgyPromptForPane failed past stale history cursor (R14 P1-E): %+v", live)
-		}
-		if !agyPromptMatchesView(origReal, nil, origReal.Signature(), live, true) {
-			t.Fatal("agyPromptMatchesView rejected real prompt after stale cursor sanitization")
-		}
-		if agyPromptMatchesView(origConflict, nil, origConflict.Signature(), live, true) {
-			t.Fatal("agyPromptMatchesView accepted conflicting prompt sharing option 2 (R14 P1-E)")
-		}
-		realIDBytes, err := json.Marshal([]any{"agy", realSess, 80, 1})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !s.verifyAgyTranscriptEditLiveForPane(1, p, live, string(realIDBytes)) {
-			t.Fatal("verifyAgyTranscriptEditLiveForPane rejected real prompt after stale cursor sanitization")
-		}
-		presDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
-		if err := os.Rename(filepath.Join(presDir, realSess+".lock"), filepath.Join(presDir, conflictSess+".lock")); err != nil {
-			t.Fatal(err)
-		}
-		conflictIDBytes, err := json.Marshal([]any{"agy", conflictSess, 81, 1})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if s.verifyAgyTranscriptEditLiveForPane(1, p, live, string(conflictIDBytes)) {
-			t.Fatal("verifyAgyTranscriptEditLiveForPane accepted conflicting prompt sharing option 2 (R14 P1-E)")
-		}
-	})
-
-	// 3. History-only cursor (no cursor in visible rows) MUST still keep Cursor == -1
-	//    and refuse answering with screen_prompt_unsupported (0 bytes).
-	t.Run("history_only_cursor_still_refuses_answer", func(t *testing.T) {
-		teststate.Lock(t)
-		home, err := filepath.EvalSymlinks(t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv("HOME", home)
-		sess := "eddddddd-3333-4ccc-8333-333333333303"
-		writeServerAgyTranscript(t, home, sess, []string{
-			agyTranscriptAskJSON(t, 82, []map[string]any{
-				{"question": "履歴カーソルのみの質問", "options": []string{"案A", "案B"}, "is_multi_select": false},
-			}),
-		})
-		s, p, written := screenAgyTerminalWithPresence(t, 120, 5, home, sess)
-		s.app.Do(func() {
-			s.app.SetReported(1, "agy", "blocked")
-			s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sess, Source: "observed:file"})
-		})
-		paintScreen(p, strings.Join([]string{
-			"Question",
-			"────────────────────────────────────────",
-			"Question 1/1: 履歴カーソルのみの質問",
-			"",
-			"> 1. 案A",
-			"  2. 案B",
-			"  3. Write-in...",
-			"",
-			"  ↑/↓ Navigate · enter Select · esc Skip",
-			"esc to cancel                         auto · Gemini Neon · high",
-		}, "\n"))
-		p.ReplayHistory("")
-
-		live := parseLiveAgyPromptForPane(p)
-		if live == nil || live.Cursor != -1 {
-			t.Fatalf("history-only cursor leaked into live.Cursor (R14 P1-E): %+v", live)
-		}
-		store, err := s.db()
-		if err != nil {
-			t.Fatal(err)
-		}
-		var decision api.Decision
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
-			scanScreen(s)
-			all, err := store.Decisions("pending")
-			if err != nil {
-				t.Fatal(err)
+			// 1. Mail selection recovers option 1 & heading past stale history cursor.
+			sel, ok := agySelectAskLines(vis, expanded)
+			if !ok || !agyVisibleScreenMatchesPendingLines(sel, []session.AgyQuestion{qReal}) {
+				t.Fatalf("marker=%s mail selection failed to recover past stale history cursor (R15 P1-4): ok=%v sel=%q", mcase.marker, ok, sel)
 			}
-			if len(all) == 1 {
-				decision = all[0]
-				break
+			if agyVisibleScreenMatchesPendingLines(sel, []session.AgyQuestion{qConflict}) {
+				t.Fatalf("marker=%s mail selection falsely matched conflicting prompt (R15 P1-4)", mcase.marker)
 			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		if decision.DecisionID == "" {
-			t.Fatal("expected decision for history-only cursor question")
-		}
-		ans := answerScreen(s, decision, "2", nil)
-		if ans.Err == nil || ans.Err.Code != "screen_prompt_unsupported" {
-			t.Fatalf("expected screen_prompt_unsupported for offscreen cursor, got %+v", ans.Err)
-		}
-		if got := readTestInput(t, written); got != "" {
-			t.Fatalf("expected 0 bytes for offscreen cursor, got %q", got)
-		}
-	})
+
+			// 2. Real pane readScreenPromptObserved / parseLiveAgyPromptForPane /
+			//    verifyAgyTranscriptEditLiveForPane / agyPromptMatchesView.
+			t.Run("real_pane_stale_history_cursor_empty_editor", func(t *testing.T) {
+				teststate.Lock(t)
+				home, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("HOME", home)
+				realSess := "eddddddd-1111-4aaa-8111-111111111101"
+				conflictSess := "eddddddd-2222-4bbb-8222-222222222202"
+				writeServerAgyTranscript(t, home, realSess, []string{
+					agyTranscriptAskJSON(t, 80, []map[string]any{
+						{"question": "本物のWrite-in質問", "options": []string{"本物の案A", "本物の案B"}, "is_multi_select": false},
+					}),
+				})
+				writeServerAgyTranscript(t, home, conflictSess, []string{
+					agyTranscriptAskJSON(t, 81, []map[string]any{
+						{"question": "矛盾する別質問", "options": []string{"別案1", "本物の案B"}, "is_multi_select": false},
+					}),
+				})
+				s, p, _ := screenAgyTerminalWithPresence(t, 120, 7, home, realSess)
+				paintScreen(p, strings.Join(expanded, "\n"))
+				p.ReplayHistory("")
+
+				var obs *screenprompt.Prompt
+				s.app.Do(func() { obs, _, _, _, _ = s.readScreenPromptObserved(1) })
+				if obs == nil || len(obs.Params.Options) != 2 || obs.Params.Options[0].Label != "本物の案A" {
+					t.Fatalf("marker=%s readScreenPromptObserved failed: %+v", mcase.marker, obs)
+				}
+				live := parseLiveAgyPromptForPane(p)
+				if live == nil || len(live.Params.Options) != 2 || live.Params.Options[0].Label != "本物の案A" {
+					t.Fatalf("marker=%s parseLiveAgyPromptForPane failed: %+v", mcase.marker, live)
+				}
+				if !agyPromptMatchesView(origReal, nil, origReal.Signature(), live, true) {
+					t.Fatalf("marker=%s agyPromptMatchesView rejected real prompt", mcase.marker)
+				}
+				if agyPromptMatchesView(origConflict, nil, origConflict.Signature(), live, true) {
+					t.Fatalf("marker=%s agyPromptMatchesView accepted conflicting prompt", mcase.marker)
+				}
+				realIDBytes, err := json.Marshal([]any{"agy", realSess, 80, 1})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !s.verifyAgyTranscriptEditLiveForPane(1, p, live, string(realIDBytes)) {
+					t.Fatalf("marker=%s verifyAgyTranscriptEditLiveForPane rejected real prompt", mcase.marker)
+				}
+				presDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
+				if err := os.Rename(filepath.Join(presDir, realSess+".lock"), filepath.Join(presDir, conflictSess+".lock")); err != nil {
+					t.Fatal(err)
+				}
+				conflictIDBytes, err := json.Marshal([]any{"agy", conflictSess, 81, 1})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if s.verifyAgyTranscriptEditLiveForPane(1, p, live, string(conflictIDBytes)) {
+					t.Fatalf("marker=%s verifyAgyTranscriptEditLiveForPane accepted conflicting prompt", mcase.marker)
+				}
+			})
+
+			// 3. History-only cursor (no cursor in visible rows) MUST still keep
+			//    Cursor == -1 and refuse answering with screen_prompt_unsupported (0 bytes).
+			t.Run("history_only_cursor_still_refuses_answer", func(t *testing.T) {
+				teststate.Lock(t)
+				home, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("HOME", home)
+				sess := "eddddddd-3333-4ccc-8333-333333333303"
+				writeServerAgyTranscript(t, home, sess, []string{
+					agyTranscriptAskJSON(t, 82, []map[string]any{
+						{"question": "履歴カーソルのみの質問", "options": []string{"案A", "案B"}, "is_multi_select": false},
+					}),
+				})
+				s, p, written := screenAgyTerminalWithPresence(t, 120, 5, home, sess)
+				s.app.Do(func() {
+					s.app.SetReported(1, "agy", "blocked")
+					s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sess, Source: "observed:file"})
+				})
+				paintScreen(p, strings.Join([]string{
+					"Question",
+					"────────────────────────────────────────",
+					"Question 1/1: 履歴カーソルのみの質問",
+					"",
+					mcase.marker + " 1. 案A",
+					"  2. 案B",
+					"  3. Write-in...",
+					"",
+					"  ↑/↓ Navigate · enter Select · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n"))
+				p.ReplayHistory("")
+
+				live := parseLiveAgyPromptForPane(p)
+				if live == nil || live.Cursor != -1 {
+					t.Fatalf("marker=%s history-only cursor leaked into live.Cursor: %+v", mcase.marker, live)
+				}
+				store, err := s.db()
+				if err != nil {
+					t.Fatal(err)
+				}
+				var decision api.Decision
+				deadline := time.Now().Add(2 * time.Second)
+				for time.Now().Before(deadline) {
+					scanScreen(s)
+					all, err := store.Decisions("pending")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if len(all) == 1 {
+						decision = all[0]
+						break
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
+				if decision.DecisionID == "" {
+					t.Fatalf("marker=%s expected decision for history-only cursor question", mcase.marker)
+				}
+				ans := answerScreen(s, decision, "2", nil)
+				if ans.Err == nil || ans.Err.Code != "screen_prompt_unsupported" {
+					t.Fatalf("marker=%s expected screen_prompt_unsupported, got %+v", mcase.marker, ans.Err)
+				}
+				if got := readTestInput(t, written); got != "" {
+					t.Fatalf("marker=%s expected 0 bytes for offscreen cursor, got %q", mcase.marker, got)
+				}
+			})
+		})
+	}
 
 	// 4. Contiguous prior option under a broken header recovers option 1 to
 	//    reject conflicting prompts; truly unparseable contiguous option 1
@@ -3304,4 +3319,290 @@ func TestScreenPromptUserActiveSameQuestionResetsGeneralMismatchesOnReturn(t *te
 	if !watchPresent || mismatchesAfterPartial != 1 {
 		t.Fatalf("single partial redraw right after returning from UserActive canceled watch (R14 P2-A): present=%v mismatches=%d", watchPresent, mismatchesAfterPartial)
 	}
+}
+
+// Verifies R15 P1-2: complete ("Question X/Y:", !Truncated) prompts recovered
+// from history with AgyTranscriptOnly=true MUST NOT match a distinct shorter
+// complete question ("本番で実行しますか？" vs "実行しますか？") via suffix
+// matching or Contains — neither during pending Enter verification nor when
+// binding a new decision to transcript.
+func TestAgyCompleteRecoveredPromptRejectsShorterCompleteQuestionOnPendingEnterAndBind(t *testing.T) {
+	longPrompt := strings.Join([]string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 1/1: 本番で実行しますか？",
+		"",
+		"  1. はい",
+		"> 2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+	shortPrompt := strings.Join([]string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 1/1: 実行しますか？",
+		"",
+		"  1. はい",
+		"> 2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+
+	for _, swapScreen := range []bool{true, false} {
+		name := "same_question_sends_CR_once"
+		if swapScreen {
+			name = "swapped_shorter_complete_question_aborts_0_bytes"
+		}
+		t.Run(name, func(t *testing.T) {
+			teststate.Lock(t)
+			home, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", home)
+			sess := "ef111111-1111-4aaa-8111-111111111101"
+			writeServerAgyTranscript(t, home, sess, []string{
+				agyTranscriptAskJSON(t, 90, []map[string]any{
+					{"question": "本番で実行しますか？", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+				}),
+			})
+			// 5-row viewport: heading & option 1 sit in history; AgyTranscriptOnly=true, Truncated=false.
+			s, p, written := screenAgyTerminalWithPresence(t, 120, 5, home, sess)
+			s.app.Do(func() {
+				s.app.SetReported(1, "agy", "blocked")
+				s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sess, Source: "observed:file"})
+			})
+			paintScreen(p, longPrompt)
+			p.ReplayHistory("")
+
+			store, err := s.db()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decision api.Decision
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				scanScreen(s)
+				all, err := store.Decisions("pending")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(all) == 1 {
+					decision = all[0]
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if decision.DecisionID == "" {
+				t.Fatal("timed out waiting for decision on longPrompt")
+			}
+
+			_, files, err := s.sup.PauseHandoff()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range files {
+				if err := f.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ansDone := make(chan api.Response, 1)
+			go func() { ansDone <- answerScreen(s, decision, "2", nil) }()
+			waitPromptCondition(t, func() bool { return p.InputBacklog() > 0 })
+
+			if swapScreen {
+				// Replace screen with shorter complete prompt "実行しますか？" while
+				// live transcript still holds "本番で実行しますか？".
+				paintScreen(p, shortPrompt)
+				p.ReplayHistory("")
+			}
+			s.sup.ResumeHandoff()
+
+			select {
+			case <-ansDone:
+			case <-time.After(4 * time.Second):
+				t.Fatal("timed out waiting for answerScreen")
+			}
+			if swapScreen {
+				waitPromptCondition(t, func() bool {
+					var finished bool
+					var derr error
+					s.app.Do(func() {
+						if w := s.screenPrompts.watches[1]; w != nil {
+							finished, derr = w.deliveryFinished, w.deliveryErr
+						}
+					})
+					return finished && derr != nil
+				})
+				if got := readTestInput(t, written); got != "" {
+					t.Fatalf("shorter complete question leaked Enter %q (R15 P1-2)", got)
+				}
+			} else {
+				waitPromptCondition(t, func() bool { return readTestInput(t, written) == "\r" })
+			}
+		})
+	}
+
+	// New scan binding: short complete screen "実行しますか？" MUST NOT bind to
+	// longer transcript question "本番で実行しますか？".
+	t.Run("short_complete_screen_does_not_bind_to_longer_transcript", func(t *testing.T) {
+		pShort := screenprompt.Parse("agy", strings.Split(shortPrompt, "\n"))
+		if pShort == nil || pShort.Truncated {
+			t.Fatalf("expected non-truncated shortPrompt, got %+v", pShort)
+		}
+		qLong := session.AgyQuestion{StepIndex: 91, Index: 1, Total: 1, Question: "本番で実行しますか？", Options: []string{"はい", "いいえ"}}
+		if matchAgyQuestion(pShort, qLong) {
+			t.Fatal("complete short screen bound to longer transcript question (R15 P1-2)")
+		}
+		pShort.AgyTranscriptOnly = true
+		if matchAgyQuestion(pShort, qLong) {
+			t.Fatal("AgyTranscriptOnly complete short screen bound to longer transcript question (R15 P1-2)")
+		}
+	})
+}
+
+// Verifies R15 P1-3: if a live re-read becomes AgyTranscriptOnly=true (requiring
+// transcript verification) while the expected agyIdentity is empty, both
+// initial-transcript-only delivery and post-acceptance scroll into history MUST
+// abort with 0 PTY bytes.
+func TestAgyAnswerRefusesEmptyIdentityWhenScreenBecomesTranscriptOnly(t *testing.T) {
+	fullList := strings.Join([]string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 1/1: 受付時は完全一覧の質問",
+		"",
+		"  1. 案1",
+		"> 2. 案2",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+
+	t.Run("initially_transcript_only_empty_id_refused", func(t *testing.T) {
+		teststate.Lock(t)
+		home, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		sess := "ef222222-1111-4aaa-8111-111111111101"
+		s, p, written := screenAgyTerminalWithPresence(t, 120, 5, home, sess)
+		paintScreen(p, fullList)
+		p.ReplayHistory("")
+		var cur *screenprompt.Prompt
+		s.app.Do(func() { cur = s.readScreenPrompt(1) })
+		if cur == nil || !cur.AgyTranscriptOnly {
+			t.Fatalf("expected initial AgyTranscriptOnly prompt, got %+v", cur)
+		}
+		opt2 := "2"
+		if err := s.deliverScreenAnswer(1, cur.Signature(), cur, api.DecisionAnswer{OptionID: &opt2}, false, ""); err == nil {
+			t.Fatal("deliverScreenAnswer succeeded on AgyTranscriptOnly with empty agyIdentity (R15 P1-3)")
+		}
+		if got := readTestInput(t, written); got != "" {
+			t.Fatalf("expected 0 PTY bytes, got %q", got)
+		}
+	})
+
+	t.Run("becomes_transcript_only_after_enqueue_with_empty_id_aborts_0_bytes", func(t *testing.T) {
+		teststate.Lock(t)
+		home, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		sess := "ef222222-2222-4bbb-8222-222222222202"
+		// No transcript at acceptance time so full list creates a decision with agyIdentity=="".
+		s, p, written := screenAgyTerminalWithPresence(t, 120, 14, home, sess)
+		s.app.Do(func() {
+			s.app.SetReported(1, "agy", "blocked")
+		})
+		paintScreen(p, fullList)
+		p.ReplayHistory("")
+
+		store, err := s.db()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decision api.Decision
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			scanScreen(s)
+			all, err := store.Decisions("pending")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(all) == 1 {
+				decision = all[0]
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if decision.DecisionID == "" {
+			t.Fatal("timed out waiting for decision on full list")
+		}
+		var initID string
+		s.app.Do(func() {
+			if w := s.screenPrompts.watches[1]; w != nil {
+				initID = w.agyIdentity
+			}
+		})
+		if initID != "" {
+			t.Fatalf("expected empty agyIdentity for unverified full list, got %q", initID)
+		}
+
+		// Pause writer BEFORE answering so Enter waits in PTY queue.
+		_, files, err := s.sup.PauseHandoff()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range files {
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ansDone := make(chan api.Response, 1)
+		go func() { ansDone <- answerScreen(s, decision, "2", nil) }()
+		waitPromptCondition(t, func() bool { return p.InputBacklog() > 0 })
+
+		// While Enter waits, shrink viewport to 5 rows so heading + option 1 move
+		// into scrollback (live re-read becomes AgyTranscriptOnly=true!) and live
+		// transcript changes to a different question/option 1.
+		writeServerAgyTranscript(t, home, sess, []string{
+			agyTranscriptAskJSON(t, 95, []map[string]any{
+				{"question": "切り替わった別の質問", "options": []string{"別の案1", "案2"}, "is_multi_select": false},
+			}),
+		})
+		s.sup.Resize(1, 120, 5)
+		paintScreen(p, fullList)
+		p.ReplayHistory("")
+		liveNow := parseLiveAgyPromptForPane(p)
+		if liveNow == nil || !liveNow.AgyTranscriptOnly {
+			t.Fatalf("expected resized screen to become AgyTranscriptOnly=true, got %+v", liveNow)
+		}
+
+		s.sup.ResumeHandoff()
+		select {
+		case <-ansDone:
+		case <-time.After(4 * time.Second):
+			t.Fatal("timed out waiting for answerScreen")
+		}
+		waitPromptCondition(t, func() bool {
+			var finished bool
+			var derr error
+			s.app.Do(func() {
+				if w := s.screenPrompts.watches[1]; w != nil {
+					finished, derr = w.deliveryFinished, w.deliveryErr
+				}
+			})
+			return finished && derr != nil
+		})
+		if got := readTestInput(t, written); got != "" {
+			t.Fatalf("empty agyIdentity leaked Enter %q after screen became AgyTranscriptOnly (R15 P1-3)", got)
+		}
+	})
 }

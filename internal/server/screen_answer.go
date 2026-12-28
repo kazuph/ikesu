@@ -369,6 +369,9 @@ func (s *Server) screenInputOnce(pid int, signature, data string, verify bool, n
 				wantAgyID := agyIdentity
 				paneID := pid
 				verifyAgyView := func(live *screenprompt.Prompt) bool {
+					if live == nil || (live.AgyTranscriptOnly && wantAgyID == "") {
+						return false
+					}
 					if !agyPromptMatchesView(origCopy, fullOpts, wantSig, live, wantEditing) {
 						return false
 					}
@@ -653,7 +656,7 @@ func (s *Server) deliverScreenAnswer(pid int, signature string, prompt *screenpr
 		if current == nil || current.Cursor < 0 || current.Cursor >= len(current.Items) || current.Items[current.Cursor] != *answer.OptionID {
 			return fmt.Errorf("agy selected row changed")
 		}
-		if agyIdentity != "" && !s.verifyAgyTranscriptLive(pid, current, agyIdentity) {
+		if (agyIdentity != "" || current.AgyTranscriptOnly) && !s.verifyAgyTranscriptLive(pid, current, agyIdentity) {
 			return fmt.Errorf("recorded agy question changed before submitting answer")
 		}
 		return s.screenInputChecked(pid, signature, "\r", true, nil, &current.Cursor)

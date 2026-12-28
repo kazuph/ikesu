@@ -23,6 +23,10 @@ var agyMultiHeaderRe = regexp.MustCompile(`^Question ([1-9][0-9]*)/([1-9][0-9]*)
 // Matches check-first multi-select rows such as "> [ ] 1. Web" or "  [✓] 2. API".
 var agyMultiCheckFirstRow = regexp.MustCompile(`^(?:[ \t]+|[ \t]*[>❯›▶▸][ \t]+)\[[^\[\]]+\][ \t]+([1-9][0-9]*)\.[ \t]+(.+)$`)
 
+// Matches numbered option rows in scrollback history across all 5 cursor markers
+// (❯, ›, >, ▶, ▸) without widening visible-screen parsing (R15 P1-4).
+var agyHistoryOptionRowRe = regexp.MustCompile(`^(?:\s*([❯›>▶▸])\s*|\s+)([1-9][0-9]*)\.\s+(.*)$`)
+
 // Matches standalone overflow/truncation rows (never numbered options or
 // ordinary wrapped English sentences) indicating more options may be clipped
 // below the viewport (P1-5).
@@ -54,18 +58,19 @@ type agyMailPaneState struct {
 	// Unverified visual frame seen while an earlier conversation A is already
 	// recorded in this episode (e.g. SessionRecord lag for conversation B):
 	// pins the earliest capture time t1 so later B promotion never drifts to t3 (P1-A / P1-1).
-	pendingVisual        agyVisualPrompt
-	pendingVisualFirstAt time.Time
-	recRunning           bool
-	recHasPending        bool
-	recPendingLines      []string
-	recPendingMatchable  bool
-	recPendingVisual     agyVisualPrompt
-	recPendingEpisode    uint64
-	recPendingFirstAt    time.Time
-	recPendingObservedAt time.Time
-	recPendingRev        uint64
-	recPendingSess       string
+	pendingVisual          agyVisualPrompt
+	pendingVisualFirstAt   time.Time
+	recRunning             bool
+	recHasPending          bool
+	recPendingLines        []string
+	recPendingMatchable    bool
+	recPendingVisual       agyVisualPrompt
+	recPendingStrongVisual agyVisualPrompt
+	recPendingEpisode      uint64
+	recPendingFirstAt      time.Time
+	recPendingObservedAt   time.Time
+	recPendingRev          uint64
+	recPendingSess         string
 }
 
 func (s *Server) mailAgyState(pid int) *agyMailPaneState {
@@ -287,11 +292,33 @@ func agyAnalyzeLines(lines []string) (matchable bool, visual agyVisualPrompt) {
 	return false, agyVisualPrompt{}
 }
 
-func stripAgyRowCursor(line string) (string, bool) {
+func stripVisibleAgyRowCursor(line string) (string, bool) {
 	if m := agyview.OptionRow.FindStringSubmatchIndex(line); m != nil && m[2] >= 0 && m[3] > m[2] {
 		return line[:m[2]] + " " + line[m[3]:], true
 	}
 	return line, false
+}
+
+// parseAgyHistoryOptionRow recognizes numbered option rows in scrollback
+// history across all 5 cursor markers (❯, ›, >, ▶, ▸) (R15 P1-4).
+func parseAgyHistoryOptionRow(line string) (idx, cursorStart, cursorEnd int, ok bool) {
+	m := agyHistoryOptionRowRe.FindStringSubmatchIndex(line)
+	if m == nil {
+		return 0, -1, -1, false
+	}
+	n, err := strconv.Atoi(line[m[4]:m[5]])
+	if err != nil || n < 1 {
+		return 0, -1, -1, false
+	}
+	return n, m[2], m[3], true
+}
+
+func isAgyOptionBlockBoundary(trim string) bool {
+	if trim == "" || trim == "Question" || agyMultiHeaderRe.MatchString(trim) ||
+		strings.Contains(trim, "↑/↓ Navigate") || strings.HasPrefix(trim, "esc to cancel") {
+		return true
+	}
+	return strings.HasPrefix(trim, "─") && strings.Trim(trim, "─") == ""
 }
 
 func agyHistoryPrefixLen(screenLines, expandedLines []string) int {
@@ -309,11 +336,14 @@ func agyHistoryPrefixLen(screenLines, expandedLines []string) int {
 	return len(expandedLines) - suffix
 }
 
-// sanitizeAgyExpandedHistory clears stale leading cursor markers in the
-// scrollback prefix ONLY (never modifying visible screenLines) when the visible
-// region already carries a live cursor (or when history itself contains >1
-// stale cursors), so continuous heading/option recovery succeeds even after
-// scrollback retains an old "> 1. ..." marker (P1-E).
+// sanitizeAgyExpandedHistory normalizes stale leading cursor markers in the
+// scrollback prefix ONLY (across all 5 markers ❯, ›, >, ▶, ▸; never modifying
+// visible screenLines):
+//   - when visible rows already have a live cursor, strip every history cursor
+//     to a space so continuous heading/option recovery succeeds;
+//   - when visible rows have no cursor, keep only the last historical cursor
+//     (normalizing ▶/▸ to > so parser selection count stays 1) while live Cursor
+//     still comes strictly from visible screenLines (-1) (R14 P1-E / R15 P1-4).
 func sanitizeAgyExpandedHistory(screenLines, expandedLines []string) []string {
 	histLen := agyHistoryPrefixLen(screenLines, expandedLines)
 	if histLen <= 0 {
@@ -321,39 +351,46 @@ func sanitizeAgyExpandedHistory(screenLines, expandedLines []string) []string {
 	}
 	visibleHasCursor := false
 	for _, line := range expandedLines[histLen:] {
-		if _, has := stripAgyRowCursor(line); has {
+		if _, has := stripVisibleAgyRowCursor(line); has {
 			visibleHasCursor = true
 			break
 		}
 	}
-	var histCursors []int
+	type histCursor struct {
+		lineIdx int
+		start   int
+		end     int
+	}
+	var histCursors []histCursor
 	for i := 0; i < histLen; i++ {
-		if _, has := stripAgyRowCursor(expandedLines[i]); has {
-			histCursors = append(histCursors, i)
+		if _, cs, ce, ok := parseAgyHistoryOptionRow(expandedLines[i]); ok && cs >= 0 && ce > cs {
+			histCursors = append(histCursors, histCursor{lineIdx: i, start: cs, end: ce})
 		}
 	}
 	if len(histCursors) == 0 {
 		return expandedLines
 	}
+	out := append([]string(nil), expandedLines...)
 	stripEnd := len(histCursors)
 	if !visibleHasCursor {
-		if stripEnd <= 1 {
-			return expandedLines
+		last := histCursors[stripEnd-1]
+		// Normalize ▶/▸ to > on the single retained history cursor so standard
+		// OptionRow recovery succeeds while live Cursor stays -1.
+		if marker := out[last.lineIdx][last.start:last.end]; marker == "▶" || marker == "▸" {
+			out[last.lineIdx] = out[last.lineIdx][:last.start] + ">" + out[last.lineIdx][last.end:]
 		}
-		// Keep the last historical cursor only so parser selection count stays 1;
-		// live Cursor is still forced from visible screenLines (-1).
 		stripEnd--
 	}
-	out := append([]string(nil), expandedLines...)
-	for _, idx := range histCursors[:stripEnd] {
-		out[idx], _ = stripAgyRowCursor(out[idx])
+	for _, hc := range histCursors[:stripEnd] {
+		out[hc.lineIdx] = out[hc.lineIdx][:hc.start] + " " + out[hc.lineIdx][hc.end:]
 	}
 	return out
 }
 
 // agyHistoryHasContiguousPriorOption reports whether the scrollback prefix
 // immediately above visible screenLines contains the contiguous preceding
-// option (firstVisibleOpt - 1) so callers fail closed if full recovery fails (P1-E).
+// option (firstVisibleOpt - 1) without crossing a blank line or prompt boundary
+// (unified with agyview/trimAgyContiguousOptions, R15 P1-4 / P2-2).
 func agyHistoryHasContiguousPriorOption(screenLines, expandedLines []string, firstVisibleOpt int) bool {
 	if firstVisibleOpt <= 1 {
 		return false
@@ -362,23 +399,48 @@ func agyHistoryHasContiguousPriorOption(screenLines, expandedLines []string, fir
 	if histLen <= 0 {
 		return false
 	}
-	want := strconv.Itoa(firstVisibleOpt - 1)
+	// If visible rows themselves begin with a blank line or boundary before
+	// firstVisibleOpt, the option block does not abut scrollback.
+	foundFirst := false
+	for _, line := range screenLines {
+		t := strings.TrimSpace(line)
+		if isAgyOptionBlockBoundary(t) {
+			return false
+		}
+		if row := agyview.OptionRow.FindStringSubmatch(line); row != nil {
+			if n, err := strconv.Atoi(row[2]); err == nil && n == firstVisibleOpt {
+				foundFirst = true
+				break
+			}
+			return false
+		}
+		if row := agyMultiCheckFirstRow.FindStringSubmatch(line); row != nil {
+			if n, err := strconv.Atoi(row[1]); err == nil && n == firstVisibleOpt {
+				foundFirst = true
+				break
+			}
+			return false
+		}
+	}
+	if !foundFirst {
+		return false
+	}
+	want := firstVisibleOpt - 1
 	for i := histLen - 1; i >= 0; i-- {
 		t := strings.TrimSpace(expandedLines[i])
-		if t == "" {
-			continue
+		if isAgyOptionBlockBoundary(t) {
+			return false
 		}
-		if row := agyview.OptionRow.FindStringSubmatch(expandedLines[i]); row != nil {
-			return row[2] == want
+		if idx, _, _, ok := parseAgyHistoryOptionRow(expandedLines[i]); ok {
+			return idx == want
 		}
 		if row := agyMultiCheckFirstRow.FindStringSubmatch(expandedLines[i]); row != nil {
-			return row[1] == want
+			n, err := strconv.Atoi(row[1])
+			return err == nil && n == want
 		}
-		// Indented wrapped continuation line of the preceding option: keep scanning up.
-		if strings.HasPrefix(expandedLines[i], " ") || strings.HasPrefix(expandedLines[i], "\t") {
-			continue
-		}
-		return false
+		// Wrapped continuation line of the preceding option (indented or
+		// column-0 prose, matching agyview/tail.go): keep scanning upward until
+		// blank line, prompt boundary, or option row.
 	}
 	return false
 }
@@ -484,8 +546,10 @@ func agyLinesHaveAsk(lines []string) bool {
 
 // trimAgyContiguousOptions strips unanchored scrollback prose above the active
 // contiguous numbered option block, anchored strictly to the active bottom
-// footer so an older turn's "Your answer:" or broken prior header never
-// interferes with option recovery (P1-E / P2-B).
+// footer and using the EXACT same boundary & continuation rules as
+// agyview/tail.go (blank line or prompt boundary stops the block; wrapped
+// column-0 or indented continuation lines within an option do not drop option 1)
+// (R15 P1-5 / P2-2).
 func trimAgyContiguousOptions(lines []string) ([]string, bool) {
 	if len(lines) == 0 {
 		return nil, false
@@ -525,9 +589,12 @@ func trimAgyContiguousOptions(lines []string) ([]string, bool) {
 			}
 			continue
 		}
+		if isAgyOptionBlockBoundary(t) {
+			break
+		}
 		idx := 0
-		if row := agyview.OptionRow.FindStringSubmatch(lines[i]); row != nil {
-			idx, _ = strconv.Atoi(row[2])
+		if n, _, _, ok := parseAgyHistoryOptionRow(lines[i]); ok {
+			idx = n
 		} else if row := agyMultiCheckFirstRow.FindStringSubmatch(lines[i]); row != nil {
 			idx, _ = strconv.Atoi(row[1])
 		}
@@ -542,10 +609,14 @@ func trimAgyContiguousOptions(lines []string) ([]string, bool) {
 			}
 			continue
 		}
-		if strings.HasPrefix(lines[i], " ") || strings.HasPrefix(lines[i], "\t") {
-			continue
+		// Inside the option block (between options), allow wrapped continuation
+		// lines (including column-0 wrapped lines like agyview/tail.go) until a
+		// blank line, boundary, or option row is reached; before the first option
+		// row is found, only indented wrapped continuation lines (multi-select
+		// last option continuation) are tolerated.
+		if start < 0 && !strings.HasPrefix(lines[i], " ") && !strings.HasPrefix(lines[i], "\t") {
+			break
 		}
-		break
 	}
 	if start < 0 {
 		return nil, false
@@ -554,16 +625,9 @@ func trimAgyContiguousOptions(lines []string) ([]string, bool) {
 }
 
 // agySelectAskLines separates mail blocking (hasAsk) from transcript-matchable
-// line selection (P1-1 / P1-4 / P1-E / P2-B): whenever screenLines are
-// top-clipped (missing full header, leading options clipped such as only
-// option 2 visible, 0-option "> N. Write-in...", or options-less
-// Write-in/Toggle footer) and sanitized expandedLines recovers a full
-// "Question X/Y:" header or more continuous options without contradicting
-// screenLines, it returns sanitized expandedLines (trimmed to the active
-// contiguous option block when no full header exists); if contiguous prior
-// options exist in history yet recovery fails, it returns sanitized
-// expandedLines so mail blocking stays active without letting a single visible
-// option match falsely.
+// line selection (P1-1 / P1-4 / P1-E / P1-5 / P2-B / P2-2): the returned slice
+// and the signature used to compare/adopt it are ALWAYS produced from the EXACT
+// same slice so trimming can never drop recovered options.
 func agySelectAskLines(screenLines, expandedLines []string) ([]string, bool) {
 	sanitized := sanitizeAgyExpandedHistory(screenLines, expandedLines)
 	analyzeExpanded := func() ([]string, agyVisualPrompt, bool) {
@@ -572,13 +636,15 @@ func agySelectAskLines(screenLines, expandedLines []string) ([]string, bool) {
 				return sanitized, expVis, true
 			}
 			if trimmed, ok := trimAgyContiguousOptions(sanitized); ok {
-				return trimmed, expVis, true
+				if trimMatch, trimVis := agyAnalyzeLines(trimmed); trimMatch && len(trimVis.options) >= len(expVis.options) {
+					return trimmed, trimVis, true
+				}
 			}
-			return sanitized, expVis, true
+			return nil, agyVisualPrompt{}, false
 		}
 		if trimmed, ok := trimAgyContiguousOptions(sanitized); ok {
-			if expMatch, expVis := agyAnalyzeLines(trimmed); expMatch {
-				return trimmed, expVis, true
+			if trimMatch, trimVis := agyAnalyzeLines(trimmed); trimMatch {
+				return trimmed, trimVis, true
 			}
 		}
 		return nil, agyVisualPrompt{}, false
@@ -881,15 +947,25 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 		st.recMu.Unlock()
 		return
 	}
+	// Keep the strongest compatible signature (full header / more options) and
+	// earliest observation time t1 separate from the latest raw frame so a
+	// subsequent clipped Write-in never degrades a distinct B:33 signature (R15 P1-1).
 	obsAt := capturedAt
-	if st.recHasPending && st.recPendingEpisode == episode && st.recPendingVisual.valid() &&
-		!agyVisualIsDistinct(st.recPendingVisual, snapVisual) &&
-		!st.recPendingObservedAt.IsZero() && st.recPendingObservedAt.Before(obsAt) {
-		obsAt = st.recPendingObservedAt
+	strongVis := snapVisual
+	if st.recHasPending && st.recPendingEpisode == episode && st.recPendingStrongVisual.valid() &&
+		!agyVisualIsDistinct(st.recPendingStrongVisual, snapVisual) {
+		strongVis = st.recPendingStrongVisual
+		if agyVisualMoreComplete(strongVis, snapVisual) {
+			strongVis = snapVisual
+		}
+		if !st.recPendingObservedAt.IsZero() && st.recPendingObservedAt.Before(obsAt) {
+			obsAt = st.recPendingObservedAt
+		}
 	}
 	st.recPendingLines = snap
 	st.recPendingMatchable = snapMatchable
 	st.recPendingVisual = snapVisual
+	st.recPendingStrongVisual = strongVis
 	st.recPendingEpisode = episode
 	st.recPendingFirstAt = firstAt
 	st.recPendingObservedAt = obsAt
@@ -912,6 +988,7 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			}
 			curLines := st.recPendingLines
 			curVisual := st.recPendingVisual
+			curStrongVisual := st.recPendingStrongVisual
 			curEpisode := st.recPendingEpisode
 			curFirstAt := st.recPendingFirstAt
 			curObservedAt := st.recPendingObservedAt
@@ -920,6 +997,7 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			st.recPendingLines = nil
 			st.recPendingMatchable = false
 			st.recPendingVisual = agyVisualPrompt{}
+			st.recPendingStrongVisual = agyVisualPrompt{}
 			st.recPendingEpisode = 0
 			st.recPendingFirstAt = time.Time{}
 			st.recPendingObservedAt = time.Time{}
@@ -928,7 +1006,7 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			st.recHasPending = false
 			st.recMu.Unlock()
 
-			s.recordVisibleAgyAskFromLines(pid, pane, curLines, curVisual, curEpisode, curFirstAt, curObservedAt, curRev, curSess)
+			s.recordVisibleAgyAskFromLines(pid, pane, curLines, curVisual, curStrongVisual, curEpisode, curFirstAt, curObservedAt, curRev, curSess)
 		}
 	}()
 }
@@ -1256,9 +1334,12 @@ func matchMultiSelectAgyBlock(lines []string, questions []session.AgyQuestion) b
 //   - Session check (P1-2(b)): only mismatches against capturedSess (if known)
 //     are rejected, never blocking a new conversation B's first question merely
 //     because lastSessionID was A.
-func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapLines []string, curVisual agyVisualPrompt, episode uint64, firstAt, observedAt time.Time, capturedRev uint64, capturedSess string) {
+func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapLines []string, curVisual, curStrongVisual agyVisualPrompt, episode uint64, firstAt, observedAt time.Time, capturedRev uint64, capturedSess string) {
 	if pane == nil || pane.Snapshot().Dead || !agyLinesHaveAsk(snapLines) {
 		return
+	}
+	if !curStrongVisual.valid() {
+		curStrongVisual = curVisual
 	}
 	if s.agyRecordFDHook != nil {
 		s.agyRecordFDHook()
@@ -1269,22 +1350,22 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 	}
 	st := s.mailAgyState(pid)
 	if capturedSess != "" && capturedSess != sessionID {
-		// Preserve t1 for a genuinely distinct prompt observed under lagged
-		// SessionRecord before dropping due to session mismatch (P1-A).
-		if episode != 0 && curVisual.valid() {
+		// Preserve t1 and the strongest distinct signature observed under lagged
+		// SessionRecord before dropping due to session mismatch (R14 P1-A / R15 P1-1).
+		if episode != 0 && curStrongVisual.valid() {
 			obs := observedAt
 			if obs.IsZero() {
 				obs = firstAt
 			}
 			st.recMu.Lock()
 			if st.recRecordedEpisode == episode && st.recRecordedSess != "" && st.recRecordedSess != sessionID &&
-				capturedRev != st.recRecordedRev && agyVisualIsDistinct(st.recRecordedVisual, curVisual) {
-				if !st.pendingVisual.valid() || agyVisualIsDistinct(st.pendingVisual, curVisual) {
-					st.pendingVisual = curVisual
+				capturedRev != st.recRecordedRev && agyVisualIsDistinct(st.recRecordedVisual, curStrongVisual) {
+				if !st.pendingVisual.valid() || agyVisualIsDistinct(st.pendingVisual, curStrongVisual) {
+					st.pendingVisual = curStrongVisual
 					st.pendingVisualFirstAt = obs
 				} else {
-					if agyVisualMoreComplete(st.pendingVisual, curVisual) {
-						st.pendingVisual = curVisual
+					if agyVisualMoreComplete(st.pendingVisual, curStrongVisual) {
+						st.pendingVisual = curStrongVisual
 					}
 					if !obs.IsZero() && (st.pendingVisualFirstAt.IsZero() || obs.Before(st.pendingVisualFirstAt)) {
 						st.pendingVisualFirstAt = obs
@@ -1300,6 +1381,28 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	if episode != 0 {
+		// Strict one-way lock order: st.mu -> st.recMu.
+		// If an earlier conversation A already committed in this episode before
+		// this queued B frame runs:
+		//   - reject lingering A frames (same rev or visually compatible, P1-2);
+		//   - for genuinely distinct B queued with ID=B before A committed,
+		//     switch the timestamp check to B's own carried-forward t1 rather
+		//     than A's earlier episode start time (R15 P2-1).
+		st.recMu.Lock()
+		if st.recRecordedEpisode == episode && st.recRecordedSess != "" && st.recRecordedSess != sessionID {
+			if capturedRev == st.recRecordedRev || !agyVisualIsDistinct(st.recRecordedVisual, curStrongVisual) {
+				st.recMu.Unlock()
+				return
+			}
+			if st.pendingVisual.valid() && agyVisualCompatible(st.pendingVisual, curStrongVisual) && !st.pendingVisualFirstAt.IsZero() {
+				firstAt = st.pendingVisualFirstAt
+			} else if !observedAt.IsZero() && (firstAt.IsZero() || observedAt.After(firstAt)) {
+				firstAt = observedAt
+			}
+		}
+		st.recMu.Unlock()
+	}
 	questions, pending, snapInfo, _, meta, readOK := st.cache.ReadLatestSnapshotMeta(home, sessionID)
 	if !readOK || !pending || len(questions) == 0 {
 		return
@@ -1335,28 +1438,33 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 		// rev or visually compatible lingering A frames before mutating st.seenActiveKey.
 		st.recMu.Lock()
 		if st.recRecordedEpisode == episode && st.recRecordedSess != "" && st.recRecordedSess != sessionID &&
-			(capturedRev == st.recRecordedRev || !agyVisualIsDistinct(st.recRecordedVisual, curVisual)) {
+			(capturedRev == st.recRecordedRev || !agyVisualIsDistinct(st.recRecordedVisual, curStrongVisual)) {
 			st.recMu.Unlock()
 			return
 		}
 		st.recRecordedEpisode = episode
 		st.recRecordedSess = sessionID
 		st.recRecordedRev = capturedRev
-		st.recRecordedVisual = curVisual
-		// Carry forward a queued distinct visual frame's first observation time
-		// (t1) rather than blindly clearing pendingVisual when A commits (P1-A).
+		st.recRecordedVisual = curStrongVisual
+		// Carry forward a queued distinct visual frame's strongest signature and
+		// first observation time (t1) rather than clearing pendingVisual when A
+		// commits (R14 P1-A / R15 P1-1).
+		queuedStrong := st.recPendingStrongVisual
+		if !queuedStrong.valid() {
+			queuedStrong = st.recPendingVisual
+		}
 		if st.recHasPending && st.recPendingEpisode == episode &&
-			st.recPendingRev != capturedRev && agyVisualIsDistinct(curVisual, st.recPendingVisual) {
+			st.recPendingRev != capturedRev && agyVisualIsDistinct(curStrongVisual, queuedStrong) {
 			obs := st.recPendingObservedAt
 			if obs.IsZero() {
 				obs = st.recPendingFirstAt
 			}
-			if !st.pendingVisual.valid() || agyVisualIsDistinct(st.pendingVisual, st.recPendingVisual) {
-				st.pendingVisual = st.recPendingVisual
+			if !st.pendingVisual.valid() || agyVisualIsDistinct(st.pendingVisual, queuedStrong) {
+				st.pendingVisual = queuedStrong
 				st.pendingVisualFirstAt = obs
 			} else {
-				if agyVisualMoreComplete(st.pendingVisual, st.recPendingVisual) {
-					st.pendingVisual = st.recPendingVisual
+				if agyVisualMoreComplete(st.pendingVisual, queuedStrong) {
+					st.pendingVisual = queuedStrong
 				}
 				if !obs.IsZero() && (st.pendingVisualFirstAt.IsZero() || obs.Before(st.pendingVisualFirstAt)) {
 					st.pendingVisualFirstAt = obs

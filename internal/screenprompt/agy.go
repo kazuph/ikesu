@@ -398,6 +398,48 @@ func (p *Prompt) MatchesClippedAgyEdit(current *Prompt) bool {
 // declares "enter Submit All · esc Back" (final question of a set).
 func (p *Prompt) IsEditorSubmitAll() bool { return p != nil && p.editorSubmitAll }
 
+func agyTextMatchesEllipsis(a, b string) bool {
+	if a == b {
+		return true
+	}
+	for _, ell := range []string{"…", "..."} {
+		if strings.HasSuffix(a, ell) {
+			if prefix := strings.TrimSuffix(a, ell); prefix != "" && strings.HasPrefix(b, prefix) {
+				return true
+			}
+		}
+		if strings.HasSuffix(b, ell) {
+			if prefix := strings.TrimSuffix(b, ell); prefix != "" && strings.HasPrefix(a, prefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// agyBodiesMatch enforces exact (or explicit ellipsis) agreement when both
+// prompts carry complete "Question X/Y:" headers, and directional suffix
+// matching ONLY for an actually top-clipped (Truncated) side (R15 P1-2).
+func agyBodiesMatch(orig, current *Prompt) bool {
+	origBody, currBody := agyComparableBody(orig), agyComparableBody(current)
+	if origBody == "" || currBody == "" {
+		return true
+	}
+	if agyTextMatchesEllipsis(origBody, currBody) {
+		return true
+	}
+	switch {
+	case !orig.Truncated && !current.Truncated:
+		return false
+	case orig.Truncated && !current.Truncated:
+		return strings.HasSuffix(currBody, origBody)
+	case !orig.Truncated && current.Truncated:
+		return strings.HasSuffix(origBody, currBody)
+	default:
+		return strings.HasSuffix(origBody, currBody) || strings.HasSuffix(currBody, origBody)
+	}
+}
+
 // MatchesTranscriptAgyEdit verifies that a Write-in editor view parsed as a
 // transcript-only candidate (empty body or top-clipped options) still matches
 // the original agy prompt's option suffix, visible header/body (when present),
@@ -420,7 +462,7 @@ func (p *Prompt) MatchesTranscriptAgyEdit(current *Prompt) bool {
 		p.TextID != current.TextID {
 		return false
 	}
-	if origBody, currBody := agyComparableBody(p), agyComparableBody(current); origBody != "" && currBody != "" && !strings.HasSuffix(origBody, currBody) && !strings.HasSuffix(currBody, origBody) {
+	if !agyBodiesMatch(p, current) {
 		return false
 	}
 	// Never let a 0-regular-option clipped Write-in pass via an empty option
@@ -463,7 +505,7 @@ func (p *Prompt) MatchesTranscriptAgyView(current *Prompt, fullOptions []api.Dec
 	if !p.Truncated && !current.Truncated && p.Total > 0 && current.Total > 0 && (p.Question != current.Question || p.Total != current.Total) {
 		return false
 	}
-	if origBody, currBody := agyComparableBody(p), agyComparableBody(current); origBody != "" && currBody != "" && !strings.HasSuffix(origBody, currBody) && !strings.HasSuffix(currBody, origBody) {
+	if !agyBodiesMatch(p, current) {
 		return false
 	}
 	source := fullOptions

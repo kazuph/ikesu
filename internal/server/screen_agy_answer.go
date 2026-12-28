@@ -45,7 +45,7 @@ func (s *Server) navigateAgyRow(pid int, signature string, orig *screenprompt.Pr
 		if !agyPromptMatchesView(orig, fullOpts, signature, current, false) {
 			return fmt.Errorf("question changed during agy navigation")
 		}
-		if agyIdentity != "" && !s.verifyAgyTranscriptLive(pid, current, agyIdentity) {
+		if (agyIdentity != "" || current.AgyTranscriptOnly) && !s.verifyAgyTranscriptLive(pid, current, agyIdentity) {
 			return fmt.Errorf("recorded agy question changed during navigation")
 		}
 		target := -1
@@ -85,7 +85,7 @@ func (s *Server) navigateAgyRow(pid int, signature string, orig *screenprompt.Pr
 					fullOpts = w.displayParams.Options
 				}
 			})
-			if after == nil || !agyPromptMatchesView(orig, fullOpts, signature, after, false) {
+			if after == nil || (after.AgyTranscriptOnly && agyIdentity == "") || !agyPromptMatchesView(orig, fullOpts, signature, after, false) {
 				return fmt.Errorf("agy navigation did not advance")
 			}
 			now := time.Now()
@@ -115,7 +115,7 @@ func (s *Server) deliverAgyWriteIn(pid int, signature string, prompt *screenprom
 	if current == nil || current.Cursor < 0 || current.Cursor >= len(current.Items) || current.Items[current.Cursor] != prompt.TextID {
 		return fmt.Errorf("agy write-in row changed")
 	}
-	if agyIdentity != "" && !s.verifyAgyTranscriptLive(pid, current, agyIdentity) {
+	if (agyIdentity != "" || current.AgyTranscriptOnly) && !s.verifyAgyTranscriptLive(pid, current, agyIdentity) {
 		return fmt.Errorf("recorded agy question changed before opening write-in")
 	}
 	if err := s.screenInputChecked(pid, signature, "\r", true, nil, &current.Cursor); err != nil {
@@ -135,7 +135,7 @@ func (s *Server) deliverAgyWriteIn(pid int, signature string, prompt *screenprom
 		if interrupted {
 			return fmt.Errorf("pane_user_active: external input interrupted delivery")
 		}
-		if current != nil && !agyPromptMatchesView(prompt, fullOpts, signature, current, true) {
+		if current != nil && ((current.AgyTranscriptOnly && agyIdentity == "") || !agyPromptMatchesView(prompt, fullOpts, signature, current, true)) {
 			return fmt.Errorf("question changed before agy editor opened")
 		}
 		if current != nil && current.TextOpen {
@@ -152,7 +152,7 @@ func (s *Server) deliverAgyWriteIn(pid int, signature string, prompt *screenprom
 			return fmt.Errorf("server stopped during input delivery")
 		}
 	}
-	if agyIdentity != "" && !s.verifyAgyTranscriptEditLive(pid, current, agyIdentity) {
+	if (agyIdentity != "" || current.AgyTranscriptOnly) && !s.verifyAgyTranscriptEditLive(pid, current, agyIdentity) {
 		return fmt.Errorf("recorded agy question changed before pasting write-in")
 	}
 	open := true
@@ -174,7 +174,7 @@ func (s *Server) deliverAgyWriteIn(pid int, signature string, prompt *screenprom
 		if interrupted {
 			return fmt.Errorf("pane_user_active: external input interrupted delivery")
 		}
-		if !agyPromptMatchesView(prompt, fullOpts, signature, current, true) || !current.TextOpen {
+		if current == nil || (current.AgyTranscriptOnly && agyIdentity == "") || !agyPromptMatchesView(prompt, fullOpts, signature, current, true) || !current.TextOpen {
 			return fmt.Errorf("agy editor changed after paste")
 		}
 		if agyTextIdentity(current.TextValue) == agyTextIdentity(text) {
@@ -215,7 +215,7 @@ func (s *Server) deliverAgyWriteIn(pid int, signature string, prompt *screenprom
 			return fmt.Errorf("server stopped during input delivery")
 		}
 	}
-	if agyIdentity != "" && !s.verifyAgyTranscriptEditLive(pid, current, agyIdentity) {
+	if (agyIdentity != "" || current.AgyTranscriptOnly) && !s.verifyAgyTranscriptEditLive(pid, current, agyIdentity) {
 		return fmt.Errorf("recorded agy question changed before submitting write-in")
 	}
 	return s.screenInputCheckedPaste(pid, signature, "\r", true, &open, nil, false, &text, nil)

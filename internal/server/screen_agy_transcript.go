@@ -64,6 +64,25 @@ func agyOptionLabelMatches(screenLabel, transcriptLabel string) bool {
 	return false
 }
 
+// agyQuestionTextMatches compares a parsed screen prompt's question text
+// against a transcript question: complete ("Question X/Y:", !Truncated) prompts
+// require exact or explicit ellipsis agreement, while genuinely top-clipped
+// (Truncated) prompts allow suffix (or explicit ellipsis) agreement (R15 P1-2).
+func agyQuestionTextMatches(p *screenprompt.Prompt, transcriptQuestion string) bool {
+	visible := compactQuestion(agyVisibleQuestionText(p))
+	if visible == "" {
+		return true
+	}
+	full := compactQuestion(transcriptQuestion)
+	if full == "" {
+		return false
+	}
+	if !p.Truncated {
+		return visible == full || agyOptionLabelMatches(visible, full)
+	}
+	return strings.HasSuffix(full, visible) || agyOptionLabelMatches(visible, full)
+}
+
 func matchAgyQuestion(p *screenprompt.Prompt, q session.AgyQuestion) bool {
 	if p == nil || !p.AgyQuestion || q.Question == "" || p.Params.MultiSelect != q.Multi {
 		return false
@@ -88,7 +107,7 @@ func matchAgyQuestion(p *screenprompt.Prompt, q session.AgyQuestion) bool {
 		if err != nil || writeInID < 2 || len(q.Options) != writeInID-1 {
 			return false
 		}
-		if visible := compactQuestion(agyVisibleQuestionText(p)); visible != "" && !strings.Contains(compactQuestion(q.Question), visible) {
+		if !agyQuestionTextMatches(p, q.Question) {
 			return false
 		}
 		// Fail closed when neither visible rows nor continuous history recover
@@ -110,8 +129,7 @@ func matchAgyQuestion(p *screenprompt.Prompt, q session.AgyQuestion) bool {
 	if len(p.Params.Options) != len(q.Options) {
 		return false
 	}
-	visible := compactQuestion(agyVisibleQuestionText(p))
-	if visible == "" || !strings.Contains(compactQuestion(q.Question), visible) {
+	if compactQuestion(agyVisibleQuestionText(p)) == "" || !agyQuestionTextMatches(p, q.Question) {
 		return false
 	}
 	for i, opt := range p.Params.Options {
@@ -349,7 +367,7 @@ func matchAgyEditAgainstQuestion(current *screenprompt.Prompt, q session.AgyQues
 	if current.IsEditorSubmitAll() && q.Index != q.Total {
 		return false
 	}
-	if visible := compactQuestion(agyVisibleQuestionText(current)); visible != "" && !strings.Contains(compactQuestion(q.Question), visible) {
+	if !agyQuestionTextMatches(current, q.Question) {
 		return false
 	}
 	// Fail closed when neither visible rows nor continuous history recover
