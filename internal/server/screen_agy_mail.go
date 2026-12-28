@@ -35,9 +35,9 @@ type agyMailPaneState struct {
 	// transcript/FD I/O. Strict one-way lock order: st.mu -> st.recMu.
 	recMu              sync.Mutex
 	screenAskActive    bool
-	screenAskSig       string
 	screenAskEpisode   uint64
 	screenAskFirstAt   time.Time
+	screenAskSess      string
 	recRecordedEpisode uint64
 	recRunning         bool
 	recHasPending      bool
@@ -82,112 +82,23 @@ func agyLinesHaveAsk(lines []string) bool {
 	return false
 }
 
-// agyScreenHasAskLines returns the exact lines slice that matched a visible agy
-// ask prompt (either screen lines or expanded detection lines).
-func agyScreenHasAskLines(pane *runtime.Pane) ([]string, bool) {
+// agyScreenHasAskLines captures time.Now() immediately BEFORE reading screen
+// lines so any transcript step written after reading starts has
+// CreatedAt > capturedAt (P1-1), and returns the exact lines slice that matched.
+func agyScreenHasAskLines(pane *runtime.Pane) ([]string, time.Time, bool) {
 	if pane == nil || pane.Snapshot().Dead {
-		return nil, false
+		return nil, time.Time{}, false
 	}
+	capturedAt := time.Now()
 	screenLines := pane.DetectionScreenLines()
 	if agyLinesHaveAsk(screenLines) {
-		return screenLines, true
+		return screenLines, capturedAt, true
 	}
 	detLines := pane.DetectionLines()
 	if agyLinesHaveAsk(detLines) {
-		return detLines, true
+		return detLines, capturedAt, true
 	}
-	return nil, false
-}
-
-// askScreenSignature returns a normalized signature of ONLY the visible ask
-// block (heading/body, options, and ask footer), intentionally excluding
-// status/quota rows, blank lines, cursor marker differences, multi-select
-// checkbox toggle states ([ ]/[x]/[✓]), Write-in editor open/close state, and
-// unrelated output (e.g. OSC) so user interaction on the same question keeps
-// the exact same ask episode and firstAt timestamp (P1-1).
-func askScreenSignature(lines []string) string {
-	if len(lines) == 0 {
-		return ""
-	}
-	parsed := screenprompt.Parse("agy", lines)
-	if parsed == nil {
-		parsed = screenprompt.ParseAgyTranscriptCandidate(lines)
-	}
-	if parsed != nil && parsed.AgyQuestion {
-		var b strings.Builder
-		b.WriteString("agy:")
-		qNum, qTot := 0, 0
-		if parsed.Question > 0 {
-			qNum, qTot = parsed.Question, parsed.Total
-		}
-		fmt.Fprintf(&b, "%d/%d:%s:%s", qNum, qTot, parsed.TextID, compactQuestion(agyVisibleQuestionText(parsed)))
-		for _, opt := range parsed.Params.Options {
-			b.WriteByte('|')
-			b.WriteString(opt.ID)
-			b.WriteByte('=')
-			b.WriteString(compactQuestion(opt.Label))
-		}
-		return b.String()
-	}
-	// Multi-select or raw ask block: extract only the block ending at the ask
-	// footer (excluding status/quota rows below the footer and unrelated log
-	// lines above the block boundary).
-	footerIdx := -1
-	for i := len(lines) - 1; i >= 0; i-- {
-		t := strings.TrimSpace(lines[i])
-		if (strings.Contains(t, "↑/↓ Navigate") && (strings.Contains(t, "esc Skip") || strings.Contains(t, "Toggle"))) ||
-			(strings.Contains(t, "esc Back") && strings.Contains(t, "Submit")) {
-			if agyview.Tail(lines[i+1:]) {
-				footerIdx = i
-			}
-			break
-		}
-	}
-	if footerIdx > 0 {
-		var block []string
-		for i := footerIdx - 1; i >= 0; i-- {
-			t := strings.TrimSpace(lines[i])
-			if t == "" {
-				continue
-			}
-			if isMultiSelectBlockBoundary(t) {
-				break
-			}
-			// Normalize option rows (both "> 1. [✓] Web" and "> [x] 1. Web") so
-			// cursor moves and space-key checkbox toggles keep the same episode.
-			if idx, lbl, ok := parseMultiSelectOptionRow(lines[i]); ok {
-				block = append(block, fmt.Sprintf("%d.%s", idx, compactQuestion(lbl)))
-				continue
-			}
-			// Normalize leading cursor marker so cursor moves don't start a new episode.
-			for _, cur := range []string{"> ", "❯ ", "› ", "▶ ", "▸ "} {
-				if strings.HasPrefix(t, cur) {
-					t = strings.TrimSpace(strings.TrimPrefix(t, cur))
-					break
-				}
-			}
-			block = append(block, compactQuestion(t))
-		}
-		var b strings.Builder
-		b.WriteString("block:")
-		for i := len(block) - 1; i >= 0; i-- {
-			b.WriteString(block[i])
-			b.WriteByte('\n')
-		}
-		b.WriteString(compactQuestion(lines[footerIdx]))
-		return b.String()
-	}
-	var b strings.Builder
-	b.WriteString("raw:")
-	for _, line := range lines {
-		t := strings.TrimSpace(line)
-		if t == "" || strings.HasPrefix(t, "esc to cancel") || strings.HasPrefix(t, "? for shortcuts") {
-			continue
-		}
-		b.WriteString(compactQuestion(t))
-		b.WriteByte('\n')
-	}
-	return b.String()
+	return nil, time.Time{}, false
 }
 
 // agyScreenIsStrictlyIdle returns true only when agy's idle prompt is detected
@@ -242,24 +153,25 @@ func (s *Server) knownAgySessionOnLoop(pid int) string {
 // agyMailBlockedOnLoop checks in-memory state on the app loop (zero file I/O)
 // to hold mail/nudges whenever an agy pane has an active ask watch or visible
 // ask screen. When a visible ask screen is detected, it returns the exact lines
-// slice and known in-memory agy session ID; when no visible ask is present it
-// marks the screen ask episode cleared (without clobbering any pending record
-// slot) so a later real redraw opens a fresh episode (P1-1 / P1-3).
-func (s *Server) agyMailBlockedOnLoop(pid int, pane *runtime.Pane) (bool, []string, string) {
+// slice, pre-read capture timestamp, and known in-memory agy session ID; when
+// no visible ask is present it marks the screen ask episode cleared (without
+// clobbering any pending record slot) so a later real redraw opens a fresh
+// episode (P1-1 / P1-2 / P1-4).
+func (s *Server) agyMailBlockedOnLoop(pid int, pane *runtime.Pane) (bool, []string, time.Time, string) {
 	if pane == nil || pane.Snapshot().Dead {
-		return false, nil, ""
+		return false, nil, time.Time{}, ""
 	}
 	if s.screenPromptAgent(pid, pane.Snapshot()) != "agy" {
-		return false, nil, ""
+		return false, nil, time.Time{}, ""
 	}
-	if askLines, ok := agyScreenHasAskLines(pane); ok {
-		return true, askLines, s.knownAgySessionOnLoop(pid)
+	if askLines, capturedAt, ok := agyScreenHasAskLines(pane); ok {
+		return true, askLines, capturedAt, s.knownAgySessionOnLoop(pid)
 	}
 	s.noteAgyAskCleared(pid)
 	if w := s.screenPrompts.watches[pid]; w != nil && !w.resolved && w.prompt != nil && w.prompt.AgyQuestion {
-		return true, nil, ""
+		return true, nil, time.Time{}, ""
 	}
-	return false, nil, ""
+	return false, nil, time.Time{}, ""
 }
 
 // noteAgyAskCleared marks that no agy ask is currently visible on pid's screen.
@@ -279,36 +191,47 @@ func (s *Server) noteAgyAskCleared(pid int) {
 }
 
 // observeVisibleAgyAsk is the single entry point for recording visible agy ask
-// episodes across mail, decision scanning, and pre-write guards (P1-1 / P1-2 / P2-1).
+// episodes across mail, decision scanning, and pre-write guards (P1-1/P1-2/P1-4).
 // It acquires ONLY the lightweight memory-only recMu (zero I/O, never st.mu):
-//   - A new episode (episode++, firstAt=time.Now()) starts ONLY when transitioning
-//     from non-ask (screenAskActive==false) or when the ask content signature
-//     itself changes (screenAskSig != sig).
-//   - Repeated scans or unrelated output (OSC/quota/status) keep the exact same
-//     episode and firstAt, preventing later unrendered steps from ever sliding
-//     under the timestamp barrier.
-//   - Once an episode has recorded a step (recRecordedEpisode == episode), no
-//     further async worker is scheduled for that continuous display.
-func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []string, capturedSess string) {
+//   - A new episode (episode++, firstAt=capturedAt) starts ONLY on a non-ask ->
+//     ask transition (!st.screenAskActive).
+//   - While st.screenAskActive stays true (continuous ask display without any
+//     intervening non-ask screen), viewport clipping, Write-in open/close,
+//     checkbox toggles, scrolling, cursor movement, and unrelated OSC output
+//     NEVER advance screenAskEpisode or screenAskFirstAt (P1-2).
+//   - If a conversation switch is known while screenAskActive stayed true
+//     (capturedSess != "" && st.screenAskSess != "" && capturedSess != st.screenAskSess),
+//     it is not skipped by recRecordedEpisode and passes capturedAt (never a
+//     fresh time.Now()) to the async recorder for strict live FD/CreatedAt check.
+func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []string, capturedAt time.Time, capturedSess string) {
 	if pane == nil || pane.Snapshot().Dead || len(lines) == 0 || !agyLinesHaveAsk(lines) {
 		return
 	}
-	sig := askScreenSignature(lines)
-	if sig == "" {
-		return
+	if capturedAt.IsZero() {
+		capturedAt = time.Now()
 	}
 	snap := append([]string(nil), lines...)
 	st := s.mailAgyState(pid)
 	st.recMu.Lock()
-	if !st.screenAskActive || st.screenAskSig != sig {
+	sessionChanged := false
+	if !st.screenAskActive {
 		st.screenAskActive = true
-		st.screenAskSig = sig
 		st.screenAskEpisode++
-		st.screenAskFirstAt = time.Now()
+		st.screenAskFirstAt = capturedAt
+		st.screenAskSess = capturedSess
+	} else if capturedSess != "" {
+		if st.screenAskSess == "" {
+			st.screenAskSess = capturedSess
+		} else if capturedSess != st.screenAskSess {
+			sessionChanged = true
+			st.screenAskSess = capturedSess
+		}
 	}
 	episode := st.screenAskEpisode
 	firstAt := st.screenAskFirstAt
-	if st.recRecordedEpisode == episode {
+	if sessionChanged {
+		firstAt = capturedAt
+	} else if st.recRecordedEpisode == episode {
 		st.recMu.Unlock()
 		return
 	}
@@ -438,6 +361,20 @@ func parseMultiSelectOptionRow(line string) (int, string, bool) {
 	return 0, "", false
 }
 
+// isMultiSelectTruncationRow reports whether a trimmed non-option line is a
+// standalone overflow/truncation indicator (e.g. "...", "…", "↓ 2 more")
+// meaning additional options may be clipped below the viewport (P1-5).
+func isMultiSelectTruncationRow(trim string) bool {
+	if trim == "" {
+		return false
+	}
+	if trim == "..." || trim == "…" || strings.HasPrefix(trim, "↓") || strings.HasPrefix(trim, "▼") || strings.HasPrefix(trim, "▾") {
+		return true
+	}
+	lower := strings.ToLower(trim)
+	return strings.HasSuffix(lower, " more") || strings.HasSuffix(lower, " more...") || strings.HasSuffix(lower, " more…") || strings.Contains(lower, "more options")
+}
+
 // matchMultiSelectAgyBlock extracts ONLY the current multi-select question
 // block directly above the "↑/↓ Navigate · ... Toggle ... · esc Skip" footer,
 // ignoring unrelated numbered lines elsewhere on screen, supporting both
@@ -463,7 +400,7 @@ func matchMultiSelectAgyBlock(lines []string, questions []session.AgyQuestion) b
 	for optEnd >= 0 && strings.TrimSpace(lines[optEnd]) == "" {
 		optEnd--
 	}
-	if optEnd < 0 {
+	if optEnd < 0 || isMultiSelectTruncationRow(strings.TrimSpace(lines[optEnd])) {
 		return false
 	}
 	type optEntry struct {
@@ -499,6 +436,9 @@ func matchMultiSelectAgyBlock(lines []string, questions []session.AgyQuestion) b
 				break
 			}
 			continue
+		}
+		if isMultiSelectTruncationRow(trim) {
+			return false
 		}
 		// Wrapped continuation line of an option (including the last option
 		// directly above the footer): accumulate indented continuation lines
@@ -632,7 +572,7 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 		return
 	}
 	key := fmt.Sprintf("%s:%d", sessionID, questions[0].StepIndex)
-	if episode != 0 && st.seenEpisode == episode && st.seenActiveKey != "" && st.seenActiveKey != key {
+	if episode != 0 && st.lastSessionID == sessionID && st.seenEpisode == episode && st.seenActiveKey != "" && st.seenActiveKey != key {
 		return
 	}
 	if !firstAt.IsZero() {
@@ -641,7 +581,12 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 				return
 			}
 		} else if snapInfo != nil && snapInfo.ModTime().After(firstAt) {
-			sameStepGenericAppend := meta.LastNonEmptyType == "GENERIC" && !meta.HasPriorIdenticalAsk
+			// created_at omitted: allow ONLY when trailing record is GENERIC AND
+			// no earlier ask_question in the transcript can match snapLines
+			// (preventing indistinguishable prior/new questions like "保存しますか"
+			// vs "保存しますか？", P1-3), OR cache already observed this exact step
+			// before firstAt.
+			sameStepGenericAppend := meta.LastNonEmptyType == "GENERIC" && !agyVisibleScreenMatchesPendingLines(snapLines, meta.PriorQuestions)
 			alreadyObservedBefore := !meta.FirstObservedAt.IsZero() && !meta.FirstObservedAt.After(firstAt)
 			if !sameStepGenericAppend && !alreadyObservedBefore {
 				return
@@ -679,8 +624,8 @@ func (s *Server) agyAskBlockingDeliveryBound(pid int, pane *runtime.Pane, expect
 		return "", true
 	}
 	revBefore := pane.OutputRevision()
-	if askLines, ok := agyScreenHasAskLines(pane); ok {
-		s.observeVisibleAgyAsk(pid, pane, askLines, wantSession)
+	if askLines, capturedAt, ok := agyScreenHasAskLines(pane); ok {
+		s.observeVisibleAgyAsk(pid, pane, askLines, capturedAt, wantSession)
 		return "", true
 	}
 	s.noteAgyAskCleared(pid)
@@ -705,8 +650,8 @@ func (s *Server) agyAskBlockingDeliveryBound(pid int, pane *runtime.Pane, expect
 		if enforceSession && wantSession != "" {
 			return "", true
 		}
-		if askLines, hasAsk := agyScreenHasAskLines(pane); hasAsk {
-			s.observeVisibleAgyAsk(pid, pane, askLines, wantSession)
+		if askLines, capturedAt, hasAsk := agyScreenHasAskLines(pane); hasAsk {
+			s.observeVisibleAgyAsk(pid, pane, askLines, capturedAt, wantSession)
 			return "", true
 		}
 		if !strictIdle || state != session.AgyPresenceAbsent {
@@ -732,8 +677,8 @@ func (s *Server) agyAskBlockingDeliveryBound(pid int, pane *runtime.Pane, expect
 		if !sameAgentProcessStarts(jobFinal, "agy", expectedPGID, expectedStarts) {
 			return "", true
 		}
-		if askLines, hasAsk := agyScreenHasAskLines(pane); hasAsk {
-			s.observeVisibleAgyAsk(pid, pane, askLines, wantSession)
+		if askLines, capturedAt, hasAsk := agyScreenHasAskLines(pane); hasAsk {
+			s.observeVisibleAgyAsk(pid, pane, askLines, capturedAt, wantSession)
 			return "", true
 		}
 		if !isAgyMailTarget(pane) || !agyScreenIsStrictlyIdle(pane) || pane.OutputRevision() != revBefore {
@@ -806,8 +751,8 @@ func (s *Server) agyAskBlockingDeliveryBound(pid int, pane *runtime.Pane, expect
 	if !sameAgentProcessStarts(jobFinal, "agy", expectedPGID, expectedStarts) {
 		return sessionID, true
 	}
-	if askLines, hasAsk := agyScreenHasAskLines(pane); hasAsk {
-		s.observeVisibleAgyAsk(pid, pane, askLines, sessionID)
+	if askLines, capturedAt, hasAsk := agyScreenHasAskLines(pane); hasAsk {
+		s.observeVisibleAgyAsk(pid, pane, askLines, capturedAt, sessionID)
 		return sessionID, true
 	}
 	if !isAgyMailTarget(pane) || pane.OutputRevision() != revBefore {

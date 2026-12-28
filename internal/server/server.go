@@ -247,14 +247,17 @@ type Server struct {
 	mailAgyMu       sync.Mutex
 	mailAgyCaches   map[int]*agyMailPaneState // map guarded by mailAgyMu; each entry guarded by its own mu/recMu
 	// Test-only synchronization hooks (nil in production).
-	agySecondFDHook             func()
-	agyAfterSecondFDHook        func()
-	agyAfterFinalStatHook       func()
-	agyVerifyBeforeLockHook     func()
-	agyRecordFDHook             func()
-	agyPollTranscriptHook       func()
-	mailDeliverBeforeCheck      func(context.Context, mailWrite) error
-	mailDeliverBeforeDBFailHook func()
+	agySecondFDHook              func()
+	agyAfterSecondFDHook         func()
+	agyAfterFinalStatHook        func()
+	agyVerifyBeforeLockHook      func()
+	agyRecordFDHook              func()
+	agyPollTranscriptHook        func()
+	agyAfterReadPromptHook       func()
+	mailDeliverBeforeCheck       func(context.Context, mailWrite) error
+	mailDeliverBeforeDBFailHook  func()
+	mailValidAfterCodexCheckHook func()
+	mailWorkerAfterFinishHook    func(mailWrite, bool, error)
 
 	jobProcs jobProcsT // local job numbering and cancellation monitors
 	jobCache jobCache

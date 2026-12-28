@@ -1,8 +1,13 @@
 package server
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	sqlite3 "github.com/ncruces/go-sqlite3"
 
 	"github.com/kazuph/ikesu/internal/dispatch"
 	"github.com/kazuph/ikesu/internal/teststate"
@@ -64,38 +69,72 @@ func TestShutdownAcknowledgesWrittenMailBeforeClosingStore(t *testing.T) {
 	}
 }
 
-// Verifies P2-2:
-//  1. When an initial ACK temporarily fails and lands in mailAwaitingAck,
-//     normal shutdown (closeStoreAfterMailAcks) retries until DB recovery so
-//     the ledger is marked delivered without writing any extra PTY bytes.
-//  2. When DB failure persists throughout shutdown, closeStoreAfterMailAcks
-//     returns within its bounded deadline instead of hanging forever.
+// Verifies R9 P2-1:
+//  1. With a real SQLite BEGIN IMMEDIATE write lock held by another connection
+//     and multiple pending ACKs, releasing the lock during shutdown lets
+//     closeStoreAfterMailAcks recover and mark all rows delivered with 0 extra
+//     PTY bytes written.
+//  2. With the SQLite BEGIN IMMEDIATE write lock held continuously across
+//     multiple pending ACKs, closeStoreAfterMailAcks enforces the bounded
+//     deadline (far below 2 * 5s busy_timeout) without extra PTY bytes.
+//  3. When mailAckWG.Wait() already exhausts the deadline, retryPendingAcksUntil
+//     does not enter DB wait at all and returns promptly.
 func TestShutdownRetriesFailedAckUntilRecoveryAndBoundsPersistentFailure(t *testing.T) {
-	t.Run("recovers_during_shutdown", func(t *testing.T) {
+	spawnCaptureServer := func(t *testing.T, name string) (*Server, *dispatch.Store, string) {
+		t.Helper()
 		teststate.Lock(t)
-		s, pane, goodStore := newMailGateServer(t, "mail-ack-recover-p2-2", agentCatArgv(t, "codex"))
-		waitForegroundAgent(t, pane, "codex")
-		m, err := goodStore.InsertPaneMessage("room", "", "sender", "p1", "written once", nil, false, s.app.State().PaneGeneration(1))
+		s := newTestServer(t, name)
+		s.mailCh = make(chan mailWrite, 8)
+		s.mailInFlight = map[int64]bool{}
+		s.jobInFlight = map[string]bool{}
+		capPath := filepath.Join(t.TempDir(), "pty-out")
+		p, err := s.sup.SpawnWith(1, t.TempDir(), 80, 24, nil, []string{"/bin/sh", "-c", "stty raw -echo; printf READY; exec " + agentLink(t, "codex", "/bin/cat") + " > " + capPath})
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Force the initial ACK to fail via an unwritable path so completeMailWrite
-		// places the write into mailAwaitingAck.
-		badPath := t.TempDir() // directory path cannot be opened as a SQLite file
-		badStore := dispatch.Later(badPath, nil)
-		s.store = badStore
-		s.mailInFlight[m.ID] = true
-		w := mailWrite{pane: 1, owner: pane, msgID: m.ID}
-		u := s.trackUnackedMail(w)
-		u.resolve(nil)
-		s.completeMailWrite(w, nil, u)
-
-		s.mailDelivery.Lock()
-		awaiting := len(s.mailAwaitingAck)
-		s.mailDelivery.Unlock()
-		if awaiting != 1 {
-			t.Fatalf("expected 1 failed ACK in mailAwaitingAck, got %d", awaiting)
+		t.Cleanup(s.sup.KillAll)
+		waitPromptCondition(t, func() bool { return strings.Contains(p.ScreenText(), "READY") })
+		waitForegroundAgent(t, p, "codex")
+		store, err := s.db()
+		if err != nil {
+			t.Fatal(err)
 		}
+		return s, store, capPath
+	}
+
+	t.Run("recovers_after_real_sqlite_write_lock_release", func(t *testing.T) {
+		s, store, capPath := spawnCaptureServer(t, "mail-ack-recover-p2-1")
+		pane := s.sup.Get(1)
+		gen := s.app.State().PaneGeneration(1)
+		m1, err := store.InsertPaneMessage("room", "", "sender", "p1", "written-1", nil, false, gen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m2, err := store.InsertPaneMessage("room", "", "sender", "p1", "written-2", nil, false, gen)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Acquire a real SQLite write lock from a second connection.
+		blocker, err := sqlite3.OpenFlags(dispatch.DBPath(s.session), sqlite3.OPEN_READWRITE|sqlite3.OPEN_URI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer blocker.Close()
+		if err := blocker.Exec("BEGIN IMMEDIATE"); err != nil {
+			t.Fatalf("BEGIN IMMEDIATE: %v", err)
+		}
+
+		// Queue both already-written messages in mailAwaitingAck (simulating
+		// prior transient ACK failure).
+		s.mailDelivery.Lock()
+		s.mailInFlight[m1.ID] = true
+		s.mailInFlight[m2.ID] = true
+		s.mailAwaitingAck = append(s.mailAwaitingAck,
+			mailWrite{pane: 1, owner: pane, msgID: m1.ID},
+			mailWrite{pane: 1, owner: pane, msgID: m2.ID},
+		)
+		s.mailDelivery.Unlock()
 
 		s.beginNormalShutdown()
 		done := make(chan struct{})
@@ -103,50 +142,122 @@ func TestShutdownRetriesFailedAckUntilRecoveryAndBoundsPersistentFailure(t *test
 			s.closeStoreAfterMailAcks(2 * time.Second)
 			close(done)
 		}()
-		// Simulate transient DB outage lasting ~100ms, then restore healthy store.
-		time.Sleep(100 * time.Millisecond)
-		s.mailDelivery.Lock()
-		s.store = goodStore
-		s.mailDelivery.Unlock()
 
+		// Release the real SQLite write lock after 150ms.
+		time.Sleep(150 * time.Millisecond)
+		if err := blocker.Exec("ROLLBACK"); err != nil {
+			t.Fatalf("ROLLBACK: %v", err)
+		}
 		select {
 		case <-done:
 		case <-time.After(3 * time.Second):
-			t.Fatal("closeStoreAfterMailAcks hung after DB recovered")
+			t.Fatal("closeStoreAfterMailAcks hung after SQLite lock released")
+		}
+		if b, err := os.ReadFile(capPath); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+			t.Fatalf("ACK recovery unexpectedly wrote PTY bytes: %q err=%v", b, err)
 		}
 		reopened, err := dispatch.Open(dispatch.DBPath(s.session))
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer reopened.Close()
-		if pending, _ := reopened.PendingForAgentCreationOrder("p1"); len(pending) != 0 {
-			t.Fatalf("failed ACK was not recovered during normal shutdown (P2-2): %+v", pending)
+		pending, err := reopened.PendingForAgentCreationOrder("p1")
+		if err != nil {
+			t.Fatalf("PendingForAgentCreationOrder: %v", err)
+		}
+		if len(pending) != 0 {
+			t.Fatalf("failed ACKs were not recovered during normal shutdown (P2-1): %+v", pending)
 		}
 	})
 
-	t.Run("bounds_persistent_failure", func(t *testing.T) {
-		teststate.Lock(t)
-		s, pane, _ := newMailGateServer(t, "mail-ack-bound-p2-2", agentCatArgv(t, "codex"))
-		waitForegroundAgent(t, pane, "codex")
-		s.store = dispatch.Later(t.TempDir(), nil)
-		s.mailInFlight[99] = true
-		w := mailWrite{pane: 1, owner: pane, msgID: 99}
-		u := s.trackUnackedMail(w)
-		u.resolve(nil)
-		s.completeMailWrite(w, nil, u)
+	t.Run("bounds_persistent_real_sqlite_write_lock_multi_id", func(t *testing.T) {
+		s, store, capPath := spawnCaptureServer(t, "mail-ack-bound-p2-1")
+		pane := s.sup.Get(1)
+		gen := s.app.State().PaneGeneration(1)
+		m1, err := store.InsertPaneMessage("room", "", "sender", "p1", "locked-1", nil, false, gen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m2, err := store.InsertPaneMessage("room", "", "sender", "p1", "locked-2", nil, false, gen)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		blocker, err := sqlite3.OpenFlags(dispatch.DBPath(s.session), sqlite3.OPEN_READWRITE|sqlite3.OPEN_URI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			_ = blocker.Exec("ROLLBACK")
+			_ = blocker.Close()
+		}()
+		if err := blocker.Exec("BEGIN IMMEDIATE"); err != nil {
+			t.Fatalf("BEGIN IMMEDIATE: %v", err)
+		}
+
+		s.mailDelivery.Lock()
+		s.mailInFlight[m1.ID] = true
+		s.mailInFlight[m2.ID] = true
+		s.mailAwaitingAck = append(s.mailAwaitingAck,
+			mailWrite{pane: 1, owner: pane, msgID: m1.ID},
+			mailWrite{pane: 1, owner: pane, msgID: m2.ID},
+		)
+		s.mailDelivery.Unlock()
 
 		s.beginNormalShutdown()
 		start := time.Now()
-		s.closeStoreAfterMailAcks(150 * time.Millisecond)
+		s.closeStoreAfterMailAcks(250 * time.Millisecond)
 		elapsed := time.Since(start)
-		if elapsed > time.Second {
-			t.Fatalf("closeStoreAfterMailAcks exceeded bound on persistent DB failure: %v", elapsed)
+		// Shared Store busy_timeout is 5s per ID (=10s for 2 IDs); bounded ctx
+		// MUST return well below 1.2s!
+		if elapsed > 1200*time.Millisecond {
+			t.Fatalf("closeStoreAfterMailAcks exceeded bounded deadline under SQLite write lock: %v", elapsed)
+		}
+		if b, err := os.ReadFile(capPath); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+			t.Fatalf("bounded ACK shutdown unexpectedly wrote PTY bytes: %q err=%v", b, err)
 		}
 		s.mailDelivery.Lock()
 		remaining := len(s.mailAwaitingAck)
 		s.mailDelivery.Unlock()
-		if remaining != 1 {
-			t.Fatalf("expected 1 unacknowledged write recorded on persistent failure, got %d", remaining)
+		if remaining != 2 {
+			t.Fatalf("expected 2 unacknowledged writes remaining, got %d", remaining)
+		}
+	})
+
+	t.Run("zero_remaining_budget_after_wg_timeout_skips_db_wait", func(t *testing.T) {
+		s, store, _ := spawnCaptureServer(t, "mail-ack-zero-budget-p2-1")
+		pane := s.sup.Get(1)
+		gen := s.app.State().PaneGeneration(1)
+		m1, err := store.InsertPaneMessage("room", "", "sender", "p1", "zero-budget", nil, false, gen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		blocker, err := sqlite3.OpenFlags(dispatch.DBPath(s.session), sqlite3.OPEN_READWRITE|sqlite3.OPEN_URI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			_ = blocker.Exec("ROLLBACK")
+			_ = blocker.Close()
+		}()
+		if err := blocker.Exec("BEGIN IMMEDIATE"); err != nil {
+			t.Fatalf("BEGIN IMMEDIATE: %v", err)
+		}
+
+		s.mailDelivery.Lock()
+		s.mailInFlight[m1.ID] = true
+		s.mailAwaitingAck = append(s.mailAwaitingAck, mailWrite{pane: 1, owner: pane, msgID: m1.ID})
+		s.mailDelivery.Unlock()
+
+		// Exhaust mailAckWG wait so remaining budget is 0 when retryPendingAcksUntil begins.
+		s.mailAckWG.Add(1)
+		defer s.mailAckWG.Done()
+		s.beginNormalShutdown()
+		start := time.Now()
+		s.closeStoreAfterMailAcks(100 * time.Millisecond)
+		elapsed := time.Since(start)
+		if elapsed > 600*time.Millisecond {
+			t.Fatalf("zero-remaining-budget shutdown waited on locked DB: %v", elapsed)
 		}
 	})
 }

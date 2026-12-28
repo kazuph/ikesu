@@ -6,6 +6,7 @@
 package dispatch
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -894,12 +895,39 @@ func (s *Store) Rooms() ([]string, error) {
 // markDelivered runs the queued→delivered transition and reports how many
 // rows changed.
 func (s *Store) markDelivered(cond string, args ...any) (int, error) {
+	return s.markDeliveredContext(context.Background(), cond, args...)
+}
+
+func (s *Store) markDeliveredContext(ctx context.Context, cond string, args ...any) (int, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
 	now := nowTS()
 	sql := `UPDATE dispatches SET status='delivered', delivered_at=?,
 		read_at=COALESCE(read_at,?) WHERE status='queued' AND ` + cond
 	all := append([]any{now, now}, args...)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return 0, errStoreClosed
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		prev := s.db.SetInterrupt(ctx)
+		defer s.db.SetInterrupt(prev)
+		if dl, ok := ctx.Deadline(); ok {
+			rem := time.Until(dl)
+			if rem <= 0 {
+				return 0, context.DeadlineExceeded
+			}
+			if rem < openWait {
+				_ = s.db.BusyTimeout(rem)
+				defer func() { _ = s.db.BusyTimeout(openWait) }()
+			}
+		}
+	}
 	if err := s.execLocked(sql, all...); err != nil {
 		return 0, err
 	}
@@ -909,7 +937,13 @@ func (s *Store) markDelivered(cond string, args ...any) (int, error) {
 // MarkMessageDelivered marks one queued dispatch delivered; it is a no-op
 // once the row left 'queued'.
 func (s *Store) MarkMessageDelivered(id int64) (bool, error) {
-	n, err := s.markDelivered(`id=?`, id)
+	return s.MarkMessageDeliveredContext(context.Background(), id)
+}
+
+// MarkMessageDeliveredContext behaves like MarkMessageDelivered and bounds
+// SQLite lock wait to ctx (P2-1).
+func (s *Store) MarkMessageDeliveredContext(ctx context.Context, id int64) (bool, error) {
+	n, err := s.markDeliveredContext(ctx, `id=?`, id)
 	return n > 0, err
 }
 
@@ -923,6 +957,15 @@ func (s *Store) MarkDelivered(room, to string) (int, error) {
 // MarkDeliveredByIDs marks exactly the listed ids still queued — a late
 // arrival keeps waiting for its own write.
 func (s *Store) MarkDeliveredByIDs(ids []int64) (int, error) {
+	return s.MarkDeliveredByIDsContext(context.Background(), ids)
+}
+
+// MarkDeliveredByIDsContext behaves like MarkDeliveredByIDs and bounds SQLite
+// lock wait to ctx (P2-1).
+func (s *Store) MarkDeliveredByIDsContext(ctx context.Context, ids []int64) (int, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
 	if len(ids) == 0 {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -942,5 +985,5 @@ func (s *Store) MarkDeliveredByIDs(ids []int64) (int, error) {
 		args[i] = id
 	}
 	q.WriteByte(')')
-	return s.markDelivered(q.String(), args...)
+	return s.markDeliveredContext(ctx, q.String(), args...)
 }

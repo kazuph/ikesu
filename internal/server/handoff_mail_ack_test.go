@@ -735,6 +735,18 @@ func TestMailWorkerProvisionalHandoffRollbackDeliversStrandedWriteOnce(t *testin
 		return nil
 	}
 
+	// Deterministically wait for mailWorker to consume {written:false, err:errMailHandoffPaused}
+	// under closing==2 (no Sleep assumption) before rolling back closing to 0.
+	consumedPaused := make(chan struct{}, 1)
+	s.mailWorkerAfterFinishHook = func(w mailWrite, removed bool, err error) {
+		if w.msgID == msg.ID && !removed && errors.Is(err, errMailHandoffPaused) {
+			select {
+			case consumedPaused <- struct{}{}:
+			default:
+			}
+		}
+	}
+
 	appDone := make(chan struct{})
 	go func() { s.app.Run(); close(appDone) }()
 	workerDone := make(chan struct{})
@@ -749,10 +761,15 @@ func TestMailWorkerProvisionalHandoffRollbackDeliversStrandedWriteOnce(t *testin
 	}
 
 	// Simulate provisional handoff (closing=2) while pre-write check returns,
-	// let mailWorker process the result under closing=2, then roll back closing=0.
+	// synchronize on mailWorker actually consuming the result under closing=2,
+	// then roll back closing=0.
 	prev := s.closing.Swap(2)
 	close(release)
-	time.Sleep(80 * time.Millisecond)
+	select {
+	case <-consumedPaused:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for mailWorker to consume errMailHandoffPaused under closing=2")
+	}
 	s.closing.Store(prev)
 
 	waitPromptCondition(t, func() bool {
@@ -820,6 +837,19 @@ func TestMailWorkerProvisionalHandoffRollbackDoesNotDuplicateStartedSuccess(t *t
 		}
 	}
 
+	// Deterministically wait for mailWorker to consume {written:true, err:nil}
+	// under closing==2 (removed==true) — zero Sleep assumptions — and also
+	// exercise handOffMailWithCarriedLocked + undoMailHandOffLocked rollback.
+	consumedStarted := make(chan bool, 1)
+	s.mailWorkerAfterFinishHook = func(w mailWrite, removed bool, err error) {
+		if w.msgID == msg.ID && err == nil {
+			select {
+			case consumedStarted <- removed:
+			default:
+			}
+		}
+	}
+
 	appDone := make(chan struct{})
 	go func() { s.app.Run(); close(appDone) }()
 	workerDone := make(chan struct{})
@@ -831,17 +861,38 @@ func TestMailWorkerProvisionalHandoffRollbackDoesNotDuplicateStartedSuccess(t *t
 	s.mailCh <- mailWrite{pane: 1, owner: p1, rawBody: "started-once-only", hasRawBody: true, msgID: msg.ID}
 	waitPromptCondition(t, func() bool { return p1.InputBacklog() > 0 })
 
-	// Enter provisional handoff (closing=2), resume writer so M writes and
-	// mailWorker consumes {written:true, err:nil} under closing==2.
+	// Hold mailDelivery across the entire provisional handoff -> rollback window
+	// (matching production server/handoff.go:547-568): handOffMailWithCarriedLocked
+	// + closing=2, resume writer so M writes and mailWorker deterministically
+	// consumes {written:true, err:nil} WHILE closing==2 is active (completeMailWrite
+	// waits on mailDelivery), then undo + rollback closing=0 and unlock mailDelivery
+	// so completeMailWrite finishes the single DB ACK cleanly.
+	s.mailDelivery.Lock()
+	_, carried, excluded := s.sup.PendingInputsForHandoff()
+	_, pendingUnacked := s.handOffMailWithCarriedLocked(20*time.Millisecond, carried, excluded)
 	prev := s.closing.Swap(2)
+
 	s.sup.ResumeHandoff()
+	select {
+	case removed := <-consumedStarted:
+		if !removed {
+			s.mailDelivery.Unlock()
+			t.Fatal("mailWorker retained started-success write under closing==2 (P1-4)")
+		}
+	case <-time.After(3 * time.Second):
+		s.mailDelivery.Unlock()
+		t.Fatal("timed out waiting for mailWorker to consume started-success result under closing==2")
+	}
+
+	// Simulate final handoff Encode failure -> undo + rollback closing=0.
+	s.undoMailHandOffLocked(pendingUnacked)
+	s.closing.Store(prev)
+	s.mailDelivery.Unlock()
+
 	waitPromptCondition(t, func() bool {
 		b, _ := os.ReadFile(cap1)
 		return string(b) == "started-once-only\r" && !queuedIDs(t, store, "p1")[msg.ID]
 	})
-	// Give worker loop time to process results under closing==2, then roll back.
-	time.Sleep(80 * time.Millisecond)
-	s.closing.Store(prev)
 	// Wait past more than one jobActiveRefresh tick to confirm no duplicate send.
 	time.Sleep(jobActiveRefresh + 250*time.Millisecond)
 

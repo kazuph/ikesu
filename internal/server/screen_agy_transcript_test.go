@@ -2109,3 +2109,68 @@ func TestScreenPromptScanObservesAgyAskForFastEscAndNeverBlocksOnStMu(t *testing
 		t.Fatal("decision-only observed step 33 stayed blocked on strict idle after fast Esc (P1-2(c))")
 	}
 }
+
+// Verifies R9 P1-4: screenPromptHub.scan reads the screen ONCE via
+// readScreenPromptObserved and passes that exact snapshot + pre-read timestamp
+// directly to observeVisibleAgyAsk without re-reading. Even if Esc flips the
+// pane to strict idle IMMEDIATELY after readScreenPromptObserved (via
+// agyAfterReadPromptHook), step 33 is still recorded and strict idle opens.
+func TestScreenPromptScanSingleReadSurvivesImmediateEscBeforeObserve(t *testing.T) {
+	teststate.Lock(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	sessionID := "e7777777-8888-4999-8aaa-bbbbbbbbbbbb"
+	t33 := time.Now().Add(-5 * time.Second)
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		agyTranscriptAskJSONAt(t, 33, t33, []map[string]any{
+			{"question": "1回読み直後Escの質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+
+	s, p, _ := screenAgyTerminalWithPresence(t, 120, 14, home, sessionID)
+	s.app.Do(func() {
+		s.app.SetReported(1, "agy", "blocked")
+		s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sessionID, Source: "observed:file"})
+	})
+	askScreen := strings.Join([]string{
+		"────────────────────────────────────────",
+		"Question 1/1: 1回読み直後Escの質問",
+		"",
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+	idleScreen := "────────────────────────────────────────\n>\n────────────────────────────────────────\n? for shortcuts   auto · Gemini Neon · high\n"
+	paintScreen(p, askScreen)
+
+	var hookRan atomic.Bool
+	s.agyAfterReadPromptHook = func() {
+		if hookRan.CompareAndSwap(false, true) {
+			// User hits Esc IMMEDIATELY after readScreenPromptObserved returns
+			// and BEFORE observeVisibleAgyAsk is called.
+			paintScreen(p, idleScreen)
+			p.ReplayHistory("")
+		}
+	}
+
+	scanScreen(s)
+	if !hookRan.Load() {
+		t.Fatal("agyAfterReadPromptHook did not run")
+	}
+	waitPromptCondition(t, func() bool {
+		st := s.mailAgyState(1)
+		st.mu.Lock()
+		got := st.seenActiveKey
+		st.mu.Unlock()
+		return got == sessionID+":33"
+	})
+	if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); blocked {
+		t.Fatal("single-read scan failed to release strict idle after immediate Esc (P1-4)")
+	}
+}

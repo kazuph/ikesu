@@ -39,20 +39,20 @@ type AgyQuestion struct {
 
 // AgyTranscriptMeta captures lightweight structural metadata about a parsed
 // agy transcript snapshot used to distinguish same-step parallel tool appends
-// from newly appended duplicate-wording questions when created_at is absent.
+// from newly appended questions that cannot be distinguished from the visible
+// screen when created_at is absent (P1-3).
 type AgyTranscriptMeta struct {
-	LastNonEmptyType     string
-	HasPriorIdenticalAsk bool
-	FirstObservedAt      time.Time
+	LastNonEmptyType string
+	PriorQuestions   []AgyQuestion
+	FirstObservedAt  time.Time
 }
 
 type agyQuestionState struct {
-	offset               int64
-	questions            []AgyQuestion
-	pending              bool
-	lastType             string
-	priorAsks            map[string]struct{}
-	hasPriorIdenticalAsk bool
+	offset         int64
+	questions      []AgyQuestion
+	pending        bool
+	lastType       string
+	priorQuestions []AgyQuestion
 }
 
 // AgyQuestionCache caches the parsed ask_question state of one agy transcript.
@@ -161,9 +161,9 @@ func (c *AgyQuestionCache) readLatestOnce(home, sessionID, path string) ([]AgyQu
 	sameFile := c.path == path && c.info != nil && os.SameFile(c.info, info)
 	if sameFile && c.size == info.Size() && c.modTime.Equal(info.ModTime()) {
 		meta := AgyTranscriptMeta{
-			LastNonEmptyType:     c.state.lastType,
-			HasPriorIdenticalAsk: c.state.hasPriorIdenticalAsk,
-			FirstObservedAt:      c.observedAt,
+			LastNonEmptyType: c.state.lastType,
+			PriorQuestions:   cloneAgyQuestions(c.state.priorQuestions),
+			FirstObservedAt:  c.observedAt,
 		}
 		return cloneAgyQuestions(c.state.questions), c.state.pending, c.info, meta, false, true
 	}
@@ -214,9 +214,9 @@ func (c *AgyQuestionCache) readLatestOnce(home, sessionID, path string) ([]AgyQu
 	c.modTime = afterInfo.ModTime()
 	c.state = next
 	meta := AgyTranscriptMeta{
-		LastNonEmptyType:     c.state.lastType,
-		HasPriorIdenticalAsk: c.state.hasPriorIdenticalAsk,
-		FirstObservedAt:      c.observedAt,
+		LastNonEmptyType: c.state.lastType,
+		PriorQuestions:   cloneAgyQuestions(c.state.priorQuestions),
+		FirstObservedAt:  c.observedAt,
 	}
 	return cloneAgyQuestions(c.state.questions), c.state.pending, c.info, meta, false, true
 }
@@ -281,16 +281,10 @@ func (s *agyQuestionState) consumeLine(line []byte) error {
 	switch head.Type {
 	case "PLANNER_RESPONSE":
 		if len(s.questions) > 0 {
-			if s.priorAsks == nil {
-				s.priorAsks = map[string]struct{}{}
-			}
-			for _, prev := range s.questions {
-				s.priorAsks[agyQuestionDedupKey(prev)] = struct{}{}
-			}
+			s.priorQuestions = append(s.priorQuestions, s.questions...)
 		}
 		s.questions = nil
 		s.pending = false
-		s.hasPriorIdenticalAsk = false
 		if !bytes.Contains(line, []byte(`"ask_question"`)) {
 			return nil
 		}
@@ -320,11 +314,10 @@ func (s *agyQuestionState) consumeLine(line []byte) error {
 			}
 			total := len(args.Questions)
 			qs := make([]AgyQuestion, 0, total)
-			dup := false
 			for i, q := range args.Questions {
 				opts := make([]string, len(q.Options))
 				copy(opts, q.Options)
-				aq := AgyQuestion{
+				qs = append(qs, AgyQuestion{
 					StepIndex: head.StepIndex,
 					Index:     i + 1,
 					Total:     total,
@@ -332,15 +325,10 @@ func (s *agyQuestionState) consumeLine(line []byte) error {
 					Options:   opts,
 					Multi:     q.IsMultiSelect,
 					CreatedAt: createdAt,
-				}
-				if _, exists := s.priorAsks[agyQuestionDedupKey(aq)]; exists {
-					dup = true
-				}
-				qs = append(qs, aq)
+				})
 			}
 			s.questions = qs
 			s.pending = true
-			s.hasPriorIdenticalAsk = dup
 		}
 	case "USER_INPUT":
 		s.pending = false
@@ -352,21 +340,6 @@ func (s *agyQuestionState) consumeLine(line []byte) error {
 		}
 	}
 	return nil
-}
-
-func agyQuestionDedupKey(q AgyQuestion) string {
-	var b strings.Builder
-	if q.Multi {
-		b.WriteString("M:")
-	} else {
-		b.WriteString("S:")
-	}
-	b.WriteString(strings.Join(strings.Fields(q.Question), " "))
-	for _, opt := range q.Options {
-		b.WriteByte('\x00')
-		b.WriteString(strings.Join(strings.Fields(opt), " "))
-	}
-	return b.String()
 }
 
 func parseAgyTimestamp(raw string) time.Time {
