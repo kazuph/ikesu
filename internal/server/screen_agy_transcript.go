@@ -20,20 +20,17 @@ import (
 const agyTranscriptWait = 500 * time.Millisecond
 
 type agyTranscriptResult struct {
-	started     time.Time
-	capturedRev uint64
-	signature   string
-	id          string
-	params      api.DecisionCreateParams
-	createdAt   time.Time
-	ok          bool
+	started   time.Time
+	signature string
+	id        string
+	params    api.DecisionCreateParams
+	ok        bool
 }
 
 type agyTranscriptScan struct {
-	result  chan agyTranscriptResult
-	latest  agyTranscriptResult
-	cache   session.AgyQuestionCache
-	started time.Time
+	result chan agyTranscriptResult
+	latest agyTranscriptResult
+	cache  session.AgyQuestionCache
 }
 
 func agyVisibleQuestionText(p *screenprompt.Prompt) string {
@@ -163,27 +160,22 @@ func agyQuestionIdentity(sessionID string, q session.AgyQuestion) string {
 }
 
 func readAgyTranscript(home, sessionID string, p *screenprompt.Prompt, cache *session.AgyQuestionCache) (string, api.DecisionCreateParams, bool) {
-	id, params, _, ok := readAgyTranscriptWithTime(home, sessionID, p, cache)
-	return id, params, ok
-}
-
-func readAgyTranscriptWithTime(home, sessionID string, p *screenprompt.Prompt, cache *session.AgyQuestionCache) (string, api.DecisionCreateParams, time.Time, bool) {
 	if home == "" || sessionID == "" || p == nil || !p.AgyQuestion {
-		return "", api.DecisionCreateParams{}, time.Time{}, false
+		return "", api.DecisionCreateParams{}, false
 	}
 	if cache == nil {
 		cache = new(session.AgyQuestionCache)
 	}
 	questions, pending, ok := cache.ReadLatest(home, sessionID)
 	if !ok || !pending || len(questions) == 0 {
-		return "", api.DecisionCreateParams{}, time.Time{}, false
+		return "", api.DecisionCreateParams{}, false
 	}
 	match := chooseAgyQuestion(p, questions)
 	if match == nil {
-		return "", api.DecisionCreateParams{}, time.Time{}, false
+		return "", api.DecisionCreateParams{}, false
 	}
 	params := agyQuestionPresentation(p.Params, *match)
-	return agyQuestionIdentity(sessionID, *match), params, match.CreatedAt, true
+	return agyQuestionIdentity(sessionID, *match), params, true
 }
 
 // verifyAgyTranscriptLive runs off the app loop before sending keys for a
@@ -398,28 +390,13 @@ func (s *Server) pollAgyTranscript(pid int, p *screenprompt.Prompt) (string, api
 		scan = &agyTranscriptScan{}
 		s.screenPrompts.agyTranscripts[pid] = scan
 	}
+	// Decision scanning is completely decoupled from mail Esc release authority
+	// (P1-1 / P2-1): never acquire st.mu or mutate seenActiveKey here. Visible
+	// ask episodes are observed solely via observeVisibleAgyAsk (st.recMu only).
 	if scan.result != nil {
 		select {
-		case res := <-scan.result:
+		case scan.latest = <-scan.result:
 			scan.result = nil
-			// Only accept and record seenActive on the app loop when the result
-			// belongs to the latest scan, the prompt signature still matches, a
-			// visible ask is still on screen, and if the question was created
-			// after scan start the pane has actually redrawn since then (P1-1).
-			if res.started.Equal(scan.started) && res.signature == p.Signature() {
-				if res.ok {
-					_, _, liveRev, liveAsk := agyScreenHasAskLines(pane)
-					questionNewer := !res.createdAt.IsZero() && res.createdAt.After(res.started)
-					if liveAsk && (!questionNewer || liveRev != res.capturedRev) {
-						scan.latest = res
-						s.noteAgySeenActiveIdentity(pid, res.id)
-					} else {
-						scan.latest = agyTranscriptResult{}
-					}
-				} else {
-					scan.latest = res
-				}
-			}
 		default:
 		}
 	}
@@ -430,8 +407,6 @@ func (s *Server) pollAgyTranscript(pid int, p *screenprompt.Prompt) (string, api
 		copyPrompt := *p
 		copyPrompt.Params.Options = append([]api.DecisionOption(nil), p.Params.Options...)
 		started := time.Now()
-		capturedRev := pane.OutputRevision()
-		scan.started = started
 		pollHook := s.agyPollTranscriptHook
 		go func() {
 			if pollHook != nil {
@@ -439,11 +414,11 @@ func (s *Server) pollAgyTranscript(pid int, p *screenprompt.Prompt) (string, api
 			}
 			home, sessionID, liveOK := resolveAgyLiveHomeAndSession(pane)
 			if !liveOK {
-				result <- agyTranscriptResult{started: started, capturedRev: capturedRev, signature: signature}
+				result <- agyTranscriptResult{started: started, signature: signature}
 				return
 			}
-			id, params, createdAt, ok := readAgyTranscriptWithTime(home, sessionID, &copyPrompt, &scan.cache)
-			result <- agyTranscriptResult{started: started, capturedRev: capturedRev, signature: signature, id: id, params: params, createdAt: createdAt, ok: ok}
+			id, params, ok := readAgyTranscript(home, sessionID, &copyPrompt, &scan.cache)
+			result <- agyTranscriptResult{started: started, signature: signature, id: id, params: params, ok: ok}
 		}()
 	}
 	if scan.latest.signature == signature {

@@ -774,3 +774,88 @@ func TestMailWorkerProvisionalHandoffRollbackDeliversStrandedWriteOnce(t *testin
 	s.app.Stop()
 	<-appDone
 }
+
+// Verifies P1-4 (started-success rollback side): if a write already started in
+// the PTY writer (written=true, err=nil) and its result is consumed by
+// mailWorker while closing==2 (provisional handoff), rolling back closing to 0
+// and letting tick run MUST NOT re-enqueue or duplicate the message (total PTY
+// output remains exactly one copy).
+func TestMailWorkerProvisionalHandoffRollbackDoesNotDuplicateStartedSuccess(t *testing.T) {
+	teststate.Lock(t)
+	s := newTestServer(t, "mail-worker-handoff-rollback-started-p1-4")
+	s.mailCh = make(chan mailWrite, 8)
+	s.mailInFlight = map[int64]bool{}
+	s.jobInFlight = map[string]bool{}
+	cap1 := filepath.Join(t.TempDir(), "p1-started-rollback")
+	p1, err := s.sup.SpawnWith(1, t.TempDir(), 80, 24, nil, []string{"/bin/sh", "-c", "stty raw -echo; printf READY; exec " + agentLink(t, "codex", "/bin/cat") + " > " + cap1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.sup.KillAll()
+	waitPromptCondition(t, func() bool { return strings.Contains(p1.ScreenText(), "READY") })
+	waitForegroundAgent(t, p1, "codex")
+	s.app.SetReported(1, "codex", "idle")
+
+	store, err := s.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	msg, err := store.InsertPaneMessage("default", "", "sender", "p1", "started-once-only", nil, false, s.app.State().PaneGeneration(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Pause writer so M enqueues and blocks on startCh inside mailWorker's
+	// goroutine; then set closing=2, resume writer so startCh receives nil
+	// (written=true, err=nil) WHILE closing==2 is active, wait for PTY write
+	// and DB ack, then roll back closing to 0 and let multiple ticks pass.
+	_, files, err := s.sup.PauseHandoff()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	appDone := make(chan struct{})
+	go func() { s.app.Run(); close(appDone) }()
+	workerDone := make(chan struct{})
+	go func() { s.mailWorker(); close(workerDone) }()
+
+	s.mailMu.Lock()
+	s.mailInFlight[msg.ID] = true
+	s.mailMu.Unlock()
+	s.mailCh <- mailWrite{pane: 1, owner: p1, rawBody: "started-once-only", hasRawBody: true, msgID: msg.ID}
+	waitPromptCondition(t, func() bool { return p1.InputBacklog() > 0 })
+
+	// Enter provisional handoff (closing=2), resume writer so M writes and
+	// mailWorker consumes {written:true, err:nil} under closing==2.
+	prev := s.closing.Swap(2)
+	s.sup.ResumeHandoff()
+	waitPromptCondition(t, func() bool {
+		b, _ := os.ReadFile(cap1)
+		return string(b) == "started-once-only\r" && !queuedIDs(t, store, "p1")[msg.ID]
+	})
+	// Give worker loop time to process results under closing==2, then roll back.
+	time.Sleep(80 * time.Millisecond)
+	s.closing.Store(prev)
+	// Wait past more than one jobActiveRefresh tick to confirm no duplicate send.
+	time.Sleep(jobActiveRefresh + 250*time.Millisecond)
+
+	b, err := os.ReadFile(cap1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != "started-once-only\r" {
+		t.Fatalf("started write duplicated after provisional handoff rollback (P1-4): got %q", b)
+	}
+
+	close(s.mailCh)
+	<-workerDone
+	s.mailAckWG.Wait()
+	s.app.Stop()
+	<-appDone
+}

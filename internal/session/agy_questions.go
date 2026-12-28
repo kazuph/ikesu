@@ -37,10 +37,22 @@ type AgyQuestion struct {
 	CreatedAt time.Time
 }
 
+// AgyTranscriptMeta captures lightweight structural metadata about a parsed
+// agy transcript snapshot used to distinguish same-step parallel tool appends
+// from newly appended duplicate-wording questions when created_at is absent.
+type AgyTranscriptMeta struct {
+	LastNonEmptyType     string
+	HasPriorIdenticalAsk bool
+	FirstObservedAt      time.Time
+}
+
 type agyQuestionState struct {
-	offset    int64
-	questions []AgyQuestion
-	pending   bool
+	offset               int64
+	questions            []AgyQuestion
+	pending              bool
+	lastType             string
+	priorAsks            map[string]struct{}
+	hasPriorIdenticalAsk bool
 }
 
 // AgyQuestionCache caches the parsed ask_question state of one agy transcript.
@@ -52,6 +64,8 @@ type AgyQuestionCache struct {
 	info          os.FileInfo
 	size          int64
 	modTime       time.Time
+	observedStep  int
+	observedAt    time.Time
 	state         agyQuestionState
 	afterReadHook func() // test hook run between readFrom EOF and post-read Stat
 }
@@ -104,51 +118,64 @@ func (c *AgyQuestionCache) ReadLatestMeta(home, sessionID string) ([]AgyQuestion
 // FileInfo (inode/size/mtime), and resolved transcript path. On any unstable
 // or corrupt read it fails closed without returning stale cache data.
 func (c *AgyQuestionCache) ReadLatestSnapshot(home, sessionID string) ([]AgyQuestion, bool, os.FileInfo, string, bool) {
+	qs, pending, info, path, _, ok := c.ReadLatestSnapshotMeta(home, sessionID)
+	return qs, pending, info, path, ok
+}
+
+// ReadLatestSnapshotMeta behaves like ReadLatestSnapshot and also returns
+// structural transcript metadata (last JSONL record type, duplicate prior ask
+// detection, and earliest cache observation timestamp for the pending step).
+func (c *AgyQuestionCache) ReadLatestSnapshotMeta(home, sessionID string) ([]AgyQuestion, bool, os.FileInfo, string, AgyTranscriptMeta, bool) {
 	for range 2 {
 		// Re-resolve preferred path inside the retry loop so a newly created
 		// transcript_full.jsonl supersedes compact transcript.jsonl immediately.
 		path, ok := AgyTranscriptPath(home, sessionID)
 		if !ok {
-			return nil, false, nil, "", false
+			return nil, false, nil, "", AgyTranscriptMeta{}, false
 		}
-		qs, pending, info, retry, readOK := c.readLatestOnce(home, sessionID, path)
+		qs, pending, info, meta, retry, readOK := c.readLatestOnce(home, sessionID, path)
 		if readOK {
-			return qs, pending, info, path, true
+			return qs, pending, info, path, meta, true
 		}
 		if !retry {
-			return nil, false, nil, "", false
+			return nil, false, nil, "", AgyTranscriptMeta{}, false
 		}
 	}
-	return nil, false, nil, "", false
+	return nil, false, nil, "", AgyTranscriptMeta{}, false
 }
 
-func (c *AgyQuestionCache) readLatestOnce(home, sessionID, path string) ([]AgyQuestion, bool, os.FileInfo, bool, bool) {
+func (c *AgyQuestionCache) readLatestOnce(home, sessionID, path string) ([]AgyQuestion, bool, os.FileInfo, AgyTranscriptMeta, bool, bool) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, false, nil, false, false
+		return nil, false, nil, AgyTranscriptMeta{}, false, false
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return nil, false, nil, false, false
+		return nil, false, nil, AgyTranscriptMeta{}, false, false
 	}
 	beforePathInfo, err := os.Stat(path)
 	if err != nil || !os.SameFile(info, beforePathInfo) {
-		return nil, false, nil, true, false
+		return nil, false, nil, AgyTranscriptMeta{}, true, false
 	}
 	sameFile := c.path == path && c.info != nil && os.SameFile(c.info, info)
 	if sameFile && c.size == info.Size() && c.modTime.Equal(info.ModTime()) {
-		return cloneAgyQuestions(c.state.questions), c.state.pending, c.info, false, true
+		meta := AgyTranscriptMeta{
+			LastNonEmptyType:     c.state.lastType,
+			HasPriorIdenticalAsk: c.state.hasPriorIdenticalAsk,
+			FirstObservedAt:      c.observedAt,
+		}
+		return cloneAgyQuestions(c.state.questions), c.state.pending, c.info, meta, false, true
 	}
 
 	// Always rescan from offset 0 into a temporary copy on any change so
 	// same-inode rewrites combined with appends never reuse stale state.
 	var next agyQuestionState
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return nil, false, nil, false, false
+		return nil, false, nil, AgyTranscriptMeta{}, false, false
 	}
 	if err := next.readFrom(f); err != nil {
-		return nil, false, nil, false, false
+		return nil, false, nil, AgyTranscriptMeta{}, false, false
 	}
 	if c.afterReadHook != nil {
 		c.afterReadHook()
@@ -158,25 +185,40 @@ func (c *AgyQuestionCache) readLatestOnce(home, sessionID, path string) ([]AgyQu
 	// must retry rather than caching a partial/stale view.
 	afterBestPath, bestOK := AgyTranscriptPath(home, sessionID)
 	if !bestOK || afterBestPath != path {
-		return nil, false, nil, true, false
+		return nil, false, nil, AgyTranscriptMeta{}, true, false
 	}
 	afterInfo, err := f.Stat()
 	if err != nil || !afterInfo.Mode().IsRegular() || !os.SameFile(info, afterInfo) {
-		return nil, false, nil, true, false
+		return nil, false, nil, AgyTranscriptMeta{}, true, false
 	}
 	afterPathInfo, err := os.Stat(path)
 	if err != nil || !os.SameFile(info, afterPathInfo) {
-		return nil, false, nil, true, false
+		return nil, false, nil, AgyTranscriptMeta{}, true, false
 	}
 	if afterInfo.Size() != next.offset || !afterInfo.ModTime().Equal(info.ModTime()) {
-		return nil, false, nil, true, false
+		return nil, false, nil, AgyTranscriptMeta{}, true, false
+	}
+	if next.pending && len(next.questions) > 0 {
+		step := next.questions[0].StepIndex
+		if !sameFile || c.observedStep != step || c.observedAt.IsZero() {
+			c.observedStep = step
+			c.observedAt = time.Now()
+		}
+	} else {
+		c.observedStep = 0
+		c.observedAt = time.Time{}
 	}
 	c.path = path
 	c.info = afterInfo
 	c.size = next.offset
 	c.modTime = afterInfo.ModTime()
 	c.state = next
-	return cloneAgyQuestions(c.state.questions), c.state.pending, c.info, false, true
+	meta := AgyTranscriptMeta{
+		LastNonEmptyType:     c.state.lastType,
+		HasPriorIdenticalAsk: c.state.hasPriorIdenticalAsk,
+		FirstObservedAt:      c.observedAt,
+	}
+	return cloneAgyQuestions(c.state.questions), c.state.pending, c.info, meta, false, true
 }
 
 func (s *agyQuestionState) readFrom(src io.Reader) error {
@@ -235,10 +277,20 @@ func (s *agyQuestionState) consumeLine(line []byte) error {
 	if err := json.Unmarshal(line, &head); err != nil {
 		return errAgyTranscriptCorrupt
 	}
+	s.lastType = head.Type
 	switch head.Type {
 	case "PLANNER_RESPONSE":
+		if len(s.questions) > 0 {
+			if s.priorAsks == nil {
+				s.priorAsks = map[string]struct{}{}
+			}
+			for _, prev := range s.questions {
+				s.priorAsks[agyQuestionDedupKey(prev)] = struct{}{}
+			}
+		}
 		s.questions = nil
 		s.pending = false
+		s.hasPriorIdenticalAsk = false
 		if !bytes.Contains(line, []byte(`"ask_question"`)) {
 			return nil
 		}
@@ -268,10 +320,11 @@ func (s *agyQuestionState) consumeLine(line []byte) error {
 			}
 			total := len(args.Questions)
 			qs := make([]AgyQuestion, 0, total)
+			dup := false
 			for i, q := range args.Questions {
 				opts := make([]string, len(q.Options))
 				copy(opts, q.Options)
-				qs = append(qs, AgyQuestion{
+				aq := AgyQuestion{
 					StepIndex: head.StepIndex,
 					Index:     i + 1,
 					Total:     total,
@@ -279,10 +332,15 @@ func (s *agyQuestionState) consumeLine(line []byte) error {
 					Options:   opts,
 					Multi:     q.IsMultiSelect,
 					CreatedAt: createdAt,
-				})
+				}
+				if _, exists := s.priorAsks[agyQuestionDedupKey(aq)]; exists {
+					dup = true
+				}
+				qs = append(qs, aq)
 			}
 			s.questions = qs
 			s.pending = true
+			s.hasPriorIdenticalAsk = dup
 		}
 	case "USER_INPUT":
 		s.pending = false
@@ -294,6 +352,21 @@ func (s *agyQuestionState) consumeLine(line []byte) error {
 		}
 	}
 	return nil
+}
+
+func agyQuestionDedupKey(q AgyQuestion) string {
+	var b strings.Builder
+	if q.Multi {
+		b.WriteString("M:")
+	} else {
+		b.WriteString("S:")
+	}
+	b.WriteString(strings.Join(strings.Fields(q.Question), " "))
+	for _, opt := range q.Options {
+		b.WriteByte('\x00')
+		b.WriteString(strings.Join(strings.Fields(opt), " "))
+	}
+	return b.String()
 }
 
 func parseAgyTimestamp(raw string) time.Time {

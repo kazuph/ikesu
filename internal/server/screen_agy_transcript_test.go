@@ -2025,3 +2025,87 @@ func TestPollAgyTranscriptDelayedScanNeverMarksUnseenNewerStep(t *testing.T) {
 		t.Fatal("unseen step 34 was falsely released on strict idle after delayed pollAgyTranscript (P1-1)")
 	}
 }
+
+// Verifies P1-2(c) & P2-1:
+//  1. When ONLY decision scanning (screenPromptHub.scan) observed step 33 on
+//     screen (mail never scanned yet) and the user immediately pressed Esc,
+//     observeVisibleAgyAsk still records step 33 so the next strict idle opens.
+//  2. Holding st.mu in another goroutine MUST NOT block the app loop when
+//     consuming a matched decision result in screenPromptHub.scan (P2-1).
+func TestScreenPromptScanObservesAgyAskForFastEscAndNeverBlocksOnStMu(t *testing.T) {
+	teststate.Lock(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	sessionID := "e6666666-7777-4888-8999-aaaaaaaaaaaa"
+	t33 := time.Now().Add(-5 * time.Second)
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		agyTranscriptAskJSONAt(t, 33, t33, []map[string]any{
+			{"question": "decision経路のみ観測の質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+
+	s, p, _ := screenAgyTerminalWithPresence(t, 120, 14, home, sessionID)
+	s.app.Do(func() {
+		s.app.SetReported(1, "agy", "blocked")
+		s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sessionID, Source: "observed:file"})
+	})
+	askScreen := strings.Join([]string{
+		"────────────────────────────────────────",
+		"Question 1/1: decision経路のみ観測の質問",
+		"",
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+	idleScreen := "────────────────────────────────────────\n>\n────────────────────────────────────────\n? for shortcuts   auto · Gemini Neon · high\n"
+	paintScreen(p, askScreen)
+
+	// (1) P2-1: hold st.mu while pollAgyTranscript completes and app loop
+	// consumes the matched decision result -> app loop MUST NOT block!
+	st := s.mailAgyState(1)
+	st.mu.Lock()
+	scanScreen(s) // starts async pollAgyTranscript + queues observeVisibleAgyAsk under recMu only
+	waitPromptCondition(t, func() bool {
+		var ready bool
+		s.app.Do(func() {
+			if scan := s.screenPrompts.agyTranscripts[1]; scan != nil && scan.result != nil {
+				ready = len(scan.result) > 0
+			}
+		})
+		return ready
+	})
+	appLoopDone := make(chan struct{})
+	go func() {
+		scanScreen(s) // consumes matched decision result on app loop while st.mu is held
+		close(appLoopDone)
+	}()
+	select {
+	case <-appLoopDone:
+	case <-time.After(500 * time.Millisecond):
+		st.mu.Unlock()
+		t.Fatal("app loop blocked on st.mu while consuming matched decision result (P2-1)")
+	}
+
+	// (2) P1-2(c): user presses Esc immediately while st.mu was still held
+	// (mail path has NEVER scanned yet); releasing st.mu lets the captured
+	// snapshot finish recording step 33 so strict idle opens delivery.
+	paintScreen(p, idleScreen)
+	p.ReplayHistory("")
+	st.mu.Unlock()
+
+	waitPromptCondition(t, func() bool {
+		st.mu.Lock()
+		got := st.seenActiveKey
+		st.mu.Unlock()
+		return got == sessionID+":33"
+	})
+	if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); blocked {
+		t.Fatal("decision-only observed step 33 stayed blocked on strict idle after fast Esc (P1-2(c))")
+	}
+}

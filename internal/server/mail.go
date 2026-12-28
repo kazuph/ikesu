@@ -144,10 +144,10 @@ func (s *Server) mailWorker() {
 				if w.codexSession != "" {
 					status = s.app.PaneAgentStatusKey(pid)
 				}
-				blocked, askLines, capturedAt, capturedRev, knownSess := s.agyMailBlockedOnLoop(pid, w.owner)
+				blocked, askLines, knownSess := s.agyMailBlockedOnLoop(pid, w.owner)
 				if !regularMailCanSubmit(status) || blocked {
 					if len(askLines) > 0 {
-						s.recordVisibleAgyAskAsync(pid, w.owner, askLines, capturedAt, capturedRev, knownSess)
+						s.observeVisibleAgyAsk(pid, w.owner, askLines, knownSess)
 					}
 					deferred = true
 					return
@@ -196,19 +196,21 @@ func (s *Server) mailWorker() {
 		if workerCtx.Err() != nil || s.closing.Load() == 1 {
 			return true
 		}
+		if written && err == nil {
+			// Already started in PTY writer; completeMailWrite / mailUnacked owns
+			// it even if a provisional handoff (closing == 2) is active (P1-4).
+			return true
+		}
+		if written && err != nil {
+			fmt.Fprintf(os.Stderr, "ikesu mail acknowledgement: %v\n", err)
+			return true
+		}
 		if s.closing.Load() == 2 || errors.Is(err, errMailHandoffPaused) {
 			return false
 		}
 		if errors.Is(err, runtime.ErrMailInputActive) {
 			s.deferMailForPane(w.pane, w.owner)
 			return false
-		}
-		if written && err == nil {
-			return true // completeMailWrite finishes it
-		}
-		if written && err != nil {
-			fmt.Fprintf(os.Stderr, "ikesu mail acknowledgement: %v\n", err)
-			return true
 		}
 		if err != nil {
 			s.failMissingJobWrite(w)
@@ -259,11 +261,11 @@ func (s *Server) mailWorker() {
 				}
 			}
 		case <-tick.C:
-			if s.closing.Load() != 0 {
+			if s.closing.Load() == 2 {
 				continue
 			}
 			s.mailDelivery.Lock()
-			if s.closing.Load() != 0 {
+			if s.closing.Load() == 2 {
 				s.mailDelivery.Unlock()
 				continue
 			}
@@ -433,6 +435,12 @@ func (s *Server) deliverMailWriteWithStart(ctx context.Context, w mailWrite, kee
 		return false, nil, errMailHandoffPaused
 	}
 
+	// Encode outside mailDelivery so the delivery fence stays O(1), and recheck
+	// the negotiated terminal mode both under mailDelivery and inside valid()
+	// right before the first byte is emitted (P2-3).
+	wantBracketed := p.BracketedPasteMode()
+	payload := encodeMailPayloadForMode(w, wantBracketed)
+
 	s.mailDelivery.Lock()
 	defer s.mailDelivery.Unlock()
 	if ctx.Err() != nil || s.closing.Load() == 1 {
@@ -445,24 +453,32 @@ func (s *Server) deliverMailWriteWithStart(ctx context.Context, w mailWrite, kee
 		return false, nil, fmt.Errorf("mail destination missing")
 	}
 	// Keep mailDelivery lock body strictly O(1) in-memory checks (no process/FD
-	// enumeration under mailDelivery).
+	// enumeration or O(N) re-encoding under mailDelivery).
+	if w.hasRawBody && p.BracketedPasteMode() != wantBracketed {
+		return false, nil, runtime.ErrMailInputActive
+	}
 	if isAgy {
 		if p.OutputRevision() != revBefore {
 			return false, nil, runtime.ErrMailInputActive
 		}
-		if askLines, capturedAt, capturedRev, ok := agyScreenHasAskLines(p); ok {
-			s.recordVisibleAgyAskAsync(w.pane, p, askLines, capturedAt, capturedRev, wantAgySess)
+		if askLines, ok := agyScreenHasAskLines(p); ok {
+			s.observeVisibleAgyAsk(w.pane, p, askLines, wantAgySess)
 			return false, nil, runtime.ErrMailInputActive
 		}
 	}
 	// Pre-start (0-byte) post-POLLOUT guard: verify foreground process
-	// generation, agent kind, agy session continuity (P1-2), and agy/codex
-	// prompt safety right before the single atomic segment begins writing.
+	// generation, agent kind, terminal mode (P2-3), agy session continuity
+	// (P1-2), and agy/codex prompt safety right before the single atomic segment
+	// begins writing.
 	paneID, paneRef, codexSess := w.pane, p, w.codexSession
 	wantAgent, wantPGID, wantStarts, checkIdentity := expectedAgent, expectedPGID, expectedStarts, hasProcessIdentity
 	wasAgy := isAgy
+	checkMode := w.hasRawBody
 	valid := func() bool {
 		if paneRef.Snapshot().Dead {
+			return false
+		}
+		if checkMode && paneRef.BracketedPasteMode() != wantBracketed {
 			return false
 		}
 		if codexSess != "" {
@@ -494,7 +510,6 @@ func (s *Server) deliverMailWriteWithStart(ctx context.Context, w mailWrite, kee
 		}
 		return !wasAgy
 	}
-	payload := encodeMailPayload(p, w)
 	startCh, done, err := p.WriteMailCheckedStart(payload, valid)
 	if err != nil {
 		return false, nil, err
@@ -773,8 +788,11 @@ func (s *Server) completeMailWrite(w mailWrite, err error, u *unackedMailWrite) 
 const mailAckShutdownWait = 5 * time.Second
 
 // closeStoreAfterMailAcks closes the store once every write the PTY writers
-// finished is acknowledged, so the next server does not deliver it again.
+// finished is acknowledged (and any temporarily failed ACKs in mailAwaitingAck
+// have been retried within wait on normal shutdown, P2-2), so the next server
+// does not deliver it again.
 func (s *Server) closeStoreAfterMailAcks(wait time.Duration) {
+	deadline := time.Now().Add(wait)
 	acked := make(chan struct{})
 	go func() { s.mailAckWG.Wait(); close(acked) }()
 	select {
@@ -782,8 +800,38 @@ func (s *Server) closeStoreAfterMailAcks(wait time.Duration) {
 	case <-time.After(wait):
 		fmt.Fprintln(os.Stderr, "ikesu mail acknowledgement: shutdown did not wait for every acknowledgement")
 	}
+	if !s.handedOff {
+		s.retryPendingAcksUntil(deadline)
+	}
 	if s.store != nil {
 		s.store.Close()
+	}
+}
+
+func (s *Server) retryPendingAcksUntil(deadline time.Time) {
+	for {
+		s.mailDelivery.Lock()
+		remaining := len(s.mailAwaitingAck)
+		var err error
+		if remaining > 0 {
+			err = s.retryMailAcknowledgementsLocked()
+			remaining = len(s.mailAwaitingAck)
+		}
+		s.mailDelivery.Unlock()
+		if remaining == 0 {
+			return
+		}
+		if !time.Now().Before(deadline) {
+			fmt.Fprintf(os.Stderr, "ikesu mail acknowledgement: shutdown closed store with %d unacknowledged write(s): %v\n", remaining, err)
+			return
+		}
+		sleep := 50 * time.Millisecond
+		if left := time.Until(deadline); left < sleep {
+			sleep = left
+		}
+		if sleep > 0 {
+			time.Sleep(sleep)
+		}
 	}
 }
 
@@ -1462,9 +1510,9 @@ func (s *Server) applyPaneMailSnapshot(pid int, target mailQueryTarget, snapshot
 		}
 		return live
 	}
-	if blocked, askLines, capturedAt, capturedRev, knownSess := s.agyMailBlockedOnLoop(pid, target.owner); blocked {
+	if blocked, askLines, knownSess := s.agyMailBlockedOnLoop(pid, target.owner); blocked {
 		if len(askLines) > 0 {
-			s.recordVisibleAgyAskAsync(pid, target.owner, askLines, capturedAt, capturedRev, knownSess)
+			s.observeVisibleAgyAsk(pid, target.owner, askLines, knownSess)
 		}
 		if len(snapshot.regular) > 0 || len(snapshot.jobs) > 0 {
 			s.deferMailForPane(pid, target.owner)
@@ -1591,11 +1639,14 @@ func encodeMailBody(body string, bracketed bool) []byte {
 // encodeMailPayload encodes w against the pane's current negotiated input mode
 // when w carries rawBody, ensuring 0-byte stale retries reflect mode changes (P2-2).
 func encodeMailPayload(p *runtime.Pane, w mailWrite) []byte {
+	return encodeMailPayloadForMode(w, p != nil && p.BracketedPasteMode())
+}
+
+func encodeMailPayloadForMode(w mailWrite, bracketed bool) []byte {
 	if !w.hasRawBody {
 		return w.payload
 	}
 	body := w.rawBody
-	bracketed := p != nil && p.BracketedPasteMode()
 	if w.codexSession != "" && !bracketed {
 		body = strings.NewReplacer("\n", " / ", "\t", " ").Replace(body)
 	}

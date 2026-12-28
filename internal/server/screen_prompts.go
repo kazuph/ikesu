@@ -233,9 +233,23 @@ func (h *screenPromptHub) scan(s *Server) {
 			continue
 		}
 		if w == nil && s.app.PaneAgentStatusKey(pid) != "blocked" {
+			if pane := s.sup.Get(pid); pane != nil && !pane.Snapshot().Dead && s.screenPromptAgent(pid, pane.Snapshot()) == "agy" {
+				if askLines, ok := agyScreenHasAskLines(pane); ok {
+					s.observeVisibleAgyAsk(pid, pane, askLines, s.knownAgySessionOnLoop(pid))
+				} else {
+					s.noteAgyAskCleared(pid)
+				}
+			}
 			continue
 		}
 		p := s.readScreenPrompt(pid)
+		if pane := s.sup.Get(pid); pane != nil && !pane.Snapshot().Dead && s.screenPromptAgent(pid, pane.Snapshot()) == "agy" {
+			if askLines, ok := agyScreenHasAskLines(pane); ok {
+				s.observeVisibleAgyAsk(pid, pane, askLines, s.knownAgySessionOnLoop(pid))
+			} else if p == nil || !p.AgyQuestion {
+				s.noteAgyAskCleared(pid)
+			}
+		}
 		if s.screenUserActive(pid) {
 			if p != nil {
 				s.markPreviewSeen(pid, p)
