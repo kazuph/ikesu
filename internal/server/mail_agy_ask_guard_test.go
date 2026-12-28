@@ -7528,6 +7528,383 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 		}
 	})
 
+	// (3h-r24p1) R24 P1: "v1..." (mandatory prefix "v1") MUST NOT subsume
+	// "v1...." (mandatory prefix "v1.") when comparing ellipsized options.
+	// B:33 option 1 "v10に更新" -> initial headerless "v1...." -> 2nd full-header
+	// "v1..." stays unrecorded and 0 PTY bytes. Contrast: "v1.2に更新" releases.
+	t.Run("r24_p1_ellipsized_option_dots_strip_both_before_subsumption", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			opt1Record  string
+			wantRelease bool
+		}{
+			{name: "v10_contradicting_period_stays_blocked", opt1Record: "v10に更新", wantRelease: false},
+			{name: "v1dot2_matching_period_releases", opt1Record: "v1.2に更新", wantRelease: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				teststate.Lock(t)
+				home, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("HOME", home)
+				sessB := "e2111111-2222-4bbb-8222-222222222202"
+				t0 := time.Now().Add(-5 * time.Second)
+				writeServerAgyTranscript(t, home, sessB, []string{
+					agyTranscriptAskJSONAt(t, 33, t0, []map[string]any{
+						{"question": "更新対象の確認", "options": []string{tc.opt1Record, "保留"}, "is_multi_select": true},
+					}),
+				})
+
+				s := newTestServer(t, "mail-r24-p1-"+tc.name)
+				s.mailCh = make(chan mailWrite, 4)
+				s.mailInFlight = map[int64]bool{}
+				s.jobInFlight = map[string]bool{}
+				p, capPath := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessB)
+				defer s.sup.KillAll()
+				s.sup.RestoreMailInputTimes(map[int]int64{1: 1})
+
+				screen1 := strings.Join([]string{
+					"更新対象の確認",
+					"",
+					"> 1. [ ] v1....",
+					"  2. [ ] 保留",
+					"  3. Write-in...",
+					"",
+					"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n")
+				screen2 := strings.Join([]string{
+					"Question",
+					"────────────────────────────────────────",
+					"Question 1/1: 更新対象の確認",
+					"",
+					"> 1. [ ] v1...",
+					"  2. [ ] 保留",
+					"  3. Write-in...",
+					"",
+					"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n")
+
+				paintScreen(p, screen1)
+				p.ReplayHistory("")
+				l1, at1, rev1, ok := agyScreenHasAskLines(p)
+				if !ok {
+					t.Fatal("expected screen1")
+				}
+				s.observeVisibleAgyAsk(1, p, l1, at1, rev1, sessB)
+				waitRecIdle(t, s, 1)
+
+				p.WithEmu(func(e *vt.Emulator) {
+					_, _ = e.Write([]byte("\x1b[?1049h\x1b[2J\x1b[H" + strings.ReplaceAll(screen2, "\n", "\r\n")))
+				})
+				p.ReplayHistory("")
+				l2, at2, rev2, ok := agyScreenHasAskLines(p)
+				if !ok {
+					t.Fatal("expected screen2")
+				}
+				s.observeVisibleAgyAsk(1, p, l2, at2, rev2, sessB)
+				waitRecIdle(t, s, 1)
+
+				p.WithEmu(func(e *vt.Emulator) {
+					_, _ = e.Write([]byte("\x1b[?1049l"))
+				})
+				paintScreen(p, idleScreen)
+				p.ReplayHistory("")
+
+				if tc.wantRelease {
+					if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); blocked {
+						t.Fatalf("%s: matching v1.2 failed to release after Esc (R24 P1 contrast)", tc.name)
+					}
+				} else {
+					st := s.mailAgyState(1)
+					st.mu.Lock()
+					gotKey := st.seenActiveKey
+					st.mu.Unlock()
+					if gotKey != "" {
+						t.Fatalf("%s: v1... falsely subsumed v1....: seenActiveKey=%q (R24 P1)", tc.name, gotKey)
+					}
+					if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("must-hold-r24-p1\r"), msgID: 740}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
+						t.Fatalf("%s: leaked mail delivery (R24 P1): written=%v err=%v", tc.name, written, werr)
+					}
+					if b, err := os.ReadFile(capPath); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+						t.Fatalf("%s: leaked PTY bytes: %q err=%v", tc.name, b, err)
+					}
+				}
+			})
+		}
+	})
+
+	// (3h-r24p2a) R24 P2-A: when unrecorded A (recObservedSess=A) transitions at
+	// t1 to distinct B (new rev, live B, lagged stored hint A) and at t2 the
+	// stored hint catches up to B (same rev), B MUST retain pinnedFirstAt=t1:
+	//   - t0 < CreatedAt(B:33) < t1 releases after Esc;
+	//   - t1 < CreatedAt(B:34) < t2 (strictly between t1 and t2!) stays blocked (0 bytes).
+	t.Run("r24_p2_a_unrecorded_A_to_lagged_hint_B_preserves_t1_and_blocks_between_t1_and_t2", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			betweenT1T2 bool
+			wantRelease bool
+		}{
+			{name: "valid_B33_between_t0_and_t1_releases", betweenT1T2: false, wantRelease: true},
+			{name: "late_B34_between_t1_and_t2_stays_blocked", betweenT1T2: true, wantRelease: false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				teststate.Lock(t)
+				home, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("HOME", home)
+				sessA := "e2222222-1111-4aaa-8111-111111111101"
+				sessB := "e2222222-2222-4bbb-8222-222222222202"
+				now := time.Now()
+				tA := now.Add(-8 * time.Second)
+				t0 := now.Add(-6 * time.Second)
+				t1 := now.Add(-2 * time.Second)
+				t2 := now
+				tBCreated := now.Add(-4 * time.Second) // t0 < tBCreated < t1
+				stepNum := 33
+				if tc.betweenT1T2 {
+					tBCreated = now.Add(-1 * time.Second) // t1 < tBCreated < t2 -> MUST reject!
+					stepNum = 34
+				}
+				writeServerAgyTranscript(t, home, sessA, []string{
+					agyTranscriptAskJSONAt(t, 31, tA, []map[string]any{
+						{"question": "別の記録A", "options": []string{"続行", "中止"}, "is_multi_select": false},
+					}),
+				})
+				writeServerAgyTranscript(t, home, sessB, []string{
+					agyTranscriptAskJSONAt(t, stepNum, tBCreated, []map[string]any{
+						{"question": "別会話Bのデプロイ確認", "options": []string{"反映", "見送り"}, "is_multi_select": false},
+					}),
+				})
+
+				s := newTestServer(t, "mail-r24-p2-a-"+tc.name)
+				s.mailCh = make(chan mailWrite, 4)
+				s.mailInFlight = map[int64]bool{}
+				s.jobInFlight = map[string]bool{}
+				p, capPath := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessA)
+				defer s.sup.KillAll()
+				s.sup.RestoreMailInputTimes(map[int]int64{1: 1})
+
+				screenA := strings.Join([]string{
+					"Question",
+					"────────────────────────────────────────",
+					"Question 1/1: 会話Aの確認",
+					"",
+					"> 1. 続行",
+					"  2. 中止",
+					"  3. Write-in...",
+					"",
+					"  ↑/↓ Navigate · enter Select · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n")
+				screenB := strings.Join([]string{
+					"Question",
+					"────────────────────────────────────────",
+					"Question 1/1: 別会話Bのデプロイ確認",
+					"",
+					"> 1. 反映",
+					"  2. 見送り",
+					"  3. Write-in...",
+					"",
+					"  ↑/↓ Navigate · enter Select · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n")
+
+				// t0: live & stored A fails matching -> recObservedSess=A, recRecordedSess="".
+				paintScreen(p, screenA)
+				p.ReplayHistory("")
+				lA, _, revA, ok := agyScreenHasAskLines(p)
+				if !ok {
+					t.Fatal("expected screenA")
+				}
+				s.observeVisibleAgyAsk(1, p, lA, t0, revA, sessA)
+				waitRecIdle(t, s, 1)
+
+				// t1: switch directly to distinct B (new rev), live B, stored hint still lagged as A!
+				presDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
+				if err := os.Rename(filepath.Join(presDir, sessA+".lock"), filepath.Join(presDir, sessB+".lock")); err != nil {
+					t.Fatal(err)
+				}
+				paintScreen(p, screenB)
+				p.ReplayHistory("")
+				lB, _, revB, ok := agyScreenHasAskLines(p)
+				if !ok {
+					t.Fatal("expected screenB")
+				}
+				s.observeVisibleAgyAsk(1, p, lB, t1, revB, sessA)
+				waitRecIdle(t, s, 1)
+
+				// t2: stored hint catches up to B on the same revB.
+				s.observeVisibleAgyAsk(1, p, lB, t2, revB, sessB)
+				waitRecIdle(t, s, 1)
+
+				paintScreen(p, idleScreen)
+				p.ReplayHistory("")
+
+				if tc.wantRelease {
+					if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); blocked {
+						t.Fatalf("%s: B:33 lost pinned t1 after lagged hint A and stayed blocked (R24 P2-A)", tc.name)
+					}
+				} else {
+					st := s.mailAgyState(1)
+					st.mu.Lock()
+					gotKey := st.seenActiveKey
+					st.mu.Unlock()
+					if gotKey == fmt.Sprintf("%s:%d", sessB, stepNum) {
+						t.Fatalf("%s: B:%d created between t1 and t2 was wrongly recorded (R24 P2-A)", tc.name, stepNum)
+					}
+					if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("must-hold-r24-p2-a\r"), msgID: 741}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
+						t.Fatalf("%s: leaked mail delivery (R24 P2-A): written=%v err=%v", tc.name, written, werr)
+					}
+					if b, err := os.ReadFile(capPath); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+						t.Fatalf("%s: leaked PTY bytes: %q err=%v", tc.name, b, err)
+					}
+				}
+			})
+		}
+	})
+
+	// (3h-r24p2b) R24 P2-B: in multi-select, switching from A (甲・乙・3. Write-in...,
+	// regularOptCount=2) to B (甲・乙・丙, regularOptCount=3) on a new rev MUST
+	// treat B as distinct and allow recording/releasing B:33, while rejecting
+	// same-rev reuse and preserving compatibility when only the top clips.
+	t.Run("r24_p2_b_multiselect_writein_vs_regular_option_count_distinguishes_new_B", func(t *testing.T) {
+		screenA := strings.Join([]string{
+			"Question",
+			"────────────────────────────────────────",
+			"Question 1/1: 共通の複数選択",
+			"",
+			"> 1. [ ] 甲",
+			"  2. [ ] 乙",
+			"  3. Write-in...",
+			"",
+			"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+			"esc to cancel                         auto · Gemini Neon · high",
+		}, "\n")
+		screenAClipped := strings.Join([]string{
+			"  2. [ ] 乙",
+			"  3. Write-in...",
+			"",
+			"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+			"esc to cancel                         auto · Gemini Neon · high",
+		}, "\n")
+		screenB := strings.Join([]string{
+			"Question",
+			"────────────────────────────────────────",
+			"Question 1/1: 共通の複数選択",
+			"",
+			"> 1. [ ] 甲",
+			"  2. [ ] 乙",
+			"  3. [ ] 丙",
+			"",
+			"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+			"esc to cancel                         auto · Gemini Neon · high",
+		}, "\n")
+
+		// Verify top-clipped A still remains compatible with full A while B is distinct.
+		_, visA := agyAnalyzeLines(strings.Split(screenA, "\n"))
+		_, visAClip := agyAnalyzeLines(strings.Split(screenAClipped, "\n"))
+		_, visB := agyAnalyzeLines(strings.Split(screenB, "\n"))
+		if !agyVisualCompatible(visA, visAClip) {
+			t.Fatalf("top-clipped multi-select A should stay compatible with full A (R24 P2-B): visA=%+v visAClip=%+v", visA, visAClip)
+		}
+		if agyVisualCompatible(visA, visB) {
+			t.Fatalf("multi-select A (2 regular + Write-in) falsely compatible with B (3 regular) (R24 P2-B): visA=%+v visB=%+v", visA, visB)
+		}
+
+		for _, tc := range []struct {
+			name        string
+			sameRev     bool
+			wantRelease bool
+		}{
+			{name: "new_rev_B_records_and_releases", sameRev: false, wantRelease: true},
+			{name: "same_rev_B_stays_blocked", sameRev: true, wantRelease: false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				teststate.Lock(t)
+				home, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("HOME", home)
+				sessA := "e2333333-1111-4aaa-8111-111111111101"
+				sessB := "e2333333-2222-4bbb-8222-222222222202"
+				t0 := time.Now().Add(-5 * time.Second)
+				writeServerAgyTranscript(t, home, sessA, []string{
+					agyTranscriptAskJSONAt(t, 31, t0, []map[string]any{
+						{"question": "共通の複数選択", "options": []string{"甲", "乙"}, "is_multi_select": true},
+					}),
+				})
+				writeServerAgyTranscript(t, home, sessB, []string{
+					agyTranscriptAskJSONAt(t, 33, t0, []map[string]any{
+						{"question": "共通の複数選択", "options": []string{"甲", "乙", "丙"}, "is_multi_select": true},
+					}),
+				})
+
+				s := newTestServer(t, "mail-r24-p2-b-"+tc.name)
+				s.mailCh = make(chan mailWrite, 4)
+				s.mailInFlight = map[int64]bool{}
+				s.jobInFlight = map[string]bool{}
+				p, capPath := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessA)
+				defer s.sup.KillAll()
+				s.sup.RestoreMailInputTimes(map[int]int64{1: 1})
+
+				paintScreen(p, screenA)
+				p.ReplayHistory("")
+				lA, atA, revA, ok := agyScreenHasAskLines(p)
+				if !ok {
+					t.Fatal("expected screenA")
+				}
+				s.observeVisibleAgyAsk(1, p, lA, atA, revA, sessA)
+				waitRecIdle(t, s, 1)
+
+				presDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
+				if err := os.Rename(filepath.Join(presDir, sessA+".lock"), filepath.Join(presDir, sessB+".lock")); err != nil {
+					t.Fatal(err)
+				}
+				if tc.sameRev {
+					s.observeVisibleAgyAsk(1, p, strings.Split(screenB, "\n"), time.Now(), revA, sessB)
+				} else {
+					paintScreen(p, screenB)
+					p.ReplayHistory("")
+					lB, atB, revB, ok := agyScreenHasAskLines(p)
+					if !ok {
+						t.Fatal("expected screenB")
+					}
+					s.observeVisibleAgyAsk(1, p, lB, atB, revB, sessB)
+				}
+				waitRecIdle(t, s, 1)
+
+				paintScreen(p, idleScreen)
+				p.ReplayHistory("")
+
+				if tc.wantRelease {
+					if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); blocked {
+						t.Fatalf("%s: distinct multi-select B (3 regular options) failed to release after Esc (R24 P2-B)", tc.name)
+					}
+				} else {
+					st := s.mailAgyState(1)
+					st.mu.Lock()
+					gotKey := st.seenActiveKey
+					st.mu.Unlock()
+					if gotKey == sessB+":33" {
+						t.Fatalf("%s: same-rev B wrongly recorded B:33 (R24 P2-B)", tc.name)
+					}
+					if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("must-hold-r24-p2-b\r"), msgID: 742}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
+						t.Fatalf("%s: leaked mail delivery (R24 P2-B): written=%v err=%v", tc.name, written, werr)
+					}
+					if b, err := os.ReadFile(capPath); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+						t.Fatalf("%s: leaked PTY bytes: %q err=%v", tc.name, b, err)
+					}
+				}
+			})
+		}
+	})
+
 	// (3i) R12 P1-E: while async recording is paused in agyRecordFDHook,
 	//   (1) a queued complete multi-select snapshot MUST NOT be overwritten by a
 	//       Toggle-footer-only partial frame (0 option rows);

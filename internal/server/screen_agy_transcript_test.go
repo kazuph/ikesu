@@ -6480,8 +6480,8 @@ func TestAgyBoundSameSignatureStepAdvanceRefusedBeforeDBUpdateAndInvalidOptionPr
 		p.ReplayHistory("")
 
 		invalidResp := answerScreen(s, dec, "99", nil)
-		if invalidResp.Err == nil {
-			t.Fatal("invalid option ID unexpectedly succeeded (R23 P2-B)")
+		if invalidResp.Err == nil || invalidResp.Err.Code == api.ErrDecisionStale {
+			t.Fatalf("expected invalid option validation error (not nil or decision_stale), got %+v (R23 P2-B)", invalidResp.Err)
 		}
 		var afterSig string
 		var afterTruncated bool

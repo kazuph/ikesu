@@ -166,16 +166,17 @@ func agyLinesHaveWriteInFooter(lines []string) bool {
 // "Your answer:" / typed text, footers, status/quota rows, cursor markers, and
 // checkbox states (P1-1 / P1-3).
 type agyVisualPrompt struct {
-	kind      string         // "Q" (single/write-in) or "M" (multi-select)
-	hasHeader bool           // true when full "Question X/Y:" header is present
-	qIndex    int            // 0 when clipped/unknown
-	qTotal    int            // 0 when clipped/unknown
-	finality  int8           // 0 = unknown, 1 = non-final ("→ Next"), 2 = final (single/Submit All)
-	text      string         // normalized full visible question text (Title + Body)
-	textID    string         // Write-in option ID when present
-	options   map[int]string // 1-based option index -> normalized label
-	minOptIdx int            // smallest visible 1-based regular option index
-	maxOptIdx int            // largest 1-based option index (exact total for multi-select)
+	kind            string         // "Q" (single/write-in) or "M" (multi-select)
+	hasHeader       bool           // true when full "Question X/Y:" header is present
+	qIndex          int            // 0 when clipped/unknown
+	qTotal          int            // 0 when clipped/unknown
+	finality        int8           // 0 = unknown, 1 = non-final ("→ Next"), 2 = final (single/Submit All)
+	text            string         // normalized full visible question text (Title + Body)
+	textID          string         // Write-in option ID when present
+	options         map[int]string // 1-based option index -> normalized label
+	minOptIdx       int            // smallest visible 1-based regular option index
+	maxOptIdx       int            // largest 1-based option index (exact total for multi-select)
+	regularOptCount int            // exact regular option count for multi-select (writeInIdx-1 or maxIdx, R24 P2-B)
 }
 
 func (v agyVisualPrompt) valid() bool {
@@ -209,8 +210,13 @@ func agyVisualCompatible(a, b agyVisualPrompt) bool {
 	if a.textID != "" && b.textID != "" && a.textID != b.textID {
 		return false
 	}
-	if a.kind == "M" && a.maxOptIdx > 0 && b.maxOptIdx > 0 && a.maxOptIdx != b.maxOptIdx {
-		return false
+	if a.kind == "M" {
+		if a.regularOptCount > 0 && b.regularOptCount > 0 && a.regularOptCount != b.regularOptCount {
+			return false
+		}
+		if a.maxOptIdx > 0 && b.maxOptIdx > 0 && a.maxOptIdx != b.maxOptIdx {
+			return false
+		}
 	}
 	if a.text != "" && b.text != "" {
 		switch {
@@ -258,8 +264,36 @@ func agyVisualIsDistinct(prior, cur agyVisualPrompt) bool {
 	return !agyVisualCompatible(prior, cur)
 }
 
+func agyStripEllipsis(s string) (string, bool) {
+	if strings.HasSuffix(s, "…") {
+		return strings.TrimSuffix(s, "…"), true
+	}
+	if strings.HasSuffix(s, "...") {
+		return strings.TrimSuffix(s, "..."), true
+	}
+	return s, false
+}
+
 func agyTextHasEllipsis(s string) bool {
-	return strings.HasSuffix(s, "…") || strings.HasSuffix(s, "...")
+	_, ok := agyStripEllipsis(s)
+	return ok
+}
+
+// agyEllipsisPrefixSubsumes reports whether stronger's mandatory prefix
+// guarantees weaker's mandatory prefix when weaker is ellipsized: when BOTH
+// end with an ellipsis ("…" / "..."), strip each ellipsis once before checking
+// strings.HasPrefix so "v1..." (mandatory "v1") NEVER subsumes "v1...."
+// (mandatory "v1.") (R24 P1).
+func agyEllipsisPrefixSubsumes(stronger, weaker string) bool {
+	wPrefix, wEll := agyStripEllipsis(weaker)
+	if !wEll || wPrefix == "" {
+		return false
+	}
+	sPrefix, sEll := agyStripEllipsis(stronger)
+	if sEll {
+		return strings.HasPrefix(sPrefix, wPrefix)
+	}
+	return strings.HasPrefix(stronger, wPrefix)
 }
 
 func agyVisualTextSubsumes(stronger string, strongerHasHeader, strongerIsMulti bool, weaker string, weakerHasHeader bool) bool {
@@ -284,11 +318,9 @@ func agyVisualTextSubsumes(stronger string, strongerHasHeader, strongerIsMulti b
 	if wEll {
 		// An ellipsized weaker body is guaranteed to be satisfied by every
 		// transcript matching stronger ONLY for a single-choice full-header
-		// (prefix-anchored, !isMulti) stronger body that starts with weaker's
-		// prefix. Headerless single-choice (suffix-matching) and multi-select
-		// (literal substring matching) never subsume an ellipsized weaker body
-		// unless identical with matching header semantics (R21 P1-A / R22 P1① / R23 P1-A).
-		return strongerHasHeader && !strongerIsMulti && agyOptionLabelMatches(weaker, stronger)
+		// (prefix-anchored, !isMulti) stronger body whose stripped mandatory
+		// prefix starts with weaker's stripped prefix (R21 P1-A / R22 P1① / R23 P1-A / R24 P1).
+		return strongerHasHeader && !strongerIsMulti && agyEllipsisPrefixSubsumes(stronger, weaker)
 	}
 	if sEll {
 		// Never let an ellipsized prefix constraint subsume a non-ellipsized
@@ -304,7 +336,7 @@ func agyVisualTextSubsumes(stronger string, strongerHasHeader, strongerIsMulti b
 // agyVisualSubsumes reports whether stronger preserves EVERY piece of
 // distinguishing information carried by weaker (header, question numbering,
 // footer-derived finality, body text, and every visible option label — R20 P1 /
-// R21 P1-A / R22 P1① / R23 P1-A,B).
+// R21 P1-A / R22 P1① / R23 P1-A,B / R24 P1).
 func agyVisualSubsumes(stronger, weaker agyVisualPrompt) bool {
 	if !stronger.valid() || !weaker.valid() || !agyVisualCompatible(stronger, weaker) {
 		return false
@@ -326,7 +358,7 @@ func agyVisualSubsumes(stronger, weaker agyVisualPrompt) bool {
 		if !ok {
 			return false
 		}
-		if slbl != wlbl && !(agyTextHasEllipsis(wlbl) && agyOptionLabelMatches(wlbl, slbl)) {
+		if slbl != wlbl && !agyEllipsisPrefixSubsumes(slbl, wlbl) {
 			return false
 		}
 	}
@@ -623,17 +655,22 @@ func agyAnalyzeLines(lines []string) (matchable bool, visual agyVisualPrompt) {
 				finality = 1
 			}
 		}
+		regCount := blk.maxIdx
+		if blk.writeInIdx > 0 {
+			regCount = blk.writeInIdx - 1
+		}
 		return true, agyVisualPrompt{
-			kind:      "M",
-			hasHeader: blk.qTotal > 0,
-			qIndex:    blk.qIndex,
-			qTotal:    blk.qTotal,
-			finality:  finality,
-			text:      blk.visibleHeading,
-			textID:    textID,
-			options:   opts,
-			minOptIdx: minIdx,
-			maxOptIdx: blk.maxIdx,
+			kind:            "M",
+			hasHeader:       blk.qTotal > 0,
+			qIndex:          blk.qIndex,
+			qTotal:          blk.qTotal,
+			finality:        finality,
+			text:            blk.visibleHeading,
+			textID:          textID,
+			options:         opts,
+			minOptIdx:       minIdx,
+			maxOptIdx:       blk.maxIdx,
+			regularOptCount: regCount,
 		}
 	}
 	return false, agyVisualPrompt{}
@@ -1941,6 +1978,9 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 		// Record the live-FD-confirmed (sessionID, rev, visual) in recObserved*
 		// even on stored-hint mismatch so a subsequent same-rev switch to B
 		// cannot reuse A's screen frame (never grants seenActiveKey, R23 P1-C).
+		// Capture priorOther BEFORE updating recObserved* so a newly switched
+		// distinct question B preserves its pinnedFirstAt=t1 across retries
+		// after the stored hint catches up (R24 P2-A).
 		// Also preserve t1 and strongest distinct signature under lagged
 		// SessionRecord while this episode is still active (R14 P1-A / R19 P1-B).
 		if episode != 0 && curStrongVisual.valid() {
@@ -1950,7 +1990,19 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 			}
 			st.recMu.Lock()
 			if !st.agyPriorOtherSessionBlocksLocked(episode, sessionID, capturedRev, curStrongVisual) {
+				priorOther := st.hasPriorOtherSessionLocked(episode, sessionID)
 				st.recordObservedSessionLocked(episode, sessionID, capturedRev, curStrongVisual)
+				if priorOther && !firstAtPinned && curQuestionID != 0 {
+					var refined time.Time
+					if st.pending.episode == episode && st.pending.questionID == curQuestionID && st.pending.visual.valid() && !st.pending.firstAt.IsZero() {
+						refined = st.pending.firstAt
+					} else if !observedAt.IsZero() {
+						refined = observedAt
+					}
+					if qs := st.questionStates[curQuestionID]; qs != nil && !refined.IsZero() && qs.pinnedFirstAt.IsZero() {
+						qs.pinnedFirstAt = refined
+					}
+				}
 			}
 			if st.screenAskActive && st.screenAskEpisode == episode &&
 				st.recRecordedEpisode == episode && st.recRecordedSess != "" && st.recRecordedSess != sessionID &&
