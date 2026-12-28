@@ -126,7 +126,7 @@ func (s *Server) mailWorker() {
 	active := 0
 
 	canStartOnLoop := func(pid int, w mailWrite) bool {
-		if s.closing.Load() != 0 {
+		if s.closing.Load() != 0 || s.shutdownRequested.Load() {
 			return false
 		}
 		if s.sup.Get(pid) == w.owner && w.owner != nil && w.owner.MailInputActive() {
@@ -136,7 +136,7 @@ func (s *Server) mailWorker() {
 		var allowed bool
 		var deferred bool
 		s.app.Do(func() {
-			if s.closing.Load() != 0 {
+			if s.closing.Load() != 0 || s.shutdownRequested.Load() {
 				return
 			}
 			if s.sup.Get(pid) == w.owner {
@@ -162,7 +162,7 @@ func (s *Server) mailWorker() {
 	}
 
 	startHead := func(pid int) {
-		if running[pid] || len(pending[pid]) == 0 || workerCtx.Err() != nil || s.closing.Load() != 0 {
+		if running[pid] || len(pending[pid]) == 0 || workerCtx.Err() != nil || s.closing.Load() != 0 || s.shutdownRequested.Load() {
 			return
 		}
 		w := pending[pid][0]
@@ -268,13 +268,13 @@ func (s *Server) mailWorker() {
 				hook(r.w, removed, r.err)
 			}
 		case <-tick.C:
-			if s.closing.Load() != 0 {
+			if s.closing.Load() != 0 || s.shutdownRequested.Load() {
 				continue
 			}
 			if !s.mailDelivery.TryLock() {
 				continue
 			}
-			if s.closing.Load() != 0 {
+			if s.closing.Load() != 0 || s.shutdownRequested.Load() {
 				s.mailDelivery.Unlock()
 				continue
 			}
@@ -284,7 +284,7 @@ func (s *Server) mailWorker() {
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "ikesu mail acknowledgement: %v\n", err)
 			}
-			if s.closing.Load() != 0 {
+			if s.closing.Load() != 0 || s.shutdownRequested.Load() {
 				continue
 			}
 			for pane, writes := range pending {
@@ -353,7 +353,7 @@ func (s *Server) deliverMailWrite(w mailWrite) (bool, error) {
 }
 
 func (s *Server) deliverMailWriteWithStart(ctx context.Context, w mailWrite, keepInFlightOnStale bool) (bool, <-chan error, error) {
-	if ctx.Err() != nil || s.closing.Load() == 1 {
+	if ctx.Err() != nil || s.closing.Load() == 1 || s.shutdownRequested.Load() {
 		return false, nil, nil
 	}
 	if s.closing.Load() == 2 {
@@ -364,7 +364,7 @@ func (s *Server) deliverMailWriteWithStart(ctx context.Context, w mailWrite, kee
 			return false, nil, nil
 		}
 	}
-	if ctx.Err() != nil || s.closing.Load() == 1 {
+	if ctx.Err() != nil || s.closing.Load() == 1 || s.shutdownRequested.Load() {
 		return false, nil, nil
 	}
 	if s.closing.Load() == 2 {
@@ -387,11 +387,17 @@ func (s *Server) deliverMailWriteWithStart(ctx context.Context, w mailWrite, kee
 			}
 			s.mailDelivery.Lock()
 			defer s.mailDelivery.Unlock()
-			if ctx.Err() != nil || s.closing.Load() == 1 {
+			if ctx.Err() != nil || s.closing.Load() == 1 || s.shutdownRequested.Load() {
 				return false, nil, nil
 			}
 			if s.closing.Load() == 2 {
 				return false, nil, errMailHandoffPaused
+			}
+			if s.mailDeliverAfterLockCheckHook != nil {
+				s.mailDeliverAfterLockCheckHook()
+			}
+			if ctx.Err() != nil || s.closing.Load() == 1 || s.shutdownRequested.Load() {
+				return false, nil, nil
 			}
 			store, err := s.db()
 			if err != nil {
@@ -437,7 +443,7 @@ func (s *Server) deliverMailWriteWithStart(ctx context.Context, w mailWrite, kee
 		}
 		wantAgySess = sid
 	}
-	if ctx.Err() != nil || s.closing.Load() == 1 {
+	if ctx.Err() != nil || s.closing.Load() == 1 || s.shutdownRequested.Load() {
 		return false, nil, nil
 	}
 	if s.closing.Load() == 2 {
@@ -452,7 +458,7 @@ func (s *Server) deliverMailWriteWithStart(ctx context.Context, w mailWrite, kee
 
 	s.mailDelivery.Lock()
 	defer s.mailDelivery.Unlock()
-	if ctx.Err() != nil || s.closing.Load() == 1 {
+	if ctx.Err() != nil || s.closing.Load() == 1 || s.shutdownRequested.Load() {
 		return false, nil, nil
 	} // shutting down cleanly (synchronized with beginNormalShutdown via mailDelivery)
 	if s.closing.Load() == 2 {
@@ -482,6 +488,9 @@ func (s *Server) deliverMailWriteWithStart(ctx context.Context, w mailWrite, kee
 	wasAgy := isAgy
 	checkMode := w.hasRawBody
 	valid := func() bool {
+		if s.closing.Load() == 1 || s.shutdownRequested.Load() {
+			return false
+		}
 		if paneRef.Snapshot().Dead {
 			return false
 		}
@@ -528,6 +537,12 @@ func (s *Server) deliverMailWriteWithStart(ctx context.Context, w mailWrite, kee
 			return false
 		}
 		return !checkMode || paneRef.BracketedPasteMode() == wantBracketed
+	}
+	if s.mailDeliverAfterLockCheckHook != nil {
+		s.mailDeliverAfterLockCheckHook()
+	}
+	if ctx.Err() != nil || s.closing.Load() == 1 || s.shutdownRequested.Load() {
+		return false, nil, nil
 	}
 	startCh, done, err := p.WriteMailCheckedStart(payload, valid)
 	if err != nil {

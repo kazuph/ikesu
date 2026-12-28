@@ -2243,20 +2243,25 @@ func TestReadScreenPromptSnapshotAtomicSingleLockConsistency(t *testing.T) {
 	<-writerDone
 }
 
-// Verifies R11 P1-2: over the REAL flushPTYBatch PTY output path (NOT WithEmu),
-// p.revision.Add(1) runs inside p.mu.Lock(), so ReadScreenPromptSnapshot NEVER
-// observes a newly rendered frame paired with the old OutputRevision.
+// Verifies R11 P1-2 & R12 P2-B: over the REAL flushPTYBatch PTY output path
+// (NOT WithEmu), p.revision.Add(1) runs inside p.mu.Lock(), so
+// ReadScreenPromptSnapshot NEVER observes a newly rendered frame paired with
+// the old OutputRevision. Each frame is deterministically handshaked via stdin
+// after the reader observes its marker, preventing batch-coalescing flakes.
 func TestReadScreenPromptSnapshotFlushPTYBatchRevMonotonicity(t *testing.T) {
 	teststate.Lock(t)
 	s := newTestServer(t, "flush-pty-batch-rev-p1-2")
 	script := `
+stty -echo
 i=0
-while [ "$i" -lt 80 ]; do
+while [ "$i" -lt 6 ]; do
 	printf '\033[2J\033[HQuestion\r\n────────────────────────────────────────\r\nQuestion 1/1: 実PTY出力 #%d\r\n\r\n> 1. はい\r\n  2. いいえ\r\n  3. Write-in...\r\n\r\n  ↑/↓ Navigate · enter Select · esc Skip\r\nesc to cancel   auto · Gemini Neon · high\r\n' "$i"
-	printf '\033[2J\033[H────────────────────────────────────────\r\n>\r\n────────────────────────────────────────\r\n? for shortcuts   auto · Gemini Neon · high\r\n'
+	IFS= read -r _
+	printf '\033]0;osc-title-%d\007' "$i"
+	printf '\033[2J\033[H────────────────────────────────────────\r\n>\r\n────────────────────────────────────────\r\n? for shortcuts   idle-%d · Gemini Neon · high\r\n' "$i"
+	IFS= read -r _
 	i=$((i+1))
 done
-sleep 5
 `
 	p, err := s.sup.SpawnWith(1, t.TempDir(), 120, 14, nil, []string{"/bin/sh", "-c", script})
 	if err != nil {
@@ -2264,31 +2269,40 @@ sleep 5
 	}
 	defer s.sup.KillAll()
 
-	var lastRev uint64
-	var lastSig string
-	transitions := 0
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) && transitions < 20 {
-		visible, screenLines, _, rev, _ := p.ReadScreenPromptSnapshot()
-		if rev < lastRev {
-			t.Fatalf("OutputRevision moved backwards: %d -> %d", lastRev, rev)
-		}
-		sig := strings.Join(screenLines, "\n")
-		if lastSig != "" && sig != lastSig {
-			if rev <= lastRev {
-				t.Fatalf("flushPTYBatch exposed new screen with stale rev=%d (lastRev=%d) (R11 P1-2)\nprev=%q\ncurr=%q", rev, lastRev, lastSig, sig)
+	waitFrame := func(marker string, wantAsk bool, prevRev uint64) uint64 {
+		t.Helper()
+		var gotRev uint64
+		waitPromptCondition(t, func() bool {
+			visible, screenLines, _, rev, _ := p.ReadScreenPromptSnapshot()
+			if rev < prevRev {
+				t.Fatalf("OutputRevision moved backwards: %d -> %d", prevRev, rev)
 			}
-			transitions++
-		}
-		if agyLinesHaveAsk(visible) != agyLinesHaveAsk(screenLines) {
-			t.Fatalf("visible/screenLines mismatch under flushPTYBatch: visAsk=%v scrAsk=%v", agyLinesHaveAsk(visible), agyLinesHaveAsk(screenLines))
-		}
-		lastRev = rev
-		lastSig = sig
-		time.Sleep(2 * time.Millisecond)
+			screen := strings.Join(screenLines, "\n")
+			if !strings.Contains(screen, marker) {
+				return false
+			}
+			if prevRev != 0 && rev <= prevRev {
+				t.Fatalf("flushPTYBatch exposed frame %q with stale rev=%d (prevRev=%d) (R11 P1-2)", marker, rev, prevRev)
+			}
+			if agyLinesHaveAsk(visible) != wantAsk || agyLinesHaveAsk(screenLines) != wantAsk {
+				return false
+			}
+			gotRev = rev
+			return true
+		})
+		return gotRev
 	}
-	if transitions < 3 {
-		t.Fatalf("expected live PTY transitions over flushPTYBatch, got %d", transitions)
+
+	var prevRev uint64
+	for i := range 6 {
+		prevRev = waitFrame(fmt.Sprintf("実PTY出力 #%d", i), true, prevRev)
+		if _, err := p.WriteToPTY([]byte("\n")); err != nil {
+			t.Fatal(err)
+		}
+		prevRev = waitFrame(fmt.Sprintf("idle-%d", i), false, prevRev)
+		if _, err := p.WriteToPTY([]byte("\n")); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -2401,5 +2415,128 @@ func TestScreenPromptWatchCancelClearsAgyAskEpisodeWithoutThirdIdleScan(t *testi
 	p.ReplayHistory("")
 	if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); blocked {
 		t.Fatal("step 34 rendered right after 2-scan watch cancel failed to open on Esc (R11 P1-4)")
+	}
+}
+
+// Verifies R12 P1-C: even during the 3-second UserActive window immediately
+// after a manual Esc (p.RecordKeyInput()), two consecutive strict-idle scans
+// against an existing unresolved AgyQuestion watch still cancel the watch and
+// call noteAgyAskCleared in that 2nd scan, so step 34 rendering immediately
+// afterward WITHOUT a 3rd idle scan starts a new episode, is recorded, and
+// opens on its own Esc.
+func TestScreenPromptWatchCancelUnderUserActiveClearsAgyAskEpisode(t *testing.T) {
+	teststate.Lock(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	sessionID := "e9999999-aaaa-4bbb-8ccc-dddddddddddd"
+	t33 := time.Now().Add(-5 * time.Second)
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		agyTranscriptAskJSONAt(t, 33, t33, []map[string]any{
+			{"question": "手動Esc直後UserActive監視解除テスト", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+
+	s, p, _ := screenAgyTerminalWithPresence(t, 120, 14, home, sessionID)
+	s.app.Do(func() {
+		s.app.SetReported(1, "agy", "blocked")
+		s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sessionID, Source: "observed:file"})
+	})
+	askScreen := strings.Join([]string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 1/1: 手動Esc直後UserActive監視解除テスト",
+		"",
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+	idleScreen := "────────────────────────────────────────\n>\n────────────────────────────────────────\n? for shortcuts   auto · Gemini Neon · high\n"
+	paintScreen(p, askScreen)
+	p.ReplayHistory("")
+
+	// Establish unresolved AgyQuestion watch and record step 33.
+	waitPromptCondition(t, func() bool {
+		scanScreen(s)
+		var hasWatch bool
+		s.app.Do(func() {
+			w := s.screenPrompts.watches[1]
+			hasWatch = w != nil && !w.resolved && w.prompt != nil && w.prompt.AgyQuestion
+		})
+		st := s.mailAgyState(1)
+		st.mu.Lock()
+		got := st.seenActiveKey
+		st.mu.Unlock()
+		return hasWatch && got == sessionID+":33"
+	})
+
+	// Simulate manual Esc key input -> UserActive is now true for 3 seconds!
+	p.RecordKeyInput()
+	var userActive bool
+	s.app.Do(func() { userActive = s.screenUserActive(1) })
+	if !userActive {
+		t.Fatal("expected screenUserActive(1)==true immediately after RecordKeyInput")
+	}
+
+	paintScreen(p, idleScreen)
+	p.ReplayHistory("")
+	// 1st strict-idle scan under UserActive: keeps watch & episode (1 read cannot cancel).
+	scanScreen(s)
+	st := s.mailAgyState(1)
+	st.recMu.Lock()
+	activeAfter1 := st.screenAskActive
+	st.recMu.Unlock()
+	if !activeAfter1 {
+		t.Fatal("1st non-ask scan under UserActive prematurely cleared episode")
+	}
+
+	// 2nd strict-idle scan STILL under UserActive: MUST cancel watch AND clear episode!
+	s.app.Do(func() { userActive = s.screenUserActive(1) })
+	if !userActive {
+		t.Fatal("expected screenUserActive(1) still true on 2nd scan")
+	}
+	scanScreen(s)
+	var watchStillPresent bool
+	s.app.Do(func() { watchStillPresent = s.screenPrompts.watches[1] != nil })
+	if watchStillPresent {
+		t.Fatal("unresolved AgyQuestion watch survived 2 strict-idle scans under UserActive (R12 P1-C)")
+	}
+	st.recMu.Lock()
+	activeAfter2 := st.screenAskActive
+	st.recMu.Unlock()
+	if activeAfter2 {
+		t.Fatal("2nd strict-idle scan under UserActive deleted watch without clearing episode (R12 P1-C)")
+	}
+
+	// Step 34 renders IMMEDIATELY without a 3rd idle scan (still under UserActive!).
+	time.Sleep(15 * time.Millisecond)
+	t34 := time.Now()
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		agyTranscriptAskJSONAt(t, 33, t33, []map[string]any{
+			{"question": "手動Esc直後UserActive監視解除テスト", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+		`{"step_index":33,"source":"USER","type":"GENERIC","status":"DONE","content":"cancelled"}`,
+		agyTranscriptAskJSONAt(t, 34, t34, []map[string]any{
+			{"question": "手動Esc直後UserActive監視解除テスト", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+	paintScreen(p, askScreen)
+	p.ReplayHistory("")
+	scanScreen(s)
+	waitPromptCondition(t, func() bool {
+		st.mu.Lock()
+		got := st.seenActiveKey
+		st.mu.Unlock()
+		return got == sessionID+":34"
+	})
+	paintScreen(p, idleScreen)
+	p.ReplayHistory("")
+	if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); blocked {
+		t.Fatal("step 34 rendered right after UserActive 2-scan watch cancel failed to open on Esc (R12 P1-C)")
 	}
 }

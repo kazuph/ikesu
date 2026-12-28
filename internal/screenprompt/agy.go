@@ -37,7 +37,11 @@ func parseAgyScreen(screen []string, allowTranscriptOnly bool) *Prompt {
 	if editor {
 		yourAnswerIdx := -1
 		for i := footerIdx - 1; i >= 0; i-- {
-			if strings.TrimSpace(screen[i]) != "Your answer:" {
+			trim := strings.TrimSpace(screen[i])
+			if isAgyEditorTurnBoundary(trim) {
+				break
+			}
+			if trim != "Your answer:" {
 				continue
 			}
 			if allowTranscriptOnly {
@@ -47,6 +51,12 @@ func parseAgyScreen(screen []string, allowTranscriptOnly bool) *Prompt {
 				}
 			} else if _, ok := agyview.HasWriteInOptionBlock(screen[:i]); ok {
 				yourAnswerIdx = i
+				break
+			}
+			// A top-level unindented "Your answer:" whose immediate lines above
+			// are not a Write-in option block marks the current narrow editor's
+			// own label — never walk past it to an older turn's "Your answer:" (P1-D).
+			if strings.TrimRight(screen[i], " \t") == "Your answer:" {
 				break
 			}
 		}
@@ -290,6 +300,10 @@ func trimTrailingBlanks(lines []string) []string {
 		end--
 	}
 	return lines[:end]
+}
+
+func isAgyEditorTurnBoundary(trim string) bool {
+	return trim != "Question" && isClippedBodyStop(trim)
 }
 
 func isClippedBodyStop(trim string) bool {

@@ -246,6 +246,7 @@ type Server struct {
 	mailSendPending           map[int64]*bool
 	mailAgyMu                 sync.Mutex
 	mailAgyCaches             map[int]*agyMailPaneState // map guarded by mailAgyMu; each entry guarded by its own mu/recMu
+	shutdownRequested         atomic.Bool
 	shutdownAckMu             sync.Mutex
 	shutdownAckRootCtx        context.Context
 	shutdownAckCtx            context.Context
@@ -254,18 +255,19 @@ type Server struct {
 	shutdownAckDeadlineCancel context.CancelFunc
 	shutdownAckTimer          *time.Timer
 	// Test-only synchronization hooks (nil in production).
-	agySecondFDHook              func()
-	agyAfterSecondFDHook         func()
-	agyAfterFinalStatHook        func()
-	agyVerifyBeforeLockHook      func()
-	agyRecordFDHook              func()
-	agyPollTranscriptHook        func()
-	agyAfterReadPromptHook       func()
-	mailDeliverBeforeCheck       func(context.Context, mailWrite) error
-	mailDeliverBeforeDBFailHook  func()
-	mailValidAfterCodexCheckHook func()
-	mailWorkerBeforeResultHook   func(mailWrite, bool, error)
-	mailWorkerAfterFinishHook    func(mailWrite, bool, error)
+	agySecondFDHook               func()
+	agyAfterSecondFDHook          func()
+	agyAfterFinalStatHook         func()
+	agyVerifyBeforeLockHook       func()
+	agyRecordFDHook               func()
+	agyPollTranscriptHook         func()
+	agyAfterReadPromptHook        func()
+	mailDeliverBeforeCheck        func(context.Context, mailWrite) error
+	mailDeliverBeforeDBFailHook   func()
+	mailDeliverAfterLockCheckHook func()
+	mailValidAfterCodexCheckHook  func()
+	mailWorkerBeforeResultHook    func(mailWrite, bool, error)
+	mailWorkerAfterFinishHook     func(mailWrite, bool, error)
 
 	jobProcs jobProcsT // local job numbering and cancellation monitors
 	jobCache jobCache
@@ -1032,16 +1034,18 @@ func (s *Server) cleanup() {
 	}
 }
 
-// beginNormalShutdown arms the shared shutdown ACK deadline and publishes
-// closing==1 BEFORE acquiring mailDelivery.Lock() so any in-flight tick or
-// completeMailWrite waiting on a SQLite lock is interrupted within wait while
-// synchronizing against any active delivery critical section (P2-1).
+// beginNormalShutdown signals shutdown intent and arms the shared ACK deadline
+// BEFORE acquiring mailDelivery.Lock() so any in-flight tick or
+// completeMailWrite waiting on a SQLite lock is interrupted within wait, while
+// publishing closing==1 strictly INSIDE mailDelivery.Lock() so no delivery
+// already past its closing check can start a new PTY registration or Codex
+// FailMessage after closing==1 becomes visible (P2-A).
 func (s *Server) beginNormalShutdown() {
 	s.beginNormalShutdownWithWait(mailAckShutdownWait)
 }
 
 func (s *Server) beginNormalShutdownWithWait(wait time.Duration) {
-	s.closing.CompareAndSwap(0, 1)
+	s.shutdownRequested.Store(true)
 	s.ensureShutdownAckDeadline(wait)
 	s.mailDelivery.Lock()
 	s.closing.CompareAndSwap(0, 1)

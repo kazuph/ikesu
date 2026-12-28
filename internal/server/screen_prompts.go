@@ -275,6 +275,24 @@ func (h *screenPromptHub) scan(s *Server) {
 			if w != nil && w.preview != nil {
 				s.cachePreviewScan(w)
 			}
+			// Even during the 3-second UserActive window after manual Esc, track
+			// consecutive unambiguous non-ask scans against an existing unresolved
+			// AgyQuestion watch so watch cancellation + noteAgyAskCleared still
+			// complete without waiting for UserActive to expire (P1-C).
+			if w != nil && !w.resolved && w.prompt != nil && w.prompt.AgyQuestion {
+				if len(agyObsLines) > 0 {
+					w.mismatches = 0
+				} else if (p == nil || !p.AgyQuestion) && agyScreenLinesClearlyNonAsk(agyScreenLines) {
+					w.lastMatched = false
+					w.mismatches++
+					if w.mismatches >= 2 {
+						s.cancelScreenPrompt(w)
+						delete(h.watches, pid)
+						delete(h.agyTranscripts, pid)
+						s.noteAgyAskCleared(pid)
+					}
+				}
+			}
 			continue
 		}
 		if p != nil && p.Final {
