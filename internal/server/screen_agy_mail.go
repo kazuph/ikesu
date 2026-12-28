@@ -581,6 +581,16 @@ func agyMinNonZeroTime(a, b time.Time) time.Time {
 	return b
 }
 
+// agyQuestionFirstAtLimit returns the earliest non-zero capture timestamp
+// bound stored on qs (used identically by initial state read and pre-commit
+// gen re-verification, R28 P1-1).
+func agyQuestionFirstAtLimit(qs *agyQuestionGroupState) time.Time {
+	if qs == nil {
+		return time.Time{}
+	}
+	return agyMinNonZeroTime(qs.pinnedFirstAt, qs.firstAt)
+}
+
 // recordEpisodeObsLocked maintains a bounded rev-ordered observation history
 // for the current episode so non-transitive 3-screen transitions (A ~ t1 ~ t2,
 // A !~ t2) carry over t1's earliest capture timestamp and constraints onto t2's
@@ -615,7 +625,9 @@ func (st *agyMailPaneState) recordEpisodeObsLocked(episode uint64, rev uint64, v
 		}
 	}
 	// Normalize chronological insertion position by ascending rev (and
-	// ascending observedAt for identical rev, R27 P1-2).
+	// ascending observedAt for identical rev, R27 P1-2). Distinct revs are
+	// never elided as equivalent so out-of-order intermediate boundaries
+	// (e.g. r0, r1, r3, r2, r4) cannot hide trailing constraints (R28 P1-2).
 	ins := len(st.episodeObs)
 	for ins > 0 && st.episodeObs[ins-1].episode == episode {
 		prev := st.episodeObs[ins-1]
@@ -626,16 +638,6 @@ func (st *agyMailPaneState) recordEpisodeObsLocked(episode uint64, rev uint64, v
 			break
 		}
 		ins--
-	}
-	if ins > 0 && st.episodeObs[ins-1].episode == episode {
-		prev := &st.episodeObs[ins-1]
-		equiv := agyVisualSubsumes(prev.visual, vis) && agyVisualSubsumes(vis, prev.visual)
-		prevIsRecorded := st.recRecordedEpisode == episode && st.recRecordedSess != "" && prev.rev == st.recRecordedRev
-		prevIsObserved := st.recObservedEpisode == episode && st.recObservedSess != "" && prev.rev == st.recObservedRev
-		if equiv && !prevIsRecorded && !prevIsObserved {
-			prev.observedAt = agyMinNonZeroTime(prev.observedAt, obsAt)
-			return
-		}
 	}
 	if len(st.episodeObs) >= maxAgyEpisodeObs {
 		st.episodeObsOverflow = true
@@ -1685,6 +1687,9 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			if capturedSess != "" {
 				st.screenAskSess = capturedSess
 			}
+			if !capturedAt.IsZero() && (st.screenAskFirstAt.IsZero() || capturedAt.Before(st.screenAskFirstAt)) {
+				st.screenAskFirstAt = capturedAt
+			}
 			st.mergePendingObservation(episode, snapVisual, snap, capturedAt)
 			st.recordEpisodeObsLocked(episode, capturedRev, snapVisual, snap, capturedAt)
 			firstAt = st.screenAskFirstAt
@@ -2244,13 +2249,15 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 				priorOther := st.hasPriorOtherSessionLocked(episode, sessionID)
 				st.recordObservedSessionLocked(episode, sessionID, capturedRev, curStrongVisual)
 				if priorOther && !firstAtPinned && curQuestionID != 0 {
-					var refined time.Time
+					qs := st.questionStates[curQuestionID]
+					refined := agyQuestionFirstAtLimit(qs)
 					if st.pending.episode == episode && st.pending.questionID == curQuestionID && st.pending.visual.valid() && !st.pending.firstAt.IsZero() {
-						refined = st.pending.firstAt
-					} else if !observedAt.IsZero() {
+						refined = agyMinNonZeroTime(refined, st.pending.firstAt)
+					}
+					if refined.IsZero() && !observedAt.IsZero() {
 						refined = observedAt
 					}
-					if qs := st.questionStates[curQuestionID]; qs != nil && !refined.IsZero() && qs.pinnedFirstAt.IsZero() {
+					if qs != nil && !refined.IsZero() && (qs.pinnedFirstAt.IsZero() || refined.Before(qs.pinnedFirstAt)) {
 						qs.pinnedFirstAt = refined
 					}
 				}
@@ -2290,8 +2297,9 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 		}
 		priorOther := st.hasPriorOtherSessionLocked(episode, sessionID)
 		st.recordObservedSessionLocked(episode, sessionID, capturedRev, curStrongVisual)
+		var qs *agyQuestionGroupState
 		if curQuestionID != 0 {
-			qs := st.questionStates[curQuestionID]
+			qs = st.questionStates[curQuestionID]
 			if qs == nil {
 				st.recMu.Unlock()
 				return
@@ -2299,26 +2307,33 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 			epConstraints = append([][]string(nil), qs.lines...)
 			epOverflowed = qs.overflowed
 			checkedGen = qs.gen
-			if !firstAtPinned && !qs.pinnedFirstAt.IsZero() {
-				firstAt = qs.pinnedFirstAt
-			}
 		}
 		if st.screenAskActive && st.screenAskEpisode == episode && st.pending.episode == episode &&
 			(curQuestionID == 0 || st.pending.questionID == curQuestionID) {
 			curStrongVisual, curStrongLines, _ = st.enrichWithPendingStrong(episode, curStrongVisual, curStrongLines, time.Time{})
 		}
 		if priorOther && !firstAtPinned {
-			refined := firstAt
+			refined := agyQuestionFirstAtLimit(qs)
 			if st.pending.episode == episode && st.pending.questionID == curQuestionID && st.pending.visual.valid() && !st.pending.firstAt.IsZero() {
-				refined = st.pending.firstAt
-			} else if !observedAt.IsZero() && (firstAt.IsZero() || observedAt.After(firstAt)) {
-				refined = observedAt
+				refined = agyMinNonZeroTime(refined, st.pending.firstAt)
+			}
+			if refined.IsZero() {
+				if !observedAt.IsZero() && (firstAt.IsZero() || observedAt.After(firstAt)) {
+					refined = observedAt
+				} else {
+					refined = firstAt
+				}
 			}
 			firstAt = refined
-			if curQuestionID != 0 {
-				if qs := st.questionStates[curQuestionID]; qs != nil && !refined.IsZero() && qs.pinnedFirstAt.IsZero() {
-					qs.pinnedFirstAt = refined
-				}
+			if qs != nil && !refined.IsZero() && (qs.pinnedFirstAt.IsZero() || refined.Before(qs.pinnedFirstAt)) {
+				qs.pinnedFirstAt = refined
+			}
+		} else if qs != nil {
+			if !firstAtPinned && !qs.pinnedFirstAt.IsZero() {
+				firstAt = qs.pinnedFirstAt
+			}
+			if qsLimit := agyQuestionFirstAtLimit(qs); !qsLimit.IsZero() && (firstAt.IsZero() || qsLimit.Before(firstAt)) {
+				firstAt = qsLimit
 			}
 		}
 		st.recMu.Unlock()
@@ -2391,10 +2406,7 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 				if qs.gen != checkedGen {
 					latestLines := append([][]string(nil), qs.lines...)
 					latestGen := qs.gen
-					latestLimit := qs.pinnedFirstAt
-					if firstAtPinned && !qs.firstAt.IsZero() && (latestLimit.IsZero() || qs.firstAt.Before(latestLimit)) {
-						latestLimit = qs.firstAt
-					}
+					latestLimit := agyQuestionFirstAtLimit(qs)
 					st.recMu.Unlock()
 					if !latestLimit.IsZero() && (firstAt.IsZero() || latestLimit.Before(firstAt)) {
 						firstAt = latestLimit
