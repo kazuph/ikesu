@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
+	"github.com/kazuph/ikesu/internal/detect"
+	"github.com/kazuph/ikesu/internal/platform"
 	"github.com/kazuph/ikesu/internal/runtime"
 	"github.com/kazuph/ikesu/internal/screenprompt"
 	"github.com/kazuph/ikesu/internal/session"
@@ -153,6 +155,25 @@ func agyQuestionPresentation(p api.DecisionCreateParams, q session.AgyQuestion) 
 	return screenprompt.PresentParams(p)
 }
 
+func foregroundHasAgyProcess(job platform.ForegroundJob) bool {
+	for _, proc := range job.Processes {
+		argv0 := ""
+		if len(proc.Argv) > 0 {
+			argv0 = proc.Argv[0]
+		}
+		if detect.Identify(proc.Name, argv0) == "agy" {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveAgyHomeAndSession prefers live foreground session evidence over a
+// stored SessionRecord so switching conversations inside an agy pane cannot
+// consult the previous conversation's transcript. When a real agy process is
+// in the foreground, only verified live evidence (unique presence lock, or
+// explicit launch flag when presence is verified absent) is trusted; stored
+// rec is used only when no foreground agy process exists (e.g. unit fixtures).
 func resolveAgyHomeAndSession(pane *runtime.Pane, rec tui.AgentRecord, hasRec bool) (string, string) {
 	if pane == nil {
 		return "", ""
@@ -165,22 +186,40 @@ func resolveAgyHomeAndSession(pane *runtime.Pane, rec tui.AgentRecord, hasRec bo
 		}
 	}
 	if home == "" {
-		home, _ = os.UserHomeDir()
-	}
-	if hasRec && rec.Agent == "agy" && rec.Kind == "id" && rec.Value != "" {
-		return home, rec.Value
+		var err error
+		home, err = os.UserHomeDir()
+		if err != nil {
+			return "", ""
+		}
 	}
 	job := pane.LiveForegroundJob()
 	if job.Incomplete {
 		return home, ""
 	}
-	if id, state := session.ObserveAgyPresence(job, env); state == session.AgyPresenceUnique && id != "" {
-		return home, id
-	}
-	for _, proc := range job.Processes {
-		if value, _, ok := session.ObserveNativeResume(proc); ok && value != "" {
-			return home, value
+	id, state := session.ObserveAgyPresence(job, env)
+	switch state {
+	case session.AgyPresenceUnique:
+		if id != "" {
+			return home, id
 		}
+		return home, ""
+	case session.AgyPresenceAmbiguous:
+		return home, ""
+	case session.AgyPresenceAbsent:
+		for _, proc := range job.Processes {
+			if value, _, ok := session.ObserveNativeResume(proc); ok && value != "" {
+				return home, value
+			}
+		}
+		return home, ""
+	case session.AgyPresenceUnknown:
+	}
+	if foregroundHasAgyProcess(job) {
+		// Real agy process with unknown presence (unreadable FDs): fail closed.
+		return home, ""
+	}
+	if hasRec && rec.Agent == "agy" && rec.Kind == "id" && rec.Value != "" {
+		return home, rec.Value
 	}
 	return home, ""
 }

@@ -9,7 +9,6 @@ import (
 	"github.com/kazuph/ikesu/internal/runtime"
 	"github.com/kazuph/ikesu/internal/screenprompt"
 	"github.com/kazuph/ikesu/internal/session"
-	"github.com/kazuph/ikesu/internal/tui"
 )
 
 func agyLinesHaveAsk(lines []string) bool {
@@ -42,14 +41,6 @@ func agyScreenIsVisibleIdle(pane *runtime.Pane) bool {
 	return d.State == detect.Idle && d.VisibleIdle
 }
 
-func (s *Server) agySessionIDOnLoop(pid int) string {
-	rec, ok := s.app.SessionRecord(pid)
-	if ok && rec.Agent == "agy" && rec.Kind == "id" {
-		return rec.Value
-	}
-	return ""
-}
-
 func isAgyMailTarget(pane *runtime.Pane) bool {
 	if pane == nil || pane.Snapshot().Dead {
 		return false
@@ -78,7 +69,7 @@ func (s *Server) agyMailBlockedOnLoop(pid int, pane *runtime.Pane) bool {
 // inside the PTY writer pre-write check) so neither a visible ask screen, a
 // pending ask_question in transcript_full.jsonl, nor an unreadable/unverified
 // non-idle agy session can receive a stray message + Enter.
-func (s *Server) agyAskBlockingDelivery(pid int, pane *runtime.Pane, recordedSession string) bool {
+func (s *Server) agyAskBlockingDelivery(pid int, pane *runtime.Pane) bool {
 	if !isAgyMailTarget(pane) {
 		return false
 	}
@@ -90,7 +81,7 @@ func (s *Server) agyAskBlockingDelivery(pid int, pane *runtime.Pane, recordedSes
 	if agyScreenIsVisibleIdle(pane) {
 		return false
 	}
-	home, sessionID, ok := resolveAgyHomeAndSessionForMail(pane, recordedSession)
+	home, sessionID, ok := resolveAgyHomeAndSessionForMail(pane)
 	if !ok || home == "" || sessionID == "" {
 		// Fail closed while non-idle: cannot verify that no ask_question is pending.
 		return true
@@ -113,10 +104,12 @@ func (s *Server) agyAskBlockingDelivery(pid int, pane *runtime.Pane, recordedSes
 	return pending && len(questions) > 0
 }
 
-// resolveAgyHomeAndSessionForMail re-verifies the live foreground agy session
-// before falling back to recordedSession, failing closed on incomplete process
-// snapshots so a queued mail never trusts a stale session ID.
-func resolveAgyHomeAndSessionForMail(pane *runtime.Pane, recordedSession string) (string, string, bool) {
+// resolveAgyHomeAndSessionForMail requires live foreground evidence of the
+// current agy session (unique presence lock, or an explicit launch flag when
+// presence is verified absent). Unknown, ambiguous, incomplete, or absent
+// without a launch flag fails closed so queued mail never consults a stale
+// session's transcript after a conversation switch.
+func resolveAgyHomeAndSessionForMail(pane *runtime.Pane) (string, string, bool) {
 	if pane == nil {
 		return "", "", false
 	}
@@ -138,23 +131,22 @@ func resolveAgyHomeAndSessionForMail(pane *runtime.Pane, recordedSession string)
 	if job.Incomplete {
 		return home, "", false
 	}
-	if id, state := session.ObserveAgyPresence(job, env); state == session.AgyPresenceUnique && id != "" {
-		return home, id, true
-	} else if state == session.AgyPresenceAmbiguous {
-		return home, "", false
-	}
-	for _, proc := range job.Processes {
-		if value, _, ok := session.ObserveNativeResume(proc); ok && value != "" {
-			return home, value, true
+	id, state := session.ObserveAgyPresence(job, env)
+	switch state {
+	case session.AgyPresenceUnique:
+		if id != "" {
+			return home, id, true
 		}
-	}
-	if recordedSession != "" {
-		return home, recordedSession, true
-	}
-	// Fallback through resolveAgyHomeAndSession only when already checked above.
-	_, id := resolveAgyHomeAndSession(pane, tui.AgentRecord{}, false)
-	if id == "" {
+		return home, "", false
+	case session.AgyPresenceAbsent:
+		for _, proc := range job.Processes {
+			if value, _, ok := session.ObserveNativeResume(proc); ok && value != "" {
+				return home, value, true
+			}
+		}
+		return home, "", false
+	case session.AgyPresenceUnknown, session.AgyPresenceAmbiguous:
 		return home, "", false
 	}
-	return home, id, true
+	return home, "", false
 }

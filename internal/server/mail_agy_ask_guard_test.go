@@ -16,9 +16,31 @@ import (
 
 func spawnAgyMailTestPane(t *testing.T, s *Server, rows int) (*runtime.Pane, string) {
 	t.Helper()
+	return spawnAgyMailTestPaneWithPresence(t, s, rows, "", "")
+}
+
+func spawnAgyMailTestPaneWithPresence(t *testing.T, s *Server, rows int, home, sessionID string) (*runtime.Pane, string) {
+	t.Helper()
 	capture := filepath.Join(t.TempDir(), "pty-in")
-	script := fmt.Sprintf("stty raw -echo; printf READY; exec %q > %q", agentLink(t, "agy", "/bin/cat"), capture)
-	p, err := s.sup.SpawnWith(1, t.TempDir(), 90, rows, nil, []string{agentLink(t, "agy", "/bin/sh"), "-c", script})
+	var script string
+	var env []string
+	if home != "" && sessionID != "" {
+		presenceDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
+		if err := os.MkdirAll(presenceDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		lockPath := filepath.Join(presenceDir, sessionID+".lock")
+		if err := os.WriteFile(lockPath, []byte("lock"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		env = []string{"HOME=" + home}
+		// Keep an open FD to presence/<sessionID>.lock on the agy process itself,
+		// matching real Antigravity CLI presence locking.
+		script = fmt.Sprintf("stty raw -echo; printf READY; exec 9<%q; exec %q > %q", lockPath, agentLink(t, "agy", "/bin/cat"), capture)
+	} else {
+		script = fmt.Sprintf("stty raw -echo; printf READY; exec %q > %q", agentLink(t, "agy", "/bin/cat"), capture)
+	}
+	p, err := s.sup.SpawnWith(1, t.TempDir(), 90, rows, env, []string{agentLink(t, "agy", "/bin/sh"), "-c", script})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +254,10 @@ func TestAgyMailDoesNotDeadlockOnVisibleIdlePrompt(t *testing.T) {
 // and the PTY writer pre-write recheck when an ask appears after enqueue.
 func TestAgyMailFailClosedNonIdleAndWorkingResumeAndPreWriteCheck(t *testing.T) {
 	teststate.Lock(t)
-	home := t.TempDir()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("HOME", home)
 	sessionID := "55555555-6666-4777-8888-999999999999"
 
@@ -256,10 +281,23 @@ func TestAgyMailFailClosedNonIdleAndWorkingResumeAndPreWriteCheck(t *testing.T) 
 		t.Fatalf("non-idle unknown session must fail closed: written=%v err=%v", written, werr)
 	}
 
-	// 2. Non-idle screen with recorded session whose transcript is missing fails closed.
-	written, werr = s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("missing-transcript\r"), msgID: 2, agySession: sessionID})
+	// 2. Non-idle screen with recorded session whose presence is absent (e.g.
+	// switched conversation) fails closed even if the old session's transcript
+	// says no question is pending.
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		agyTranscriptAskJSON(t, 20, []map[string]any{
+			{
+				"question":        "旧会話の回答済み質問",
+				"options":         []string{"はい", "いいえ"},
+				"is_multi_select": false,
+			},
+		}),
+		`{"step_index":21,"source":"MODEL","type":"GENERIC","status":"DONE","content":"Created At: 2026-12-28T07:05:00+09:00\nA1: はい"}`,
+	})
+	s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sessionID, Source: "observed:file"})
+	written, werr = s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("absent-presence-must-hold\r"), msgID: 2})
 	if written || !errors.Is(werr, runtime.ErrMailInputActive) {
-		t.Fatalf("non-idle unreadable transcript must fail closed: written=%v err=%v", written, werr)
+		t.Fatalf("non-idle absent presence with stale recorded session must fail closed: written=%v err=%v", written, werr)
 	}
 
 	// 3. Pre-write PTY check rejects bytes with ErrPTYInputStale if valid returns false.
@@ -280,33 +318,37 @@ func TestAgyMailFailClosedNonIdleAndWorkingResumeAndPreWriteCheck(t *testing.T) 
 	}
 
 	// 4. Returning directly from ask_question to working (without passing through idle)
-	// with answered transcript must release queued mail without indefinite hold.
-	writeServerAgyTranscript(t, home, sessionID, []string{
-		agyTranscriptAskJSON(t, 20, []map[string]any{
-			{
-				"question":        "作業継続の確認",
-				"options":         []string{"はい", "いいえ"},
-				"is_multi_select": false,
-			},
-		}),
-		`{"step_index":21,"source":"MODEL","type":"GENERIC","status":"DONE","content":"Created At: 2026-12-28T07:05:00+09:00\nA1: はい"}`,
-	})
-	s.app.SetReported(1, "agy", "working")
-	s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sessionID, Source: "observed:file"})
-	gen := s.app.State().PaneGeneration(1)
-	if _, err := store.InsertPaneMessage("default", "", "sender", "p1", "resume-working-mail", nil, false, gen); err != nil {
+	// with a live verified agy presence lock and answered transcript must release
+	// queued mail without indefinite hold.
+	s2 := newTestServer(t, "mail-agy-working-resume")
+	s2.mailCh = make(chan mailWrite, 8)
+	s2.mailInFlight = map[int64]bool{}
+	s2.jobInFlight = map[string]bool{}
+	p2, capture2 := spawnAgyMailTestPaneWithPresence(t, s2, 14, home, sessionID)
+	defer s2.sup.KillAll()
+	store2, err := s2.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store2.Close()
+
+	paintScreen(p2, "● Ran command\n──────────\nesc to cancel   auto · Gemini Neon · high\n")
+	s2.app.SetReported(1, "agy", "working")
+	s2.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sessionID, Source: "observed:file"})
+	gen2 := s2.app.State().PaneGeneration(1)
+	if _, err := store2.InsertPaneMessage("default", "", "sender", "p1", "resume-working-mail", nil, false, gen2); err != nil {
 		t.Fatal(err)
 	}
 	appDone := make(chan struct{})
-	go func() { s.app.Run(); close(appDone) }()
+	go func() { s2.app.Run(); close(appDone) }()
 	workerDone := make(chan struct{})
-	go func() { s.mailWorker(); close(workerDone) }()
-	defer func() { close(s.mailCh); <-workerDone; s.app.Stop(); <-appDone }()
+	go func() { s2.mailWorker(); close(workerDone) }()
+	defer func() { close(s2.mailCh); <-workerDone; s2.app.Stop(); <-appDone }()
 
-	s.app.Do(func() { s.flushMailForPane(1) })
+	s2.app.Do(func() { s2.flushMailForPane(1) })
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		data, err := os.ReadFile(capture)
+		data, err := os.ReadFile(capture2)
 		if err != nil {
 			t.Fatal(err)
 		}

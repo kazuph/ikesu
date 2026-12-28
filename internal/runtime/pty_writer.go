@@ -144,18 +144,26 @@ func (w *ptyWriter) prepend(data []byte, done chan error) {
 	w.signal()
 }
 
-// pending copies the bytes of every queued segment, in order.
+// pending copies the bytes of every queued segment eligible for raw-byte
+// handoff, in order. Unstarted segments with a pre-write guard (valid != nil)
+// are omitted so the next server never writes unverified bytes blindly.
 func (w *ptyWriter) pending() []byte {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	var bytes []byte
 	for _, s := range w.segments {
+		if !s.started && s.valid != nil {
+			continue
+		}
 		bytes = append(bytes, s.data...)
 	}
 	return bytes
 }
 
-// finish removes every segment and reports err to their waiters.
+// finish removes every segment and reports err to their waiters. When handing
+// off (ErrPTYInputTransferred), unstarted guarded segments are dropped with
+// ErrPTYInputStale rather than transferred as raw bytes so durable mail stays
+// queued for fresh verification on the new server.
 func (w *ptyWriter) finish(err error) []byte {
 	w.mu.Lock()
 	segments := w.segments
@@ -163,6 +171,12 @@ func (w *ptyWriter) finish(err error) []byte {
 	w.mu.Unlock()
 	var bytes []byte
 	for _, s := range segments {
+		if !s.started && s.valid != nil && errors.Is(err, ErrPTYInputTransferred) {
+			if s.done != nil {
+				s.done <- ErrPTYInputStale
+			}
+			continue
+		}
 		bytes = append(bytes, s.data...)
 		if s.done != nil {
 			s.done <- err
@@ -221,6 +235,24 @@ func (p *Pane) startPTYWriter() {
 					break
 				}
 				head := &w.segments[0]
+				started := head.started
+				w.mu.Unlock()
+				// Wait for POLLOUT before running the pre-write guard so an ask
+				// that appears while blocked on a full PTY buffer is still caught
+				// before the first byte is written.
+				if !p.waitWritable() {
+					if p.pausing.Load() {
+						continue
+					}
+					w.stop(errPaneClosed)
+					return
+				}
+				w.mu.Lock()
+				if len(w.segments) == 0 {
+					w.mu.Unlock()
+					break
+				}
+				head = &w.segments[0]
 				if !head.started {
 					if head.valid != nil {
 						valid := head.valid
@@ -251,16 +283,12 @@ func (p *Pane) startPTYWriter() {
 						}
 					}
 					head.started = true
+				} else if !started {
+					w.mu.Unlock()
+					continue
 				}
 				chunk := append([]byte(nil), head.data[:min(len(head.data), ptyWriteChunk)]...)
 				w.mu.Unlock()
-				if !p.waitWritable() {
-					if p.pausing.Load() {
-						continue
-					}
-					w.stop(errPaneClosed)
-					return
-				}
 				written, err := writeSomePTY(p.currentPTY(), chunk)
 				var finished *ptySegment
 				w.mu.Lock()

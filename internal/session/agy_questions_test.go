@@ -2,6 +2,7 @@ package session
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -125,5 +126,36 @@ func TestAgyTranscriptPathValidationAndFallback(t *testing.T) {
 	qs, pending, ok := cache.ReadLatest(home, id)
 	if !ok || !pending || len(qs) != 1 || qs[0].Question != "fallback Q" {
 		t.Fatalf("transcript.jsonl fallback failed: ok=%v pending=%v qs=%+v", ok, pending, qs)
+	}
+}
+
+type failingReader struct {
+	data []byte
+	pos  int
+	err  error
+}
+
+func (r *failingReader) Read(p []byte) (int, error) {
+	if r.pos < len(r.data) {
+		n := copy(p, r.data[r.pos:])
+		r.pos += n
+		return n, nil
+	}
+	return 0, r.err
+}
+
+func TestAgyQuestionCacheReadFromReturnsNonEOFError(t *testing.T) {
+	t.Parallel()
+	var cache AgyQuestionCache
+	line := agyAskLine(t, 1, "", []map[string]any{{"question": "Q", "options": []string{"A", "B"}}}) + "\n"
+	wantErr := errors.New("simulated I/O failure")
+	if err := cache.readFrom(&failingReader{data: []byte(line), err: wantErr}); !errors.Is(err, wantErr) {
+		t.Fatalf("readFrom = %v, want %v", err, wantErr)
+	}
+	if err := cache.readFrom(strings.NewReader(line)); err != nil {
+		t.Fatalf("readFrom EOF failed: %v", err)
+	}
+	if !cache.pending || len(cache.questions) != 1 {
+		t.Fatalf("unexpected cache state after EOF: pending=%v qs=%+v", cache.pending, cache.questions)
 	}
 }

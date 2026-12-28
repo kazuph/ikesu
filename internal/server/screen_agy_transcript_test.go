@@ -668,3 +668,80 @@ func TestAgyTranscriptNavigationScrollAndIdentityChangeBeforeSubmit(t *testing.T
 		t.Fatalf("must abort before Enter when transcript identity changed, wrote %q", got)
 	}
 }
+
+// Verifies that live agy presence takes precedence over a stale stored
+// SessionRecord during answer verification so switching conversations inside
+// the pane cannot deliver an answer to a different conversation with matching
+// visible options.
+func TestVerifyAgyTranscriptPrefersLivePresenceOverStaleRecord(t *testing.T) {
+	teststate.Lock(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	oldSession := "88888888-1111-4222-8333-444444444444"
+	liveSession := "99999999-1111-4222-8333-555555555555"
+
+	writeServerAgyTranscript(t, home, oldSession, []string{
+		agyTranscriptAskJSON(t, 10, []map[string]any{
+			{"question": "旧会話の質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+	writeServerAgyTranscript(t, home, liveSession, []string{
+		agyTranscriptAskJSON(t, 10, []map[string]any{
+			{"question": "新会話の別質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+
+	s := newTestServer(t, "agy-live-presence-override")
+	s.mailCh = make(chan mailWrite, 4)
+	s.mailInFlight = map[int64]bool{}
+	s.jobInFlight = map[string]bool{}
+	p, _ := spawnAgyMailTestPaneWithPresence(t, s, 14, home, liveSession)
+	defer s.sup.KillAll()
+
+	// Stored session record still points to oldSession while the live agy process
+	// holds presence/<liveSession>.lock.
+	s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: oldSession, Source: "observed:file"})
+	appDone := make(chan struct{})
+	go func() { s.app.Run(); close(appDone) }()
+	defer func() { s.app.Stop(); <-appDone }()
+
+	cand := screenprompt.ParseAgyTranscriptCandidate([]string{
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	})
+	if cand == nil {
+		t.Fatal("expected transcript candidate")
+	}
+	oldIDBytes, err := json.Marshal([]any{"agy", oldSession, 10, 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	liveIDBytes, err := json.Marshal([]any{"agy", liveSession, 10, 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.verifyAgyTranscriptLive(1, cand, string(oldIDBytes)) {
+		t.Fatal("verifyAgyTranscriptLive accepted stale oldSession despite liveSession presence lock")
+	}
+	if s.verifyAgyTranscriptIdentityLive(1, string(oldIDBytes)) {
+		t.Fatal("verifyAgyTranscriptIdentityLive accepted stale oldSession despite liveSession presence lock")
+	}
+	if !s.verifyAgyTranscriptLive(1, cand, string(liveIDBytes)) {
+		t.Fatal("verifyAgyTranscriptLive rejected matching liveSession presence lock")
+	}
+	if !s.verifyAgyTranscriptIdentityLive(1, string(liveIDBytes)) {
+		t.Fatal("verifyAgyTranscriptIdentityLive rejected matching liveSession presence lock")
+	}
+	// Also confirm direct resolution returns liveSession, not stale oldSession.
+	_, resolved := resolveAgyHomeAndSession(p, tui.AgentRecord{Agent: "agy", Kind: "id", Value: oldSession}, true)
+	if resolved != liveSession {
+		t.Fatalf("resolveAgyHomeAndSession = %q, want live %q", resolved, liveSession)
+	}
+}

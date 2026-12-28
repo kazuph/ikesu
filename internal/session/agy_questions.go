@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -85,7 +86,16 @@ func (c *AgyQuestionCache) ReadLatest(home, sessionID string) ([]AgyQuestion, bo
 			return nil, false, false
 		}
 	}
-	r := bufio.NewReaderSize(f, 64*1024)
+	if err := c.readFrom(f); err != nil {
+		return nil, false, false
+	}
+	c.size = info.Size()
+	c.modTime = info.ModTime()
+	return cloneAgyQuestions(c.questions), c.pending, true
+}
+
+func (c *AgyQuestionCache) readFrom(src io.Reader) error {
+	r := bufio.NewReaderSize(src, 64*1024)
 	for {
 		line, readErr := r.ReadBytes('\n')
 		if len(line) > 0 && line[len(line)-1] == '\n' {
@@ -93,12 +103,12 @@ func (c *AgyQuestionCache) ReadLatest(home, sessionID string) ([]AgyQuestion, bo
 			c.consumeLine(bytes.TrimSpace(line))
 		}
 		if readErr != nil {
-			break
+			if !errors.Is(readErr, io.EOF) {
+				return readErr
+			}
+			return nil
 		}
 	}
-	c.size = info.Size()
-	c.modTime = info.ModTime()
-	return cloneAgyQuestions(c.questions), c.pending, true
 }
 
 func (c *AgyQuestionCache) consumeLine(line []byte) {
