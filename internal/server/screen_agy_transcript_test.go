@@ -2174,3 +2174,71 @@ func TestScreenPromptScanSingleReadSurvivesImmediateEscBeforeObserve(t *testing.
 		t.Fatal("single-read scan failed to release strict idle after immediate Esc (P1-4)")
 	}
 }
+
+// Verifies R10 P1-3: Pane.ReadScreenPromptSnapshot acquires pane.mu ONCE to
+// read visible, screenLines, expandedLines, OutputRevision, and capturedAt from
+// a single atomic terminal frame. Under concurrent ask <-> strict-idle redraws,
+// visible and screenLines never split across two frames.
+func TestReadScreenPromptSnapshotAtomicSingleLockConsistency(t *testing.T) {
+	teststate.Lock(t)
+	s, p, _ := screenAgyTerminalWithPresence(t, 120, 14, t.TempDir(), "")
+	_ = s
+	askScreen := strings.Join([]string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 1/1: 単一ロック整合性テスト",
+		"",
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+	idleScreen := "────────────────────────────────────────\n>\n────────────────────────────────────────\n? for shortcuts   auto · Gemini Neon · high\n"
+	paintScreen(p, askScreen)
+
+	stop := make(chan struct{})
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		toggle := false
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				toggle = !toggle
+				if toggle {
+					paintScreen(p, idleScreen)
+				} else {
+					paintScreen(p, askScreen)
+				}
+			}
+		}
+	}()
+
+	for range 200 {
+		visible, screenLines, expandedLines, _, capturedAt := p.ReadScreenPromptSnapshot()
+		if capturedAt.IsZero() {
+			close(stop)
+			<-writerDone
+			t.Fatal("ReadScreenPromptSnapshot returned zero capturedAt")
+		}
+		visAsk := agyLinesHaveAsk(visible)
+		scrAsk := agyLinesHaveAsk(screenLines)
+		expAsk := agyLinesHaveAsk(expandedLines)
+		if visAsk != scrAsk {
+			close(stop)
+			<-writerDone
+			t.Fatalf("ReadScreenPromptSnapshot split across two frames (R10 P1-3): visAsk=%v scrAsk=%v expAsk=%v\nvis=%q\nscr=%q\nexp=%q", visAsk, scrAsk, expAsk, visible, screenLines, expandedLines)
+		}
+		if visAsk != expAsk {
+			close(stop)
+			<-writerDone
+			t.Fatalf("ReadScreenPromptSnapshot expanded mismatch: visAsk=%v scrAsk=%v expAsk=%v\nscr=%q\nexp=%q", visAsk, scrAsk, expAsk, screenLines, expandedLines)
+		}
+	}
+	close(stop)
+	<-writerDone
+}

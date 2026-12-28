@@ -236,16 +236,19 @@ type Server struct {
 	// has not started (mailMu). mailHandedOff (under mailDelivery) marks that a
 	// committed live handoff gave them to the importer, which acknowledges
 	// them once they are written there; this server then never does.
-	mailUnacked     map[*unackedMailWrite]struct{}
-	mailHandedOff   bool
-	mailInFlight    map[int64]bool  // regular message ids staged for PTY write
-	jobInFlight     map[string]bool // job-mail batch keys staged for PTY write
-	mailDeferred    map[int]mailDeferredPane
-	mailDeferredSeq uint64
-	mailEpoch       map[int]uint64 // per-pane delivery and inbox changes invalidate snapshots
-	mailSendPending map[int64]*bool
-	mailAgyMu       sync.Mutex
-	mailAgyCaches   map[int]*agyMailPaneState // map guarded by mailAgyMu; each entry guarded by its own mu/recMu
+	mailUnacked       map[*unackedMailWrite]struct{}
+	mailHandedOff     bool
+	mailInFlight      map[int64]bool  // regular message ids staged for PTY write
+	jobInFlight       map[string]bool // job-mail batch keys staged for PTY write
+	mailDeferred      map[int]mailDeferredPane
+	mailDeferredSeq   uint64
+	mailEpoch         map[int]uint64 // per-pane delivery and inbox changes invalidate snapshots
+	mailSendPending   map[int64]*bool
+	mailAgyMu         sync.Mutex
+	mailAgyCaches     map[int]*agyMailPaneState // map guarded by mailAgyMu; each entry guarded by its own mu/recMu
+	shutdownAckMu     sync.Mutex
+	shutdownAckCtx    context.Context
+	shutdownAckCancel context.CancelFunc
 	// Test-only synchronization hooks (nil in production).
 	agySecondFDHook              func()
 	agyAfterSecondFDHook         func()

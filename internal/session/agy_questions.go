@@ -118,14 +118,18 @@ func (c *AgyQuestionCache) ReadLatestMeta(home, sessionID string) ([]AgyQuestion
 // FileInfo (inode/size/mtime), and resolved transcript path. On any unstable
 // or corrupt read it fails closed without returning stale cache data.
 func (c *AgyQuestionCache) ReadLatestSnapshot(home, sessionID string) ([]AgyQuestion, bool, os.FileInfo, string, bool) {
-	qs, pending, info, path, _, ok := c.ReadLatestSnapshotMeta(home, sessionID)
+	qs, pending, info, path, _, ok := c.readLatestSnapshot(home, sessionID, false)
 	return qs, pending, info, path, ok
 }
 
 // ReadLatestSnapshotMeta behaves like ReadLatestSnapshot and also returns
-// structural transcript metadata (last JSONL record type, duplicate prior ask
-// detection, and earliest cache observation timestamp for the pending step).
+// structural transcript metadata (last JSONL record type, prior ask_question
+// history, and earliest cache observation timestamp for the pending step).
 func (c *AgyQuestionCache) ReadLatestSnapshotMeta(home, sessionID string) ([]AgyQuestion, bool, os.FileInfo, string, AgyTranscriptMeta, bool) {
+	return c.readLatestSnapshot(home, sessionID, true)
+}
+
+func (c *AgyQuestionCache) readLatestSnapshot(home, sessionID string, includeMeta bool) ([]AgyQuestion, bool, os.FileInfo, string, AgyTranscriptMeta, bool) {
 	for range 2 {
 		// Re-resolve preferred path inside the retry loop so a newly created
 		// transcript_full.jsonl supersedes compact transcript.jsonl immediately.
@@ -133,7 +137,7 @@ func (c *AgyQuestionCache) ReadLatestSnapshotMeta(home, sessionID string) ([]Agy
 		if !ok {
 			return nil, false, nil, "", AgyTranscriptMeta{}, false
 		}
-		qs, pending, info, meta, retry, readOK := c.readLatestOnce(home, sessionID, path)
+		qs, pending, info, meta, retry, readOK := c.readLatestOnce(home, sessionID, path, includeMeta)
 		if readOK {
 			return qs, pending, info, path, meta, true
 		}
@@ -144,7 +148,7 @@ func (c *AgyQuestionCache) ReadLatestSnapshotMeta(home, sessionID string) ([]Agy
 	return nil, false, nil, "", AgyTranscriptMeta{}, false
 }
 
-func (c *AgyQuestionCache) readLatestOnce(home, sessionID, path string) ([]AgyQuestion, bool, os.FileInfo, AgyTranscriptMeta, bool, bool) {
+func (c *AgyQuestionCache) readLatestOnce(home, sessionID, path string, includeMeta bool) ([]AgyQuestion, bool, os.FileInfo, AgyTranscriptMeta, bool, bool) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, false, nil, AgyTranscriptMeta{}, false, false
@@ -160,10 +164,13 @@ func (c *AgyQuestionCache) readLatestOnce(home, sessionID, path string) ([]AgyQu
 	}
 	sameFile := c.path == path && c.info != nil && os.SameFile(c.info, info)
 	if sameFile && c.size == info.Size() && c.modTime.Equal(info.ModTime()) {
-		meta := AgyTranscriptMeta{
-			LastNonEmptyType: c.state.lastType,
-			PriorQuestions:   cloneAgyQuestions(c.state.priorQuestions),
-			FirstObservedAt:  c.observedAt,
+		var meta AgyTranscriptMeta
+		if includeMeta {
+			meta = AgyTranscriptMeta{
+				LastNonEmptyType: c.state.lastType,
+				PriorQuestions:   cloneAgyQuestions(c.state.priorQuestions),
+				FirstObservedAt:  c.observedAt,
+			}
 		}
 		return cloneAgyQuestions(c.state.questions), c.state.pending, c.info, meta, false, true
 	}
@@ -213,10 +220,13 @@ func (c *AgyQuestionCache) readLatestOnce(home, sessionID, path string) ([]AgyQu
 	c.size = next.offset
 	c.modTime = afterInfo.ModTime()
 	c.state = next
-	meta := AgyTranscriptMeta{
-		LastNonEmptyType: c.state.lastType,
-		PriorQuestions:   cloneAgyQuestions(c.state.priorQuestions),
-		FirstObservedAt:  c.observedAt,
+	var meta AgyTranscriptMeta
+	if includeMeta {
+		meta = AgyTranscriptMeta{
+			LastNonEmptyType: c.state.lastType,
+			PriorQuestions:   cloneAgyQuestions(c.state.priorQuestions),
+			FirstObservedAt:  c.observedAt,
+		}
 	}
 	return cloneAgyQuestions(c.state.questions), c.state.pending, c.info, meta, false, true
 }

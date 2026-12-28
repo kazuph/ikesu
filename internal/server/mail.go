@@ -144,10 +144,10 @@ func (s *Server) mailWorker() {
 				if w.codexSession != "" {
 					status = s.app.PaneAgentStatusKey(pid)
 				}
-				blocked, askLines, capturedAt, knownSess := s.agyMailBlockedOnLoop(pid, w.owner)
+				blocked, askLines, capturedAt, capturedRev, knownSess := s.agyMailBlockedOnLoop(pid, w.owner)
 				if !regularMailCanSubmit(status) || blocked {
 					if len(askLines) > 0 {
-						s.observeVisibleAgyAsk(pid, w.owner, askLines, capturedAt, knownSess)
+						s.observeVisibleAgyAsk(pid, w.owner, askLines, capturedAt, capturedRev, knownSess)
 					}
 					deferred = true
 					return
@@ -265,16 +265,16 @@ func (s *Server) mailWorker() {
 				hook(r.w, removed, r.err)
 			}
 		case <-tick.C:
-			if s.closing.Load() == 2 {
+			if s.closing.Load() != 0 {
 				continue
 			}
 			s.mailDelivery.Lock()
-			if s.closing.Load() == 2 {
+			if s.closing.Load() != 0 {
 				s.mailDelivery.Unlock()
 				continue
 			}
 			hadPending := len(s.mailAwaitingAck) > 0
-			err := s.retryMailAcknowledgementsLocked()
+			err := s.retryMailAcknowledgementsLockedCtx(s.ackContext())
 			s.mailDelivery.Unlock()
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "ikesu mail acknowledgement: %v\n", err)
@@ -464,8 +464,8 @@ func (s *Server) deliverMailWriteWithStart(ctx context.Context, w mailWrite, kee
 		if p.OutputRevision() != revBefore {
 			return false, nil, runtime.ErrMailInputActive
 		}
-		if askLines, capturedAt, ok := agyScreenHasAskLines(p); ok {
-			s.observeVisibleAgyAsk(w.pane, p, askLines, capturedAt, wantAgySess)
+		if askLines, capturedAt, capturedRev, ok := agyScreenHasAskLines(p); ok {
+			s.observeVisibleAgyAsk(w.pane, p, askLines, capturedAt, capturedRev, wantAgySess)
 			return false, nil, runtime.ErrMailInputActive
 		}
 	}
@@ -775,7 +775,7 @@ func (s *Server) completeMailWrite(w mailWrite, err error, u *unackedMailWrite) 
 			return
 		}
 		s.untrackUnackedMail(u)
-		ackErr := s.acknowledgeMailWrite(w)
+		ackErr := s.acknowledgeMailWriteCtx(s.ackContext(), w)
 		if ackErr != nil {
 			s.mailAwaitingAck = append(s.mailAwaitingAck, w)
 		}
@@ -801,32 +801,73 @@ func (s *Server) completeMailWrite(w mailWrite, err error, u *unackedMailWrite) 
 // bound only guards a database that stopped answering.
 const mailAckShutdownWait = 5 * time.Second
 
+// ackContext returns the shared cancellable context used by mail ACK DB writes
+// so closeStoreAfterMailAcks can enforce one common deadline across both
+// already-running completeMailWrite calls and retry loops (P2-1).
+func (s *Server) ackContext() context.Context {
+	s.shutdownAckMu.Lock()
+	defer s.shutdownAckMu.Unlock()
+	if s.shutdownAckCtx == nil {
+		s.shutdownAckCtx, s.shutdownAckCancel = context.WithCancel(context.Background())
+	}
+	return s.shutdownAckCtx
+}
+
+func (s *Server) beginShutdownAckDeadline(deadline time.Time) (context.Context, func()) {
+	s.shutdownAckMu.Lock()
+	if s.shutdownAckCtx == nil {
+		s.shutdownAckCtx, s.shutdownAckCancel = context.WithCancel(context.Background())
+	}
+	rootCancel := s.shutdownAckCancel
+	baseCtx := s.shutdownAckCtx
+	ctx, cancel := context.WithDeadline(baseCtx, deadline)
+	s.shutdownAckCtx = ctx
+	s.shutdownAckMu.Unlock()
+
+	var timer *time.Timer
+	if wait := time.Until(deadline); wait <= 0 {
+		rootCancel()
+	} else {
+		timer = time.AfterFunc(wait, rootCancel)
+	}
+	return ctx, func() {
+		if timer != nil {
+			timer.Stop()
+		}
+		cancel()
+		rootCancel()
+	}
+}
+
 // closeStoreAfterMailAcks closes the store once every write the PTY writers
 // finished is acknowledged (and any temporarily failed ACKs in mailAwaitingAck
-// have been retried within wait on normal shutdown, P2-2), so the next server
+// have been retried within wait on normal shutdown, P2-1), so the next server
 // does not deliver it again.
 func (s *Server) closeStoreAfterMailAcks(wait time.Duration) {
 	deadline := time.Now().Add(wait)
+	ackCtx, cleanup := s.beginShutdownAckDeadline(deadline)
+	defer cleanup()
+
 	acked := make(chan struct{})
 	go func() { s.mailAckWG.Wait(); close(acked) }()
+	timedOut := false
 	select {
 	case <-acked:
-	case <-time.After(wait):
+	case <-ackCtx.Done():
+		timedOut = true
 		fmt.Fprintln(os.Stderr, "ikesu mail acknowledgement: shutdown did not wait for every acknowledgement")
 	}
-	if !s.handedOff {
-		s.retryPendingAcksUntil(deadline)
+	if !timedOut && !s.handedOff {
+		s.retryPendingAcksUntil(ackCtx, deadline)
 	}
 	if s.store != nil {
 		s.store.Close()
 	}
 }
 
-func (s *Server) retryPendingAcksUntil(deadline time.Time) {
-	ctx, cancel := context.WithDeadline(context.Background(), deadline)
-	defer cancel()
+func (s *Server) retryPendingAcksUntil(ctx context.Context, deadline time.Time) {
 	for {
-		if !time.Now().Before(deadline) {
+		if ctx.Err() != nil || !time.Now().Before(deadline) {
 			s.mailDelivery.Lock()
 			remaining := len(s.mailAwaitingAck)
 			s.mailDelivery.Unlock()
@@ -846,7 +887,7 @@ func (s *Server) retryPendingAcksUntil(deadline time.Time) {
 		if remaining == 0 {
 			return
 		}
-		if !time.Now().Before(deadline) {
+		if ctx.Err() != nil || !time.Now().Before(deadline) {
 			fmt.Fprintf(os.Stderr, "ikesu mail acknowledgement: shutdown closed store with %d unacknowledged write(s): %v\n", remaining, err)
 			return
 		}
@@ -1551,9 +1592,9 @@ func (s *Server) applyPaneMailSnapshot(pid int, target mailQueryTarget, snapshot
 		}
 		return live
 	}
-	if blocked, askLines, capturedAt, knownSess := s.agyMailBlockedOnLoop(pid, target.owner); blocked {
+	if blocked, askLines, capturedAt, capturedRev, knownSess := s.agyMailBlockedOnLoop(pid, target.owner); blocked {
 		if len(askLines) > 0 {
-			s.observeVisibleAgyAsk(pid, target.owner, askLines, capturedAt, knownSess)
+			s.observeVisibleAgyAsk(pid, target.owner, askLines, capturedAt, capturedRev, knownSess)
 		}
 		if len(snapshot.regular) > 0 || len(snapshot.jobs) > 0 {
 			s.deferMailForPane(pid, target.owner)

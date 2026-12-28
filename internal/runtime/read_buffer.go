@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	uv "github.com/charmbracelet/ultraviolet"
@@ -455,6 +456,21 @@ func (p *Pane) DetectionScreenLines() []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.readLinesLocked("screen_detection", true)
+}
+
+// ReadScreenPromptSnapshot captures visible rows, unwrapped screen lines,
+// expanded detection lines, OutputRevision, and the capture timestamp under a
+// single p.mu lock so screen prompt detection and agy ask observation always
+// read one atomic terminal frame (P1-3).
+func (p *Pane) ReadScreenPromptSnapshot() (visible, screenLines, expandedLines []string, rev uint64, capturedAt time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	capturedAt = time.Now()
+	rev = p.revision.Load()
+	visible = p.readLinesLocked("visible", true)
+	screenLines = p.readLinesLocked("screen_detection", true)
+	expandedLines = p.readLinesLocked("detection", true)
+	return visible, screenLines, expandedLines, rev, capturedAt
 }
 
 func (p *Pane) readLinesLocked(source string, strip bool) []string {

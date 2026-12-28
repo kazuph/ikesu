@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/gob"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -909,4 +911,251 @@ func TestMailWorkerProvisionalHandoffRollbackDoesNotDuplicateStartedSuccess(t *t
 	s.mailAckWG.Wait()
 	s.app.Stop()
 	<-appDone
+}
+
+// Verifies R10 (R9 test gap #1): exercises the REAL production MethodServerLiveHandoff
+// -> transferHandoff failure path (writer paused -> handOffMailWithCarriedLocked ->
+// closing=2 -> final Encode fails -> undoMailHandOffLocked -> closing=0 ->
+// defer ResumeHandoff AFTER undo -> defer mailDelivery.Unlock) with BOTH:
+//   - M1 (started/carried write queued in the paused writer before final Encode)
+//   - M2 (unstarted write hitting errMailHandoffPaused under closing==2,
+//     synchronously confirmed via mailWorkerAfterFinishHook before Encode fails)
+//
+// After rollback, both M1 and M2 are delivered to their PTYs strictly once
+// (0 duplicates, 0 drops) and both IDs are marked delivered in SQLite.
+func TestLiveHandoffFinalSendFailurePreservesStartedAndUnstartedMailOnce(t *testing.T) {
+	if runIsolatedParallel(t) {
+		return
+	}
+	teststate.Lock(t)
+	useTestShellPrompt(t)
+	dir, done := startTestServer(t)
+	defer stopServer(t, dir, done)
+
+	pane1 := firstPaneID(t, dir)
+	waitRead(t, dir, pane1, "ikesu-test-ready")
+
+	var split api.PaneInfoResult
+	apiOK(t, dir, api.MethodPaneSplit, api.PaneSplitParams{TargetPaneID: &pane1, Direction: "right"}, &split)
+	pane2 := split.Pane.PaneID
+	waitRead(t, dir, pane2, "ikesu-test-ready")
+
+	cap1 := filepath.Join(t.TempDir(), "p1-live-rollback")
+	cap2 := filepath.Join(t.TempDir(), "p2-live-rollback")
+	codexCat := agentLink(t, "codex", "/bin/cat")
+	apiOK(t, dir, api.MethodPaneSendText, api.PaneSendTextParams{
+		PaneID: pane1,
+		Text:   "stty raw -echo; printf READY1; exec " + codexCat + " > " + cap1 + "\n",
+	}, nil)
+	apiOK(t, dir, api.MethodPaneSendText, api.PaneSendTextParams{
+		PaneID: pane2,
+		Text:   "stty raw -echo; printf READY2; exec " + codexCat + " > " + cap2 + "\n",
+	}, nil)
+	waitRead(t, dir, pane1, "READY1")
+	waitRead(t, dir, pane2, "READY2")
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Step 1: capture the live *Server pointer via one rolled-back handoff so we
+	// can install deterministic synchronization hooks without adding production hooks.
+	var liveSrv *Server
+	handoffTestAfterRunning = func(s *Server, _ net.Conn) {
+		liveSrv = s
+	}
+	handoffTestBeforeFinal = func(control net.Conn) {
+		_ = control.SetWriteDeadline(time.Now().Add(-time.Second))
+	}
+	resp1 := apiReq(t, dir, api.MethodServerLiveHandoff, api.ServerLiveHandoffParams{ImportExe: &exe})
+	handoffTestAfterRunning, handoffTestBeforeFinal = nil, nil
+	if resp1.Err == nil {
+		t.Fatal("probe handoff unexpectedly succeeded")
+	}
+	if liveSrv == nil {
+		t.Fatal("failed to capture live server reference")
+	}
+	p1 := liveSrv.sup.Get(1)
+	p2 := liveSrv.sup.Get(2)
+	if p1 == nil || p2 == nil {
+		t.Fatalf("expected panes 1 and 2, got p1=%v p2=%v", p1, p2)
+	}
+	waitForegroundAgent(t, p1, "codex")
+	waitForegroundAgent(t, p2, "codex")
+	// Clear the 10s external-input quiet window caused by setup MethodPaneSendText.
+	liveSrv.sup.RestoreMailInputTimes(map[int]int64{1: 1, 2: 1})
+	liveSrv.app.Do(func() {
+		liveSrv.app.SetReported(1, "codex", "idle")
+		liveSrv.app.SetReported(2, "codex", "idle")
+	})
+
+	// Step 2: stage M2 (unstarted control) via real MethodMsgSend and pause it
+	// inside deliverMailWriteWithStart right before the closing==2 check.
+	m2Entered := make(chan struct{}, 1)
+	m2Release := make(chan struct{})
+	m2Woke := make(chan struct{})
+	m2Paused := make(chan struct{}, 1)
+	var m2ID int64
+	var m2IDMu sync.Mutex
+	var firstM2Check = true
+
+	liveSrv.mailDeliverBeforeCheck = func(_ context.Context, w mailWrite) error {
+		if w.pane == 2 && firstM2Check {
+			firstM2Check = false
+			m2IDMu.Lock()
+			m2ID = w.msgID
+			m2IDMu.Unlock()
+			select {
+			case m2Entered <- struct{}{}:
+			default:
+			}
+			<-m2Release
+			close(m2Woke)
+		}
+		return nil
+	}
+	liveSrv.mailWorkerAfterFinishHook = func(w mailWrite, removed bool, err error) {
+		m2IDMu.Lock()
+		wantID := m2ID
+		m2IDMu.Unlock()
+		if wantID != 0 && w.msgID == wantID && !removed && errors.Is(err, errMailHandoffPaused) {
+			select {
+			case m2Paused <- struct{}{}:
+			default:
+			}
+		}
+	}
+	defer func() {
+		handoffTestAfterRunning = nil
+		handoffTestBeforeFinal = nil
+	}()
+
+	var sendRes api.MsgSendResult
+	apiOK(t, dir, api.MethodMsgSend, api.MsgSendParams{
+		Room: "default", FromAgent: "sender", To: pane2, Body: "unstarted-m2",
+	}, &sendRes)
+	if len(sendRes.Messages) != 1 {
+		t.Fatalf("unexpected MsgSendResult: %+v", sendRes)
+	}
+	m2MsgID := sendRes.Messages[0].ID
+	select {
+	case <-m2Entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for unstarted M2 to enter deliverMailWriteWithStart")
+	}
+
+	// Step 3: run the REAL production MethodServerLiveHandoff where:
+	//   - handoffTestAfterRunning (writer paused, mailDelivery held, closing==0)
+	//     registers M1 as an accepted/carried write in p1's paused writer;
+	//   - handoffTestBeforeFinal (AFTER production handOffMailWithCarriedLocked
+	//     and closing.Swap(2), writer STILL paused) releases M2 and synchronously
+	//     waits for mailWorker to keep M2 with errMailHandoffPaused, then forces
+	//     the final Encode to fail so production runs undoMailHandOffLocked ->
+	//     closing=0 -> defer ResumeHandoff() (AFTER undo) -> defer Unlock.
+	var m1MsgID int64
+	var stageErr error
+	handoffTestAfterRunning = func(s *Server, _ net.Conn) {
+		store, err := s.db()
+		if err != nil {
+			stageErr = err
+			return
+		}
+		m1, err := store.InsertPaneMessage("default", "", "sender", pane1, "started-m1", nil, false, s.app.State().PaneGeneration(1))
+		if err != nil {
+			stageErr = err
+			return
+		}
+		m1MsgID = m1.ID
+		w1 := mailWrite{pane: 1, owner: p1, payload: []byte("started-m1\r"), msgID: m1.ID}
+		done1, err := p1.WriteMail(w1.payload)
+		if err != nil {
+			stageErr = err
+			return
+		}
+		s.mailMu.Lock()
+		s.mailInFlight[m1.ID] = true
+		s.mailMu.Unlock()
+		u1 := s.trackUnackedMailWithDone(w1, done1)
+		s.mailAckWG.Add(1)
+		go func() {
+			defer s.mailAckWG.Done()
+			cerr := <-done1
+			u1.resolve(cerr)
+			s.completeMailWrite(w1, cerr, u1)
+		}()
+	}
+	var sawClosing2 bool
+	handoffTestBeforeFinal = func(control net.Conn) {
+		sawClosing2 = liveSrv.closing.Load() == 2
+		// Release M2 while closing==2 is active so deliverMailWriteWithStart
+		// returns errMailHandoffPaused, then expire the final Encode deadline
+		// immediately so production runs undo -> closing=0 -> ResumeHandoff ->
+		// mailDelivery.Unlock without stalling mailWorker's tick on mailDelivery.
+		close(m2Release)
+		<-m2Woke
+		_ = control.SetWriteDeadline(time.Now().Add(-time.Second))
+	}
+
+	resp2 := apiReq(t, dir, api.MethodServerLiveHandoff, api.ServerLiveHandoffParams{ImportExe: &exe})
+	if resp2.Err == nil {
+		t.Fatal("live handoff succeeded despite expired final send deadline")
+	}
+	if stageErr != nil {
+		t.Fatalf("staging M1 failed: %v", stageErr)
+	}
+	if !sawClosing2 {
+		t.Fatal("closing was not 2 at handoffTestBeforeFinal")
+	}
+	// Deterministically confirm mailWorker consumed M2's errMailHandoffPaused
+	// result with removed==false (retaining M2 at head of pending[2]).
+	select {
+	case <-m2Paused:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for mailWorker to consume M2 errMailHandoffPaused")
+	}
+
+	// Both M1 (started/carried) and M2 (unstarted/paused) must be delivered to
+	// their PTYs exactly once and marked delivered in SQLite.
+	store, err := liveSrv.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitPromptCondition(t, func() bool {
+		b1, _ := os.ReadFile(cap1)
+		b2, _ := os.ReadFile(cap2)
+		return string(b1) == "started-m1\r" && string(b2) == "unstarted-m2\r" &&
+			!queuedIDs(t, store, pane1)[m1MsgID] && !queuedIDs(t, store, pane2)[m2MsgID]
+	})
+	// Wait past a full mailWorker tick to confirm zero duplicate deliveries.
+	time.Sleep(jobActiveRefresh + 250*time.Millisecond)
+
+	b1, err := os.ReadFile(cap1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b2, err := os.ReadFile(cap2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b1) != "started-m1\r" {
+		t.Fatalf("M1 (started) PTY output = %q, want exactly one started-m1\\r", b1)
+	}
+	if string(b2) != "unstarted-m2\r" {
+		t.Fatalf("M2 (unstarted) PTY output = %q, want exactly one unstarted-m2\\r", b2)
+	}
+	hist, err := store.History("default", nil, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[int64]dispatch.Message{}
+	for _, m := range hist {
+		byID[m.ID] = m
+	}
+	for _, id := range []int64{m1MsgID, m2MsgID} {
+		m, ok := byID[id]
+		if !ok || m.DeliveredAt == nil || *m.DeliveredAt == "" {
+			t.Fatalf("message id %d not marked delivered after rollback: %+v", id, m)
+		}
+	}
 }

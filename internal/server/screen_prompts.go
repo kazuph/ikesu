@@ -95,45 +95,39 @@ func (s *Server) screenAgentKind(pid int, detected string) string {
 }
 
 func (s *Server) readScreenPrompt(pid int) *screenprompt.Prompt {
-	prompt, _, _ := s.readScreenPromptObserved(pid)
+	prompt, _, _, _, _ := s.readScreenPromptObserved(pid)
 	return prompt
 }
 
-// readScreenPromptObserved reads the pane's screen lines once, capturing
-// time.Now() immediately BEFORE reading so agy ask observation in
-// screenPromptHub.scan never re-reads the screen or loses a fast Esc (P1-1/P1-4).
-func (s *Server) readScreenPromptObserved(pid int) (*screenprompt.Prompt, []string, time.Time) {
+// readScreenPromptObserved reads visible, screenLines, expandedLines,
+// OutputRevision, and capturedAt under ONE pane.mu lock via
+// ReadScreenPromptSnapshot so screen prompt parsing and agy ask observation
+// never diverge across interleaved Esc or redraws (P1-3).
+func (s *Server) readScreenPromptObserved(pid int) (*screenprompt.Prompt, []string, []string, uint64, time.Time) {
 	p := s.sup.Get(pid)
 	if p == nil || p.Snapshot().Dead {
-		return nil, nil, time.Time{}
+		return nil, nil, nil, 0, time.Time{}
 	}
 	agent := s.screenPromptAgent(pid, p.Snapshot())
 	textID := ""
 	if w := s.screenPrompts.watches[pid]; w != nil && w.editingText {
 		textID = w.prompt.TextID
 	}
-	capturedAt := time.Now()
-	visible, _ := p.ReadLines("visible", true)
-	screenLines := p.DetectionScreenLines()
+	visible, screenLines, expandedLines, rev, capturedAt := p.ReadScreenPromptSnapshot()
 	var agyObsLines []string
-	if agent == "agy" && agyLinesHaveAsk(screenLines) {
-		agyObsLines = screenLines
+	if agent == "agy" {
+		if agyLinesHaveAsk(screenLines) {
+			agyObsLines = screenLines
+		} else if agyLinesHaveAsk(expandedLines) {
+			agyObsLines = expandedLines
+		}
 	}
 	current := screenprompt.ParseWithTextID(agent, screenLines, textID)
 	if w := s.screenPrompts.watches[pid]; w != nil && w.prompt != nil && w.prompt.CodexQuestion && current == nil {
-		return nil, agyObsLines, capturedAt
+		return nil, agyObsLines, screenLines, rev, capturedAt
 	}
 	if !screenprompt.HasOptionRows(visible) {
-		if agent == "agy" && len(agyObsLines) == 0 {
-			if detLines := p.DetectionLines(); agyLinesHaveAsk(detLines) {
-				agyObsLines = detLines
-			}
-		}
-		return nil, agyObsLines, capturedAt
-	}
-	expandedLines := p.DetectionLines()
-	if agent == "agy" && len(agyObsLines) == 0 && agyLinesHaveAsk(expandedLines) {
-		agyObsLines = expandedLines
+		return nil, agyObsLines, screenLines, rev, capturedAt
 	}
 	expanded := screenprompt.ParseWithTextID(agent, expandedLines, textID)
 	if agent == "claude" {
@@ -146,10 +140,10 @@ func (s *Server) readScreenPromptObserved(pid int) (*screenprompt.Prompt, []stri
 		}
 	}
 	if current != nil && current.MCPServer != "" {
-		return current, agyObsLines, capturedAt
+		return current, agyObsLines, screenLines, rev, capturedAt
 	}
 	if expanded != nil && expanded.MCPServer != "" {
-		return nil, agyObsLines, capturedAt
+		return nil, agyObsLines, screenLines, rev, capturedAt
 	}
 	if agent == "claude" && current != nil && !current.AskTabs && expanded != nil && expanded.AskTabs && sameClaudeAsk(current, expanded) {
 		// A tall question of several scrolled its tab bar above the visible
@@ -159,7 +153,7 @@ func (s *Server) readScreenPromptObserved(pid int) (*screenprompt.Prompt, []stri
 	}
 	footer := strings.ToLower(strings.Join(visible, " "))
 	if expanded != nil && expanded.Params.Kind == "tool_permission" && (current != nil && current.Params.Kind == "tool_permission" || current == nil && strings.Contains(footer, "esc") && strings.Contains(footer, "cancel")) {
-		return expanded, agyObsLines, capturedAt
+		return expanded, agyObsLines, screenLines, rev, capturedAt
 	}
 	if agent == "agy" {
 		// Current cursor position must come strictly from visible viewport rows;
@@ -168,16 +162,16 @@ func (s *Server) readScreenPromptObserved(pid int) (*screenprompt.Prompt, []stri
 		if current != nil {
 			if expanded != nil && expanded.AgyQuestion && current.Truncated && !expanded.Truncated && expanded.TextOpen == current.TextOpen && len(expanded.Items) == len(current.Items) && (strings.Contains(footer, "↑/↓ navigate") || expanded.TextOpen && strings.Contains(footer, "esc back")) {
 				expanded.Cursor = current.Cursor
-				return expanded, agyObsLines, capturedAt
+				return expanded, agyObsLines, screenLines, rev, capturedAt
 			}
-			return current, agyObsLines, capturedAt
+			return current, agyObsLines, screenLines, rev, capturedAt
 		}
 		if strings.Contains(footer, "↑/↓ navigate") || strings.Contains(footer, "esc back") {
-			return screenprompt.ParseAgyTranscriptCandidate(screenLines), agyObsLines, capturedAt
+			return screenprompt.ParseAgyTranscriptCandidate(screenLines), agyObsLines, screenLines, rev, capturedAt
 		}
-		return nil, agyObsLines, capturedAt
+		return nil, agyObsLines, screenLines, rev, capturedAt
 	}
-	return current, agyObsLines, capturedAt
+	return current, agyObsLines, screenLines, rev, capturedAt
 }
 
 func (s *Server) hasScreenOptions(pid int) bool {
@@ -256,22 +250,23 @@ func (h *screenPromptHub) scan(s *Server) {
 		}
 		if w == nil && s.app.PaneAgentStatusKey(pid) != "blocked" {
 			if pane := s.sup.Get(pid); pane != nil && !pane.Snapshot().Dead && s.screenPromptAgent(pid, pane.Snapshot()) == "agy" {
-				if askLines, capturedAt, ok := agyScreenHasAskLines(pane); ok {
-					s.observeVisibleAgyAsk(pid, pane, askLines, capturedAt, s.knownAgySessionOnLoop(pid))
-				} else {
+				askLines, screenLines, capturedAt, capturedRev, ok := agyScreenAskSnapshot(pane)
+				if ok {
+					s.observeVisibleAgyAsk(pid, pane, askLines, capturedAt, capturedRev, s.knownAgySessionOnLoop(pid))
+				} else if agyScreenLinesClearlyNonAsk(screenLines) {
 					s.noteAgyAskCleared(pid)
 				}
 			}
 			continue
 		}
-		p, agyObsLines, agyObsAt := s.readScreenPromptObserved(pid)
+		p, agyObsLines, agyScreenLines, agyObsRev, agyObsAt := s.readScreenPromptObserved(pid)
 		if s.agyAfterReadPromptHook != nil {
 			s.agyAfterReadPromptHook()
 		}
 		if pane := s.sup.Get(pid); pane != nil && !pane.Snapshot().Dead && s.screenPromptAgent(pid, pane.Snapshot()) == "agy" {
 			if len(agyObsLines) > 0 {
-				s.observeVisibleAgyAsk(pid, pane, agyObsLines, agyObsAt, s.knownAgySessionOnLoop(pid))
-			} else if p == nil || !p.AgyQuestion {
+				s.observeVisibleAgyAsk(pid, pane, agyObsLines, agyObsAt, agyObsRev, s.knownAgySessionOnLoop(pid))
+			} else if (w == nil || w.resolved || w.prompt == nil || !w.prompt.AgyQuestion) && (p == nil || !p.AgyQuestion) && agyScreenLinesClearlyNonAsk(agyScreenLines) {
 				s.noteAgyAskCleared(pid)
 			}
 		}

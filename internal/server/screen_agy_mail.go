@@ -22,6 +22,11 @@ var agyMultiHeaderRe = regexp.MustCompile(`^Question ([1-9][0-9]*)/([1-9][0-9]*)
 // Matches check-first multi-select rows such as "> [ ] 1. Web" or "  [✓] 2. API".
 var agyMultiCheckFirstRow = regexp.MustCompile(`^(?:[ \t]+|[ \t]*[>❯›▶▸][ \t]+)\[[^\[\]]+\][ \t]+([1-9][0-9]*)\.[ \t]+(.+)$`)
 
+// Matches standalone overflow/truncation rows (never numbered options or
+// ordinary wrapped English sentences) indicating more options may be clipped
+// below the viewport (P1-5).
+var agyMultiTruncationRowRe = regexp.MustCompile(`(?i)^(?:\.{3,}|…|[↓▼▾].*|(?:[0-9]+[ \t]+)?more(?:[ \t]+options?)?(?:\.{3,}|…)?)$`)
+
 type agyMailPaneState struct {
 	mu            sync.Mutex
 	cache         session.AgyQuestionCache
@@ -33,18 +38,23 @@ type agyMailPaneState struct {
 	// Lightweight memory-only mutex used by observeVisibleAgyAsk and
 	// noteAgyAskCleared so the app loop never blocks on slow st.mu
 	// transcript/FD I/O. Strict one-way lock order: st.mu -> st.recMu.
-	recMu              sync.Mutex
-	screenAskActive    bool
-	screenAskEpisode   uint64
-	screenAskFirstAt   time.Time
-	screenAskSess      string
-	recRecordedEpisode uint64
-	recRunning         bool
-	recHasPending      bool
-	recPendingLines    []string
-	recPendingEpisode  uint64
-	recPendingFirstAt  time.Time
-	recPendingSess     string
+	recMu                sync.Mutex
+	screenAskActive      bool
+	screenAskEpisode     uint64
+	screenAskFirstAt     time.Time
+	screenAskRev         uint64
+	screenAskSess        string
+	screenAskSessFirstAt time.Time
+	recRecordedEpisode   uint64
+	recRecordedSess      string
+	recRecordedRev       uint64
+	recRunning           bool
+	recHasPending        bool
+	recPendingLines      []string
+	recPendingEpisode    uint64
+	recPendingFirstAt    time.Time
+	recPendingRev        uint64
+	recPendingSess       string
 }
 
 func (s *Server) mailAgyState(pid int) *agyMailPaneState {
@@ -71,44 +81,62 @@ func agyLinesHaveAsk(lines []string) bool {
 	if agyview.HasCurrentFooter(lines) || screenprompt.Parse("agy", lines) != nil || screenprompt.ParseAgyTranscriptCandidate(lines) != nil {
 		return true
 	}
-	// Multi-select agy questions are excluded from decision prompts but still
-	// consume Enter if mail is typed into them.
+	// Multi-select agy questions and narrow Write-in editors whose numbered
+	// options scrolled out of view still consume Enter if mail is typed into
+	// them and must not clear the active ask episode (P1-2).
 	for i := len(lines) - 1; i >= 0; i-- {
 		t := strings.TrimSpace(lines[i])
-		if strings.Contains(t, "↑/↓ Navigate") && strings.Contains(t, "Toggle") && strings.Contains(t, "esc Skip") {
+		if (strings.Contains(t, "↑/↓ Navigate") && strings.Contains(t, "Toggle") && strings.Contains(t, "esc Skip")) ||
+			((strings.Contains(t, "enter Submit") || strings.Contains(t, "enter Next")) && strings.Contains(t, "esc Back")) {
 			return agyview.Tail(lines[i+1:])
 		}
 	}
 	return false
 }
 
-// agyScreenHasAskLines captures time.Now() immediately BEFORE reading screen
-// lines so any transcript step written after reading starts has
-// CreatedAt > capturedAt (P1-1), and returns the exact lines slice that matched.
-func agyScreenHasAskLines(pane *runtime.Pane) ([]string, time.Time, bool) {
+// agyScreenAskSnapshot captures screenLines, expandedLines, OutputRevision,
+// and capturedAt under ONE pane.mu lock via ReadScreenPromptSnapshot (P1-3).
+func agyScreenAskSnapshot(pane *runtime.Pane) (askLines, screenLines []string, capturedAt time.Time, rev uint64, hasAsk bool) {
 	if pane == nil || pane.Snapshot().Dead {
-		return nil, time.Time{}, false
+		return nil, nil, time.Time{}, 0, false
 	}
-	capturedAt := time.Now()
-	screenLines := pane.DetectionScreenLines()
+	_, screenLines, expandedLines, rev, capturedAt := pane.ReadScreenPromptSnapshot()
 	if agyLinesHaveAsk(screenLines) {
-		return screenLines, capturedAt, true
+		return screenLines, screenLines, capturedAt, rev, true
 	}
-	detLines := pane.DetectionLines()
-	if agyLinesHaveAsk(detLines) {
-		return detLines, capturedAt, true
+	if agyLinesHaveAsk(expandedLines) {
+		return expandedLines, screenLines, capturedAt, rev, true
 	}
-	return nil, time.Time{}, false
+	return nil, screenLines, capturedAt, rev, false
 }
 
-// agyScreenIsStrictlyIdle returns true only when agy's idle prompt is detected
-// AND the screen ends cleanly at "? for shortcuts..." (with optional quota rows
-// only, no subsequent prompt/question lines beginning below it).
-func agyScreenIsStrictlyIdle(pane *runtime.Pane) bool {
-	if pane == nil || pane.Snapshot().Dead {
+// agyScreenHasAskLines captures the exact matching ask lines, pre-read
+// capturedAt, and OutputRevision under a single pane.mu lock (P1-1 / P1-3).
+func agyScreenHasAskLines(pane *runtime.Pane) ([]string, time.Time, uint64, bool) {
+	askLines, _, capturedAt, rev, ok := agyScreenAskSnapshot(pane)
+	return askLines, capturedAt, rev, ok
+}
+
+// agyScreenLinesClearlyNonAsk reports whether screenLines unambiguously show a
+// non-ask state (strict idle prompt or active working state without any ask /
+// Write-in footer), so partial redraws or Write-in frames never clear an
+// active ask episode (P1-2).
+func agyScreenLinesClearlyNonAsk(screenLines []string) bool {
+	if len(screenLines) == 0 || agyLinesHaveAsk(screenLines) {
 		return false
 	}
-	screen := pane.ScreenText()
+	screen := strings.Join(screenLines, "\n")
+	if strings.Contains(screen, "Your answer:") {
+		return false
+	}
+	if agyTextIsStrictlyIdle(screen) {
+		return true
+	}
+	d := detect.Detect("agy", detect.Input{Screen: screen})
+	return d.State == detect.Working
+}
+
+func agyTextIsStrictlyIdle(screen string) bool {
 	d := detect.Detect("agy", detect.Input{Screen: screen})
 	if d.State != detect.Idle || !d.VisibleIdle {
 		return false
@@ -134,6 +162,16 @@ func agyScreenIsStrictlyIdle(pane *runtime.Pane) bool {
 	return agyview.Tail(tail)
 }
 
+// agyScreenIsStrictlyIdle returns true only when agy's idle prompt is detected
+// AND the screen ends cleanly at "? for shortcuts..." (with optional quota rows
+// only, no subsequent prompt/question lines beginning below it).
+func agyScreenIsStrictlyIdle(pane *runtime.Pane) bool {
+	if pane == nil || pane.Snapshot().Dead {
+		return false
+	}
+	return agyTextIsStrictlyIdle(pane.ScreenText())
+}
+
 func isAgyMailTarget(pane *runtime.Pane) bool {
 	if pane == nil || pane.Snapshot().Dead {
 		return false
@@ -153,25 +191,28 @@ func (s *Server) knownAgySessionOnLoop(pid int) string {
 // agyMailBlockedOnLoop checks in-memory state on the app loop (zero file I/O)
 // to hold mail/nudges whenever an agy pane has an active ask watch or visible
 // ask screen. When a visible ask screen is detected, it returns the exact lines
-// slice, pre-read capture timestamp, and known in-memory agy session ID; when
-// no visible ask is present it marks the screen ask episode cleared (without
-// clobbering any pending record slot) so a later real redraw opens a fresh
-// episode (P1-1 / P1-2 / P1-4).
-func (s *Server) agyMailBlockedOnLoop(pid int, pane *runtime.Pane) (bool, []string, time.Time, string) {
+// slice, pre-read capture timestamp, OutputRevision, and known in-memory agy
+// session ID. It clears the active ask episode ONLY when no unresolved
+// AgyQuestion watch exists and the screen unambiguously shows a non-ask state
+// (P1-2 / P1-3).
+func (s *Server) agyMailBlockedOnLoop(pid int, pane *runtime.Pane) (bool, []string, time.Time, uint64, string) {
 	if pane == nil || pane.Snapshot().Dead {
-		return false, nil, time.Time{}, ""
+		return false, nil, time.Time{}, 0, ""
 	}
 	if s.screenPromptAgent(pid, pane.Snapshot()) != "agy" {
-		return false, nil, time.Time{}, ""
+		return false, nil, time.Time{}, 0, ""
 	}
-	if askLines, capturedAt, ok := agyScreenHasAskLines(pane); ok {
-		return true, askLines, capturedAt, s.knownAgySessionOnLoop(pid)
+	askLines, screenLines, capturedAt, rev, ok := agyScreenAskSnapshot(pane)
+	if ok {
+		return true, askLines, capturedAt, rev, s.knownAgySessionOnLoop(pid)
 	}
-	s.noteAgyAskCleared(pid)
 	if w := s.screenPrompts.watches[pid]; w != nil && !w.resolved && w.prompt != nil && w.prompt.AgyQuestion {
-		return true, nil, time.Time{}, ""
+		return true, nil, time.Time{}, 0, ""
 	}
-	return false, nil, time.Time{}, ""
+	if agyScreenLinesClearlyNonAsk(screenLines) {
+		s.noteAgyAskCleared(pid)
+	}
+	return false, nil, time.Time{}, 0, ""
 }
 
 // noteAgyAskCleared marks that no agy ask is currently visible on pid's screen.
@@ -187,23 +228,24 @@ func (s *Server) noteAgyAskCleared(pid int) {
 	}
 	st.recMu.Lock()
 	st.screenAskActive = false
+	st.screenAskSessFirstAt = time.Time{}
 	st.recMu.Unlock()
 }
 
 // observeVisibleAgyAsk is the single entry point for recording visible agy ask
-// episodes across mail, decision scanning, and pre-write guards (P1-1/P1-2/P1-4).
+// episodes across mail, decision scanning, and pre-write guards (P1-1..P1-4).
 // It acquires ONLY the lightweight memory-only recMu (zero I/O, never st.mu):
 //   - A new episode (episode++, firstAt=capturedAt) starts ONLY on a non-ask ->
 //     ask transition (!st.screenAskActive).
-//   - While st.screenAskActive stays true (continuous ask display without any
-//     intervening non-ask screen), viewport clipping, Write-in open/close,
-//     checkbox toggles, scrolling, cursor movement, and unrelated OSC output
-//     NEVER advance screenAskEpisode or screenAskFirstAt (P1-2).
-//   - If a conversation switch is known while screenAskActive stayed true
-//     (capturedSess != "" && st.screenAskSess != "" && capturedSess != st.screenAskSess),
-//     it is not skipped by recRecordedEpisode and passes capturedAt (never a
-//     fresh time.Now()) to the async recorder for strict live FD/CreatedAt check.
-func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []string, capturedAt time.Time, capturedSess string) {
+//   - While st.screenAskActive stays true, viewport clipping, Write-in
+//     open/close, checkbox toggles, scrolling, cursor movement, and unrelated
+//     OSC output NEVER advance screenAskEpisode or screenAskFirstAt (P1-2).
+//   - Recorded completion is tracked by (recRecordedSess, recRecordedEpisode)
+//     so a failed first recording in a switched conversation B can still retry
+//     using B's fixed screenAskSessFirstAt (never advancing to time.Now()),
+//     while an unchanged OutputRevision (capturedRev == priorRev) refuses to
+//     misattribute A's lingering screen to B (P1-4).
+func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []string, capturedAt time.Time, capturedRev uint64, capturedSess string) {
 	if pane == nil || pane.Snapshot().Dead || len(lines) == 0 || !agyLinesHaveAsk(lines) {
 		return
 	}
@@ -213,31 +255,68 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 	snap := append([]string(nil), lines...)
 	st := s.mailAgyState(pid)
 	st.recMu.Lock()
-	sessionChanged := false
+	var episode uint64
+	var firstAt time.Time
 	if !st.screenAskActive {
 		st.screenAskActive = true
 		st.screenAskEpisode++
 		st.screenAskFirstAt = capturedAt
+		st.screenAskRev = capturedRev
 		st.screenAskSess = capturedSess
-	} else if capturedSess != "" {
-		if st.screenAskSess == "" {
-			st.screenAskSess = capturedSess
-		} else if capturedSess != st.screenAskSess {
-			sessionChanged = true
-			st.screenAskSess = capturedSess
+		st.screenAskSessFirstAt = time.Time{}
+		episode = st.screenAskEpisode
+		firstAt = st.screenAskFirstAt
+	} else {
+		episode = st.screenAskEpisode
+		// Already recorded for this exact (episode, session): skip without
+		// starting another async recorder, while advancing recRecordedRev when
+		// the same session redraws its own ask (e.g. cursor movement) so a
+		// later session switch without redraw still sees a stale revision.
+		if st.recRecordedEpisode == episode && st.recRecordedSess != "" &&
+			(capturedSess == "" || st.recRecordedSess == capturedSess) {
+			if capturedSess == st.recRecordedSess && capturedRev > st.recRecordedRev {
+				st.recRecordedRev = capturedRev
+			}
+			st.recMu.Unlock()
+			return
 		}
-	}
-	episode := st.screenAskEpisode
-	firstAt := st.screenAskFirstAt
-	if sessionChanged {
-		firstAt = capturedAt
-	} else if st.recRecordedEpisode == episode {
-		st.recMu.Unlock()
-		return
+		priorSess := st.recRecordedSess
+		priorRev := st.recRecordedRev
+		if priorSess == "" {
+			priorSess = st.screenAskSess
+			priorRev = st.screenAskRev
+		}
+		if capturedSess != "" && priorSess != "" && capturedSess != priorSess {
+			// Conversation switched without an intervening non-ask screen:
+			// require an actual screen redraw (capturedRev != priorRev) so
+			// conversation A's lingering frame cannot record B's unseen ask,
+			// and pin B's firstAt so retries never drift forward (P1-4).
+			if capturedRev == priorRev {
+				st.recMu.Unlock()
+				return
+			}
+			if st.screenAskSess != capturedSess || st.screenAskSessFirstAt.IsZero() {
+				st.screenAskSess = capturedSess
+				st.screenAskSessFirstAt = capturedAt
+			}
+			firstAt = st.screenAskSessFirstAt
+		} else {
+			if st.screenAskSess == "" && capturedSess != "" {
+				st.screenAskSess = capturedSess
+			}
+			if capturedSess != "" && capturedSess == st.screenAskSess && capturedRev > st.screenAskRev {
+				st.screenAskRev = capturedRev
+			}
+			firstAt = st.screenAskFirstAt
+			if !st.screenAskSessFirstAt.IsZero() {
+				firstAt = st.screenAskSessFirstAt
+			}
+		}
 	}
 	st.recPendingLines = snap
 	st.recPendingEpisode = episode
 	st.recPendingFirstAt = firstAt
+	st.recPendingRev = capturedRev
 	st.recPendingSess = capturedSess
 	st.recHasPending = true
 	if st.recRunning {
@@ -257,17 +336,36 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			curLines := st.recPendingLines
 			curEpisode := st.recPendingEpisode
 			curFirstAt := st.recPendingFirstAt
+			curRev := st.recPendingRev
 			curSess := st.recPendingSess
 			st.recPendingLines = nil
 			st.recPendingEpisode = 0
 			st.recPendingFirstAt = time.Time{}
+			st.recPendingRev = 0
 			st.recPendingSess = ""
 			st.recHasPending = false
 			st.recMu.Unlock()
 
-			s.recordVisibleAgyAskFromLines(pid, pane, curLines, curEpisode, curFirstAt, curSess)
+			s.recordVisibleAgyAskFromLines(pid, pane, curLines, curEpisode, curFirstAt, curRev, curSess)
 		}
 	}()
+}
+
+// agyVisibleScreenMatchesAnyQuestion reports whether lines match AT LEAST ONE
+// question in questions (unlike agyVisibleScreenMatchesPendingLines, whose
+// chooseAgyQuestion returns nil when 2+ questions match). Used to reject
+// created_at-omitted GENERIC appends whenever any earlier question in the
+// transcript is indistinguishable from lines (P1-1).
+func agyVisibleScreenMatchesAnyQuestion(lines []string, questions []session.AgyQuestion) bool {
+	if len(lines) == 0 || len(questions) == 0 {
+		return false
+	}
+	for i := range questions {
+		if agyVisibleScreenMatchesPendingLines(lines, questions[i:i+1]) {
+			return true
+		}
+	}
+	return false
 }
 
 // agyVisibleScreenMatchesPendingLines confirms that the captured visible agy
@@ -362,17 +460,12 @@ func parseMultiSelectOptionRow(line string) (int, string, bool) {
 }
 
 // isMultiSelectTruncationRow reports whether a trimmed non-option line is a
-// standalone overflow/truncation indicator (e.g. "...", "…", "↓ 2 more")
-// meaning additional options may be clipped below the viewport (P1-5).
+// standalone overflow/truncation indicator (e.g. "...", "…", "↓ 2 more",
+// "more", "more...") meaning additional options may be clipped below the
+// viewport (P1-5). Callers MUST check parseMultiSelectOptionRow first so valid
+// options like "3. [ ] Learn more" are never treated as truncation indicators.
 func isMultiSelectTruncationRow(trim string) bool {
-	if trim == "" {
-		return false
-	}
-	if trim == "..." || trim == "…" || strings.HasPrefix(trim, "↓") || strings.HasPrefix(trim, "▼") || strings.HasPrefix(trim, "▾") {
-		return true
-	}
-	lower := strings.ToLower(trim)
-	return strings.HasSuffix(lower, " more") || strings.HasSuffix(lower, " more...") || strings.HasSuffix(lower, " more…") || strings.Contains(lower, "more options")
+	return trim != "" && agyMultiTruncationRowRe.MatchString(trim)
 }
 
 // matchMultiSelectAgyBlock extracts ONLY the current multi-select question
@@ -400,7 +493,10 @@ func matchMultiSelectAgyBlock(lines []string, questions []session.AgyQuestion) b
 	for optEnd >= 0 && strings.TrimSpace(lines[optEnd]) == "" {
 		optEnd--
 	}
-	if optEnd < 0 || isMultiSelectTruncationRow(strings.TrimSpace(lines[optEnd])) {
+	if optEnd < 0 {
+		return false
+	}
+	if _, _, isOpt := parseMultiSelectOptionRow(lines[optEnd]); !isOpt && isMultiSelectTruncationRow(strings.TrimSpace(lines[optEnd])) {
 		return false
 	}
 	type optEntry struct {
@@ -550,7 +646,7 @@ func matchMultiSelectAgyBlock(lines []string, questions []session.AgyQuestion) b
 //   - Session check (P1-2(b)): only mismatches against capturedSess (if known)
 //     are rejected, never blocking a new conversation B's first question merely
 //     because lastSessionID was A.
-func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapLines []string, episode uint64, firstAt time.Time, capturedSess string) {
+func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapLines []string, episode uint64, firstAt time.Time, capturedRev uint64, capturedSess string) {
 	if pane == nil || pane.Snapshot().Dead || !agyLinesHaveAsk(snapLines) {
 		return
 	}
@@ -582,11 +678,10 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 			}
 		} else if snapInfo != nil && snapInfo.ModTime().After(firstAt) {
 			// created_at omitted: allow ONLY when trailing record is GENERIC AND
-			// no earlier ask_question in the transcript can match snapLines
-			// (preventing indistinguishable prior/new questions like "保存しますか"
-			// vs "保存しますか？", P1-3), OR cache already observed this exact step
-			// before firstAt.
-			sameStepGenericAppend := meta.LastNonEmptyType == "GENERIC" && !agyVisibleScreenMatchesPendingLines(snapLines, meta.PriorQuestions)
+			// NO earlier ask_question in the transcript can match snapLines
+			// (including 2+ prior matches, P1-1), OR cache already observed this
+			// exact step before firstAt.
+			sameStepGenericAppend := meta.LastNonEmptyType == "GENERIC" && !agyVisibleScreenMatchesAnyQuestion(snapLines, meta.PriorQuestions)
 			alreadyObservedBefore := !meta.FirstObservedAt.IsZero() && !meta.FirstObservedAt.After(firstAt)
 			if !sameStepGenericAppend && !alreadyObservedBefore {
 				return
@@ -608,7 +703,14 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 	if episode != 0 {
 		// Strict one-way lock order: st.mu -> st.recMu.
 		st.recMu.Lock()
+		if st.recRecordedEpisode != episode || st.recRecordedSess != sessionID || capturedRev > st.recRecordedRev {
+			st.recRecordedRev = capturedRev
+		}
 		st.recRecordedEpisode = episode
+		st.recRecordedSess = sessionID
+		if st.screenAskActive && st.screenAskEpisode == episode && st.screenAskSess == "" {
+			st.screenAskSess = sessionID
+		}
 		st.recMu.Unlock()
 	}
 }
@@ -623,13 +725,15 @@ func (s *Server) agyAskBlockingDeliveryBound(pid int, pane *runtime.Pane, expect
 	if !isAgyMailTarget(pane) {
 		return "", true
 	}
-	revBefore := pane.OutputRevision()
-	if askLines, capturedAt, ok := agyScreenHasAskLines(pane); ok {
-		s.observeVisibleAgyAsk(pid, pane, askLines, capturedAt, wantSession)
+	askLines, screenLines, capturedAt, revBefore, hasAsk := agyScreenAskSnapshot(pane)
+	if hasAsk {
+		s.observeVisibleAgyAsk(pid, pane, askLines, capturedAt, revBefore, wantSession)
 		return "", true
 	}
-	s.noteAgyAskCleared(pid)
-	strictIdle := agyScreenIsStrictlyIdle(pane)
+	strictIdle := agyTextIsStrictlyIdle(strings.Join(screenLines, "\n"))
+	if strictIdle || agyScreenLinesClearlyNonAsk(screenLines) {
+		s.noteAgyAskCleared(pid)
+	}
 	jobBefore := pane.LiveForegroundJob()
 	if jobBefore.Incomplete {
 		return "", true
@@ -650,8 +754,8 @@ func (s *Server) agyAskBlockingDeliveryBound(pid int, pane *runtime.Pane, expect
 		if enforceSession && wantSession != "" {
 			return "", true
 		}
-		if askLines, capturedAt, hasAsk := agyScreenHasAskLines(pane); hasAsk {
-			s.observeVisibleAgyAsk(pid, pane, askLines, capturedAt, wantSession)
+		if askLines, capturedAt, revNow, hasAsk := agyScreenHasAskLines(pane); hasAsk {
+			s.observeVisibleAgyAsk(pid, pane, askLines, capturedAt, revNow, wantSession)
 			return "", true
 		}
 		if !strictIdle || state != session.AgyPresenceAbsent {
@@ -677,8 +781,8 @@ func (s *Server) agyAskBlockingDeliveryBound(pid int, pane *runtime.Pane, expect
 		if !sameAgentProcessStarts(jobFinal, "agy", expectedPGID, expectedStarts) {
 			return "", true
 		}
-		if askLines, capturedAt, hasAsk := agyScreenHasAskLines(pane); hasAsk {
-			s.observeVisibleAgyAsk(pid, pane, askLines, capturedAt, wantSession)
+		if askLines, capturedAt, revNow, hasAsk := agyScreenHasAskLines(pane); hasAsk {
+			s.observeVisibleAgyAsk(pid, pane, askLines, capturedAt, revNow, wantSession)
 			return "", true
 		}
 		if !isAgyMailTarget(pane) || !agyScreenIsStrictlyIdle(pane) || pane.OutputRevision() != revBefore {
@@ -751,8 +855,8 @@ func (s *Server) agyAskBlockingDeliveryBound(pid int, pane *runtime.Pane, expect
 	if !sameAgentProcessStarts(jobFinal, "agy", expectedPGID, expectedStarts) {
 		return sessionID, true
 	}
-	if askLines, capturedAt, hasAsk := agyScreenHasAskLines(pane); hasAsk {
-		s.observeVisibleAgyAsk(pid, pane, askLines, capturedAt, sessionID)
+	if askLines, capturedAt, revNow, hasAsk := agyScreenHasAskLines(pane); hasAsk {
+		s.observeVisibleAgyAsk(pid, pane, askLines, capturedAt, revNow, sessionID)
 		return sessionID, true
 	}
 	if !isAgyMailTarget(pane) || pane.OutputRevision() != revBefore {
