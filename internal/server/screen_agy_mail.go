@@ -56,6 +56,7 @@ type agyQuestionGroupState struct {
 	gen           uint64
 	overflowed    bool
 	lines         [][]string
+	firstAt       time.Time
 	pinnedFirstAt time.Time
 }
 
@@ -457,6 +458,9 @@ func (st *agyMailPaneState) syncQuestionStateLocked() {
 	if prev := st.questionStates[qid]; prev != nil {
 		prevPinned = prev.pinnedFirstAt
 	}
+	if !prevPinned.IsZero() && !st.pending.firstAt.IsZero() && st.pending.firstAt.Before(prevPinned) {
+		prevPinned = st.pending.firstAt
+	}
 	lines := make([][]string, 0, len(st.pending.constraints))
 	for _, c := range st.pending.constraints {
 		if len(c.lines) > 0 {
@@ -468,6 +472,7 @@ func (st *agyMailPaneState) syncQuestionStateLocked() {
 		gen:           st.pending.gen,
 		overflowed:    st.pending.overflowed,
 		lines:         lines,
+		firstAt:       st.pending.firstAt,
 		pinnedFirstAt: prevPinned,
 	}
 	for len(st.questionStates) > maxAgyQuestionStates {
@@ -566,10 +571,21 @@ func (p *agyPendingObservation) constraintLinesFor(vis agyVisualPrompt) [][]stri
 	return out
 }
 
-// recordEpisodeObsLocked appends a bounded observation entry for the current
-// episode so non-transitive 3-screen transitions (A ~ t1 ~ t2, A !~ t2) can
-// carry over t1's earliest timestamp and constraints onto t2's new questionID
-// across both unrecorded and recorded A paths (R26 P1).
+func agyMinNonZeroTime(a, b time.Time) time.Time {
+	if a.IsZero() {
+		return b
+	}
+	if b.IsZero() || !b.Before(a) {
+		return a
+	}
+	return b
+}
+
+// recordEpisodeObsLocked maintains a bounded rev-ordered observation history
+// for the current episode so non-transitive 3-screen transitions (A ~ t1 ~ t2,
+// A !~ t2) carry over t1's earliest capture timestamp and constraints onto t2's
+// new questionID across both unrecorded and recorded A paths, even under
+// out-of-order capture/registration or 17th-entry overflow (R26 P1 / R27 P1-2,P2).
 func (st *agyMailPaneState) recordEpisodeObsLocked(episode uint64, rev uint64, vis agyVisualPrompt, lines []string, obsAt time.Time) {
 	if episode == 0 || !vis.valid() || len(lines) == 0 {
 		return
@@ -577,37 +593,86 @@ func (st *agyMailPaneState) recordEpisodeObsLocked(episode uint64, rev uint64, v
 	if st.recRecordedEpisode == episode && st.recRecordedSess != "" && rev == st.recRecordedRev {
 		return
 	}
-	if n := len(st.episodeObs); n > 0 && st.episodeObs[n-1].episode == episode {
-		prev := &st.episodeObs[n-1]
+	// Check any existing entry with the same rev across episodeObs (not just
+	// the tail), always retaining the earliest non-zero observedAt (R27 P1-2).
+	for i := len(st.episodeObs) - 1; i >= 0; i-- {
+		e := &st.episodeObs[i]
+		if e.episode != episode {
+			continue
+		}
+		if e.rev != rev {
+			continue
+		}
+		if agyVisualSubsumes(e.visual, vis) {
+			e.observedAt = agyMinNonZeroTime(e.observedAt, obsAt)
+			return
+		}
+		if agyVisualMoreComplete(e.visual, vis) {
+			e.visual = vis
+			e.lines = lines
+			e.observedAt = agyMinNonZeroTime(e.observedAt, obsAt)
+			return
+		}
+	}
+	// Normalize chronological insertion position by ascending rev (and
+	// ascending observedAt for identical rev, R27 P1-2).
+	ins := len(st.episodeObs)
+	for ins > 0 && st.episodeObs[ins-1].episode == episode {
+		prev := st.episodeObs[ins-1]
+		if prev.rev < rev {
+			break
+		}
+		if prev.rev == rev && !obsAt.IsZero() && !prev.observedAt.IsZero() && !obsAt.Before(prev.observedAt) {
+			break
+		}
+		ins--
+	}
+	if ins > 0 && st.episodeObs[ins-1].episode == episode {
+		prev := &st.episodeObs[ins-1]
 		equiv := agyVisualSubsumes(prev.visual, vis) && agyVisualSubsumes(vis, prev.visual)
-		if prev.rev == rev {
-			if equiv {
-				return
-			}
-			if agyVisualMoreComplete(prev.visual, vis) {
-				prev.visual = vis
-				prev.lines = lines
-				return
-			}
-		} else if equiv {
-			prevIsRecorded := st.recRecordedEpisode == episode && st.recRecordedSess != "" && prev.rev == st.recRecordedRev
-			prevIsObserved := st.recObservedEpisode == episode && st.recObservedSess != "" && prev.rev == st.recObservedRev
-			if !prevIsRecorded && !prevIsObserved {
-				return
-			}
+		prevIsRecorded := st.recRecordedEpisode == episode && st.recRecordedSess != "" && prev.rev == st.recRecordedRev
+		prevIsObserved := st.recObservedEpisode == episode && st.recObservedSess != "" && prev.rev == st.recObservedRev
+		if equiv && !prevIsRecorded && !prevIsObserved {
+			prev.observedAt = agyMinNonZeroTime(prev.observedAt, obsAt)
+			return
 		}
 	}
 	if len(st.episodeObs) >= maxAgyEpisodeObs {
 		st.episodeObsOverflow = true
+		if st.pending.episode == episode && st.pending.questionID != 0 && !st.pending.overflowed {
+			st.pending.overflowed = true
+			st.pending.gen++
+			st.syncQuestionStateLocked()
+		}
 		return
 	}
-	st.episodeObs = append(st.episodeObs, agyEpisodeObs{
+	entry := agyEpisodeObs{
 		episode:    episode,
 		rev:        rev,
 		visual:     vis,
 		lines:      lines,
 		observedAt: obsAt,
-	})
+	}
+	st.episodeObs = append(st.episodeObs, agyEpisodeObs{})
+	copy(st.episodeObs[ins+1:], st.episodeObs[ins:])
+	st.episodeObs[ins] = entry
+}
+
+// observeRecordedCompatLocked handles a new-rev observation that is compatible
+// with recorded A: it never starts B's recording worker on its own, but if an
+// already-pending distinct question B exists and is compatible with vis, it
+// merges vis (constraints + earliest timestamp) into B's pending/questionState
+// before recording into episodeObs (R27 P1-1 / P1-2).
+func (st *agyMailPaneState) observeRecordedCompatLocked(episode uint64, rev uint64, vis agyVisualPrompt, lines []string, obsAt time.Time) {
+	if st.pending.episode == episode && st.pending.visual.valid() &&
+		!st.pending.compatibleWith(st.recRecordedVisual) &&
+		st.pending.compatibleWith(vis) {
+		st.mergePendingObservation(episode, vis, lines, obsAt)
+		if !st.screenAskSessFirstAt.IsZero() && !st.pending.firstAt.IsZero() && st.pending.firstAt.Before(st.screenAskSessFirstAt) {
+			st.screenAskSessFirstAt = st.pending.firstAt
+		}
+	}
+	st.recordEpisodeObsLocked(episode, rev, vis, lines, obsAt)
 }
 
 func (st *agyMailPaneState) mergeConstraintIntoPendingLocked(vis agyVisualPrompt, lines []string, obsAt time.Time) bool {
@@ -644,6 +709,7 @@ func (st *agyMailPaneState) mergeConstraintIntoPendingLocked(vis agyVisualPrompt
 	}
 	if !obsAt.IsZero() && (st.pending.firstAt.IsZero() || obsAt.Before(st.pending.firstAt)) {
 		st.pending.firstAt = obsAt
+		changed = true
 	}
 	return changed
 }
@@ -697,7 +763,12 @@ func (st *agyMailPaneState) mergePendingObservation(episode uint64, vis agyVisua
 		st.syncQuestionStateLocked()
 		return
 	}
-	if st.mergeConstraintIntoPendingLocked(vis, lines, obsAt) {
+	changed := st.mergeConstraintIntoPendingLocked(vis, lines, obsAt)
+	if st.episodeObsOverflow && !st.pending.overflowed {
+		st.pending.overflowed = true
+		changed = true
+	}
+	if changed {
 		st.pending.gen++
 		st.syncQuestionStateLocked()
 	}
@@ -1568,8 +1639,13 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 				if capturedRev != st.recRecordedRev {
 					if agyVisualIsDistinct(st.recRecordedVisual, snapVisual) {
 						st.mergePendingObservation(episode, snapVisual, snap, capturedAt)
+						if !st.screenAskSessFirstAt.IsZero() && !st.pending.firstAt.IsZero() && st.pending.firstAt.Before(st.screenAskSessFirstAt) {
+							st.screenAskSessFirstAt = st.pending.firstAt
+						}
+						st.recordEpisodeObsLocked(episode, capturedRev, snapVisual, snap, capturedAt)
+					} else {
+						st.observeRecordedCompatLocked(episode, capturedRev, snapVisual, snap, capturedAt)
 					}
-					st.recordEpisodeObsLocked(episode, capturedRev, snapVisual, snap, capturedAt)
 				}
 				st.recMu.Unlock()
 				return
@@ -1577,11 +1653,12 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			// Conversation switched within an already-recorded episode without
 			// an intervening non-ask screen: require BOTH an OutputRevision
 			// advance AND a genuinely distinct structured visual prompt (P1-1 / P1-3).
-			// Even when compatible with recorded A, retain new-rev observations
-			// in episodeObs so a later distinct B redraw inherits t1 (R26 P1).
+			// Even when compatible with recorded A, propagate constraints into
+			// any already-pending distinct question B and retain new-rev
+			// observations in episodeObs (R26 P1 / R27 P1-1).
 			if capturedRev == st.recRecordedRev || !agyVisualIsDistinct(st.recRecordedVisual, snapVisual) {
 				if capturedRev != st.recRecordedRev {
-					st.recordEpisodeObsLocked(episode, capturedRev, snapVisual, snap, capturedAt)
+					st.observeRecordedCompatLocked(episode, capturedRev, snapVisual, snap, capturedAt)
 				}
 				st.recMu.Unlock()
 				return
@@ -1594,6 +1671,8 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 				} else {
 					st.screenAskSessFirstAt = capturedAt
 				}
+			} else if st.pending.episode == episode && st.pending.visual.valid() && !st.pending.firstAt.IsZero() && st.pending.firstAt.Before(st.screenAskSessFirstAt) {
+				st.screenAskSessFirstAt = st.pending.firstAt
 			}
 			st.recordEpisodeObsLocked(episode, capturedRev, snapVisual, snap, capturedAt)
 			firstAt = st.screenAskSessFirstAt
@@ -2260,22 +2339,26 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 	if episode != 0 && st.lastSessionID == sessionID && st.seenEpisode == episode && st.seenActiveKey != "" && st.seenActiveKey != key {
 		return
 	}
-	if !firstAt.IsZero() {
+	firstAtAllows := func(limit time.Time) bool {
+		if limit.IsZero() {
+			return true
+		}
 		if !questions[0].CreatedAt.IsZero() {
-			if questions[0].CreatedAt.After(firstAt) {
-				return
-			}
-		} else if snapInfo != nil && snapInfo.ModTime().After(firstAt) {
+			return !questions[0].CreatedAt.After(limit)
+		}
+		if snapInfo != nil && snapInfo.ModTime().After(limit) {
 			// created_at omitted: allow ONLY when trailing record is GENERIC AND
 			// NO earlier ask_question in the transcript can match snapLines
 			// (including 2+ prior matches, P1-1), OR cache already observed this
-			// exact step before firstAt.
+			// exact step before limit.
 			sameStepGenericAppend := meta.LastNonEmptyType == "GENERIC" && !agyVisibleScreenMatchesAnyQuestion(snapLines, meta.PriorQuestions)
-			alreadyObservedBefore := !meta.FirstObservedAt.IsZero() && !meta.FirstObservedAt.After(firstAt)
-			if !sameStepGenericAppend && !alreadyObservedBefore {
-				return
-			}
+			alreadyObservedBefore := !meta.FirstObservedAt.IsZero() && !meta.FirstObservedAt.After(limit)
+			return sameStepGenericAppend || alreadyObservedBefore
 		}
+		return true
+	}
+	if !firstAtAllows(firstAt) {
+		return
 	}
 	allLineSets := make([][]string, 0, 2+len(curConstraints)+len(epConstraints))
 	allLineSets = append(allLineSets, snapLines, curStrongLines)
@@ -2288,9 +2371,10 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 		// Strict one-way lock order: st.mu -> st.recMu.
 		// Before committing, verify per-questionID state (which survives Esc /
 		// noteAgyAskCleared, R22 P1②). If the SAME questionID received newer
-		// constraints while we read off recMu, release recMu and re-verify
-		// against the already-read questions until stable; NEVER abort or clear
-		// a distinct new questionID's pending observation (R19 P1-B / R22 P2①).
+		// constraints or an earlier capture timestamp while we read off recMu,
+		// release recMu and re-verify against the already-read questions until
+		// stable; NEVER abort or clear a distinct new questionID's pending
+		// observation (R19 P1-B / R22 P2① / R27 P1-2).
 		committed := false
 		for attempt := 0; attempt < 8; attempt++ {
 			st.recMu.Lock()
@@ -2307,7 +2391,17 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 				if qs.gen != checkedGen {
 					latestLines := append([][]string(nil), qs.lines...)
 					latestGen := qs.gen
+					latestLimit := qs.pinnedFirstAt
+					if firstAtPinned && !qs.firstAt.IsZero() && (latestLimit.IsZero() || qs.firstAt.Before(latestLimit)) {
+						latestLimit = qs.firstAt
+					}
 					st.recMu.Unlock()
+					if !latestLimit.IsZero() && (firstAt.IsZero() || latestLimit.Before(firstAt)) {
+						firstAt = latestLimit
+						if !firstAtAllows(firstAt) {
+							return
+						}
+					}
 					recheckSets := make([][]string, 0, len(allLineSets)+len(latestLines))
 					recheckSets = append(recheckSets, allLineSets...)
 					recheckSets = append(recheckSets, latestLines...)
