@@ -9369,6 +9369,9 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 				if !ok {
 					t.Fatal("expected screenB in next episode")
 				}
+				if revBNext <= revB+1 {
+					revBNext = revB + 2
+				}
 				s.observeVisibleAgyAsk(1, p, lBNext, now.Add(time.Second), revBNext, sessB)
 				waitRecIdle(t, s, 1)
 
@@ -11080,126 +11083,162 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 			})
 		}
 
-		// 6. P2-1: unrecorded A's late footer (hint=A, t=8) must NOT shorten B's firstAt (t=12).
-		t.Run("p2_1_unrecorded_A_late_footer_does_not_shorten_B_firstAt", func(t *testing.T) {
-			teststate.Lock(t)
-			home, err := filepath.EvalSymlinks(t.TempDir())
-			if err != nil {
-				t.Fatal(err)
+		// 6. P2-1: unrecorded A's footer vs B's firstAt (updated for R33 P1-2):
+		//    - When A's footer (t=8) is live-FD-confirmed as A before switching
+		//      to B, it MUST NOT shorten B's firstAt (t=12), so B:33 (t=10) releases.
+		//    - When an unconfirmed hint=A footer (liveSess=="") arrives after B
+		//      already took over, it MUST fail closed (cannot relax B's upper
+		//      bound on an unverified hint alone, R33 P1-2).
+		for _, liveConfirmedA := range []bool{true, false} {
+			caseLabel := "live_confirmed_A_footer_releases_B33"
+			if !liveConfirmedA {
+				caseLabel = "unconfirmed_late_hintA_footer_fails_closed"
 			}
-			t.Setenv("HOME", home)
-			sessA := "e8666666-1111-4aaa-8111-111111111101"
-			sessB := "e8666666-2222-4bbb-8222-222222222202"
-			base := time.Now().Add(-20 * time.Second)
-			tA := base.Add(2 * time.Second)
-			t0 := base.Add(5 * time.Second)
-			tAFooter := base.Add(8 * time.Second)
-			tBCreated := base.Add(10 * time.Second)
-			tB := base.Add(12 * time.Second)
+			t.Run("p2_1_unrecorded_A_footer_"+caseLabel, func(t *testing.T) {
+				teststate.Lock(t)
+				home, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("HOME", home)
+				sessA := "e8666666-1111-4aaa-8111-111111111101"
+				sessB := "e8666666-2222-4bbb-8222-222222222202"
+				base := time.Now().Add(-20 * time.Second)
+				tA := base.Add(2 * time.Second)
+				t0 := base.Add(5 * time.Second)
+				tAFooter := base.Add(8 * time.Second)
+				tBCreated := base.Add(10 * time.Second)
+				tB := base.Add(12 * time.Second)
 
-			writeServerAgyTranscript(t, home, sessA, []string{
-				agyTranscriptAskJSONAt(t, 31, tA, []map[string]any{
-					{"question": "別の記録A", "options": []string{"続行", "中止"}, "is_multi_select": false},
-				}),
-			})
-			writeServerAgyTranscript(t, home, sessB, []string{
-				agyTranscriptAskJSONAt(t, 33, tBCreated, []map[string]any{
-					{"question": "更新対象の確認", "options": []string{"Web", "API"}, "is_multi_select": true},
-				}),
-			})
-
-			s := newTestServer(t, "mail-r30-p2-1")
-			s.mailCh = make(chan mailWrite, 4)
-			s.mailInFlight = map[int64]bool{}
-			s.jobInFlight = map[string]bool{}
-			p, capPath := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessA)
-			defer s.sup.KillAll()
-			s.sup.RestoreMailInputTimes(map[int]int64{1: 1})
-
-			screenA := strings.Join([]string{
-				"Question",
-				"────────────────────────────────────────",
-				"Question 1/1: 会話Aの確認",
-				"",
-				"> 1. 続行",
-				"  2. 中止",
-				"  3. Write-in...",
-				"",
-				"  ↑/↓ Navigate · enter Select · esc Skip",
-				"esc to cancel                         auto · Gemini Neon · high",
-			}, "\n")
-			footerA := []string{
-				"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
-				"esc to cancel                         auto · Gemini Neon · high",
-			}
-			screenB := strings.Join([]string{
-				"────────────────────────────────────────",
-				"Question 1/1: 更新対象の確認",
-				"",
-				"> 1. [ ] Web",
-				"  2. [ ] API",
-				"",
-				"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
-				"esc to cancel                         auto · Gemini Neon · high",
-			}, "\n")
-
-			// Observe unrecorded A (live A confirmed, transcript mismatches).
-			paintScreen(p, screenA)
-			p.ReplayHistory("")
-			lA, _, revA, ok := agyScreenHasAskLines(p)
-			if !ok {
-				t.Fatal("expected screenA")
-			}
-			s.observeVisibleAgyAsk(1, p, lA, t0, revA, sessA)
-			waitRecIdle(t, s, 1)
-
-			// Switch live presence to B; pause B (t=12) in agyRecordAfterFDHook.
-			presDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
-			if err := os.Rename(filepath.Join(presDir, sessA+".lock"), filepath.Join(presDir, sessB+".lock")); err != nil {
-				t.Fatal(err)
-			}
-			entered := make(chan struct{})
-			release := make(chan struct{})
-			var once sync.Once
-			s.agyRecordAfterFDHook = func() {
-				once.Do(func() {
-					close(entered)
-					<-release
+				writeServerAgyTranscript(t, home, sessA, []string{
+					agyTranscriptAskJSONAt(t, 31, tA, []map[string]any{
+						{"question": "別の記録A", "options": []string{"続行", "中止"}, "is_multi_select": false},
+					}),
 				})
-			}
+				writeServerAgyTranscript(t, home, sessB, []string{
+					agyTranscriptAskJSONAt(t, 33, tBCreated, []map[string]any{
+						{"question": "更新対象の確認", "options": []string{"Web", "API"}, "is_multi_select": true},
+					}),
+				})
 
-			paintScreen(p, screenB)
-			p.ReplayHistory("")
-			lB, _, revB, ok := agyScreenHasAskLines(p)
-			if !ok {
-				t.Fatal("expected screenB")
-			}
-			if revB <= revA+1 {
-				revB = revA + 2
-			}
-			s.observeVisibleAgyAsk(1, p, lB, tB, revB, sessB)
-			waitHook(t, entered, "p2_1 afterFD")
+				s := newTestServer(t, "mail-r30-p2-1-"+caseLabel)
+				s.mailCh = make(chan mailWrite, 4)
+				s.mailInFlight = map[int64]bool{}
+				s.jobInFlight = map[string]bool{}
+				p, capPath := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessA)
+				defer s.sup.KillAll()
+				s.sup.RestoreMailInputTimes(map[int]int64{1: 1})
 
-			// Late footer from A (t=8, hint=A) must NOT shorten B's firstAt (t=12).
-			s.observeVisibleAgyAsk(1, p, footerA, tAFooter, revA+1, sessA)
-			close(release)
-			waitRecIdle(t, s, 1)
-			s.agyRecordAfterFDHook = nil
+				screenA := strings.Join([]string{
+					"Question",
+					"────────────────────────────────────────",
+					"Question 1/1: 会話Aの確認",
+					"",
+					"> 1. 続行",
+					"  2. 中止",
+					"  3. Write-in...",
+					"",
+					"  ↑/↓ Navigate · enter Select · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n")
+				footerA := []string{
+					"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}
+				screenB := strings.Join([]string{
+					"────────────────────────────────────────",
+					"Question 1/1: 更新対象の確認",
+					"",
+					"> 1. [ ] Web",
+					"  2. [ ] API",
+					"",
+					"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n")
 
-			paintScreen(p, idleScreen)
-			p.ReplayHistory("")
-			if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); blocked {
-				t.Fatal("unrecorded A's late footer shortened B's firstAt and blocked valid B:33 (R30 P2-1)")
-			}
-			payload := "release-r30-p2-1\r"
-			if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte(payload), msgID: 810}); !written || werr != nil {
-				t.Fatalf("deliverMailWrite failed (R30 P2-1): written=%v err=%v", written, werr)
-			}
-			waitPromptCondition(t, func() bool {
-				b, _ := os.ReadFile(capPath)
-				return strings.Contains(string(b), payload)
+				// Observe unrecorded A (live A confirmed, transcript mismatches).
+				paintScreen(p, screenA)
+				p.ReplayHistory("")
+				lA, _, revA, ok := agyScreenHasAskLines(p)
+				if !ok {
+					t.Fatal("expected screenA")
+				}
+				s.observeVisibleAgyAsk(1, p, lA, t0, revA, sessA)
+				waitRecIdle(t, s, 1)
+
+				presDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
+				if liveConfirmedA {
+					// Capture A's footer while live presence is A so liveSess=A is confirmed.
+					paintScreen(p, strings.Join(footerA, "\n"))
+					p.ReplayHistory("")
+					revF := p.OutputRevision()
+					s.observeVisibleAgyAsk(1, p, footerA, tAFooter, revF, sessA)
+					waitRecIdle(t, s, 1)
+					if err := os.Rename(filepath.Join(presDir, sessA+".lock"), filepath.Join(presDir, sessB+".lock")); err != nil {
+						t.Fatal(err)
+					}
+					paintScreen(p, screenB)
+					p.ReplayHistory("")
+					lB, _, revB, ok := agyScreenHasAskLines(p)
+					if !ok {
+						t.Fatal("expected screenB")
+					}
+					s.observeVisibleAgyAsk(1, p, lB, tB, revB, sessB)
+					waitRecIdle(t, s, 1)
+				} else {
+					if err := os.Rename(filepath.Join(presDir, sessA+".lock"), filepath.Join(presDir, sessB+".lock")); err != nil {
+						t.Fatal(err)
+					}
+					entered := make(chan struct{})
+					release := make(chan struct{})
+					var once sync.Once
+					s.agyRecordAfterFDHook = func() {
+						once.Do(func() {
+							close(entered)
+							<-release
+						})
+					}
+					paintScreen(p, screenB)
+					p.ReplayHistory("")
+					lB, _, revB, ok := agyScreenHasAskLines(p)
+					if !ok {
+						t.Fatal("expected screenB")
+					}
+					if revB <= revA+1 {
+						revB = revA + 2
+					}
+					s.observeVisibleAgyAsk(1, p, lB, tB, revB, sessB)
+					waitHook(t, entered, "p2_1 afterFD")
+					s.observeVisibleAgyAsk(1, p, footerA, tAFooter, revA+1, sessA)
+					close(release)
+					waitRecIdle(t, s, 1)
+					s.agyRecordAfterFDHook = nil
+				}
+
+				paintScreen(p, idleScreen)
+				p.ReplayHistory("")
+				if liveConfirmedA {
+					if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); blocked {
+						t.Fatal("live-confirmed A footer shortened B's firstAt and blocked valid B:33 (R30 P2-1 / R33 P1-2)")
+					}
+					payload := "release-r30-p2-1\r"
+					if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte(payload), msgID: 810}); !written || werr != nil {
+						t.Fatalf("deliverMailWrite failed (R30 P2-1): written=%v err=%v", written, werr)
+					}
+					waitPromptCondition(t, func() bool {
+						b, _ := os.ReadFile(capPath)
+						return strings.Contains(string(b), payload)
+					})
+				} else {
+					if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("must-hold-r30-p2-1-unconfirmed\r"), msgID: 810}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
+						t.Fatalf("unconfirmed hint=A footer relaxed B's upper bound (R33 P1-2): written=%v err=%v", written, werr)
+					}
+					if b, err := os.ReadFile(capPath); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+						t.Fatalf("leaked PTY bytes (R30 P2-1 unconfirmed): %q err=%v", b, err)
+					}
+				}
 			})
-		})
+		}
 
 		// 7. P2-2: late arrival of boundary r2 (t=10) recomputes r4's pending/qs
 		//    so pre-boundary r1 (t=8) is excised and valid B:33 (t=12) releases.
@@ -13067,7 +13106,9 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 		}{
 			{name: "empty_hint_live_B_footer_10_blocks_B34_at_11", stepNum: 34, createdAt: 11 * time.Second, wantRelease: false},
 			{name: "empty_hint_live_B_footer_10_releases_B33_at_8", stepNum: 33, createdAt: 8 * time.Second, wantRelease: true},
-			{name: "contrast_empty_hint_live_A_footer_10_releases_B33_at_10", liveAFooter: true, stepNum: 33, createdAt: 10 * time.Second, wantRelease: true},
+			// Created at 11 (strictly between A's footer t=10 and B full t=12) so any
+			// accidental inclusion of live-A footer t=10 MUST fail this contrast (R33 §5).
+			{name: "contrast_empty_hint_live_A_footer_10_releases_B33_at_11", liveAFooter: true, stepNum: 33, createdAt: 11 * time.Second, wantRelease: true},
 			{name: "slot_replaced_unresolved_empty_footer_10_blocks_B34_at_11", slotReplace: true, stepNum: 34, createdAt: 11 * time.Second, wantRelease: false},
 			{name: "slot_replaced_unresolved_empty_footer_10_releases_B33_at_8", slotReplace: true, stepNum: 33, createdAt: 8 * time.Second, wantRelease: true},
 		} {
@@ -13164,14 +13205,34 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 				bLines := strings.Split(screenB, "\n")
 
 				if mode.liveAFooter {
-					// Footer arrives while live presence is still A (empty hint).
-					s.observeVisibleAgyAsk(1, p, footerOnly, tFooter, revA+1, "")
+					// Footer arrives while live presence is still A (empty hint) at matching OutputRevision.
+					paintScreen(p, strings.Join(footerOnly, "\n"))
+					p.ReplayHistory("")
+					revF := p.OutputRevision()
+					s.observeVisibleAgyAsk(1, p, footerOnly, tFooter, revF, "")
 					waitRecIdle(t, s, 1)
+					st.recMu.Lock()
+					gotLiveA := ""
+					for _, o := range st.episodeObs {
+						if o.isFooter && o.rev == revF {
+							gotLiveA = o.liveSess
+						}
+					}
+					st.recMu.Unlock()
+					if gotLiveA != sessA {
+						t.Fatalf("%s: expected liveSess=%q on A footer, got %q", subName, sessA, gotLiveA)
+					}
 					switchToB()
-					s.observeVisibleAgyAsk(1, p, bLines, tBFull, revA+2, "")
+					paintScreen(p, screenB)
+					p.ReplayHistory("")
+					s.observeVisibleAgyAsk(1, p, bLines, tBFull, p.OutputRevision(), "")
 					waitRecIdle(t, s, 1)
 				} else if mode.slotReplace {
-					switchToB()
+					// 1st in-flight footer belongs to live A (t=9, confirmed as liveSess=A)
+					// so ONLY the slot-replaced 2nd empty-hint B footer (t=10) decides the outcome (R33 §5).
+					paintScreen(p, strings.Join(footerOnly, "\n"))
+					p.ReplayHistory("")
+					revFA := p.OutputRevision()
 					entered := make(chan struct{})
 					release := make(chan struct{})
 					var once sync.Once
@@ -13181,13 +13242,13 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 							<-release
 						})
 					}
-					// Pause an initial dummy observation (or footer itself) so a queued
-					// unresolved empty-hint footer is replaced in the pending slot by
-					// full B before FD attribution runs.
-					s.observeVisibleAgyAsk(1, p, footerOnly, tFooter, revA+1, "")
+					s.observeVisibleAgyAsk(1, p, footerOnly, base.Add(9*time.Second), revFA, "")
 					waitHook(t, entered, subName+" fdHook")
-					s.observeVisibleAgyAsk(1, p, footerOnly, tFooter, revA+2, "")
-					s.observeVisibleAgyAsk(1, p, bLines, tBFull, revA+3, "")
+					// Wait for live-A FD attribution to finish while keeping 2nd footer (B)
+					// queued and immediately replaced by full B before FD attribution runs.
+					s.observeVisibleAgyAsk(1, p, footerOnly, tFooter, revFA+1, "")
+					switchToB()
+					s.observeVisibleAgyAsk(1, p, bLines, tBFull, revFA+2, "")
 					close(release)
 					waitRecIdle(t, s, 1)
 					s.agyRecordFDHook = nil
@@ -13195,15 +13256,28 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 					switchToB()
 					// Empty-hint B footer completes live FD attribution -> liveSess=B,
 					// still granting zero release authority (seenActiveKey=="").
-					s.observeVisibleAgyAsk(1, p, footerOnly, tFooter, revA+1, "")
+					paintScreen(p, strings.Join(footerOnly, "\n"))
+					p.ReplayHistory("")
+					revF := p.OutputRevision()
+					s.observeVisibleAgyAsk(1, p, footerOnly, tFooter, revF, "")
 					waitRecIdle(t, s, 1)
 					st.mu.Lock()
 					seenAfterFooter := st.seenActiveKey
-					st.mu.Unlock()
-					if seenAfterFooter != "" {
-						t.Fatalf("%s: footer-only capture must NOT grant seenActiveKey, got %q", subName, seenAfterFooter)
+					st.recMu.Lock()
+					gotLiveB := ""
+					for _, o := range st.episodeObs {
+						if o.isFooter && o.rev == revF {
+							gotLiveB = o.liveSess
+						}
 					}
-					s.observeVisibleAgyAsk(1, p, bLines, tBFull, revA+2, "")
+					st.recMu.Unlock()
+					st.mu.Unlock()
+					if seenAfterFooter != "" || gotLiveB != sessB {
+						t.Fatalf("%s: expected liveSess=%q with empty seenActiveKey, got live=%q seen=%q", subName, sessB, gotLiveB, seenAfterFooter)
+					}
+					paintScreen(p, screenB)
+					p.ReplayHistory("")
+					s.observeVisibleAgyAsk(1, p, bLines, tBFull, p.OutputRevision(), "")
 					waitRecIdle(t, s, 1)
 				}
 
@@ -13307,9 +13381,23 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 					"esc to cancel                         auto · Gemini Neon · high",
 				}, "\n"), "\n")
 
-				s.observeVisibleAgyAsk(1, p, footerOnly, tF3, 3, sessB)
+				// Start live presence on B so the pre-boundary B footer at t=3 is
+				// genuinely live B before switching to A(5) and back to B(10,12) (R33 §5).
+				presDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
+				if err := os.Rename(filepath.Join(presDir, sessA+".lock"), filepath.Join(presDir, sessB+".lock")); err != nil {
+					t.Fatal(err)
+				}
+				paintScreen(p, strings.Join(footerOnly, "\n"))
+				p.ReplayHistory("")
+				s.observeVisibleAgyAsk(1, p, footerOnly, tF3, p.OutputRevision(), sessB)
 				waitRecIdle(t, s, 1)
-				s.observeVisibleAgyAsk(1, p, screenA, tA5, 5, sessA)
+
+				if err := os.Rename(filepath.Join(presDir, sessB+".lock"), filepath.Join(presDir, sessA+".lock")); err != nil {
+					t.Fatal(err)
+				}
+				paintScreen(p, strings.Join(screenA, "\n"))
+				p.ReplayHistory("")
+				s.observeVisibleAgyAsk(1, p, screenA, tA5, p.OutputRevision(), sessA)
 				waitRecIdle(t, s, 1)
 
 				st := s.mailAgyState(1)
@@ -13320,13 +13408,16 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 					t.Fatalf("%s: expected recObservedSess=%q, got %q", subName, sessA, obsA)
 				}
 
-				presDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
 				if err := os.Rename(filepath.Join(presDir, sessA+".lock"), filepath.Join(presDir, sessB+".lock")); err != nil {
 					t.Fatal(err)
 				}
-				s.observeVisibleAgyAsk(1, p, footerOnly, tF10, 10, sessB)
+				paintScreen(p, strings.Join(footerOnly, "\n"))
+				p.ReplayHistory("")
+				s.observeVisibleAgyAsk(1, p, footerOnly, tF10, p.OutputRevision(), sessB)
 				waitRecIdle(t, s, 1)
-				s.observeVisibleAgyAsk(1, p, screenB, tB12, 12, sessB)
+				paintScreen(p, strings.Join(screenB, "\n"))
+				p.ReplayHistory("")
+				s.observeVisibleAgyAsk(1, p, screenB, tB12, p.OutputRevision(), sessB)
 				waitRecIdle(t, s, 1)
 
 				paintScreen(p, idleScreen)
@@ -13443,22 +13534,32 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 				t.Fatalf("leaked PTY bytes (R32 P1-4 9th): %q err=%v", b, err)
 			}
 
-			// Part 2: 17th entry overflow in a fresh episode fails closed even for valid B:33 (t=8),
+			// Part 2: 17th entry overflow in a fresh episode fails closed purely due
+			// to episodeObsOverflow (ALL observation timestamps strictly AFTER created=8, R33 §5),
 			// then recovers cleanly in the next episode after noteAgyAskCleared.
+			tCreated8 := base.Add(8 * time.Second)
 			writeServerAgyTranscript(t, home, sessB, []string{
-				agyTranscriptAskJSONAt(t, 33, base.Add(8*time.Second), []map[string]any{
+				agyTranscriptAskJSONAt(t, 33, tCreated8, []map[string]any{
 					{"question": "更新対象の確認", "options": []string{"Web", "API"}, "is_multi_select": true},
 				}),
 			})
 			s.noteAgyAskCleared(1)
 			for i := 1; i <= maxAgyEpisodeObs; i++ {
 				otherSess := fmt.Sprintf("ea444444-8888-4ddd-8888-0000000000%02d", i)
-				s.observeVisibleAgyAsk(1, p, footerOnly, tA5.Add(time.Duration(i)*50*time.Millisecond), uint64(20+i), otherSess)
+				s.observeVisibleAgyAsk(1, p, footerOnly, tCreated8.Add(time.Second+time.Duration(i)*50*time.Millisecond), uint64(20+i), otherSess)
 			}
 			// 17th entry triggers episodeObsOverflow -> B full (18th) MUST fail closed.
 			s.observeVisibleAgyAsk(1, p, footerOnly, tF10, 40, sessB)
 			s.observeVisibleAgyAsk(1, p, screenB, tB12, 41, sessB)
 			waitRecIdle(t, s, 1)
+
+			stOvf := s.mailAgyState(1)
+			stOvf.recMu.Lock()
+			ovfFlag := stOvf.episodeObsOverflow
+			stOvf.recMu.Unlock()
+			if !ovfFlag {
+				t.Fatal("expected episodeObsOverflow=true on 17th entry (R32 P1-4 / R33 §5)")
+			}
 
 			if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("must-hold-r32-p1-4-ovf\r"), msgID: 847}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
 				t.Fatalf("17th-entry footer overflow failed to fail closed (R32 P1-4): written=%v err=%v", written, werr)
@@ -13535,8 +13636,11 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 				"esc to cancel                         auto · Gemini Neon · high",
 			}, "\n"), "\n")
 			footerA := []string{
-				"  ↑/↓ Navigate · enter Select · esc Skip",
+				"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
 				"esc to cancel                         auto · Gemini Neon · high",
+			}
+			if !agyLinesHaveAsk(footerA) {
+				t.Fatal("precondition failed: footerA must satisfy agyLinesHaveAsk (R33 §5)")
 			}
 			screenB := strings.Split(strings.Join([]string{
 				"────────────────────────────────────────",
@@ -13549,8 +13653,10 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 				"esc to cancel                         auto · Gemini Neon · high",
 			}, "\n"), "\n")
 
-			// Commit A at t=5, observe A's own footer at t=8.
-			s.observeVisibleAgyAsk(1, p, screenA, tA5, 5, sessA)
+			// Commit A at t=5, observe valid live-A Toggle footer at t=8 with matching rev.
+			paintScreen(p, strings.Join(screenA, "\n"))
+			p.ReplayHistory("")
+			s.observeVisibleAgyAsk(1, p, screenA, tA5, p.OutputRevision(), sessA)
 			waitRecIdle(t, s, 1)
 			st := s.mailAgyState(1)
 			st.mu.Lock()
@@ -13559,8 +13665,26 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 			if keyA != sessA+":31" {
 				t.Fatalf("expected initial A commit %s:31, got %q", sessA, keyA)
 			}
-			s.observeVisibleAgyAsk(1, p, footerA, tAFooter8, 8, sessA)
+			seqBeforeFooter := s.agyObsSeq(1)
+			paintScreen(p, strings.Join(footerA, "\n"))
+			p.ReplayHistory("")
+			revAFooter := p.OutputRevision()
+			s.observeVisibleAgyAsk(1, p, footerA, tAFooter8, revAFooter, sessA)
 			waitRecIdle(t, s, 1)
+			if s.agyObsSeq(1) <= seqBeforeFooter {
+				t.Fatal("precondition failed: A footer did not increment obsSeq (R33 §5)")
+			}
+			st.recMu.Lock()
+			var recordedAFooter bool
+			for _, o := range st.episodeObs {
+				if o.isFooter && o.rev == revAFooter && o.liveSess == sessA {
+					recordedAFooter = true
+				}
+			}
+			st.recMu.Unlock()
+			if !recordedAFooter {
+				t.Fatal("precondition failed: A footer was not recorded with liveSess=A in episodeObs (R33 §5)")
+			}
 
 			// Switch live to B; B full frame arrives at t=12 with lagged hint=A,
 			// then at t=14 with caught-up hint=B.
@@ -13568,9 +13692,14 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 			if err := os.Rename(filepath.Join(presDir, sessA+".lock"), filepath.Join(presDir, sessB+".lock")); err != nil {
 				t.Fatal(err)
 			}
-			s.observeVisibleAgyAsk(1, p, screenB, tB12, 12, sessA)
+			paintScreen(p, strings.Join(screenB, "\n"))
+			p.ReplayHistory("")
+			revB12 := p.OutputRevision()
+			s.observeVisibleAgyAsk(1, p, screenB, tB12, revB12, sessA)
 			waitRecIdle(t, s, 1)
-			s.observeVisibleAgyAsk(1, p, screenB, tB14, 14, sessB)
+			paintScreen(p, strings.Join(screenB, "\n"))
+			p.ReplayHistory("")
+			s.observeVisibleAgyAsk(1, p, screenB, tB14, p.OutputRevision(), sessB)
 			waitRecIdle(t, s, 1)
 
 			paintScreen(p, idleScreen)
@@ -14177,6 +14306,1423 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 			payload := "release-r32-layer2-5\r"
 			if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte(payload), msgID: 856}); !written || werr != nil {
 				t.Fatalf("deliverMailWrite failed (R32 Layer-2 #5): written=%v err=%v", written, werr)
+			}
+			waitPromptCondition(t, func() bool {
+				b, _ := os.ReadFile(capPath)
+				return strings.Contains(string(b), payload)
+			})
+		})
+	})
+
+	// (3h-r33) R33 final invariants:
+	//   - Product P1-1 (repeated clear never wipes frozenFooters)
+	//   - Product P1-2 (committed A + lagged hint=A B footer + live-A contrast)
+	//   - Product P1-3 (B->C->B delayed FD never erases capture-time hint=B)
+	//   - Product P2-1 (delayed FD after OutputRevision advance never misattributes A footer to B)
+	//   - Layer-2 A..F (new episode old-key revocation, post-commit empty-hint footer,
+	//     unconditional revFloor on read/FD failure, evicted rev fail-closed,
+	//     pre-commit ambiguous single-select retention, cross-rev isolation in revFloors).
+	t.Run("r33_final_invariants", func(t *testing.T) {
+		waitHook := func(t *testing.T, ch <-chan struct{}, label string) {
+			t.Helper()
+			select {
+			case <-ch:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("timed out waiting for hook %s", label)
+			}
+		}
+
+		// 1. Product P1-1: repeated noteAgyAskCleared (1x, 2x, and post-clear late
+		//    footer + re-clear) on BOTH in-flight (active) and queued (pending)
+		//    B recording MUST preserve frozenFooters (blocks 11, releases 8).
+		for _, queuedMode := range []bool{false, true} {
+			modeLabel := "in_flight"
+			if queuedMode {
+				modeLabel = "queued"
+			}
+			for _, clearMode := range []string{"clear_once", "clear_twice", "clear_late_footer_reclear"} {
+				for _, tc := range []struct {
+					name        string
+					stepNum     int
+					createdAt   time.Duration
+					wantRelease bool
+				}{
+					{name: "B34_at_11_blocked", stepNum: 34, createdAt: 11 * time.Second, wantRelease: false},
+					{name: "B33_at_8_releases", stepNum: 33, createdAt: 8 * time.Second, wantRelease: true},
+				} {
+					subName := fmt.Sprintf("p1_1_%s_%s_%s", modeLabel, clearMode, tc.name)
+					t.Run(subName, func(t *testing.T) {
+						teststate.Lock(t)
+						home, err := filepath.EvalSymlinks(t.TempDir())
+						if err != nil {
+							t.Fatal(err)
+						}
+						t.Setenv("HOME", home)
+						sessA := "eb111111-1111-4aaa-8111-111111111101"
+						sessB := "eb111111-2222-4bbb-8222-222222222202"
+						base := time.Now().Add(-25 * time.Second)
+						tACreated := base.Add(2 * time.Second)
+						tA5 := base.Add(5 * time.Second)
+						tF10 := base.Add(10 * time.Second)
+						tBCreated := base.Add(tc.createdAt)
+						tB12 := base.Add(12 * time.Second)
+
+						writeServerAgyTranscript(t, home, sessA, []string{
+							agyTranscriptAskJSONAt(t, 31, tACreated, []map[string]any{
+								{"question": "会話Aの確認", "options": []string{"続行", "中止"}, "is_multi_select": false},
+							}),
+						})
+						writeServerAgyTranscript(t, home, sessB, []string{
+							agyTranscriptAskJSONAt(t, tc.stepNum, tBCreated, []map[string]any{
+								{"question": "更新対象の確認", "options": []string{"Web", "API"}, "is_multi_select": true},
+							}),
+						})
+
+						s := newTestServer(t, "mail-r33-"+subName)
+						s.mailCh = make(chan mailWrite, 4)
+						s.mailInFlight = map[int64]bool{}
+						s.jobInFlight = map[string]bool{}
+						p, capPath := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessA)
+						defer s.sup.KillAll()
+						s.sup.RestoreMailInputTimes(map[int]int64{1: 1})
+
+						screenA := strings.Split(strings.Join([]string{
+							"Question",
+							"────────────────────────────────────────",
+							"Question 1/1: 会話Aの確認",
+							"",
+							"> 1. 続行",
+							"  2. 中止",
+							"  3. Write-in...",
+							"",
+							"  ↑/↓ Navigate · enter Select · esc Skip",
+							"esc to cancel                         auto · Gemini Neon · high",
+						}, "\n"), "\n")
+						footerOnly := []string{
+							"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+							"esc to cancel                         auto · Gemini Neon · high",
+						}
+						screenB := strings.Split(strings.Join([]string{
+							"────────────────────────────────────────",
+							"Question 1/1: 更新対象の確認",
+							"",
+							"> 1. [ ] Web",
+							"  2. [ ] API",
+							"",
+							"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+							"esc to cancel                         auto · Gemini Neon · high",
+						}, "\n"), "\n")
+
+						// Commit A at t=5.
+						paintScreen(p, strings.Join(screenA, "\n"))
+						p.ReplayHistory("")
+						revA := p.OutputRevision()
+						s.observeVisibleAgyAsk(1, p, screenA, tA5, revA, sessA)
+						waitRecIdle(t, s, 1)
+
+						presDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
+						if err := os.Rename(filepath.Join(presDir, sessA+".lock"), filepath.Join(presDir, sessB+".lock")); err != nil {
+							t.Fatal(err)
+						}
+
+						entered := make(chan struct{})
+						release := make(chan struct{})
+						var once sync.Once
+						hook := func() {
+							once.Do(func() {
+								close(entered)
+								<-release
+							})
+						}
+
+						if !queuedMode {
+							// Pre-clear B footer at t=10 (unless clear_late_footer_reclear,
+							// where the footer arrives AFTER 1st clear and BEFORE 2nd clear).
+							if clearMode != "clear_late_footer_reclear" {
+								paintScreen(p, strings.Join(footerOnly, "\n"))
+								p.ReplayHistory("")
+								s.observeVisibleAgyAsk(1, p, footerOnly, tF10, p.OutputRevision(), sessB)
+								waitRecIdle(t, s, 1)
+							}
+							s.agyRecordAfterFDHook = hook
+							paintScreen(p, strings.Join(screenB, "\n"))
+							p.ReplayHistory("")
+							revB := p.OutputRevision()
+							if revB <= revA+1 {
+								revB = revA + 2
+							}
+							s.observeVisibleAgyAsk(1, p, screenB, tB12, revB, sessB)
+							waitHook(t, entered, subName+" afterFD")
+
+							s.noteAgyAskCleared(1)
+							if clearMode == "clear_twice" {
+								s.noteAgyAskCleared(1)
+							} else if clearMode == "clear_late_footer_reclear" {
+								s.observeVisibleAgyAsk(1, p, footerOnly, tF10, revB-1, sessB)
+								s.noteAgyAskCleared(1)
+							}
+							stCheck := s.mailAgyState(1)
+							stCheck.recMu.Lock()
+							frozenCount := 0
+							if qs := stCheck.questionStates[stCheck.recActiveQuestionID]; qs != nil {
+								frozenCount = len(qs.frozenFooters)
+							}
+							stCheck.recMu.Unlock()
+							if frozenCount == 0 {
+								close(release)
+								t.Fatalf("%s: expected non-empty frozenFooters after %s (R33 P1-1)", subName, clearMode)
+							}
+							close(release)
+							waitRecIdle(t, s, 1)
+							s.agyRecordAfterFDHook = nil
+						} else {
+							// Queued mode: hold a prior footer worker in agyRecordFDHook while
+							// full B sits in recPending*, then clear 1x / 2x / late-footer+reclear.
+							paintScreen(p, strings.Join(footerOnly, "\n"))
+							p.ReplayHistory("")
+							revF := p.OutputRevision()
+							s.agyRecordFDHook = hook
+							if clearMode != "clear_late_footer_reclear" {
+								s.observeVisibleAgyAsk(1, p, footerOnly, tF10, revF, sessB)
+							} else {
+								// Start holder with t=12 so only the post-clear late t=10 footer decides.
+								s.observeVisibleAgyAsk(1, p, footerOnly, tB12, revF, sessB)
+							}
+							waitHook(t, entered, subName+" fdHook")
+
+							paintScreen(p, strings.Join(screenB, "\n"))
+							p.ReplayHistory("")
+							revB := p.OutputRevision()
+							if revB <= revF+1 {
+								revB = revF + 2
+							}
+							s.observeVisibleAgyAsk(1, p, screenB, tB12, revB, sessB)
+
+							s.noteAgyAskCleared(1)
+							if clearMode == "clear_twice" {
+								s.noteAgyAskCleared(1)
+							} else if clearMode == "clear_late_footer_reclear" {
+								s.observeVisibleAgyAsk(1, p, footerOnly, tF10, revB-1, sessB)
+								s.noteAgyAskCleared(1)
+							}
+							close(release)
+							waitRecIdle(t, s, 1)
+							s.agyRecordFDHook = nil
+						}
+
+						paintScreen(p, idleScreen)
+						p.ReplayHistory("")
+						if tc.wantRelease {
+							if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, sessB, true); blocked {
+								t.Fatalf("%s: expected pre-t10 B:33 (t=8) to release (R33 P1-1)", subName)
+							}
+							payload := "release-r33-p1-1\r"
+							if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte(payload), msgID: 860}); !written || werr != nil {
+								t.Fatalf("%s: deliverMailWrite failed (R33 P1-1): written=%v err=%v", subName, written, werr)
+							}
+							waitPromptCondition(t, func() bool {
+								b, _ := os.ReadFile(capPath)
+								return strings.Contains(string(b), payload)
+							})
+						} else {
+							if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("must-hold-r33-p1-1\r"), msgID: 861}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
+								t.Fatalf("%s: repeated clear wiped frozenFooters and leaked B:34 (R33 P1-1): written=%v err=%v", subName, written, werr)
+							}
+							if b, err := os.ReadFile(capPath); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+								t.Fatalf("%s: leaked PTY bytes (R33 P1-1): %q err=%v", subName, b, err)
+							}
+						}
+					})
+				}
+			}
+		}
+
+		// 2. Product P1-2: after A commits, a B footer tagged with lagged hint=A
+		//    MUST trigger live-FD attribution (or fail closed if slot-replaced),
+		//    blocking B:34 (11) and releasing B:33 (8); contrast with a genuinely
+		//    live-A footer (10) releasing B:33 (11).
+		for _, mode := range []struct {
+			name        string
+			slotReplace bool
+			liveAFooter bool
+			stepNum     int
+			createdAt   time.Duration
+			wantRelease bool
+		}{
+			{name: "committed_A_lagged_hintA_liveB_footer_blocks_B34_at_11", stepNum: 34, createdAt: 11 * time.Second, wantRelease: false},
+			{name: "committed_A_lagged_hintA_liveB_footer_releases_B33_at_8", stepNum: 33, createdAt: 8 * time.Second, wantRelease: true},
+			{name: "committed_A_slot_replaced_hintA_B_footer_blocks_B34_at_11", slotReplace: true, stepNum: 34, createdAt: 11 * time.Second, wantRelease: false},
+			{name: "committed_A_slot_replaced_hintA_B_footer_releases_B33_at_8", slotReplace: true, stepNum: 33, createdAt: 8 * time.Second, wantRelease: true},
+			{name: "contrast_committed_A_liveA_footer_10_releases_B33_at_11", liveAFooter: true, stepNum: 33, createdAt: 11 * time.Second, wantRelease: true},
+		} {
+			subName := "p1_2_" + mode.name
+			t.Run(subName, func(t *testing.T) {
+				teststate.Lock(t)
+				home, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("HOME", home)
+				sessA := "eb222222-1111-4aaa-8111-111111111101"
+				sessB := "eb222222-2222-4bbb-8222-222222222202"
+				base := time.Now().Add(-25 * time.Second)
+				tACreated := base.Add(2 * time.Second)
+				tA5 := base.Add(5 * time.Second)
+				tF10 := base.Add(10 * time.Second)
+				tBCreated := base.Add(mode.createdAt)
+				tB12 := base.Add(12 * time.Second)
+
+				writeServerAgyTranscript(t, home, sessA, []string{
+					agyTranscriptAskJSONAt(t, 31, tACreated, []map[string]any{
+						{"question": "会話Aの確認", "options": []string{"続行", "中止"}, "is_multi_select": false},
+					}),
+				})
+				writeServerAgyTranscript(t, home, sessB, []string{
+					agyTranscriptAskJSONAt(t, mode.stepNum, tBCreated, []map[string]any{
+						{"question": "更新対象の確認", "options": []string{"Web", "API"}, "is_multi_select": true},
+					}),
+				})
+
+				s := newTestServer(t, "mail-r33-"+subName)
+				s.mailCh = make(chan mailWrite, 4)
+				s.mailInFlight = map[int64]bool{}
+				s.jobInFlight = map[string]bool{}
+				p, capPath := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessA)
+				defer s.sup.KillAll()
+				s.sup.RestoreMailInputTimes(map[int]int64{1: 1})
+
+				screenA := strings.Split(strings.Join([]string{
+					"Question",
+					"────────────────────────────────────────",
+					"Question 1/1: 会話Aの確認",
+					"",
+					"> 1. 続行",
+					"  2. 中止",
+					"  3. Write-in...",
+					"",
+					"  ↑/↓ Navigate · enter Select · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n"), "\n")
+				footerOnly := []string{
+					"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}
+				screenB := strings.Split(strings.Join([]string{
+					"────────────────────────────────────────",
+					"Question 1/1: 更新対象の確認",
+					"",
+					"> 1. [ ] Web",
+					"  2. [ ] API",
+					"",
+					"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n"), "\n")
+
+				paintScreen(p, strings.Join(screenA, "\n"))
+				p.ReplayHistory("")
+				s.observeVisibleAgyAsk(1, p, screenA, tA5, p.OutputRevision(), sessA)
+				waitRecIdle(t, s, 1)
+
+				st := s.mailAgyState(1)
+				st.mu.Lock()
+				keyA := st.seenActiveKey
+				st.mu.Unlock()
+				if keyA != sessA+":31" {
+					t.Fatalf("%s: expected A commit %s:31, got %q", subName, sessA, keyA)
+				}
+
+				presDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
+				switchToB := func() {
+					if err := os.Rename(filepath.Join(presDir, sessA+".lock"), filepath.Join(presDir, sessB+".lock")); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				if mode.liveAFooter {
+					paintScreen(p, strings.Join(footerOnly, "\n"))
+					p.ReplayHistory("")
+					revF := p.OutputRevision()
+					s.observeVisibleAgyAsk(1, p, footerOnly, tF10, revF, sessA)
+					waitRecIdle(t, s, 1)
+					st.recMu.Lock()
+					gotLive := ""
+					for _, o := range st.episodeObs {
+						if o.isFooter && o.rev == revF {
+							gotLive = o.liveSess
+						}
+					}
+					st.recMu.Unlock()
+					if gotLive != sessA {
+						t.Fatalf("%s: expected liveSess=%q on live-A footer, got %q", subName, sessA, gotLive)
+					}
+					switchToB()
+					paintScreen(p, strings.Join(screenB, "\n"))
+					p.ReplayHistory("")
+					s.observeVisibleAgyAsk(1, p, screenB, tB12, p.OutputRevision(), sessB)
+					waitRecIdle(t, s, 1)
+				} else if mode.slotReplace {
+					// Hold live-A footer (t=9) in FD hook while lagged hint=A B footer (t=10)
+					// is queued and immediately replaced by full B (t=12) before FD attribution.
+					paintScreen(p, strings.Join(footerOnly, "\n"))
+					p.ReplayHistory("")
+					revFA := p.OutputRevision()
+					entered := make(chan struct{})
+					release := make(chan struct{})
+					var once sync.Once
+					s.agyRecordFDHook = func() {
+						once.Do(func() {
+							close(entered)
+							<-release
+						})
+					}
+					s.observeVisibleAgyAsk(1, p, footerOnly, base.Add(9*time.Second), revFA, sessA)
+					waitHook(t, entered, subName+" fdHook")
+					switchToB()
+					s.observeVisibleAgyAsk(1, p, footerOnly, tF10, revFA+1, sessA)
+					s.observeVisibleAgyAsk(1, p, screenB, tB12, revFA+2, sessB)
+					close(release)
+					waitRecIdle(t, s, 1)
+					s.agyRecordFDHook = nil
+				} else {
+					switchToB()
+					paintScreen(p, strings.Join(footerOnly, "\n"))
+					p.ReplayHistory("")
+					revF := p.OutputRevision()
+					// Lagged hint=A on genuinely live-B footer after A committed!
+					s.observeVisibleAgyAsk(1, p, footerOnly, tF10, revF, sessA)
+					waitRecIdle(t, s, 1)
+					st.recMu.Lock()
+					gotLive := ""
+					for _, o := range st.episodeObs {
+						if o.isFooter && o.rev == revF {
+							gotLive = o.liveSess
+						}
+					}
+					st.recMu.Unlock()
+					if gotLive != sessB {
+						t.Fatalf("%s: expected liveSess=%q on lagged-hintA B footer after A commit, got %q", subName, sessB, gotLive)
+					}
+					paintScreen(p, strings.Join(screenB, "\n"))
+					p.ReplayHistory("")
+					s.observeVisibleAgyAsk(1, p, screenB, tB12, p.OutputRevision(), sessB)
+					waitRecIdle(t, s, 1)
+				}
+
+				paintScreen(p, idleScreen)
+				p.ReplayHistory("")
+				if mode.wantRelease {
+					if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, sessB, true); blocked {
+						t.Fatalf("%s: expected B:%d to release (R33 P1-2)", subName, mode.stepNum)
+					}
+					payload := "release-r33-p1-2\r"
+					if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte(payload), msgID: 862}); !written || werr != nil {
+						t.Fatalf("%s: deliverMailWrite failed (R33 P1-2): written=%v err=%v", subName, written, werr)
+					}
+					waitPromptCondition(t, func() bool {
+						b, _ := os.ReadFile(capPath)
+						return strings.Contains(string(b), payload)
+					})
+				} else {
+					if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("must-hold-r33-p1-2\r"), msgID: 863}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
+						t.Fatalf("%s: lagged hint=A B footer after A commit failed to block B:34 (R33 P1-2): written=%v err=%v", subName, written, werr)
+					}
+					if b, err := os.ReadFile(capPath); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+						t.Fatalf("%s: leaked PTY bytes (R33 P1-2): %q err=%v", subName, b, err)
+					}
+				}
+			})
+		}
+
+		// 3. Product P1-3: B footer (hint=B, t=10) whose delayed FD check observes C
+		//    (B -> C -> B) MUST NOT erase B's capture-time hint=B constraint.
+		for _, tc := range []struct {
+			name        string
+			stepNum     int
+			createdAt   time.Duration
+			wantRelease bool
+		}{
+			{name: "B34_at_11_blocked", stepNum: 34, createdAt: 11 * time.Second, wantRelease: false},
+			{name: "B33_at_8_releases", stepNum: 33, createdAt: 8 * time.Second, wantRelease: true},
+		} {
+			subName := "p1_3_delayed_FD_on_C_preserves_hintB_" + tc.name
+			t.Run(subName, func(t *testing.T) {
+				teststate.Lock(t)
+				home, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("HOME", home)
+				sessA := "eb333333-1111-4aaa-8111-111111111101"
+				sessB := "eb333333-2222-4bbb-8222-222222222202"
+				sessC := "eb333333-3333-4ccc-8333-333333333303"
+				base := time.Now().Add(-25 * time.Second)
+				tA := base.Add(2 * time.Second)
+				tA5 := base.Add(5 * time.Second)
+				tF10 := base.Add(10 * time.Second)
+				tBCreated := base.Add(tc.createdAt)
+				tB12 := base.Add(12 * time.Second)
+
+				writeServerAgyTranscript(t, home, sessA, []string{
+					agyTranscriptAskJSONAt(t, 31, tA, []map[string]any{
+						{"question": "別の記録A", "options": []string{"続行", "中止"}, "is_multi_select": false},
+					}),
+				})
+				writeServerAgyTranscript(t, home, sessB, []string{
+					agyTranscriptAskJSONAt(t, tc.stepNum, tBCreated, []map[string]any{
+						{"question": "更新対象の確認", "options": []string{"Web", "API"}, "is_multi_select": true},
+					}),
+				})
+
+				s := newTestServer(t, "mail-r33-"+subName)
+				s.mailCh = make(chan mailWrite, 4)
+				s.mailInFlight = map[int64]bool{}
+				s.jobInFlight = map[string]bool{}
+				p, capPath := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessA)
+				defer s.sup.KillAll()
+				s.sup.RestoreMailInputTimes(map[int]int64{1: 1})
+
+				screenA := strings.Split(strings.Join([]string{
+					"Question",
+					"────────────────────────────────────────",
+					"Question 1/1: 会話Aの確認",
+					"",
+					"> 1. 続行",
+					"  2. 中止",
+					"  3. Write-in...",
+					"",
+					"  ↑/↓ Navigate · enter Select · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n"), "\n")
+				footerOnly := []string{
+					"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}
+				screenB := strings.Split(strings.Join([]string{
+					"────────────────────────────────────────",
+					"Question 1/1: 更新対象の確認",
+					"",
+					"> 1. [ ] Web",
+					"  2. [ ] API",
+					"",
+					"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n"), "\n")
+
+				paintScreen(p, strings.Join(screenA, "\n"))
+				p.ReplayHistory("")
+				s.observeVisibleAgyAsk(1, p, screenA, tA5, p.OutputRevision(), sessA)
+				waitRecIdle(t, s, 1)
+
+				presDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
+				if err := os.Rename(filepath.Join(presDir, sessA+".lock"), filepath.Join(presDir, sessB+".lock")); err != nil {
+					t.Fatal(err)
+				}
+				paintScreen(p, strings.Join(footerOnly, "\n"))
+				p.ReplayHistory("")
+				revF := p.OutputRevision()
+
+				entered := make(chan struct{})
+				release := make(chan struct{})
+				var once sync.Once
+				s.agyRecordFDHook = func() {
+					once.Do(func() {
+						close(entered)
+						<-release
+					})
+				}
+				s.observeVisibleAgyAsk(1, p, footerOnly, tF10, revF, sessB)
+				waitHook(t, entered, subName+" fdHook")
+
+				// Temporarily switch live presence B -> C while worker is delayed on same rev.
+				if err := os.Rename(filepath.Join(presDir, sessB+".lock"), filepath.Join(presDir, sessC+".lock")); err != nil {
+					t.Fatal(err)
+				}
+				close(release)
+				waitRecIdle(t, s, 1)
+				s.agyRecordFDHook = nil
+
+				// Switch live back C -> B and observe full B at t=12.
+				if err := os.Rename(filepath.Join(presDir, sessC+".lock"), filepath.Join(presDir, sessB+".lock")); err != nil {
+					t.Fatal(err)
+				}
+				paintScreen(p, strings.Join(screenB, "\n"))
+				p.ReplayHistory("")
+				s.observeVisibleAgyAsk(1, p, screenB, tB12, p.OutputRevision(), sessB)
+				waitRecIdle(t, s, 1)
+
+				paintScreen(p, idleScreen)
+				p.ReplayHistory("")
+				if tc.wantRelease {
+					if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, sessB, true); blocked {
+						t.Fatalf("%s: expected pre-t10 B:33 (t=8) to release (R33 P1-3)", subName)
+					}
+					payload := "release-r33-p1-3\r"
+					if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte(payload), msgID: 864}); !written || werr != nil {
+						t.Fatalf("%s: deliverMailWrite failed (R33 P1-3): written=%v err=%v", subName, written, werr)
+					}
+					waitPromptCondition(t, func() bool {
+						b, _ := os.ReadFile(capPath)
+						return strings.Contains(string(b), payload)
+					})
+				} else {
+					if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("must-hold-r33-p1-3\r"), msgID: 865}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
+						t.Fatalf("%s: delayed FD reading C erased hint=B t=10 and leaked B:34 (R33 P1-3): written=%v err=%v", subName, written, werr)
+					}
+					if b, err := os.ReadFile(capPath); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+						t.Fatalf("%s: leaked PTY bytes (R33 P1-3): %q err=%v", subName, b, err)
+					}
+				}
+			})
+		}
+
+		// 4. Product P2-1: delayed FD check after OutputRevision advances to B MUST
+		//    NOT write liveSess=B onto A's footer (t=8), and a live-A confirmed
+		//    contrast releases valid B:33 (created t=10).
+		t.Run("p2_1_delayed_FD_after_rev_advance_never_misattributes_A_footer_to_B", func(t *testing.T) {
+			teststate.Lock(t)
+			home, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", home)
+			sessA := "eb444444-1111-4aaa-8111-111111111101"
+			sessB := "eb444444-2222-4bbb-8222-222222222202"
+			base := time.Now().Add(-25 * time.Second)
+			tA := base.Add(2 * time.Second)
+			tA5 := base.Add(5 * time.Second)
+			tF8 := base.Add(8 * time.Second)
+			tBCreated10 := base.Add(10 * time.Second)
+			tB12 := base.Add(12 * time.Second)
+
+			writeServerAgyTranscript(t, home, sessA, []string{
+				agyTranscriptAskJSONAt(t, 31, tA, []map[string]any{
+					{"question": "別の記録A", "options": []string{"続行", "中止"}, "is_multi_select": false},
+				}),
+			})
+			writeServerAgyTranscript(t, home, sessB, []string{
+				agyTranscriptAskJSONAt(t, 33, tBCreated10, []map[string]any{
+					{"question": "更新対象の確認", "options": []string{"Web", "API"}, "is_multi_select": true},
+				}),
+			})
+
+			s := newTestServer(t, "mail-r33-p2-1")
+			s.mailCh = make(chan mailWrite, 4)
+			s.mailInFlight = map[int64]bool{}
+			s.jobInFlight = map[string]bool{}
+			p, capPath := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessA)
+			defer s.sup.KillAll()
+			s.sup.RestoreMailInputTimes(map[int]int64{1: 1})
+
+			screenA := strings.Split(strings.Join([]string{
+				"Question",
+				"────────────────────────────────────────",
+				"Question 1/1: 会話Aの確認",
+				"",
+				"> 1. 続行",
+				"  2. 中止",
+				"  3. Write-in...",
+				"",
+				"  ↑/↓ Navigate · enter Select · esc Skip",
+				"esc to cancel                         auto · Gemini Neon · high",
+			}, "\n"), "\n")
+			footerOnly := []string{
+				"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+				"esc to cancel                         auto · Gemini Neon · high",
+			}
+			screenB := strings.Split(strings.Join([]string{
+				"────────────────────────────────────────",
+				"Question 1/1: 更新対象の確認",
+				"",
+				"> 1. [ ] Web",
+				"  2. [ ] API",
+				"",
+				"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+				"esc to cancel                         auto · Gemini Neon · high",
+			}, "\n"), "\n")
+
+			// Part 1: delayed FD after rev advance -> MUST NOT misattribute liveSess=B.
+			paintScreen(p, strings.Join(screenA, "\n"))
+			p.ReplayHistory("")
+			s.observeVisibleAgyAsk(1, p, screenA, tA5, p.OutputRevision(), sessA)
+			waitRecIdle(t, s, 1)
+
+			paintScreen(p, strings.Join(footerOnly, "\n"))
+			p.ReplayHistory("")
+			revF8 := p.OutputRevision()
+
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			var once sync.Once
+			s.agyRecordFDHook = func() {
+				once.Do(func() {
+					close(entered)
+					<-release
+				})
+			}
+			s.observeVisibleAgyAsk(1, p, footerOnly, tF8, revF8, sessA)
+			waitHook(t, entered, "p2_1 fdHook")
+
+			presDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
+			if err := os.Rename(filepath.Join(presDir, sessA+".lock"), filepath.Join(presDir, sessB+".lock")); err != nil {
+				t.Fatal(err)
+			}
+			// Advance OutputRevision by painting screenB BEFORE releasing delayed FD worker.
+			paintScreen(p, strings.Join(screenB, "\n"))
+			p.ReplayHistory("")
+			close(release)
+			waitRecIdle(t, s, 1)
+			s.agyRecordFDHook = nil
+
+			st := s.mailAgyState(1)
+			st.recMu.Lock()
+			gotDelayedLive := "NOT_FOUND"
+			for _, o := range st.episodeObs {
+				if o.isFooter && o.rev == revF8 {
+					gotDelayedLive = o.liveSess
+				}
+			}
+			st.recMu.Unlock()
+			if gotDelayedLive != "" {
+				t.Fatalf("delayed FD after rev advance misattributed A footer as liveSess=%q (R33 P2-1)", gotDelayedLive)
+			}
+
+			// Part 2 (contrast): fresh episode where A footer FD completes BEFORE rev advance
+			// -> liveSess=A confirmed -> B:33 (created t=10) releases cleanly.
+			s.noteAgyAskCleared(1)
+			if err := os.Rename(filepath.Join(presDir, sessB+".lock"), filepath.Join(presDir, sessA+".lock")); err != nil {
+				t.Fatal(err)
+			}
+			paintScreen(p, strings.Join(screenA, "\n"))
+			p.ReplayHistory("")
+			s.observeVisibleAgyAsk(1, p, screenA, tA5, p.OutputRevision(), sessA)
+			waitRecIdle(t, s, 1)
+			paintScreen(p, strings.Join(footerOnly, "\n"))
+			p.ReplayHistory("")
+			revF8Confirm := p.OutputRevision()
+			s.observeVisibleAgyAsk(1, p, footerOnly, tF8, revF8Confirm, sessA)
+			waitRecIdle(t, s, 1)
+			st.recMu.Lock()
+			gotConfirmedA := ""
+			for _, o := range st.episodeObs {
+				if o.isFooter && o.rev == revF8Confirm {
+					gotConfirmedA = o.liveSess
+				}
+			}
+			st.recMu.Unlock()
+			if gotConfirmedA != sessA {
+				t.Fatalf("expected live-A confirmation %q, got %q", sessA, gotConfirmedA)
+			}
+			if err := os.Rename(filepath.Join(presDir, sessA+".lock"), filepath.Join(presDir, sessB+".lock")); err != nil {
+				t.Fatal(err)
+			}
+			paintScreen(p, strings.Join(screenB, "\n"))
+			p.ReplayHistory("")
+			s.observeVisibleAgyAsk(1, p, screenB, tB12, p.OutputRevision(), sessB)
+			waitRecIdle(t, s, 1)
+
+			paintScreen(p, idleScreen)
+			p.ReplayHistory("")
+			if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, sessB, true); blocked {
+				t.Fatal("live-A confirmed footer wrongly blocked valid B:33 (t=10) (R33 P2-1)")
+			}
+			payload := "release-r33-p2-1\r"
+			if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte(payload), msgID: 866}); !written || werr != nil {
+				t.Fatalf("deliverMailWrite failed (R33 P2-1): written=%v err=%v", written, werr)
+			}
+			waitPromptCondition(t, func() bool {
+				b, _ := os.ReadFile(capPath)
+				return strings.Contains(string(b), payload)
+			})
+		})
+
+		// 5. Layer-2 A: r4(12) commit -> clear -> incompatible r3(9, hint=A) starts
+		//    a new episode -> late r4(10, hint=B) MUST STILL revoke old key B:34!
+		for _, withInterveningR3 := range []bool{true, false} {
+			for _, tc := range []struct {
+				name        string
+				stepNum     int
+				createdAt   time.Duration
+				wantRelease bool
+			}{
+				{name: "B34_at_11_revoked", stepNum: 34, createdAt: 11 * time.Second, wantRelease: false},
+				{name: "B33_at_8_kept", stepNum: 33, createdAt: 8 * time.Second, wantRelease: true},
+			} {
+				r3Label := "with_intervening_r3"
+				if !withInterveningR3 {
+					r3Label = "no_intervening_r3"
+				}
+				subName := "layer2_a_" + r3Label + "_" + tc.name
+				t.Run(subName, func(t *testing.T) {
+					teststate.Lock(t)
+					home, err := filepath.EvalSymlinks(t.TempDir())
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Setenv("HOME", home)
+					sessA := "eb555555-1111-4aaa-8111-111111111101"
+					sessB := "eb555555-2222-4bbb-8222-222222222202"
+					base := time.Now().Add(-25 * time.Second)
+					tR3 := base.Add(9 * time.Second)
+					t10 := base.Add(10 * time.Second)
+					tBCreated := base.Add(tc.createdAt)
+					t12 := base.Add(12 * time.Second)
+
+					writeServerAgyTranscript(t, home, sessB, []string{
+						agyTranscriptAskJSONAt(t, tc.stepNum, tBCreated, []map[string]any{
+							{"question": "更新対象の確認", "options": []string{"v1.2に更新", "保留"}, "is_multi_select": false},
+						}),
+					})
+
+					s := newTestServer(t, "mail-r33-"+subName)
+					s.mailCh = make(chan mailWrite, 4)
+					s.mailInFlight = map[int64]bool{}
+					s.jobInFlight = map[string]bool{}
+					p, capPath := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessB)
+					defer s.sup.KillAll()
+					s.sup.RestoreMailInputTimes(map[int]int64{1: 1})
+
+					screenA := strings.Split(strings.Join([]string{
+						"Question",
+						"────────────────────────────────────────",
+						"Question 1/1: 会話Aの別設問",
+						"",
+						"> 1. 続行",
+						"  2. 中止",
+						"  3. Write-in...",
+						"",
+						"  ↑/↓ Navigate · enter Select · esc Skip",
+						"esc to cancel                         auto · Gemini Neon · high",
+					}, "\n"), "\n")
+					screenB := strings.Split(strings.Join([]string{
+						"Question",
+						"────────────────────────────────────────",
+						"Question 1/1: 更新対象の確認",
+						"",
+						"> 1. v1.2に更新",
+						"  2. 保留",
+						"  3. Write-in...",
+						"",
+						"  ↑/↓ Navigate · enter Select · esc Skip",
+						"esc to cancel                         auto · Gemini Neon · high",
+					}, "\n"), "\n")
+
+					s.observeVisibleAgyAsk(1, p, screenB, t12, 4, sessB)
+					waitRecIdle(t, s, 1)
+
+					st := s.mailAgyState(1)
+					st.mu.Lock()
+					beforeKey := st.seenActiveKey
+					st.mu.Unlock()
+					if beforeKey != fmt.Sprintf("%s:%d", sessB, tc.stepNum) {
+						t.Fatalf("%s: expected initial commit %s:%d, got %q", subName, sessB, tc.stepNum, beforeKey)
+					}
+
+					s.noteAgyAskCleared(1)
+					if withInterveningR3 {
+						s.observeVisibleAgyAsk(1, p, screenA, tR3, 3, sessA)
+						waitRecIdle(t, s, 1)
+						st.recMu.Lock()
+						activeNewEp := st.screenAskActive
+						st.recMu.Unlock()
+						if !activeNewEp {
+							t.Fatalf("%s: expected intervening r3 to start new active episode", subName)
+						}
+					}
+					// Late r4(10) arrives even while new episode is active!
+					s.observeVisibleAgyAsk(1, p, screenB, t10, 4, sessB)
+					waitRecIdle(t, s, 1)
+
+					paintScreen(p, idleScreen)
+					p.ReplayHistory("")
+					if tc.wantRelease {
+						if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, sessB, true); blocked {
+							t.Fatalf("%s: expected B:33 (t=8) to stay released (R33 Layer-2 A)", subName)
+						}
+						payload := "release-r33-layer2-a\r"
+						if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte(payload), msgID: 867}); !written || werr != nil {
+							t.Fatalf("%s: deliverMailWrite failed (R33 Layer-2 A): written=%v err=%v", subName, written, werr)
+						}
+						waitPromptCondition(t, func() bool {
+							b, _ := os.ReadFile(capPath)
+							return strings.Contains(string(b), payload)
+						})
+					} else {
+						st.recMu.Lock()
+						_, revoked := st.recRevokedKeys[sessB+":34"]
+						st.recMu.Unlock()
+						if !revoked {
+							t.Fatalf("%s: late r4(10) in new episode failed to revoke old key B:34 (R33 Layer-2 A)", subName)
+						}
+						if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("must-hold-r33-layer2-a\r"), msgID: 868}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
+							t.Fatalf("%s: old key B:34 leaked after intervening r3 (R33 Layer-2 A): written=%v err=%v", subName, written, werr)
+						}
+						if b, err := os.ReadFile(capPath); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+							t.Fatalf("%s: leaked PTY bytes (R33 Layer-2 A): %q err=%v", subName, b, err)
+						}
+					}
+				})
+			}
+		}
+
+		// 6. Layer-2 B: after A commits -> B r4(12) commits (screenAskSessFirstAt != 0),
+		//    pre-clear empty-hint adjacent footer r3(10) MUST revoke 11 and keep 8.
+		for _, tc := range []struct {
+			name        string
+			stepNum     int
+			createdAt   time.Duration
+			wantRelease bool
+		}{
+			{name: "B34_at_11_revoked", stepNum: 34, createdAt: 11 * time.Second, wantRelease: false},
+			{name: "B33_at_8_kept", stepNum: 33, createdAt: 8 * time.Second, wantRelease: true},
+		} {
+			subName := "layer2_b_post_commit_empty_hint_adjacent_footer_" + tc.name
+			t.Run(subName, func(t *testing.T) {
+				teststate.Lock(t)
+				home, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("HOME", home)
+				sessA := "eb666666-1111-4aaa-8111-111111111101"
+				sessB := "eb666666-2222-4bbb-8222-222222222202"
+				base := time.Now().Add(-25 * time.Second)
+				tACreated := base.Add(2 * time.Second)
+				tA5 := base.Add(5 * time.Second)
+				tF10 := base.Add(10 * time.Second)
+				tBCreated := base.Add(tc.createdAt)
+				tB12 := base.Add(12 * time.Second)
+
+				writeServerAgyTranscript(t, home, sessA, []string{
+					agyTranscriptAskJSONAt(t, 31, tACreated, []map[string]any{
+						{"question": "会話Aの確認", "options": []string{"続行", "中止"}, "is_multi_select": false},
+					}),
+				})
+				writeServerAgyTranscript(t, home, sessB, []string{
+					agyTranscriptAskJSONAt(t, tc.stepNum, tBCreated, []map[string]any{
+						{"question": "更新対象の確認", "options": []string{"Web", "API"}, "is_multi_select": true},
+					}),
+				})
+
+				s := newTestServer(t, "mail-r33-"+subName)
+				s.mailCh = make(chan mailWrite, 4)
+				s.mailInFlight = map[int64]bool{}
+				s.jobInFlight = map[string]bool{}
+				p, capPath := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessA)
+				defer s.sup.KillAll()
+				s.sup.RestoreMailInputTimes(map[int]int64{1: 1})
+
+				screenA := strings.Split(strings.Join([]string{
+					"Question",
+					"────────────────────────────────────────",
+					"Question 1/1: 会話Aの確認",
+					"",
+					"> 1. 続行",
+					"  2. 中止",
+					"  3. Write-in...",
+					"",
+					"  ↑/↓ Navigate · enter Select · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n"), "\n")
+				footerOnly := []string{
+					"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}
+				screenB := strings.Split(strings.Join([]string{
+					"────────────────────────────────────────",
+					"Question 1/1: 更新対象の確認",
+					"",
+					"> 1. [ ] Web",
+					"  2. [ ] API",
+					"",
+					"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n"), "\n")
+
+				s.observeVisibleAgyAsk(1, p, screenA, tA5, 2, sessA)
+				waitRecIdle(t, s, 1)
+
+				presDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
+				if err := os.Rename(filepath.Join(presDir, sessA+".lock"), filepath.Join(presDir, sessB+".lock")); err != nil {
+					t.Fatal(err)
+				}
+				s.observeVisibleAgyAsk(1, p, screenB, tB12, 4, sessB)
+				waitRecIdle(t, s, 1)
+
+				st := s.mailAgyState(1)
+				st.mu.Lock()
+				beforeKey := st.seenActiveKey
+				st.recMu.Lock()
+				sessFirstAtSet := !st.screenAskSessFirstAt.IsZero()
+				st.recMu.Unlock()
+				st.mu.Unlock()
+				if beforeKey != fmt.Sprintf("%s:%d", sessB, tc.stepNum) || !sessFirstAtSet {
+					t.Fatalf("%s: expected B commit with non-zero screenAskSessFirstAt, got key=%q sessFirstAt=%v", subName, beforeKey, sessFirstAtSet)
+				}
+
+				// Pre-clear empty-hint adjacent footer r3(10) arrives after B r4 committed!
+				s.observeVisibleAgyAsk(1, p, footerOnly, tF10, 3, "")
+				waitRecIdle(t, s, 1)
+
+				paintScreen(p, idleScreen)
+				p.ReplayHistory("")
+				if tc.wantRelease {
+					if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, sessB, true); blocked {
+						t.Fatalf("%s: expected B:33 (t=8) to release (R33 Layer-2 B)", subName)
+					}
+					payload := "release-r33-layer2-b\r"
+					if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte(payload), msgID: 869}); !written || werr != nil {
+						t.Fatalf("%s: deliverMailWrite failed (R33 Layer-2 B): written=%v err=%v", subName, written, werr)
+					}
+					waitPromptCondition(t, func() bool {
+						b, _ := os.ReadFile(capPath)
+						return strings.Contains(string(b), payload)
+					})
+				} else {
+					if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("must-hold-r33-layer2-b\r"), msgID: 870}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
+						t.Fatalf("%s: post-commit empty-hint adjacent footer r3(10) failed to revoke B:34 (R33 Layer-2 B): written=%v err=%v", subName, written, werr)
+					}
+					if b, err := os.ReadFile(capPath); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+						t.Fatalf("%s: leaked PTY bytes (R33 Layer-2 B): %q err=%v", subName, b, err)
+					}
+				}
+			})
+		}
+
+		// 7. Layer-2 C: transcript read failure OR unknown FD on first t=10 capture
+		//    -> clear -> same-rev t=12 MUST STILL remember t=10 floor (blocks 11, releases 8).
+		for _, failMode := range []string{"missing_transcript", "missing_presence_fd"} {
+			for _, tc := range []struct {
+				name        string
+				stepNum     int
+				createdAt   time.Duration
+				wantRelease bool
+			}{
+				{name: "B34_at_11_blocked", stepNum: 34, createdAt: 11 * time.Second, wantRelease: false},
+				{name: "B33_at_8_releases", stepNum: 33, createdAt: 8 * time.Second, wantRelease: true},
+			} {
+				subName := "layer2_c_" + failMode + "_" + tc.name
+				t.Run(subName, func(t *testing.T) {
+					teststate.Lock(t)
+					home, err := filepath.EvalSymlinks(t.TempDir())
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Setenv("HOME", home)
+					sessB := "eb777777-2222-4bbb-8222-222222222202"
+					base := time.Now().Add(-25 * time.Second)
+					t10 := base.Add(10 * time.Second)
+					tBCreated := base.Add(tc.createdAt)
+					t12 := base.Add(12 * time.Second)
+
+					s := newTestServer(t, "mail-r33-"+subName)
+					s.mailCh = make(chan mailWrite, 4)
+					s.mailInFlight = map[int64]bool{}
+					s.jobInFlight = map[string]bool{}
+					p, capPath := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessB)
+					defer s.sup.KillAll()
+					s.sup.RestoreMailInputTimes(map[int]int64{1: 1})
+
+					presDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
+					lockPath := filepath.Join(presDir, sessB+".lock")
+					tmpLock := filepath.Join(presDir, "not-a-uuid.tmp")
+					if failMode == "missing_presence_fd" {
+						// Write valid transcript, but hide presence lock under non-UUID name so FD lookup fails.
+						writeServerAgyTranscript(t, home, sessB, []string{
+							agyTranscriptAskJSONAt(t, tc.stepNum, tBCreated, []map[string]any{
+								{"question": "更新対象の確認", "options": []string{"v1.2に更新", "保留"}, "is_multi_select": false},
+							}),
+						})
+						if err := os.Rename(lockPath, tmpLock); err != nil {
+							t.Fatal(err)
+						}
+					}
+
+					screenB := strings.Split(strings.Join([]string{
+						"Question",
+						"────────────────────────────────────────",
+						"Question 1/1: 更新対象の確認",
+						"",
+						"> 1. v1.2に更新",
+						"  2. 保留",
+						"  3. Write-in...",
+						"",
+						"  ↑/↓ Navigate · enter Select · esc Skip",
+						"esc to cancel                         auto · Gemini Neon · high",
+					}, "\n"), "\n")
+
+					// First capture at t=10 fails transcript read or FD lookup -> clear.
+					s.observeVisibleAgyAsk(1, p, screenB, t10, 5, sessB)
+					waitRecIdle(t, s, 1)
+					st := s.mailAgyState(1)
+					st.mu.Lock()
+					if st.seenActiveKey != "" {
+						st.mu.Unlock()
+						t.Fatalf("%s: expected initial capture to fail without committing, got %q", subName, st.seenActiveKey)
+					}
+					st.mu.Unlock()
+					s.noteAgyAskCleared(1)
+
+					// Make transcript / presence available and register same-rev t=12.
+					if failMode == "missing_transcript" {
+						writeServerAgyTranscript(t, home, sessB, []string{
+							agyTranscriptAskJSONAt(t, tc.stepNum, tBCreated, []map[string]any{
+								{"question": "更新対象の確認", "options": []string{"v1.2に更新", "保留"}, "is_multi_select": false},
+							}),
+						})
+					} else {
+						if err := os.Rename(tmpLock, lockPath); err != nil {
+							t.Fatal(err)
+						}
+					}
+					s.observeVisibleAgyAsk(1, p, screenB, t12, 5, sessB)
+					waitRecIdle(t, s, 1)
+
+					paintScreen(p, idleScreen)
+					p.ReplayHistory("")
+					if tc.wantRelease {
+						if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, sessB, true); blocked {
+							t.Fatalf("%s: expected B:33 (t=8) to release (R33 Layer-2 C)", subName)
+						}
+						payload := "release-r33-layer2-c\r"
+						if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte(payload), msgID: 871}); !written || werr != nil {
+							t.Fatalf("%s: deliverMailWrite failed (R33 Layer-2 C): written=%v err=%v", subName, written, werr)
+						}
+						waitPromptCondition(t, func() bool {
+							b, _ := os.ReadFile(capPath)
+							return strings.Contains(string(b), payload)
+						})
+					} else {
+						if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("must-hold-r33-layer2-c\r"), msgID: 872}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
+							t.Fatalf("%s: same-rev t=12 bypassed t=10 revFloor after %s (R33 Layer-2 C): written=%v err=%v", subName, failMode, written, werr)
+						}
+						if b, err := os.ReadFile(capPath); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+							t.Fatalf("%s: leaked PTY bytes (R33 Layer-2 C): %q err=%v", subName, b, err)
+						}
+					}
+				})
+			}
+		}
+
+		// 8. Layer-2 D: r17(10) rejected -> clear -> r1..r16 rejected (evicting r17)
+		//    -> re-clear -> r17(13) MUST fail closed (0 bytes) while fresh r18(13) releases.
+		t.Run("layer2_d_evicted_rev_fails_closed_and_new_r18_recovers", func(t *testing.T) {
+			teststate.Lock(t)
+			home, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", home)
+			sessB := "eb888888-2222-4bbb-8222-222222222202"
+			base := time.Now().Add(-30 * time.Second)
+			t10 := base.Add(10 * time.Second)
+			t11 := base.Add(11 * time.Second)
+			t13 := base.Add(13 * time.Second)
+
+			writeServerAgyTranscript(t, home, sessB, []string{
+				agyTranscriptAskJSONAt(t, 34, t11, []map[string]any{
+					{"question": "更新対象の確認", "options": []string{"v1.2に更新", "保留"}, "is_multi_select": false},
+				}),
+			})
+
+			s := newTestServer(t, "mail-r33-layer2-d")
+			s.mailCh = make(chan mailWrite, 4)
+			s.mailInFlight = map[int64]bool{}
+			s.jobInFlight = map[string]bool{}
+			p, capPath := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessB)
+			defer s.sup.KillAll()
+			s.sup.RestoreMailInputTimes(map[int]int64{1: 1})
+
+			screenB := strings.Split(strings.Join([]string{
+				"Question",
+				"────────────────────────────────────────",
+				"Question 1/1: 更新対象の確認",
+				"",
+				"> 1. v1.2に更新",
+				"  2. 保留",
+				"  3. Write-in...",
+				"",
+				"  ↑/↓ Navigate · enter Select · esc Skip",
+				"esc to cancel                         auto · Gemini Neon · high",
+			}, "\n"), "\n")
+
+			// Reject r17 at t=10 -> clear.
+			s.observeVisibleAgyAsk(1, p, screenB, t10, 17, sessB)
+			waitRecIdle(t, s, 1)
+			s.noteAgyAskCleared(1)
+
+			// Reject r1..r16 (< t11) so r17 is evicted from bounded revFloors (cap 16).
+			for r := uint64(1); r <= maxAgyRevokedKeys; r++ {
+				s.observeVisibleAgyAsk(1, p, screenB, base.Add(time.Duration(r)*500*time.Millisecond), r, sessB)
+				waitRecIdle(t, s, 1)
+			}
+			st := s.mailAgyState(1)
+			st.recMu.Lock()
+			evictedMax := st.revFloorEvictedMaxRev
+			_, r17StillInMap := st.revFloors[17]
+			st.recMu.Unlock()
+			if evictedMax != 17 || r17StillInMap {
+				t.Fatalf("expected r17 evicted with revFloorEvictedMaxRev=17, got max=%d inMap=%v", evictedMax, r17StillInMap)
+			}
+
+			// Re-clear, then re-introduce r17 at t=13: MUST fail closed!
+			s.noteAgyAskCleared(1)
+			s.observeVisibleAgyAsk(1, p, screenB, t13, 17, sessB)
+			waitRecIdle(t, s, 1)
+
+			paintScreen(p, idleScreen)
+			p.ReplayHistory("")
+			if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("must-hold-r33-layer2-d\r"), msgID: 873}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
+				t.Fatalf("evicted r17 bypassed fail-closed guard and leaked B:34 (R33 Layer-2 D): written=%v err=%v", written, werr)
+			}
+			if b, err := os.ReadFile(capPath); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+				t.Fatalf("leaked PTY bytes (R33 Layer-2 D): %q err=%v", b, err)
+			}
+
+			// Contrast: fresh r18 (> revFloorEvictedMaxRev=17) at t=13 cleanly recovers & releases!
+			s.noteAgyAskCleared(1)
+			s.observeVisibleAgyAsk(1, p, screenB, t13, 18, sessB)
+			waitRecIdle(t, s, 1)
+			if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, sessB, true); blocked {
+				t.Fatal("fresh r18 (> revFloorEvictedMaxRev) failed to recover and release (R33 Layer-2 D)")
+			}
+			payload := "release-r33-layer2-d-r18\r"
+			if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte(payload), msgID: 874}); !written || werr != nil {
+				t.Fatalf("deliverMailWrite failed (R33 Layer-2 D): written=%v err=%v", written, werr)
+			}
+			waitPromptCondition(t, func() bool {
+				b, _ := os.ReadFile(capPath)
+				return strings.Contains(string(b), payload)
+			})
+		})
+
+		// 9. Layer-2 E: headerless single-select ambiguous r3 ("v1....") arriving
+		//    BEFORE r4 ("Question 2/3" + "v1.2に更新") commits MUST survive visual
+		//    subsumption and reject commit (0 bytes), while unique Q1 contrast releases.
+		for _, tc := range []struct {
+			name        string
+			q1Opt1      string
+			wantRelease bool
+		}{
+			{name: "ambiguous_q1_q2_rejected", q1Opt1: "v1.2に更新", wantRelease: false},
+			{name: "unique_q2_contrast_releases", q1Opt1: "v2.0に更新", wantRelease: true},
+		} {
+			subName := "layer2_e_pre_commit_ambiguous_r3_" + tc.name
+			t.Run(subName, func(t *testing.T) {
+				teststate.Lock(t)
+				home, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("HOME", home)
+				sess := "eb999999-1111-4aaa-8111-111111111101"
+				base := time.Now().Add(-25 * time.Second)
+				tCreated := base.Add(6 * time.Second)
+				tR3 := base.Add(12 * time.Second)
+				tR4 := base.Add(14 * time.Second)
+
+				writeServerAgyTranscript(t, home, sess, []string{
+					agyTranscriptAskJSONAt(t, 33, tCreated, []map[string]any{
+						{"question": "更新対象の確認", "options": []string{tc.q1Opt1, "保留"}, "is_multi_select": false},
+						{"question": "更新対象の確認", "options": []string{"v1.2に更新", "保留"}, "is_multi_select": false},
+						{"question": "最終確認", "options": []string{"送信", "取消"}, "is_multi_select": false},
+					}),
+				})
+
+				s := newTestServer(t, "mail-r33-"+subName)
+				s.mailCh = make(chan mailWrite, 4)
+				s.mailInFlight = map[int64]bool{}
+				s.jobInFlight = map[string]bool{}
+				p, capPath := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sess)
+				defer s.sup.KillAll()
+				s.sup.RestoreMailInputTimes(map[int]int64{1: 1})
+
+				// Full-header r4 with FULL option "v1.2に更新" visually subsumes r3!
+				screenR4 := strings.Split(strings.Join([]string{
+					"Question",
+					"────────────────────────────────────────",
+					"Question 2/3: 更新対象の確認",
+					"",
+					"> 1. v1.2に更新",
+					"  2. 保留",
+					"  3. Write-in...",
+					"",
+					"  ↑/↓ Navigate · → Next · enter Select · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n"), "\n")
+				screenR3 := strings.Split(strings.Join([]string{
+					"対象の確認",
+					"",
+					"> 1. v1....",
+					"  2. 保留",
+					"  3. Write-in...",
+					"",
+					"  ↑/↓ Navigate · → Next · enter Select · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n"), "\n")
+
+				_, visR4 := agyAnalyzeLines(screenR4)
+				_, visR3 := agyAnalyzeLines(screenR3)
+				if !agyVisualSubsumes(visR4, visR3) {
+					t.Fatalf("%s: precondition failed: visR4 must visually subsume visR3", subName)
+				}
+
+				entered := make(chan struct{})
+				release := make(chan struct{})
+				var once sync.Once
+				s.agyRecordBeforeReadHook = func() {
+					once.Do(func() {
+						close(entered)
+						<-release
+					})
+				}
+				s.observeVisibleAgyAsk(1, p, screenR4, tR4, 4, sess)
+				waitHook(t, entered, subName+" beforeRead")
+
+				// Register subsumed headerless single-select r3 BEFORE r4 commits.
+				s.observeVisibleAgyAsk(1, p, screenR3, tR3, 3, sess)
+				close(release)
+				waitRecIdle(t, s, 1)
+				s.agyRecordBeforeReadHook = nil
+
+				paintScreen(p, idleScreen)
+				p.ReplayHistory("")
+				if tc.wantRelease {
+					if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, sess, true); blocked {
+						t.Fatalf("%s: unique Q2 contrast failed to release (R33 Layer-2 E)", subName)
+					}
+					payload := "release-r33-layer2-e\r"
+					if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte(payload), msgID: 875}); !written || werr != nil {
+						t.Fatalf("%s: deliverMailWrite failed (R33 Layer-2 E): written=%v err=%v", subName, written, werr)
+					}
+					waitPromptCondition(t, func() bool {
+						b, _ := os.ReadFile(capPath)
+						return strings.Contains(string(b), payload)
+					})
+				} else {
+					if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("must-hold-r33-layer2-e\r"), msgID: 876}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
+						t.Fatalf("%s: pre-commit ambiguous r3 was dropped by visual subsumption and leaked commit (R33 Layer-2 E): written=%v err=%v", subName, written, werr)
+					}
+					if b, err := os.ReadFile(capPath); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+						t.Fatalf("%s: leaked PTY bytes (R33 Layer-2 E): %q err=%v", subName, b, err)
+					}
+				}
+			})
+		}
+
+		// 10. Layer-2 F: r1(8) -> r3(14) -> r4(16) rejected BEFORE boundary r2 arrives
+		//     -> r2(10) arrives -> retry r4(16) MUST release B:33 (created t=12) because
+		//     revFloors[r4] only stores r4's own direct 16 (never inherited r1's 8).
+		t.Run("layer2_f_post_rejection_boundary_r2_allows_r4_retry", func(t *testing.T) {
+			teststate.Lock(t)
+			home, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", home)
+			sessA := "ebaaaaaa-1111-4aaa-8111-111111111101"
+			sessB := "ebaaaaaa-2222-4bbb-8222-222222222202"
+			base := time.Now().Add(-25 * time.Second)
+			tA := base.Add(2 * time.Second)
+			tR0 := base.Add(5 * time.Second)
+			tR1 := base.Add(8 * time.Second)
+			tR2 := base.Add(10 * time.Second)
+			tBCreated := base.Add(12 * time.Second)
+			tR3 := base.Add(14 * time.Second)
+			tR4 := base.Add(16 * time.Second)
+
+			writeServerAgyTranscript(t, home, sessA, []string{
+				agyTranscriptAskJSONAt(t, 31, tA, []map[string]any{
+					{"question": "削除先の選択", "options": []string{"v1.2に更新", "保留"}, "is_multi_select": false},
+				}),
+			})
+			writeServerAgyTranscript(t, home, sessB, []string{
+				agyTranscriptAskJSONAt(t, 33, tBCreated, []map[string]any{
+					{"question": "更新対象の確認", "options": []string{"v1.2に更新", "保留"}, "is_multi_select": false},
+				}),
+			})
+
+			s := newTestServer(t, "mail-r33-layer2-f")
+			s.mailCh = make(chan mailWrite, 4)
+			s.mailInFlight = map[int64]bool{}
+			s.jobInFlight = map[string]bool{}
+			p, capPath := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessA)
+			defer s.sup.KillAll()
+			s.sup.RestoreMailInputTimes(map[int]int64{1: 1})
+
+			screenA := strings.Split(strings.Join([]string{
+				"Question",
+				"────────────────────────────────────────",
+				"Question 1/1: 削除…",
+				"",
+				"> 1. v1.2に更新",
+				"  2. 保留",
+				"  3. Write-in...",
+				"",
+				"  ↑/↓ Navigate · enter Select · esc Skip",
+				"esc to cancel                         auto · Gemini Neon · high",
+			}, "\n"), "\n")
+			screenCompat := strings.Split(strings.Join([]string{
+				"対象の確認",
+				"",
+				"> 1. v1....",
+				"  2. 保留",
+				"  3. Write-in...",
+				"",
+				"  ↑/↓ Navigate · enter Select · esc Skip",
+				"esc to cancel                         auto · Gemini Neon · high",
+			}, "\n"), "\n")
+			screenB := strings.Split(strings.Join([]string{
+				"Question",
+				"────────────────────────────────────────",
+				"Question 1/1: 更新対象の確認",
+				"",
+				"> 1. v1...",
+				"  2. 保留",
+				"  3. Write-in...",
+				"",
+				"  ↑/↓ Navigate · enter Select · esc Skip",
+				"esc to cancel                         auto · Gemini Neon · high",
+			}, "\n"), "\n")
+
+			s.observeVisibleAgyAsk(1, p, screenA, tR0, 10, sessA)
+			waitRecIdle(t, s, 1)
+
+			r1, r2, r3, r4 := uint64(11), uint64(12), uint64(13), uint64(14)
+			s.observeVisibleAgyAsk(1, p, screenCompat, tR1, r1, sessA)
+			s.observeVisibleAgyAsk(1, p, screenCompat, tR3, r3, sessA)
+
+			presDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
+			if err := os.Rename(filepath.Join(presDir, sessA+".lock"), filepath.Join(presDir, sessB+".lock")); err != nil {
+				t.Fatal(err)
+			}
+			// First r4(16) attempt finishes and is rejected under pre-boundary r1=8.
+			s.observeVisibleAgyAsk(1, p, screenB, tR4, r4, sessB)
+			waitRecIdle(t, s, 1)
+
+			st := s.mailAgyState(1)
+			st.mu.Lock()
+			if st.seenActiveKey == sessB+":33" {
+				st.mu.Unlock()
+				t.Fatal("precondition failed: first r4 before boundary r2 must be rejected")
+			}
+			st.mu.Unlock()
+
+			// Boundary r2(10) arrives AFTER r4's first rejection -> recomputes pending/qs to 14.
+			s.observeVisibleAgyAsk(1, p, screenA, tR2, r2, sessA)
+			waitRecIdle(t, s, 1)
+
+			// Retry same-rev r4(16): revFloors[r4] only has r4's own 16, so recomputed 14 allows B:33 (12)!
+			s.observeVisibleAgyAsk(1, p, screenB, tR4, r4, sessB)
+			waitRecIdle(t, s, 1)
+
+			paintScreen(p, idleScreen)
+			p.ReplayHistory("")
+			if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, sessB, true); blocked {
+				t.Fatal("revFloors[r4] kept stale cross-rev r1=8 after boundary r2 correction and blocked valid B:33 (R33 Layer-2 F)")
+			}
+			payload := "release-r33-layer2-f\r"
+			if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte(payload), msgID: 877}); !written || werr != nil {
+				t.Fatalf("deliverMailWrite failed (R33 Layer-2 F): written=%v err=%v", written, werr)
 			}
 			waitPromptCondition(t, func() bool {
 				b, _ := os.ReadFile(capPath)

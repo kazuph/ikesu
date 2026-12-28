@@ -473,12 +473,20 @@ func (p *Pane) ReadScreenPromptSnapshot() (visible, screenLines, expandedLines [
 // capture timestamp under ONE p.mu lock so foreground agent transitions and
 // screen contents can never diverge across separate lock intervals (R32 P1-1).
 func (p *Pane) ReadScreenPromptSnapshotWithState() (sn Snapshot, width int, visible, screenLines, expandedLines []string, rev uint64, capturedAt time.Time) {
+	return p.ReadScreenPromptSnapshotWithStateIf(nil)
+}
+
+// ReadScreenPromptSnapshotWithStateIf captures the pane Snapshot under ONE p.mu
+// lock and skips copying visible/screen/expanded lines whenever p.dead or
+// shouldReadLines(sn) returns false, avoiding unnecessary line extraction on
+// non-agy panes while preserving single-lock atomicity (R33 §4).
+func (p *Pane) ReadScreenPromptSnapshotWithStateIf(shouldReadLines func(Snapshot) bool) (sn Snapshot, width int, visible, screenLines, expandedLines []string, rev uint64, capturedAt time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	capturedAt = time.Now()
 	sn = p.snapshotLocked()
 	rev = sn.Revision
-	if p.dead {
+	if p.dead || (shouldReadLines != nil && !shouldReadLines(sn)) {
 		return sn, 0, nil, nil, nil, rev, capturedAt
 	}
 	width = p.emu.Width()
