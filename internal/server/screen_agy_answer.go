@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/screenprompt"
 )
 
@@ -28,8 +29,85 @@ func agyTextMatches(visible, expected string) bool {
 	return got == want || strings.HasSuffix(want, got)
 }
 
-func (s *Server) deliverAgyWriteIn(pid int, signature string, prompt *screenprompt.Prompt, text string) error {
-	if err := s.navigateScreenRow(pid, signature, prompt.TextID); err != nil {
+func (s *Server) navigateAgyRow(pid int, signature string, orig *screenprompt.Prompt, agyIdentity, row string) error {
+	for {
+		var current *screenprompt.Prompt
+		var fullOpts []api.DecisionOption
+		s.app.Do(func() {
+			current = s.readScreenPrompt(pid)
+			if w := s.screenPrompts.watches[pid]; w != nil && w.displayParams != nil {
+				fullOpts = w.displayParams.Options
+			}
+		})
+		if current == nil || !current.AgyQuestion || current.TextOpen || current.Cursor < 0 {
+			return fmt.Errorf("cannot locate agy row")
+		}
+		if !agyPromptMatchesView(orig, fullOpts, signature, current, false) {
+			return fmt.Errorf("question changed during agy navigation")
+		}
+		if agyIdentity != "" && !s.verifyAgyTranscriptLive(pid, current, agyIdentity) {
+			return fmt.Errorf("recorded agy question changed during navigation")
+		}
+		target := -1
+		for i, id := range current.Items {
+			if id == row {
+				target = i
+			}
+		}
+		if target < 0 {
+			return fmt.Errorf("agy row is unavailable")
+		}
+		if current.Cursor == target {
+			return nil
+		}
+		arrow := "\x1b[B"
+		next := current.Cursor + 1
+		if target < current.Cursor {
+			arrow = "\x1b[A"
+			next = current.Cursor - 1
+		}
+		if err := s.screenInputChecked(pid, signature, arrow, true, nil, &current.Cursor); err != nil {
+			return err
+		}
+		sentAt := time.Now()
+		deadline := sentAt.Add(multiSelectSettle)
+		nextInput := sentAt.Add(agentPromptSubmitDelay)
+		for {
+			select {
+			case <-s.decisions.stopped:
+				return fmt.Errorf("server stopped during input delivery")
+			default:
+			}
+			var after *screenprompt.Prompt
+			s.app.Do(func() {
+				after = s.readScreenPrompt(pid)
+				if w := s.screenPrompts.watches[pid]; w != nil && w.displayParams != nil {
+					fullOpts = w.displayParams.Options
+				}
+			})
+			if after == nil || !agyPromptMatchesView(orig, fullOpts, signature, after, false) {
+				return fmt.Errorf("agy navigation did not advance")
+			}
+			now := time.Now()
+			if after.Cursor == next && !now.Before(nextInput) {
+				break
+			}
+			if !now.Before(deadline) {
+				return fmt.Errorf("agy navigation did not advance")
+			}
+			timer := time.NewTimer(eventWaitPoll)
+			select {
+			case <-timer.C:
+			case <-s.decisions.stopped:
+				timer.Stop()
+				return fmt.Errorf("server stopped during input delivery")
+			}
+		}
+	}
+}
+
+func (s *Server) deliverAgyWriteIn(pid int, signature string, prompt *screenprompt.Prompt, text, agyIdentity string) error {
+	if err := s.navigateAgyRow(pid, signature, prompt, agyIdentity, prompt.TextID); err != nil {
 		return err
 	}
 	var current *screenprompt.Prompt
@@ -37,20 +115,27 @@ func (s *Server) deliverAgyWriteIn(pid int, signature string, prompt *screenprom
 	if current == nil || current.Cursor < 0 || current.Cursor >= len(current.Items) || current.Items[current.Cursor] != prompt.TextID {
 		return fmt.Errorf("agy write-in row changed")
 	}
+	if agyIdentity != "" && !s.verifyAgyTranscriptLive(pid, current, agyIdentity) {
+		return fmt.Errorf("recorded agy question changed before opening write-in")
+	}
 	if err := s.screenInputChecked(pid, signature, "\r", true, nil, &current.Cursor); err != nil {
 		return err
 	}
 	deadline := time.Now().Add(multiSelectSettle)
 	for {
 		interrupted := false
+		var fullOpts []api.DecisionOption
 		s.app.Do(func() {
 			interrupted = s.screenUserActive(pid) || s.screenAnswerInterrupted(pid)
 			current = s.readScreenPrompt(pid)
+			if w := s.screenPrompts.watches[pid]; w != nil && w.displayParams != nil {
+				fullOpts = w.displayParams.Options
+			}
 		})
 		if interrupted {
 			return fmt.Errorf("pane_user_active: external input interrupted delivery")
 		}
-		if current != nil && !agyPromptMatches(prompt, signature, current, true) {
+		if current != nil && !agyPromptMatchesView(prompt, fullOpts, signature, current, true) {
 			return fmt.Errorf("question changed before agy editor opened")
 		}
 		if current != nil && current.TextOpen {
@@ -67,6 +152,9 @@ func (s *Server) deliverAgyWriteIn(pid int, signature string, prompt *screenprom
 			return fmt.Errorf("server stopped during input delivery")
 		}
 	}
+	if agyIdentity != "" && !s.verifyAgyTranscriptIdentityLive(pid, agyIdentity) {
+		return fmt.Errorf("recorded agy question changed before pasting write-in")
+	}
 	open := true
 	empty := ""
 	if err := s.screenInputCheckedPaste(pid, signature, text, true, &open, nil, true, &empty, nil); err != nil {
@@ -75,14 +163,18 @@ func (s *Server) deliverAgyWriteIn(pid int, signature string, prompt *screenprom
 	deadline = time.Now().Add(multiSelectSettle)
 	for {
 		interrupted := false
+		var fullOpts []api.DecisionOption
 		s.app.Do(func() {
 			interrupted = s.screenUserActive(pid) || s.screenAnswerInterrupted(pid)
 			current = s.readScreenPrompt(pid)
+			if w := s.screenPrompts.watches[pid]; w != nil && w.displayParams != nil {
+				fullOpts = w.displayParams.Options
+			}
 		})
 		if interrupted {
 			return fmt.Errorf("pane_user_active: external input interrupted delivery")
 		}
-		if !agyPromptMatches(prompt, signature, current, true) || !current.TextOpen {
+		if !agyPromptMatchesView(prompt, fullOpts, signature, current, true) || !current.TextOpen {
 			return fmt.Errorf("agy editor changed after paste")
 		}
 		if agyTextIdentity(current.TextValue) == agyTextIdentity(text) {
@@ -96,11 +188,14 @@ func (s *Server) deliverAgyWriteIn(pid int, signature string, prompt *screenprom
 			s.app.Do(func() {
 				interrupted = s.screenUserActive(pid) || s.screenAnswerInterrupted(pid)
 				current = s.readScreenPrompt(pid)
+				if w := s.screenPrompts.watches[pid]; w != nil && w.displayParams != nil {
+					fullOpts = w.displayParams.Options
+				}
 			})
 			if interrupted {
 				return fmt.Errorf("pane_user_active: external input interrupted delivery")
 			}
-			if !agyPromptMatches(prompt, signature, current, true) || !current.TextOpen {
+			if !agyPromptMatchesView(prompt, fullOpts, signature, current, true) || !current.TextOpen {
 				return fmt.Errorf("agy editor changed after paste")
 			}
 			if agyTextIdentity(current.TextValue) == agyTextIdentity(text) ||
@@ -119,6 +214,9 @@ func (s *Server) deliverAgyWriteIn(pid int, signature string, prompt *screenprom
 			timer.Stop()
 			return fmt.Errorf("server stopped during input delivery")
 		}
+	}
+	if agyIdentity != "" && !s.verifyAgyTranscriptIdentityLive(pid, agyIdentity) {
+		return fmt.Errorf("recorded agy question changed before submitting write-in")
 	}
 	return s.screenInputCheckedPaste(pid, signature, "\r", true, &open, nil, false, &text, nil)
 }

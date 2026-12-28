@@ -190,4 +190,18 @@ func TestHasCurrentFooterAndWriteInOptionBlockForClippedPrompt(t *testing.T) {
 	if HasCurrentFooter(proseAbovePartial) {
 		t.Fatal("HasCurrentFooter accepted unrelated prose above partial option list")
 	}
+
+	// Huge option number must be rejected to prevent unbounded slice allocation.
+	hugeNumber := []string{
+		"  999999999. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel",
+	}
+	if _, _, _, ok := HasClippedWriteInOptionBlock(hugeNumber[:1]); ok {
+		t.Fatal("HasClippedWriteInOptionBlock accepted huge option number")
+	}
+	if HasCurrentFooter(hugeNumber) {
+		t.Fatal("HasCurrentFooter accepted huge option number")
+	}
 }

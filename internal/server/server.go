@@ -245,7 +245,8 @@ type Server struct {
 	mailDeferredSeq uint64
 	mailEpoch       map[int]uint64 // per-pane delivery and inbox changes invalidate snapshots
 	mailSendPending map[int64]*bool
-	mailAgyCaches   map[int]*session.AgyQuestionCache // guarded by mailDelivery
+	mailAgyMu       sync.Mutex
+	mailAgyCaches   map[int]*session.AgyQuestionCache // guarded by mailAgyMu
 
 	jobProcs jobProcsT // local job numbering and cancellation monitors
 	jobCache jobCache

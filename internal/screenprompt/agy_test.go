@@ -514,4 +514,15 @@ func TestAgyQuestionHeaderWrappedToNextLine(t *testing.T) {
 	if Parse("agy", emptyTitle) != nil {
 		t.Fatal("accepted Question 1/1: with empty title")
 	}
+
+	// Hostile/garbled huge Write-in option number must fail closed without large allocation.
+	hugeWriteIn := []string{
+		"  999999999. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}
+	if ParseAgyTranscriptCandidate(hugeWriteIn) != nil {
+		t.Fatal("ParseAgyTranscriptCandidate accepted huge option number")
+	}
 }

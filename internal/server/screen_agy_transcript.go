@@ -210,12 +210,52 @@ func readAgyTranscriptWithState(home, sessionID string, p *screenprompt.Prompt, 
 	return string(identity), params, true, true
 }
 
-// verifyAgyTranscriptLive runs off the app loop immediately before writing keys
-// for a transcript-recovered agy prompt so a stale or changed question is refused.
+// verifyAgyTranscriptLive runs off the app loop before sending keys for a
+// transcript-backed agy prompt so a stale or replaced question is refused.
 func (s *Server) verifyAgyTranscriptLive(pid int, prompt *screenprompt.Prompt, expectedIdentity string) bool {
 	if prompt == nil || expectedIdentity == "" {
 		return false
 	}
+	pane, rec, hasRec := s.agyPaneSnapshotForVerify(pid)
+	if pane == nil {
+		return false
+	}
+	home, sessionID := resolveAgyHomeAndSession(pane, rec, hasRec)
+	id, _, ok := readAgyTranscript(home, sessionID, prompt, nil)
+	return ok && id == expectedIdentity
+}
+
+// verifyAgyTranscriptIdentityLive verifies off the app loop that the exact
+// recorded agy question identity (sessionID, stepIndex, questionIndex) is still
+// pending in transcript_full.jsonl, including while the Write-in editor is open
+// and has clipped additional rows off the top of the viewport.
+func (s *Server) verifyAgyTranscriptIdentityLive(pid int, expectedIdentity string) bool {
+	if expectedIdentity == "" {
+		return false
+	}
+	pane, rec, hasRec := s.agyPaneSnapshotForVerify(pid)
+	if pane == nil {
+		return false
+	}
+	home, sessionID := resolveAgyHomeAndSession(pane, rec, hasRec)
+	if home == "" || sessionID == "" {
+		return false
+	}
+	var cache session.AgyQuestionCache
+	questions, pending, ok := cache.ReadLatest(home, sessionID)
+	if !ok || !pending || len(questions) == 0 {
+		return false
+	}
+	for _, q := range questions {
+		identity, _ := json.Marshal([]any{"agy", sessionID, q.StepIndex, q.Index})
+		if string(identity) == expectedIdentity {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) agyPaneSnapshotForVerify(pid int) (*runtime.Pane, tui.AgentRecord, bool) {
 	var pane *runtime.Pane
 	var rec tui.AgentRecord
 	var hasRec bool
@@ -224,11 +264,9 @@ func (s *Server) verifyAgyTranscriptLive(pid int, prompt *screenprompt.Prompt, e
 		rec, hasRec = s.app.SessionRecord(pid)
 	})
 	if pane == nil || pane.Snapshot().Dead {
-		return false
+		return nil, tui.AgentRecord{}, false
 	}
-	home, sessionID := resolveAgyHomeAndSession(pane, rec, hasRec)
-	id, _, ok := readAgyTranscript(home, sessionID, prompt, nil)
-	return ok && id == expectedIdentity
+	return pane, rec, hasRec
 }
 
 func (s *Server) hasAgySession(pid int) bool {

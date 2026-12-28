@@ -215,8 +215,12 @@ func HasWriteInOptionBlock(lines []string) (int, bool) {
 	return optStart, true
 }
 
+// maxAgyOptionNumber bounds option numbering so a hostile or garbled screen
+// row like "999999999. Write-in..." cannot allocate unbounded item slices.
+const maxAgyOptionNumber = 64
+
 // HasClippedWriteInOptionBlock checks whether lines end (ignoring trailing blanks) with
-// a valid agy option block ending in "N. Write-in..." (N >= 2). When 1..N are all present,
+// a valid agy option block ending in "N. Write-in..." (2 <= N <= maxAgyOptionNumber). When 1..N are all present,
 // firstID is 1 and exactly one row must carry the cursor. When a narrow viewport clipped
 // option 1..k-1 off the top edge, it accepts k..N (firstID >= 2) only if the block starts
 // at row 0 with no preceding prose, blank lines, or prompt boundaries, and at most one
@@ -234,7 +238,7 @@ func HasClippedWriteInOptionBlock(lines []string) (optStart, firstID, total int,
 		return 0, 0, 0, false
 	}
 	total, err := strconv.Atoi(lastMatch[2])
-	if err != nil || total < 2 {
+	if err != nil || total < 2 || total > maxAgyOptionNumber {
 		return 0, 0, 0, false
 	}
 	expected := total - 1

@@ -14,14 +14,20 @@ import (
 
 func screenOrigin(d api.Decision) bool { return d.Origin != nil && d.Origin.Reason == "screen_prompt" }
 
-func agyPromptMatches(orig *screenprompt.Prompt, signature string, current *screenprompt.Prompt, editing bool) bool {
+func agyPromptMatchesView(orig *screenprompt.Prompt, fullOpts []api.DecisionOption, signature string, current *screenprompt.Prompt, editing bool) bool {
 	if current == nil {
 		return false
 	}
 	if current.Signature() == signature {
 		return true
 	}
-	return editing && orig != nil && (orig.MatchesClippedAgyEdit(current) || orig.MatchesTranscriptAgyEdit(current))
+	if orig == nil {
+		return false
+	}
+	if editing && (orig.MatchesClippedAgyEdit(current) || orig.MatchesTranscriptAgyEdit(current)) {
+		return true
+	}
+	return orig.MatchesTranscriptAgyView(current, fullOpts)
 }
 
 // A positive pane ID with no watch selects durable mail instead of screen input.
@@ -288,14 +294,18 @@ func (s *Server) screenInputOnce(pid int, signature, data string, verify bool, n
 			p := s.readScreenPrompt(pid)
 			editingAgy := notesOpen != nil && *notesOpen
 			var origPrompt *screenprompt.Prompt
+			var fullOpts []api.DecisionOption
 			if w := s.screenPrompts.watches[pid]; w != nil {
 				origPrompt = w.prompt
+				if w.displayParams != nil {
+					fullOpts = w.displayParams.Options
+				}
 			}
 			if w := s.screenPrompts.watches[pid]; w != nil && w.codexAnchorSession != "" && currentCodexSession(pane) != w.codexAnchorSession {
 				err = fmt.Errorf("Codex session changed during input delivery")
 				return
 			}
-			if !agyPromptMatches(origPrompt, signature, p, editingAgy) {
+			if !agyPromptMatchesView(origPrompt, fullOpts, signature, p, editingAgy) {
 				err = fmt.Errorf("question changed during input delivery")
 				return
 			}
@@ -451,18 +461,21 @@ func (s *Server) deliverScreenAnswer(pid int, signature string, prompt *screenpr
 			return fmt.Errorf("recorded agy question changed before input delivery")
 		}
 		if answer.Text != nil {
-			return s.deliverAgyWriteIn(pid, signature, prompt, *answer.Text)
+			return s.deliverAgyWriteIn(pid, signature, prompt, *answer.Text, agyIdentity)
 		}
 		if answer.OptionID == nil {
 			return fmt.Errorf("missing agy option")
 		}
-		if err := s.navigateScreenRow(pid, signature, *answer.OptionID); err != nil {
+		if err := s.navigateAgyRow(pid, signature, prompt, agyIdentity, *answer.OptionID); err != nil {
 			return err
 		}
 		var current *screenprompt.Prompt
 		s.app.Do(func() { current = s.readScreenPrompt(pid) })
 		if current == nil || current.Cursor < 0 || current.Cursor >= len(current.Items) || current.Items[current.Cursor] != *answer.OptionID {
 			return fmt.Errorf("agy selected row changed")
+		}
+		if agyIdentity != "" && !s.verifyAgyTranscriptLive(pid, current, agyIdentity) {
+			return fmt.Errorf("recorded agy question changed before submitting answer")
 		}
 		return s.screenInputChecked(pid, signature, "\r", true, nil, &current.Cursor)
 	}

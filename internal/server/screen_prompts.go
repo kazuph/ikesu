@@ -418,6 +418,9 @@ func (h *screenPromptHub) scan(s *Server) {
 					h.claudeRestore[w.decisionID] = pid
 				}
 				delete(h.watches, pid)
+				if p == nil {
+					delete(h.agyTranscripts, pid)
+				}
 				w = nil
 			} else {
 				wasMatched := w.lastMatched

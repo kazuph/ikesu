@@ -501,3 +501,170 @@ func TestServerScanBodylessAgyFailClosedWithoutTranscriptAndOffscreenCursor(t *t
 		t.Fatalf("must not write any bytes when cursor is unknown, wrote %q", got)
 	}
 }
+
+// Verifies that navigating up to a previously scrolled-off option (which changes
+// the visible option subset and raw screen signature) succeeds when transcript
+// identity stays unchanged, and aborts before Enter if the transcript transitions
+// to a different question with identical visible options.
+func TestAgyTranscriptNavigationScrollAndIdentityChangeBeforeSubmit(t *testing.T) {
+	teststate.Lock(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	sessionID := "66666666-7777-4888-8999-aaaaaaaaaaaa"
+
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		agyTranscriptAskJSON(t, 60, []map[string]any{
+			{
+				"question":        "スクロール追従テストの質問です。",
+				"options":         []string{"案A", "案B", "案C"},
+				"is_multi_select": false,
+			},
+		}),
+	})
+
+	s, p, written := screenTerminal(t, "agy-question", "agy")
+	s.app.Do(func() {
+		s.app.SetReported(1, "agy", "blocked")
+		s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sessionID, Source: "observed:file"})
+	})
+	// Initially option 1 is scrolled off above top and cursor is on option 2.
+	paintScreen(p, strings.Join([]string{
+		"> 2. 案B",
+		"  3. 案C",
+		"  4. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n"))
+
+	store, err := s.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decision api.Decision
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		scanScreen(s)
+		all, err := store.Decisions("pending")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(all) == 1 {
+			decision = all[0]
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if decision.DecisionID == "" {
+		t.Fatal("timed out waiting for scrolled agy decision")
+	}
+
+	// Answer option 1: ikesu sends Up arrow; simulate agy scrolling option 1 into view.
+	done1 := make(chan api.Response, 1)
+	go func() { done1 <- answerScreen(s, decision, "1", nil) }()
+	waitPromptCondition(t, func() bool { return readTestInput(t, written) == "\x1b[A" })
+	paintScreen(p, strings.Join([]string{
+		"> 1. 案A",
+		"  2. 案B",
+		"  3. 案C",
+		"  4. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n"))
+	select {
+	case ans := <-done1:
+		if ans.Err != nil {
+			t.Fatalf("answer option 1 failed: %+v", ans.Err)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("timed out waiting for option 1 delivery")
+	}
+	waitPromptCondition(t, func() bool { return readTestInput(t, written) == "\x1b[A\r" })
+
+	// Now verify abort before Enter when a different step_index with identical visible
+	// options replaces the transcript mid-navigation.
+	sessionID2 := "77777777-8888-4999-8aaa-bbbbbbbbbbbb"
+	writeServerAgyTranscript(t, home, sessionID2, []string{
+		agyTranscriptAskJSON(t, 70, []map[string]any{
+			{
+				"question":        "元の質問です。",
+				"options":         []string{"はい", "いいえ"},
+				"is_multi_select": false,
+			},
+		}),
+	})
+	s2, p2, written2 := screenTerminal(t, "agy-question", "agy")
+	s2.app.Do(func() {
+		s2.app.SetReported(1, "agy", "blocked")
+		s2.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sessionID2, Source: "observed:file"})
+	})
+	paintScreen(p2, strings.Join([]string{
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n"))
+	store2, err := s2.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d2 api.Decision
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		scanScreen(s2)
+		all, err := store2.Decisions("pending")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(all) == 1 {
+			d2 = all[0]
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if d2.DecisionID == "" {
+		t.Fatal("timed out waiting for d2")
+	}
+	// Request option 2 (needs Down arrow), then replace transcript with step 72 before Enter.
+	done2 := make(chan api.Response, 1)
+	go func() { done2 <- answerScreen(s2, d2, "2", nil) }()
+	waitPromptCondition(t, func() bool { return readTestInput(t, written2) == "\x1b[B" })
+	writeServerAgyTranscript(t, home, sessionID2, []string{
+		agyTranscriptAskJSON(t, 70, []map[string]any{
+			{"question": "元の質問です。", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+		`{"step_index":71,"source":"MODEL","type":"GENERIC","status":"DONE","content":"A1: skip"}`,
+		agyTranscriptAskJSON(t, 72, []map[string]any{
+			{"question": "全く別の新しい質問です。", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+	paintScreen(p2, strings.Join([]string{
+		"  1. はい",
+		"> 2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n"))
+	select {
+	case <-done2:
+	case <-time.After(4 * time.Second):
+		t.Fatal("timed out waiting for d2 answer abort")
+	}
+	waitPromptCondition(t, func() bool {
+		var done bool
+		var derr error
+		s2.app.Do(func() {
+			if w := s2.screenPrompts.watches[1]; w != nil {
+				done, derr = w.deliveryFinished, w.deliveryErr
+			}
+		})
+		return done && derr != nil
+	})
+	if got := readTestInput(t, written2); got != "\x1b[B" {
+		t.Fatalf("must abort before Enter when transcript identity changed, wrote %q", got)
+	}
+}

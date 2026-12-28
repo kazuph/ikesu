@@ -50,8 +50,17 @@ func (s *Server) agySessionIDOnLoop(pid int) string {
 	return ""
 }
 
+func isAgyMailTarget(pane *runtime.Pane) bool {
+	if pane == nil || pane.Snapshot().Dead {
+		return false
+	}
+	return foregroundAgent(pane) == "agy" || pane.Snapshot().ScreenAgent() == "agy"
+}
+
 // agyMailBlockedOnLoop checks in-memory state on the app loop (zero file I/O)
-// to hold mail/nudges whenever an agy pane is waiting on an ask_question.
+// to hold mail/nudges whenever an agy pane has an active ask watch or visible
+// ask screen. Transcript freshness is always re-verified off the app loop in
+// agyAskBlockingDelivery so stale cached pending states never stall mail.
 func (s *Server) agyMailBlockedOnLoop(pid int, pane *runtime.Pane) bool {
 	if pane == nil || pane.Snapshot().Dead {
 		return false
@@ -62,23 +71,15 @@ func (s *Server) agyMailBlockedOnLoop(pid int, pane *runtime.Pane) bool {
 	if w := s.screenPrompts.watches[pid]; w != nil && !w.resolved && w.prompt != nil && w.prompt.AgyQuestion {
 		return true
 	}
-	if agyScreenHasAsk(pane) {
-		return true
-	}
-	if scan := s.screenPrompts.agyTranscripts[pid]; scan != nil && scan.latest.transcriptPending && !agyScreenIsVisibleIdle(pane) {
-		return true
-	}
-	return false
+	return agyScreenHasAsk(pane)
 }
 
-// agyAskBlockingDelivery runs in deliverMailWrite (under mailDelivery, off the
-// app loop) immediately before WriteMail so neither a screen ask nor a pending
-// ask_question in transcript_full.jsonl can receive a stray message + Enter.
-func (s *Server) agyAskBlockingDelivery(pid int, pane *runtime.Pane, agySession string) bool {
-	if pane == nil || pane.Snapshot().Dead {
-		return false
-	}
-	if foregroundAgent(pane) != "agy" && pane.Snapshot().ScreenAgent() != "agy" {
+// agyAskBlockingDelivery runs off the app loop (both in deliverMailWrite and
+// inside the PTY writer pre-write check) so neither a visible ask screen, a
+// pending ask_question in transcript_full.jsonl, nor an unreadable/unverified
+// non-idle agy session can receive a stray message + Enter.
+func (s *Server) agyAskBlockingDelivery(pid int, pane *runtime.Pane, recordedSession string) bool {
+	if !isAgyMailTarget(pane) {
 		return false
 	}
 	if agyScreenHasAsk(pane) {
@@ -89,10 +90,13 @@ func (s *Server) agyAskBlockingDelivery(pid int, pane *runtime.Pane, agySession 
 	if agyScreenIsVisibleIdle(pane) {
 		return false
 	}
-	home, sessionID := agyHomeAndSessionForMail(pane, agySession)
-	if home == "" || sessionID == "" {
-		return false
+	home, sessionID, ok := resolveAgyHomeAndSessionForMail(pane, recordedSession)
+	if !ok || home == "" || sessionID == "" {
+		// Fail closed while non-idle: cannot verify that no ask_question is pending.
+		return true
 	}
+	s.mailAgyMu.Lock()
+	defer s.mailAgyMu.Unlock()
 	if s.mailAgyCaches == nil {
 		s.mailAgyCaches = map[int]*session.AgyQuestionCache{}
 	}
@@ -101,22 +105,56 @@ func (s *Server) agyAskBlockingDelivery(pid int, pane *runtime.Pane, agySession 
 		cache = new(session.AgyQuestionCache)
 		s.mailAgyCaches[pid] = cache
 	}
-	questions, pending, ok := cache.ReadLatest(home, sessionID)
-	return ok && pending && len(questions) > 0
+	questions, pending, readOK := cache.ReadLatest(home, sessionID)
+	if !readOK {
+		// Fail closed while non-idle when the transcript cannot be read.
+		return true
+	}
+	return pending && len(questions) > 0
 }
 
-func agyHomeAndSessionForMail(pane *runtime.Pane, agySession string) (string, string) {
-	if agySession != "" {
-		home := ""
-		for _, item := range pane.SessionEnvironment() {
-			if strings.HasPrefix(item, "HOME=") {
-				home = strings.TrimPrefix(item, "HOME=")
-			}
-		}
-		if home == "" {
-			home, _ = os.UserHomeDir()
-		}
-		return home, agySession
+// resolveAgyHomeAndSessionForMail re-verifies the live foreground agy session
+// before falling back to recordedSession, failing closed on incomplete process
+// snapshots so a queued mail never trusts a stale session ID.
+func resolveAgyHomeAndSessionForMail(pane *runtime.Pane, recordedSession string) (string, string, bool) {
+	if pane == nil {
+		return "", "", false
 	}
-	return resolveAgyHomeAndSession(pane, tui.AgentRecord{}, false)
+	env := pane.SessionEnvironment()
+	home := ""
+	for _, item := range env {
+		if strings.HasPrefix(item, "HOME=") {
+			home = strings.TrimPrefix(item, "HOME=")
+		}
+	}
+	if home == "" {
+		var err error
+		home, err = os.UserHomeDir()
+		if err != nil {
+			return "", "", false
+		}
+	}
+	job := pane.LiveForegroundJob()
+	if job.Incomplete {
+		return home, "", false
+	}
+	if id, state := session.ObserveAgyPresence(job, env); state == session.AgyPresenceUnique && id != "" {
+		return home, id, true
+	} else if state == session.AgyPresenceAmbiguous {
+		return home, "", false
+	}
+	for _, proc := range job.Processes {
+		if value, _, ok := session.ObserveNativeResume(proc); ok && value != "" {
+			return home, value, true
+		}
+	}
+	if recordedSession != "" {
+		return home, recordedSession, true
+	}
+	// Fallback through resolveAgyHomeAndSession only when already checked above.
+	_, id := resolveAgyHomeAndSession(pane, tui.AgentRecord{}, false)
+	if id == "" {
+		return home, "", false
+	}
+	return home, id, true
 }

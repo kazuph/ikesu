@@ -209,10 +209,17 @@ func (s *Server) deliverMailWrite(w mailWrite) (bool, error) {
 	}
 	// Hold mail/nudges whenever an agy pane is displaying or awaiting an
 	// ask_question so Enter cannot auto-confirm the highlighted choice.
-	if s.agyAskBlockingDelivery(w.pane, p, w.agySession) {
-		return false, runtime.ErrMailInputActive
+	var valid func() bool
+	if isAgyMailTarget(p) {
+		if s.agyAskBlockingDelivery(w.pane, p, w.agySession) {
+			return false, runtime.ErrMailInputActive
+		}
+		paneID, paneRef, agySess := w.pane, p, w.agySession
+		valid = func() bool {
+			return !s.agyAskBlockingDelivery(paneID, paneRef, agySess)
+		}
 	}
-	done, err := p.WriteMail(w.payload)
+	done, err := p.WriteMailChecked(w.payload, valid)
 	if err != nil {
 		return false, err
 	}
@@ -443,6 +450,9 @@ func (s *Server) completeMailWrite(w mailWrite, err error, u *unackedMailWrite) 
 	s.untrackUnackedMail(u)
 	s.failMissingJobWrite(w)
 	s.mailDone(w)
+	if errors.Is(err, runtime.ErrPTYInputStale) {
+		s.deferMailForPane(w.pane, w.owner)
+	}
 }
 
 // mailAckShutdownWait bounds how long shutdown waits for acknowledgements.

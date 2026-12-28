@@ -58,7 +58,7 @@ func parseAgyScreen(screen []string, allowTranscriptOnly bool) *Prompt {
 	}
 
 	optStart, firstID, totalItems, ok := agyview.HasClippedWriteInOptionBlock(screen[:optionsEnd])
-	if !ok || (!allowTranscriptOnly && firstID != 1) {
+	if !ok || totalItems < 2 || totalItems > 64 || (!allowTranscriptOnly && firstID != 1) {
 		return nil
 	}
 	lastOptIdx := optionsEnd - 1
@@ -404,6 +404,44 @@ func (p *Prompt) MatchesTranscriptAgyEdit(current *Prompt) bool {
 	}
 	for _, co := range current.Params.Options {
 		want, ok := origByID[co.ID]
+		if !ok || want != stableText(co.Label) {
+			return false
+		}
+	}
+	return true
+}
+
+// MatchesTranscriptAgyView verifies that a scrolled agy prompt view still belongs
+// to the same transcript-backed prompt (matching allow-text/multi-select/TextID
+// and every visible option against the recovered full option list).
+func (p *Prompt) MatchesTranscriptAgyView(current *Prompt, fullOptions []api.DecisionOption) bool {
+	if p == nil || current == nil || !p.AgyQuestion || !current.AgyQuestion {
+		return false
+	}
+	if !p.AgyTranscriptOnly && !current.AgyTranscriptOnly {
+		return false
+	}
+	if p.Params.AllowText != current.Params.AllowText ||
+		p.Params.MultiSelect != current.Params.MultiSelect ||
+		p.TextID != current.TextID {
+		return false
+	}
+	if current.TextOpen && current.editorSubmitAll && p.Total > 1 && p.Question < p.Total {
+		return false
+	}
+	source := fullOptions
+	if len(source) == 0 {
+		source = p.Params.Options
+	}
+	byID := make(map[string]string, len(source))
+	for _, o := range source {
+		byID[o.ID] = stableText(o.Label)
+	}
+	if len(current.Params.Options) == 0 && len(source) > 1 {
+		return false
+	}
+	for _, co := range current.Params.Options {
+		want, ok := byID[co.ID]
 		if !ok || want != stableText(co.Label) {
 			return false
 		}

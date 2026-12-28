@@ -46,6 +46,13 @@ func (p *Pane) UnsentAgentInput() (bool, bool) {
 // (nil), or why not; ErrPTYInputTransferred means the next server of a live
 // handoff writes them.
 func (p *Pane) WriteMail(data []byte) (<-chan error, error) {
+	return p.WriteMailChecked(data, nil)
+}
+
+// WriteMailChecked behaves like WriteMail and additionally runs valid right
+// before the PTY writer emits the first byte; if valid returns false the write
+// is dropped with ErrPTYInputStale without sending any bytes.
+func (p *Pane) WriteMailChecked(data []byte, valid func() bool) (<-chan error, error) {
 	p.inputMu.Lock()
 	defer p.inputMu.Unlock()
 	if p.mailInputActiveLocked() {
@@ -58,7 +65,7 @@ func (p *Pane) WriteMail(data []byte) (<-chan error, error) {
 	p.externalInputSeq.Add(1)
 	p.manualInputSeq.Add(1)
 	done := make(chan error, 1)
-	if err := p.writer.enqueue(data, done, nil); err != nil {
+	if err := p.writer.enqueue(data, done, valid); err != nil {
 		return nil, err
 	}
 	p.markProcessChanged()

@@ -226,3 +226,96 @@ func TestAgyMailDoesNotDeadlockOnVisibleIdlePrompt(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// Verifies fail-closed behavior while non-idle (unknown session or missing
+// transcript), prompt release when returning directly to working (without idle),
+// and the PTY writer pre-write recheck when an ask appears after enqueue.
+func TestAgyMailFailClosedNonIdleAndWorkingResumeAndPreWriteCheck(t *testing.T) {
+	teststate.Lock(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	sessionID := "55555555-6666-4777-8888-999999999999"
+
+	s := newTestServer(t, "mail-agy-failclosed-and-resume")
+	s.mailCh = make(chan mailWrite, 8)
+	s.mailInFlight = map[int64]bool{}
+	s.jobInFlight = map[string]bool{}
+	p, capture := spawnAgyMailTestPane(t, s, 14)
+	defer s.sup.KillAll()
+
+	store, err := s.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	// 1. Non-idle screen with unknown session fails closed.
+	paintScreen(p, "● Ran command\n──────────\nesc to cancel   auto · Gemini Neon · high\n")
+	written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("no-session\r"), msgID: 1})
+	if written || !errors.Is(werr, runtime.ErrMailInputActive) {
+		t.Fatalf("non-idle unknown session must fail closed: written=%v err=%v", written, werr)
+	}
+
+	// 2. Non-idle screen with recorded session whose transcript is missing fails closed.
+	written, werr = s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("missing-transcript\r"), msgID: 2, agySession: sessionID})
+	if written || !errors.Is(werr, runtime.ErrMailInputActive) {
+		t.Fatalf("non-idle unreadable transcript must fail closed: written=%v err=%v", written, werr)
+	}
+
+	// 3. Pre-write PTY check rejects bytes with ErrPTYInputStale if valid returns false.
+	done, err := p.WriteMailChecked([]byte("late-ask-must-drop\r"), func() bool { return false })
+	if err != nil {
+		t.Fatalf("WriteMailChecked enqueue: %v", err)
+	}
+	select {
+	case cerr := <-done:
+		if !errors.Is(cerr, runtime.ErrPTYInputStale) {
+			t.Fatalf("expected ErrPTYInputStale, got %v", cerr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for WriteMailChecked cancellation")
+	}
+	if data, err := os.ReadFile(capture); err != nil || len(data) != 0 {
+		t.Fatalf("stale WriteMailChecked wrote bytes: %q err=%v", data, err)
+	}
+
+	// 4. Returning directly from ask_question to working (without passing through idle)
+	// with answered transcript must release queued mail without indefinite hold.
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		agyTranscriptAskJSON(t, 20, []map[string]any{
+			{
+				"question":        "作業継続の確認",
+				"options":         []string{"はい", "いいえ"},
+				"is_multi_select": false,
+			},
+		}),
+		`{"step_index":21,"source":"MODEL","type":"GENERIC","status":"DONE","content":"Created At: 2026-12-28T07:05:00+09:00\nA1: はい"}`,
+	})
+	s.app.SetReported(1, "agy", "working")
+	s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sessionID, Source: "observed:file"})
+	gen := s.app.State().PaneGeneration(1)
+	if _, err := store.InsertPaneMessage("default", "", "sender", "p1", "resume-working-mail", nil, false, gen); err != nil {
+		t.Fatal(err)
+	}
+	appDone := make(chan struct{})
+	go func() { s.app.Run(); close(appDone) }()
+	workerDone := make(chan struct{})
+	go func() { s.mailWorker(); close(workerDone) }()
+	defer func() { close(s.mailCh); <-workerDone; s.app.Stop(); <-appDone }()
+
+	s.app.Do(func() { s.flushMailForPane(1) })
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		data, err := os.ReadFile(capture)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "resume-working-mail\r") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("mail stayed blocked after returning directly to working: data=%q", data)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

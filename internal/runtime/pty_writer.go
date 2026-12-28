@@ -222,15 +222,33 @@ func (p *Pane) startPTYWriter() {
 				}
 				head := &w.segments[0]
 				if !head.started {
-					if head.valid != nil && !head.valid() {
-						dropped := *head
-						w.segments = w.segments[1:]
-						w.queued -= len(dropped.data)
+					if head.valid != nil {
+						valid := head.valid
+						done := head.done
+						// Run valid outside w.mu so checks that inspect pane screen
+						// state (p.mu) cannot invert the p.mu -> w.mu lock order.
 						w.mu.Unlock()
-						if dropped.done != nil {
-							dropped.done <- ErrPTYInputStale
+						ok := valid()
+						w.mu.Lock()
+						if len(w.segments) == 0 {
+							w.mu.Unlock()
+							break
 						}
-						continue
+						head = &w.segments[0]
+						if head.started || head.done != done {
+							w.mu.Unlock()
+							continue
+						}
+						if !ok {
+							dropped := *head
+							w.segments = w.segments[1:]
+							w.queued -= len(dropped.data)
+							w.mu.Unlock()
+							if dropped.done != nil {
+								dropped.done <- ErrPTYInputStale
+							}
+							continue
+						}
 					}
 					head.started = true
 				}
