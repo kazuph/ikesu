@@ -6269,3 +6269,233 @@ func TestAgyAcceptLiveVerifyNeverLeaksAcrossInterruptedRequest(t *testing.T) {
 		})
 	}
 }
+
+// Verifies R23 P2-B:
+//  1. Even when current.Signature() == w.signature on a normal bound agy screen,
+//     advancing the transcript to a new same-wording step (200 -> 202) before the
+//     next scan MUST be refused BEFORE AnswerDecision updates the DB (ErrDecisionStale,
+//     DB Status=="pending", Answer==nil, watch still present & !resolved, 0 PTY bytes).
+//     Contrast: unchanged step 200 succeeds with CR once.
+//  2. On header recovery, submitting an invalid option ID MUST NOT mutate
+//     w.signature / w.prompt before returning the validation error.
+func TestAgyBoundSameSignatureStepAdvanceRefusedBeforeDBUpdateAndInvalidOptionPreservesWatch(t *testing.T) {
+	normalScreen := strings.Join([]string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 1/1: 同一署名の確認",
+		"",
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+
+	for _, tc := range []struct {
+		name        string
+		advanceStep bool
+	}{
+		{name: "same_signature_step_200_to_202_refused_before_db_update", advanceStep: true},
+		{name: "same_signature_step_200_unchanged_sends_CR", advanceStep: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			teststate.Lock(t)
+			home, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", home)
+			sess := "e1555555-1111-4aaa-8111-111111111101"
+			qs := []map[string]any{
+				{"question": "同一署名の確認", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+			}
+			writeServerAgyTranscript(t, home, sess, []string{
+				agyTranscriptAskJSON(t, 200, qs),
+			})
+
+			s, p, written := screenAgyTerminalWithPresence(t, 120, 14, home, sess)
+			s.app.Do(func() {
+				s.app.SetReported(1, "agy", "blocked")
+				s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sess, Source: "observed:file"})
+			})
+			paintScreen(p, normalScreen)
+			p.ReplayHistory("")
+
+			store, err := s.db()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var dec api.Decision
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				scanScreen(s)
+				all, err := store.Decisions("pending")
+				if err != nil {
+					t.Fatal(err)
+				}
+				var agyID string
+				s.app.Do(func() {
+					if w := s.screenPrompts.watches[1]; w != nil {
+						agyID = w.agyIdentity
+					}
+				})
+				if len(all) == 1 && agyID != "" {
+					dec = all[0]
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if dec.DecisionID == "" {
+				t.Fatalf("%s: timed out creating bound step 200 decision", tc.name)
+			}
+
+			if tc.advanceStep {
+				// Advance ONLY the transcript to same-wording step 202 without scanning.
+				writeServerAgyTranscript(t, home, sess, []string{
+					agyTranscriptAskJSON(t, 200, qs),
+					`{"step_index":200,"source":"USER","type":"GENERIC","status":"DONE","content":"cancelled"}`,
+					agyTranscriptAskJSON(t, 202, qs),
+				})
+			}
+
+			resp := answerScreen(s, dec, "1", nil)
+			if tc.advanceStep {
+				if resp.Err == nil || resp.Err.Code != api.ErrDecisionStale {
+					t.Fatalf("%s: same-signature step 202 unexpectedly accepted: %+v (R23 P2-B)", tc.name, resp.Err)
+				}
+				after, err := store.Decision(dec.DecisionID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if after.Status != "pending" || after.Answer != nil {
+					t.Fatalf("%s: DB mutated on same-signature step advance (R23 P2-B): status=%q answer=%+v", tc.name, after.Status, after.Answer)
+				}
+				var watchPresent, watchResolved bool
+				s.app.Do(func() {
+					if w := s.screenPrompts.watches[1]; w != nil && w.decisionID == dec.DecisionID {
+						watchPresent = true
+						watchResolved = w.resolved
+					}
+				})
+				if !watchPresent || watchResolved {
+					t.Fatalf("%s: expected original watch present & unresolved, got present=%v resolved=%v (R23 P2-B)", tc.name, watchPresent, watchResolved)
+				}
+				if got := readTestInput(t, written); got != "" {
+					t.Fatalf("%s: leaked PTY bytes %q (R23 P2-B)", tc.name, got)
+				}
+			} else {
+				if resp.Err != nil {
+					t.Fatalf("%s: unchanged step 200 answer failed: %+v (R23 P2-B)", tc.name, resp.Err)
+				}
+				waitPromptCondition(t, func() bool { return readTestInput(t, written) == "\r" })
+			}
+		})
+	}
+
+	t.Run("header_recovery_with_invalid_option_preserves_watch_signature", func(t *testing.T) {
+		teststate.Lock(t)
+		home, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		sess := "e1555556-1111-4aaa-8111-111111111101"
+		qs := []map[string]any{
+			{"question": "前段の質問", "options": []string{"A", "B"}, "is_multi_select": false},
+			{"question": "最終確認です", "options": []string{"いいえ", "はい"}, "is_multi_select": false},
+		}
+		writeServerAgyTranscript(t, home, sess, []string{
+			agyTranscriptAskJSON(t, 210, qs),
+		})
+
+		shrunk2of2 := strings.Join([]string{
+			"最終確認です",
+			"",
+			"  1. いいえ",
+			"> 2. はい",
+			"  3. Write-in...",
+			"",
+			"  ↑/↓ Navigate · enter Submit All · esc Skip",
+			"esc to cancel                         auto · Gemini Neon · high",
+		}, "\n")
+		full2of2 := strings.Join([]string{
+			"Question",
+			"────────────────────────────────────────",
+			"Question 2/2: 最終確認です",
+			"",
+			"  1. いいえ",
+			"> 2. はい",
+			"  3. Write-in...",
+			"",
+			"  ↑/↓ Navigate · enter Submit All · esc Skip",
+			"esc to cancel                         auto · Gemini Neon · high",
+		}, "\n")
+
+		s, p, written := screenAgyTerminalWithPresence(t, 120, 14, home, sess)
+		s.app.Do(func() {
+			s.app.SetReported(1, "agy", "blocked")
+			s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sess, Source: "observed:file"})
+		})
+		p.WithEmu(func(e *vt.Emulator) {
+			_, _ = e.Write([]byte("\x1b[?1049h\x1b[2J\x1b[H" + strings.ReplaceAll(shrunk2of2, "\n", "\r\n")))
+		})
+		p.ReplayHistory("")
+
+		store, err := s.db()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var dec api.Decision
+		var origSig string
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			scanScreen(s)
+			all, err := store.Decisions("pending")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var agyID string
+			s.app.Do(func() {
+				if w := s.screenPrompts.watches[1]; w != nil {
+					agyID = w.agyIdentity
+					origSig = w.signature
+				}
+			})
+			if len(all) == 1 && agyID != "" {
+				dec = all[0]
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if dec.DecisionID == "" || origSig == "" {
+			t.Fatal("timed out creating shrunk bound 2/2 decision")
+		}
+
+		// Recover full header without scanning, then send an invalid option ID ("99").
+		p.WithEmu(func(e *vt.Emulator) {
+			_, _ = e.Write([]byte("\x1b[?1049l"))
+		})
+		paintScreen(p, full2of2)
+		p.ReplayHistory("")
+
+		invalidResp := answerScreen(s, dec, "99", nil)
+		if invalidResp.Err == nil {
+			t.Fatal("invalid option ID unexpectedly succeeded (R23 P2-B)")
+		}
+		var afterSig string
+		var afterTruncated bool
+		s.app.Do(func() {
+			if w := s.screenPrompts.watches[1]; w != nil {
+				afterSig = w.signature
+				afterTruncated = w.prompt != nil && w.prompt.Truncated
+			}
+		})
+		if afterSig != origSig || !afterTruncated {
+			t.Fatalf("invalid option error mutated watch signature/prompt (R23 P2-B): origSig=%q afterSig=%q afterTruncated=%v", origSig, afterSig, afterTruncated)
+		}
+		if got := readTestInput(t, written); got != "" {
+			t.Fatalf("invalid option leaked PTY bytes %q (R23 P2-B)", got)
+		}
+	})
+}

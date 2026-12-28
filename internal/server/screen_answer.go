@@ -213,12 +213,11 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 		}
 		return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "screen prompt no longer matches this decision"}
 	}
-	// When accepting a transcript-bound agy prompt across a signature difference
-	// (e.g. header-clipped shrink or header recovery), require an off-loop live
-	// transcript verification scoped strictly to THIS answer request that
-	// uniquely matches w.agyIdentity BEFORE updating w.prompt/w.signature or
-	// marking the DB decision answered (R20 P2-1 / P2-2 / R21 P2).
-	if agyMatched && current != nil && current.Signature() != w.signature {
+	// For EVERY transcript-bound agy prompt (whether signatures match or differ,
+	// R20 P2-1 / R21 P2 / R23 P2-B), require a request-local off-loop live
+	// transcript verification uniquely matching w.agyIdentity BEFORE updating
+	// w.prompt/w.signature or marking the DB decision answered.
+	if agyMatched && current != nil && w.agyIdentity != "" {
 		pane := s.sup.Get(pid)
 		curRev := pane.OutputRevision()
 		key := agyTranscriptPollKey(current)
@@ -230,46 +229,40 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 			return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "cannot verify the recorded agy question against the current screen"}
 		}
 	}
+	checkPrompt := w.prompt
 	if current != nil && shouldUpdateAgyWatchPrompt(w.prompt, current) {
-		upgradedFromTruncated := w.prompt != nil && w.prompt.AgyQuestion && w.prompt.Truncated && !current.Truncated
-		w.prompt = current
-		if upgradedFromTruncated && w.agyIdentity != "" {
-			w.signature = current.Signature()
-		}
-	}
-	if d.ExpiresUnixMS != nil && w.prompt.Params.Origin != nil && w.prompt.Params.Origin.Tool != "" {
-		w.permissionDeadline = time.UnixMilli(*d.ExpiresUnixMS)
+		checkPrompt = current
 	}
 	// A question of several (Flow) has the same write-in: number keys would type into it.
-	if (w.freeTextAsk() || w.prompt.Flow != "") && w.prompt.TextOpen {
+	if (w.freeTextAsk() || checkPrompt.Flow != "") && checkPrompt.TextOpen {
 		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "Claude Codeで入力中の回答を送信するか、Escで入力を閉じてください"}
 	}
-	liveOpen := w.prompt.TextOpen || (current != nil && current.TextOpen)
-	if (w.prompt.CodexQuestion || w.prompt.AgyQuestion) && liveOpen && p.Text == nil {
+	liveOpen := checkPrompt.TextOpen || (current != nil && current.TextOpen)
+	if (checkPrompt.CodexQuestion || checkPrompt.AgyQuestion) && liveOpen && p.Text == nil {
 		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "close Codex notes before choosing a numbered option"}
 	}
 	answer, err := dispatch.ValidateDecisionAnswer(d, p)
 	if err != nil {
 		return nil, 0, err
 	}
-	if d.MultiSelect && (w.prompt.Progress < 0 || w.prompt.Cursor < 0) {
+	if d.MultiSelect && (checkPrompt.Progress < 0 || checkPrompt.Cursor < 0) {
 		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "multi-select prompt has no supported cursor or Next/Submit row"}
 	}
-	if w.prompt.Final && w.prompt.Cursor < 0 {
+	if checkPrompt.Final && checkPrompt.Cursor < 0 {
 		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "final confirmation prompt has no supported cursor row"}
 	}
-	liveTranscriptOnly := w.prompt.AgyTranscriptOnly || (current != nil && current.AgyTranscriptOnly)
-	if w.prompt.AgyQuestion && liveTranscriptOnly && w.agyIdentity == "" {
+	liveTranscriptOnly := checkPrompt.AgyTranscriptOnly || (current != nil && current.AgyTranscriptOnly)
+	if checkPrompt.AgyQuestion && liveTranscriptOnly && w.agyIdentity == "" {
 		return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "cannot verify the recorded agy question"}
 	}
-	liveCursor := w.prompt.Cursor
+	liveCursor := checkPrompt.Cursor
 	if current != nil {
 		liveCursor = current.Cursor
 	}
-	if w.prompt.AgyQuestion && liveCursor < 0 {
+	if checkPrompt.AgyQuestion && liveCursor < 0 {
 		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "agy prompt cursor is off-screen; widen the pane or answer in the pane"}
 	}
-	if d.MultiSelect && w.prompt.TextID != "" && w.prompt.Checked[w.prompt.TextID] && p.Text == nil {
+	if d.MultiSelect && checkPrompt.TextID != "" && checkPrompt.Checked[checkPrompt.TextID] && p.Text == nil {
 		// The checked free input would be submitted with the answer. Refuse
 		// before the answer is recorded so the decision stays pending.
 		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "free input is already selected on screen"}
@@ -277,16 +270,16 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 	if !d.MultiSelect && len(answer.OptionIDs) > 1 {
 		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "single-choice screen cannot submit multiple options"}
 	}
-	if w.prompt.AgyQuestion && p.Text != nil && (strings.TrimSpace(*p.Text) == "" || strings.IndexFunc(*p.Text, func(r rune) bool { return unicode.IsControl(r) && r != '\n' }) >= 0 || answer.OptionID != nil) {
+	if checkPrompt.AgyQuestion && p.Text != nil && (strings.TrimSpace(*p.Text) == "" || strings.IndexFunc(*p.Text, func(r rune) bool { return unicode.IsControl(r) && r != '\n' }) >= 0 || answer.OptionID != nil) {
 		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "agy write-in requires safe nonempty text without an option"}
 	}
-	if w.prompt.AgyQuestion && liveOpen {
+	if checkPrompt.AgyQuestion && liveOpen {
 		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "agy editor is already open"}
 	}
-	if p.Text != nil && w.prompt.TextID == "" && !(w.prompt.Params.Origin != nil && w.prompt.Params.Origin.Tool != "") {
+	if p.Text != nil && checkPrompt.TextID == "" && !(checkPrompt.Params.Origin != nil && checkPrompt.Params.Origin.Tool != "") {
 		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "free input row is unavailable"}
 	}
-	if p.Text != nil && w.prompt.Params.Origin != nil && w.prompt.Params.Origin.Tool != "" {
+	if p.Text != nil && checkPrompt.Params.Origin != nil && checkPrompt.Params.Origin.Tool != "" {
 		rejected := false
 		for _, option := range d.Options {
 			if answer.OptionID != nil && option.ID == *answer.OptionID && option.Role == "reject" {
@@ -296,6 +289,18 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 		if !rejected || *p.Text == "" || strings.IndexFunc(*p.Text, func(r rune) bool { return unicode.IsControl(r) && r != '\n' }) >= 0 {
 			return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "feedback requires No and safe text"}
 		}
+	}
+	// Mutate shared watch state ONLY after every validation check has passed
+	// (prevents invalid option errors from mutating w.prompt/w.signature, R23 P2-B).
+	if current != nil && shouldUpdateAgyWatchPrompt(w.prompt, current) {
+		upgradedFromTruncated := w.prompt != nil && w.prompt.AgyQuestion && w.prompt.Truncated && !current.Truncated
+		w.prompt = current
+		if upgradedFromTruncated && w.agyIdentity != "" {
+			w.signature = current.Signature()
+		}
+	}
+	if d.ExpiresUnixMS != nil && w.prompt.Params.Origin != nil && w.prompt.Params.Origin.Tool != "" {
+		w.permissionDeadline = time.UnixMilli(*d.ExpiresUnixMS)
 	}
 	return w, pid, nil
 }

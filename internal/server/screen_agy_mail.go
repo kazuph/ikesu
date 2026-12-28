@@ -43,10 +43,11 @@ type agyVisualConstraint struct {
 }
 
 type agyQuestionGroupState struct {
-	episode    uint64
-	gen        uint64
-	overflowed bool
-	lines      [][]string
+	episode       uint64
+	gen           uint64
+	overflowed    bool
+	lines         [][]string
+	pinnedFirstAt time.Time
 }
 
 type agyPendingObservation struct {
@@ -169,6 +170,7 @@ type agyVisualPrompt struct {
 	hasHeader bool           // true when full "Question X/Y:" header is present
 	qIndex    int            // 0 when clipped/unknown
 	qTotal    int            // 0 when clipped/unknown
+	finality  int8           // 0 = unknown, 1 = non-final ("→ Next"), 2 = final (single/Submit All)
 	text      string         // normalized full visible question text (Title + Body)
 	textID    string         // Write-in option ID when present
 	options   map[int]string // 1-based option index -> normalized label
@@ -199,6 +201,9 @@ func agyVisualCompatible(a, b agyVisualPrompt) bool {
 		return false
 	}
 	if a.qIndex > 0 && b.qIndex > 0 && (a.qIndex != b.qIndex || a.qTotal != b.qTotal) {
+		return false
+	}
+	if a.finality != 0 && b.finality != 0 && a.finality != b.finality {
 		return false
 	}
 	if a.textID != "" && b.textID != "" && a.textID != b.textID {
@@ -257,25 +262,32 @@ func agyTextHasEllipsis(s string) bool {
 	return strings.HasSuffix(s, "…") || strings.HasSuffix(s, "...")
 }
 
-func agyVisualTextSubsumes(stronger string, strongerHasHeader, strongerIsMulti bool, weaker string) bool {
+func agyVisualTextSubsumes(stronger string, strongerHasHeader, strongerIsMulti bool, weaker string, weakerHasHeader bool) bool {
 	if weaker == "" {
 		return true
 	}
 	if stronger == "" {
 		return false
 	}
+	wEll := agyTextHasEllipsis(weaker)
+	sEll := agyTextHasEllipsis(stronger)
+	// Multi-select headerless matching uses literal substring (strings.Contains),
+	// whereas full-header multi-select uses prefix matching (agyOptionLabelMatches);
+	// even identical ellipsized text ("更新…") MUST NOT be subsumed when moving
+	// from headerless to full-header multi-select (R23 P1-A).
+	if strongerIsMulti && wEll && !weakerHasHeader && strongerHasHeader {
+		return false
+	}
 	if stronger == weaker {
 		return true
 	}
-	wEll := agyTextHasEllipsis(weaker)
-	sEll := agyTextHasEllipsis(stronger)
 	if wEll {
 		// An ellipsized weaker body is guaranteed to be satisfied by every
 		// transcript matching stronger ONLY for a single-choice full-header
 		// (prefix-anchored, !isMulti) stronger body that starts with weaker's
 		// prefix. Headerless single-choice (suffix-matching) and multi-select
 		// (literal substring matching) never subsume an ellipsized weaker body
-		// unless identical (R21 P1-A / R22 P1①).
+		// unless identical with matching header semantics (R21 P1-A / R22 P1① / R23 P1-A).
 		return strongerHasHeader && !strongerIsMulti && agyOptionLabelMatches(weaker, stronger)
 	}
 	if sEll {
@@ -291,9 +303,8 @@ func agyVisualTextSubsumes(stronger string, strongerHasHeader, strongerIsMulti b
 
 // agyVisualSubsumes reports whether stronger preserves EVERY piece of
 // distinguishing information carried by weaker (header, question numbering,
-// body text, and every visible option label — never allowing a longer body to
-// discard a more specific option label or mixing prefix/suffix/substring
-// semantics, R20 P1 / R21 P1-A / R22 P1①).
+// footer-derived finality, body text, and every visible option label — R20 P1 /
+// R21 P1-A / R22 P1① / R23 P1-A,B).
 func agyVisualSubsumes(stronger, weaker agyVisualPrompt) bool {
 	if !stronger.valid() || !weaker.valid() || !agyVisualCompatible(stronger, weaker) {
 		return false
@@ -304,7 +315,10 @@ func agyVisualSubsumes(stronger, weaker agyVisualPrompt) bool {
 	if weaker.qTotal > 0 && (stronger.qIndex != weaker.qIndex || stronger.qTotal != weaker.qTotal) {
 		return false
 	}
-	if !agyVisualTextSubsumes(stronger.text, stronger.hasHeader, stronger.kind == "M", weaker.text) {
+	if weaker.finality != 0 && stronger.finality != weaker.finality {
+		return false
+	}
+	if !agyVisualTextSubsumes(stronger.text, stronger.hasHeader, stronger.kind == "M", weaker.text, weaker.hasHeader) {
 		return false
 	}
 	for idx, wlbl := range weaker.options {
@@ -327,6 +341,10 @@ func (st *agyMailPaneState) syncQuestionStateLocked() {
 	if st.questionStates == nil {
 		st.questionStates = map[uint64]*agyQuestionGroupState{}
 	}
+	var prevPinned time.Time
+	if prev := st.questionStates[qid]; prev != nil {
+		prevPinned = prev.pinnedFirstAt
+	}
 	lines := make([][]string, 0, len(st.pending.constraints))
 	for _, c := range st.pending.constraints {
 		if len(c.lines) > 0 {
@@ -334,10 +352,11 @@ func (st *agyMailPaneState) syncQuestionStateLocked() {
 		}
 	}
 	st.questionStates[qid] = &agyQuestionGroupState{
-		episode:    st.pending.episode,
-		gen:        st.pending.gen,
-		overflowed: st.pending.overflowed,
-		lines:      lines,
+		episode:       st.pending.episode,
+		gen:           st.pending.gen,
+		overflowed:    st.pending.overflowed,
+		lines:         lines,
+		pinnedFirstAt: prevPinned,
 	}
 	for len(st.questionStates) > maxAgyQuestionStates {
 		var oldest uint64
@@ -551,14 +570,31 @@ func agyAnalyzeLines(lines []string) (matchable bool, visual agyVisualPrompt) {
 		}
 		qIndex, qTotal := 0, 0
 		hasHeader := !parsed.Truncated && parsed.Total > 0
+		var finality int8
 		if hasHeader {
 			qIndex, qTotal = parsed.Question, parsed.Total
+			if parsed.Question == parsed.Total {
+				finality = 2
+			} else {
+				finality = 1
+			}
+		} else if !parsed.TextOpen && parsed.Total > 0 {
+			// Headerless non-editor choice list carries footer-derived finality
+			// ("→ Next" -> Total==2 -> non-final; single/Submit All -> Total==1 -> final, R23 P1-B).
+			if parsed.Total == 1 {
+				finality = 2
+			} else {
+				finality = 1
+			}
+		} else if parsed.TextOpen && parsed.IsEditorSubmitAll() {
+			finality = 2
 		}
 		return true, agyVisualPrompt{
 			kind:      "Q",
 			hasHeader: hasHeader,
 			qIndex:    qIndex,
 			qTotal:    qTotal,
+			finality:  finality,
 			text:      screenprompt.NormalizeAgyExactText(agyVisibleQuestionText(parsed)),
 			textID:    parsed.TextID,
 			options:   opts,
@@ -579,11 +615,20 @@ func agyAnalyzeLines(lines []string) (matchable bool, visual agyVisualPrompt) {
 		if blk.writeInIdx > 0 {
 			textID = strconv.Itoa(blk.writeInIdx)
 		}
+		var finality int8
+		if blk.qTotal > 0 {
+			if blk.qIndex == blk.qTotal {
+				finality = 2
+			} else {
+				finality = 1
+			}
+		}
 		return true, agyVisualPrompt{
 			kind:      "M",
 			hasHeader: blk.qTotal > 0,
 			qIndex:    blk.qIndex,
 			qTotal:    blk.qTotal,
+			finality:  finality,
 			text:      blk.visibleHeading,
 			textID:    textID,
 			options:   opts,
@@ -1893,15 +1938,20 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 	}
 	st := s.mailAgyState(pid)
 	if capturedSess != "" && capturedSess != sessionID {
-		// Preserve t1 and the strongest distinct signature observed under lagged
-		// SessionRecord before dropping due to session mismatch — ONLY while this
-		// episode is still active (R14 P1-A / R15 P1-1 / R19 P1-B).
+		// Record the live-FD-confirmed (sessionID, rev, visual) in recObserved*
+		// even on stored-hint mismatch so a subsequent same-rev switch to B
+		// cannot reuse A's screen frame (never grants seenActiveKey, R23 P1-C).
+		// Also preserve t1 and strongest distinct signature under lagged
+		// SessionRecord while this episode is still active (R14 P1-A / R19 P1-B).
 		if episode != 0 && curStrongVisual.valid() {
 			obs := observedAt
 			if obs.IsZero() {
 				obs = firstAt
 			}
 			st.recMu.Lock()
+			if !st.agyPriorOtherSessionBlocksLocked(episode, sessionID, capturedRev, curStrongVisual) {
+				st.recordObservedSessionLocked(episode, sessionID, capturedRev, curStrongVisual)
+			}
 			if st.screenAskActive && st.screenAskEpisode == episode &&
 				st.recRecordedEpisode == episode && st.recRecordedSess != "" && st.recRecordedSess != sessionID &&
 				capturedRev != st.recRecordedRev && agyVisualIsDistinct(st.recRecordedVisual, curStrongVisual) {
@@ -1946,16 +1996,26 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 			epConstraints = append([][]string(nil), qs.lines...)
 			epOverflowed = qs.overflowed
 			checkedGen = qs.gen
+			if !firstAtPinned && !qs.pinnedFirstAt.IsZero() {
+				firstAt = qs.pinnedFirstAt
+			}
 		}
 		if st.screenAskActive && st.screenAskEpisode == episode && st.pending.episode == episode &&
 			(curQuestionID == 0 || st.pending.questionID == curQuestionID) {
 			curStrongVisual, curStrongLines, _ = st.enrichWithPendingStrong(episode, curStrongVisual, curStrongLines, time.Time{})
 		}
 		if priorOther && !firstAtPinned {
+			refined := firstAt
 			if st.pending.episode == episode && st.pending.questionID == curQuestionID && st.pending.visual.valid() && !st.pending.firstAt.IsZero() {
-				firstAt = st.pending.firstAt
+				refined = st.pending.firstAt
 			} else if !observedAt.IsZero() && (firstAt.IsZero() || observedAt.After(firstAt)) {
-				firstAt = observedAt
+				refined = observedAt
+			}
+			firstAt = refined
+			if curQuestionID != 0 {
+				if qs := st.questionStates[curQuestionID]; qs != nil && !refined.IsZero() && qs.pinnedFirstAt.IsZero() {
+					qs.pinnedFirstAt = refined
+				}
 			}
 		}
 		st.recMu.Unlock()
