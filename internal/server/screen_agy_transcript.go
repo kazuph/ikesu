@@ -91,7 +91,9 @@ func matchAgyQuestion(p *screenprompt.Prompt, q session.AgyQuestion) bool {
 		if visible := compactQuestion(agyVisibleQuestionText(p)); visible != "" && !strings.Contains(compactQuestion(q.Question), visible) {
 			return false
 		}
-		if len(p.Params.Options) == 0 && q.Total != 1 {
+		// Fail closed when neither visible rows nor continuous history recover
+		// any regular options (P1-4).
+		if len(p.Params.Options) == 0 {
 			return false
 		}
 		for _, opt := range p.Params.Options {
@@ -350,7 +352,9 @@ func matchAgyEditAgainstQuestion(current *screenprompt.Prompt, q session.AgyQues
 	if visible := compactQuestion(agyVisibleQuestionText(current)); visible != "" && !strings.Contains(compactQuestion(q.Question), visible) {
 		return false
 	}
-	if len(current.Params.Options) == 0 && q.Total != 1 {
+	// Fail closed when neither visible rows nor continuous history recover
+	// any regular options (P1-4).
+	if len(current.Params.Options) == 0 {
 		return false
 	}
 	for _, opt := range current.Params.Options {

@@ -260,6 +260,7 @@ type Server struct {
 	agyAfterFinalStatHook         func()
 	agyVerifyBeforeLockHook       func()
 	agyRecordFDHook               func()
+	agyRecordAfterFDHook          func()
 	agyPollTranscriptHook         func()
 	agyAfterReadPromptHook        func()
 	mailDeliverBeforeCheck        func(context.Context, mailWrite) error

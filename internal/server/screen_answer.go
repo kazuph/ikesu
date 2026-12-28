@@ -496,26 +496,11 @@ func parseLiveAgyPromptForPane(pane *runtime.Pane) *screenprompt.Prompt {
 	if pane == nil || pane.Snapshot().Dead {
 		return nil
 	}
-	visible, _ := pane.ReadLines("visible", true)
+	visible, screenLines, expandedLines, _, _ := pane.ReadScreenPromptSnapshot()
 	if !screenprompt.HasOptionRows(visible) {
 		return nil
 	}
-	screenLines := pane.DetectionScreenLines()
-	current := screenprompt.Parse("agy", screenLines)
-	footer := strings.ToLower(strings.Join(visible, " "))
-	if current != nil {
-		if current.Truncated && (strings.Contains(footer, "↑/↓ navigate") || current.TextOpen && strings.Contains(footer, "esc back")) {
-			if expanded := screenprompt.Parse("agy", pane.DetectionLines()); expanded != nil && expanded.AgyQuestion && !expanded.Truncated && expanded.TextOpen == current.TextOpen && len(expanded.Items) == len(current.Items) {
-				expanded.Cursor = current.Cursor
-				return expanded
-			}
-		}
-		return current
-	}
-	if strings.Contains(footer, "↑/↓ navigate") || strings.Contains(footer, "esc back") {
-		return screenprompt.ParseAgyTranscriptCandidate(screenLines)
-	}
-	return nil
+	return parseAgyPromptFromSnapshot(visible, screenLines, expandedLines)
 }
 
 func parseLiveNonAgyPromptForPane(pane *runtime.Pane, agent, textID string) *screenprompt.Prompt {

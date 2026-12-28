@@ -61,6 +61,7 @@ type screenPromptWatch struct {
 	decisionID          string
 	prompt              *screenprompt.Prompt
 	mismatches          int
+	clearNonAskStreak   int
 	redrawUntil         time.Time
 	lastMatched         bool
 	resolved            bool
@@ -154,20 +155,7 @@ func (s *Server) readScreenPromptObserved(pid int) (*screenprompt.Prompt, []stri
 		return expanded, agyObsLines, screenLines, rev, capturedAt
 	}
 	if agent == "agy" {
-		// Current cursor position must come strictly from visible viewport rows;
-		// scrollback history may only recover clipped header/body text when the
-		// visible screen already contains the full option block and live cursor.
-		if current != nil {
-			if expanded != nil && expanded.AgyQuestion && current.Truncated && !expanded.Truncated && expanded.TextOpen == current.TextOpen && len(expanded.Items) == len(current.Items) && (strings.Contains(footer, "↑/↓ navigate") || expanded.TextOpen && strings.Contains(footer, "esc back")) {
-				expanded.Cursor = current.Cursor
-				return expanded, agyObsLines, screenLines, rev, capturedAt
-			}
-			return current, agyObsLines, screenLines, rev, capturedAt
-		}
-		if strings.Contains(footer, "↑/↓ navigate") || strings.Contains(footer, "esc back") {
-			return screenprompt.ParseAgyTranscriptCandidate(screenLines), agyObsLines, screenLines, rev, capturedAt
-		}
-		return nil, agyObsLines, screenLines, rev, capturedAt
+		return parseAgyPromptFromSnapshot(visible, screenLines, expandedLines), agyObsLines, screenLines, rev, capturedAt
 	}
 	return current, agyObsLines, screenLines, rev, capturedAt
 }
@@ -276,24 +264,29 @@ func (h *screenPromptHub) scan(s *Server) {
 				s.cachePreviewScan(w)
 			}
 			// Even during the 3-second UserActive window after manual Esc, track
-			// consecutive unambiguous non-ask scans against an existing unresolved
-			// AgyQuestion watch so watch cancellation + noteAgyAskCleared still
-			// complete without waiting for UserActive to expire (P1-C).
+			// strictly consecutive unambiguous non-ask scans against an existing
+			// unresolved AgyQuestion watch using a dedicated streak counter
+			// (isolated from general w.mismatches, reset on any non-clear or
+			// partial redraw frame) so watch cancellation + noteAgyAskCleared
+			// still complete without waiting for UserActive to expire (P1-C / P2-1).
 			if w != nil && !w.resolved && w.prompt != nil && w.prompt.AgyQuestion {
-				if len(agyObsLines) > 0 {
-					w.mismatches = 0
-				} else if (p == nil || !p.AgyQuestion) && agyScreenLinesClearlyNonAsk(agyScreenLines) {
+				if len(agyObsLines) == 0 && (p == nil || !p.AgyQuestion) && agyScreenLinesClearlyNonAsk(agyScreenLines) {
 					w.lastMatched = false
-					w.mismatches++
-					if w.mismatches >= 2 {
+					w.clearNonAskStreak++
+					if w.clearNonAskStreak >= 2 {
 						s.cancelScreenPrompt(w)
 						delete(h.watches, pid)
 						delete(h.agyTranscripts, pid)
 						s.noteAgyAskCleared(pid)
 					}
+				} else {
+					w.clearNonAskStreak = 0
 				}
 			}
 			continue
+		}
+		if w != nil {
+			w.clearNonAskStreak = 0
 		}
 		if p != nil && p.Final {
 			s.submitScreenFlow(pid, p)

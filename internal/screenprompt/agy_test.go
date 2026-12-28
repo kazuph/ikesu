@@ -526,3 +526,59 @@ func TestAgyQuestionHeaderWrappedToNextLine(t *testing.T) {
 		t.Fatal("ParseAgyTranscriptCandidate accepted huge option number")
 	}
 }
+
+// Verifies R13 P2-2: indented legitimate Write-in answer lines containing
+// warning/CLI markers ("  ⚠ 本番は除外してください", "  Antigravity CLI を使う")
+// MUST parse cleanly and preserve TextValue, while unindented prior-turn
+// boundaries ("● Ran git status") still reject borrowing an older question.
+func TestAgyWriteInIndentedBoundaryLikeAnswerVsUnindentedPriorTurn(t *testing.T) {
+	for _, answerLine := range []string{
+		"  ⚠ 本番は除外してください",
+		"  Antigravity CLI を使う",
+	} {
+		screen := []string{
+			"Question",
+			"────────────────────────────────────────",
+			"Question 1/1: 自由回答テスト",
+			"",
+			"  1. 案A",
+			"  2. 案B",
+			"> 3. Write-in...",
+			"",
+			"Your answer:",
+			answerLine,
+			"enter Submit · esc Back",
+			"esc to cancel                         auto · Gemini Neon · high",
+		}
+		p := Parse("agy", screen)
+		if p == nil || !p.AgyQuestion || !p.TextOpen || p.TextID != "3" || p.Cursor != 2 {
+			t.Fatalf("indented answer %q was rejected as turn boundary (R13 P2-2): %+v", answerLine, p)
+		}
+		if !strings.Contains(p.TextValue, strings.TrimSpace(answerLine)) {
+			t.Fatalf("TextValue lost answer %q: got %q", answerLine, p.TextValue)
+		}
+	}
+
+	// Contrast: unindented prior-turn boundary before current narrow Write-in MUST still reject.
+	priorTurn := []string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 1/1: 過去ターンの質問",
+		"",
+		"  1. 古い案A",
+		"  2. 古い案B",
+		"> 3. Write-in...",
+		"",
+		"Your answer:",
+		"過去の回答",
+		"● Ran git status",
+		"別の出力行",
+		"Your answer:",
+		"今回の入力",
+		"enter Submit · esc Back",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}
+	if Parse("agy", priorTurn) != nil || ParseAgyTranscriptCandidate(priorTurn) != nil {
+		t.Fatal("unindented prior-turn boundary failed to reject older Write-in question (R13 P2-2)")
+	}
+}

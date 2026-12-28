@@ -37,8 +37,9 @@ func parseAgyScreen(screen []string, allowTranscriptOnly bool) *Prompt {
 	if editor {
 		yourAnswerIdx := -1
 		for i := footerIdx - 1; i >= 0; i-- {
+			unindented := !strings.HasPrefix(screen[i], " ") && !strings.HasPrefix(screen[i], "\t")
 			trim := strings.TrimSpace(screen[i])
-			if isAgyEditorTurnBoundary(trim) {
+			if unindented && isAgyEditorTurnBoundary(trim) {
 				break
 			}
 			if trim != "Your answer:" {
@@ -55,8 +56,8 @@ func parseAgyScreen(screen []string, allowTranscriptOnly bool) *Prompt {
 			}
 			// A top-level unindented "Your answer:" whose immediate lines above
 			// are not a Write-in option block marks the current narrow editor's
-			// own label — never walk past it to an older turn's "Your answer:" (P1-D).
-			if strings.TrimRight(screen[i], " \t") == "Your answer:" {
+			// own label — never walk past it to an older turn's "Your answer:" (P1-D / P2-2).
+			if unindented {
 				break
 			}
 		}
@@ -422,7 +423,9 @@ func (p *Prompt) MatchesTranscriptAgyEdit(current *Prompt) bool {
 	if origBody, currBody := agyComparableBody(p), agyComparableBody(current); origBody != "" && currBody != "" && !strings.HasSuffix(origBody, currBody) && !strings.HasSuffix(currBody, origBody) {
 		return false
 	}
-	if len(current.Params.Options) == 0 && p.Total != 1 {
+	// Never let a 0-regular-option clipped Write-in pass via an empty option
+	// loop (Fail Closed when history cannot recover any regular options, P1-4).
+	if len(current.Params.Options) == 0 {
 		return false
 	}
 	origByID := make(map[string]string, len(p.Params.Options))
@@ -471,7 +474,9 @@ func (p *Prompt) MatchesTranscriptAgyView(current *Prompt, fullOptions []api.Dec
 	for _, o := range source {
 		byID[o.ID] = stableText(o.Label)
 	}
-	if len(current.Params.Options) == 0 && len(source) > 1 {
+	// Never let a 0-regular-option clipped view pass via an empty option loop
+	// when history cannot recover any regular options (Fail Closed, P1-4).
+	if len(current.Params.Options) == 0 {
 		return false
 	}
 	for _, co := range current.Params.Options {
