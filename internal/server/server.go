@@ -34,6 +34,7 @@ import (
 	"github.com/kazuph/ikesu/internal/render"
 	"github.com/kazuph/ikesu/internal/retained"
 	"github.com/kazuph/ikesu/internal/runtime"
+	"github.com/kazuph/ikesu/internal/session"
 	"github.com/kazuph/ikesu/internal/tui"
 )
 
@@ -244,6 +245,7 @@ type Server struct {
 	mailDeferredSeq uint64
 	mailEpoch       map[int]uint64 // per-pane delivery and inbox changes invalidate snapshots
 	mailSendPending map[int64]*bool
+	mailAgyCaches   map[int]*session.AgyQuestionCache // guarded by mailDelivery
 
 	jobProcs jobProcsT // local job numbering and cancellation monitors
 	jobCache jobCache

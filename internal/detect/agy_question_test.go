@@ -328,3 +328,44 @@ func TestAgyClippedLiveP5QuestionDetection(t *testing.T) {
 		t.Fatalf("clipped p5 visible-only: %+v", d)
 	}
 }
+
+func TestAgyQuestionWithQueuedMessagesAndTopClippedOptions(t *testing.T) {
+	queuedQuestion := strings.Join([]string{
+		"> 1. (Recommended) 案Aで進める",
+		"  2. 案Bで進める",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"  Press up to edit queued messages    auto · Gemini Neon · high",
+		"Gemini 5h 39% (2h35m) · wk 50% (1h21m) │ Claude/GPT 5h 0% · wk 0%",
+	}, "\n") + "\n"
+	if d := Detect("agy", Input{Screen: queuedQuestion}); d.State != Blocked || d.RuleID != "question_prompt" {
+		t.Fatalf("queued-messages question: got %+v", d)
+	}
+
+	topClipped := strings.Join([]string{
+		"  2. 案Bで進める（折り返しあり）",
+		"  続きの行",
+		"  3. 案Cで進める",
+		"  4. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+		"Gemini 5h 39% (2h35m) · wk 50% (1h21m) │ Claude/GPT 5h 0% · wk 0%",
+	}, "\n") + "\n"
+	if d := Detect("agy", Input{Screen: topClipped}); d.State != Blocked || d.RuleID != "question_prompt" {
+		t.Fatalf("top-clipped narrow question: got %+v", d)
+	}
+
+	// Queued-messages hint under an ordinary prompt box must not falsely trigger question_prompt or active_prompt_working.
+	nonQuestionQueued := strings.Join([]string{
+		"──────────────────────────────────────────────────────────",
+		">",
+		"──────────────────────────────────────────────────────────",
+		"  Press up to edit queued messages    auto · Gemini Neon · high",
+		"Gemini 5h 39% (2h35m) · wk 50% (1h21m) │ Claude/GPT 5h 0% · wk 0%",
+	}, "\n") + "\n"
+	if d := Detect("agy", Input{Screen: nonQuestionQueued}); d.State == Blocked || d.RuleID == "question_prompt" || d.RuleID == "active_prompt_working" {
+		t.Fatalf("non-question queued status falsely matched: %+v", d)
+	}
+}

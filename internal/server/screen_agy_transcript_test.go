@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/screenprompt"
 	"github.com/kazuph/ikesu/internal/teststate"
 	"github.com/kazuph/ikesu/internal/tui"
@@ -324,4 +325,179 @@ func TestServerScanUpgradesExistingClippedAgyDecisionInPlace(t *testing.T) {
 		time.Sleep(15 * time.Millisecond)
 	}
 	t.Fatal("timed out waiting for in-place upgrade of clipped agy decision")
+}
+
+// Reproduces the 14-row narrow pane incident: long question body scrolls completely
+// off screen (0 visible body lines) while queued messages replace "esc to cancel".
+// Must recover full title/body/options from pending transcript and deliver answer.
+func TestServerScanRecoversBodylessNarrowAgyPromptAndDeliversAnswer(t *testing.T) {
+	teststate.Lock(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	sessionID := "33333333-4444-4555-8666-777777777777"
+	fullQuestion := "狭いペイン（14行）で長文質問を出した時の再現テストです。\n\n確認ファイル: /tmp/sample-check.mp4\n\n推奨案を選んでよいか確認してください。"
+	opts := []string{
+		"(Recommended) この内容で進める",
+		"修正を入れてから再確認する",
+		"まだ保留する",
+	}
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		agyTranscriptAskJSON(t, 42, []map[string]any{
+			{
+				"question":        fullQuestion,
+				"options":         opts,
+				"is_multi_select": false,
+			},
+		}),
+	})
+
+	s, p, written := screenTerminal(t, "agy-question", "agy")
+	s.app.Do(func() {
+		s.app.SetReported(1, "agy", "blocked")
+		s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sessionID, Source: "observed:file"})
+	})
+	// 0 lines of question body remain above option 1, and queued-messages hint replaces esc to cancel.
+	paintScreen(p, strings.Join([]string{
+		"● Ran (echo previous-command)",
+		"",
+		"> 1. (Recommended) この内容で進める",
+		"  2. 修正を入れてから再確認する",
+		"  3. まだ保留する",
+		"  4. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"  Press up to edit queued messages    auto · Gemini Neon · high",
+		"Gemini 5h 39% (2h35m) · wk 50% (1h21m) │ Claude/GPT 5h 0% · wk 0%",
+	}, "\n"))
+
+	store, err := s.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decision api.Decision
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		scanScreen(s)
+		all, err := store.Decisions("pending")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(all) == 1 {
+			d := all[0]
+			if d.Title != "狭いペイン（14行）で長文質問を出した時の再現テストです。" {
+				t.Fatalf("unexpected Title: %q", d.Title)
+			}
+			if d.Body == nil || !strings.Contains(*d.Body, "/tmp/sample-check.mp4") {
+				t.Fatalf("missing recovered Body: %v", d.Body)
+			}
+			if len(d.Options) != 3 || d.Options[0].Label != opts[0] || d.Options[2].Label != opts[2] {
+				t.Fatalf("unexpected Options: %+v", d.Options)
+			}
+			decision = d
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if decision.DecisionID == "" {
+		t.Fatal("timed out waiting for bodyless narrow agy decision")
+	}
+
+	// Answer option 1 (already selected at Cursor=0) and verify Enter ("\r") is delivered.
+	ans := answerScreen(s, decision, "1", nil)
+	if ans.Err != nil {
+		t.Fatalf("answer failed: %+v", ans.Err)
+	}
+	waitPromptCondition(t, func() bool { return readTestInput(t, written) == "\r" })
+}
+
+// A bodyless/top-clipped agy candidate MUST fail closed (create no decision) when
+// no matching pending transcript exists, and when cursor is off-screen it must
+// refuse answering rather than guessing arrow/Enter keys.
+func TestServerScanBodylessAgyFailClosedWithoutTranscriptAndOffscreenCursor(t *testing.T) {
+	teststate.Lock(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	sessionID := "44444444-5555-4666-8777-888888888888"
+
+	s, p, written := screenTerminal(t, "agy-question", "agy")
+	s.app.Do(func() {
+		s.app.SetReported(1, "agy", "blocked")
+		s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sessionID, Source: "observed:file"})
+	})
+	paintScreen(p, strings.Join([]string{
+		"> 1. 案A",
+		"  2. 案B",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n"))
+
+	// Without transcript, no decision may be created.
+	for range 5 {
+		scanScreen(s)
+		time.Sleep(20 * time.Millisecond)
+	}
+	store, err := s.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := store.Decisions("pending")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 0 {
+		t.Fatalf("bodyless agy prompt without transcript created %d decision(s)", len(all))
+	}
+
+	// Now write a pending transcript, but paint a top-clipped screen where option 1
+	// (and the cursor) scrolled off the top edge. Decision is recovered with full
+	// options, yet answering must fail closed with screen_prompt_unsupported because
+	// cursor position is unknown.
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		agyTranscriptAskJSON(t, 50, []map[string]any{
+			{
+				"question":        "1番が上に切れた極狭ペインの質問です。",
+				"options":         []string{"案A", "案B", "案C"},
+				"is_multi_select": false,
+			},
+		}),
+	})
+	paintScreen(p, strings.Join([]string{
+		"  2. 案B",
+		"  3. 案C",
+		"  4. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n"))
+
+	var decision api.Decision
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		scanScreen(s)
+		all, err := store.Decisions("pending")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(all) == 1 {
+			decision = all[0]
+			if len(all[0].Options) != 3 || all[0].Options[0].Label != "案A" {
+				t.Fatalf("recovered options incomplete: %+v", all[0].Options)
+			}
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if decision.DecisionID == "" {
+		t.Fatal("timed out waiting for top-clipped agy decision")
+	}
+
+	ans := answerScreen(s, decision, "1", nil)
+	if ans.Err == nil || ans.Err.Code != "screen_prompt_unsupported" {
+		t.Fatalf("expected screen_prompt_unsupported for off-screen cursor, got %+v", ans.Err)
+	}
+	if got := readTestInput(t, written); got != "" {
+		t.Fatalf("must not write any bytes when cursor is unknown, wrote %q", got)
+	}
 }

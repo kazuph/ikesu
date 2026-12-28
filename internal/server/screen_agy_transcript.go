@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,11 +21,12 @@ import (
 const agyTranscriptWait = 500 * time.Millisecond
 
 type agyTranscriptResult struct {
-	started   time.Time
-	signature string
-	id        string
-	params    api.DecisionCreateParams
-	ok        bool
+	started           time.Time
+	signature         string
+	id                string
+	params            api.DecisionCreateParams
+	ok                bool
+	transcriptPending bool
 }
 
 type agyTranscriptScan struct {
@@ -65,7 +67,7 @@ func agyOptionLabelMatches(screenLabel, transcriptLabel string) bool {
 }
 
 func matchAgyQuestion(p *screenprompt.Prompt, q session.AgyQuestion) bool {
-	if p == nil || !p.AgyQuestion || q.Question == "" || p.Params.MultiSelect != q.Multi || len(p.Params.Options) != len(q.Options) {
+	if p == nil || !p.AgyQuestion || q.Question == "" || p.Params.MultiSelect != q.Multi {
 		return false
 	}
 	if !p.Truncated && p.Total > 0 {
@@ -79,6 +81,31 @@ func matchAgyQuestion(p *screenprompt.Prompt, q session.AgyQuestion) bool {
 		if p.Total > 1 && q.Index >= q.Total {
 			return false
 		}
+	}
+	if p.AgyTranscriptOnly {
+		writeInID, err := strconv.Atoi(p.TextID)
+		if err != nil || writeInID < 2 || len(q.Options) != writeInID-1 {
+			return false
+		}
+		if visible := compactQuestion(agyVisibleQuestionText(p)); visible != "" && !strings.Contains(compactQuestion(q.Question), visible) {
+			return false
+		}
+		if len(p.Params.Options) == 0 && q.Total != 1 {
+			return false
+		}
+		for _, opt := range p.Params.Options {
+			idx, err := strconv.Atoi(opt.ID)
+			if err != nil || idx < 1 || idx > len(q.Options) {
+				return false
+			}
+			if !agyOptionLabelMatches(opt.Label, q.Options[idx-1]) {
+				return false
+			}
+		}
+		return true
+	}
+	if len(p.Params.Options) != len(q.Options) {
+		return false
 	}
 	visible := compactQuestion(agyVisibleQuestionText(p))
 	if visible == "" || !strings.Contains(compactQuestion(q.Question), visible) {
@@ -114,11 +141,14 @@ func agyQuestionPresentation(p api.DecisionCreateParams, q session.AgyQuestion) 
 		lbl := fmt.Sprintf("Question %d/%d", q.Index, q.Total)
 		p.QuestionLabel = &lbl
 	}
-	p.Options = append([]api.DecisionOption(nil), p.Options...)
-	for i := range p.Options {
-		if i < len(q.Options) {
-			p.Options[i].Label = q.Options[i]
+	if len(q.Options) > 0 {
+		opts := make([]api.DecisionOption, len(q.Options))
+		for i, label := range q.Options {
+			opts[i] = api.DecisionOption{ID: strconv.Itoa(i + 1), Label: label, Role: "other"}
 		}
+		p.Options = opts
+	} else {
+		p.Options = append([]api.DecisionOption(nil), p.Options...)
 	}
 	return screenprompt.PresentParams(p)
 }
@@ -156,23 +186,49 @@ func resolveAgyHomeAndSession(pane *runtime.Pane, rec tui.AgentRecord, hasRec bo
 }
 
 func readAgyTranscript(home, sessionID string, p *screenprompt.Prompt, cache *session.AgyQuestionCache) (string, api.DecisionCreateParams, bool) {
+	id, params, ok, _ := readAgyTranscriptWithState(home, sessionID, p, cache)
+	return id, params, ok
+}
+
+func readAgyTranscriptWithState(home, sessionID string, p *screenprompt.Prompt, cache *session.AgyQuestionCache) (string, api.DecisionCreateParams, bool, bool) {
 	if home == "" || sessionID == "" || p == nil || !p.AgyQuestion {
-		return "", api.DecisionCreateParams{}, false
+		return "", api.DecisionCreateParams{}, false, false
 	}
 	if cache == nil {
 		cache = new(session.AgyQuestionCache)
 	}
 	questions, pending, ok := cache.ReadLatest(home, sessionID)
 	if !ok || !pending || len(questions) == 0 {
-		return "", api.DecisionCreateParams{}, false
+		return "", api.DecisionCreateParams{}, false, false
 	}
 	match := chooseAgyQuestion(p, questions)
 	if match == nil {
-		return "", api.DecisionCreateParams{}, false
+		return "", api.DecisionCreateParams{}, false, true
 	}
 	params := agyQuestionPresentation(p.Params, *match)
 	identity, _ := json.Marshal([]any{"agy", sessionID, match.StepIndex, match.Index})
-	return string(identity), params, true
+	return string(identity), params, true, true
+}
+
+// verifyAgyTranscriptLive runs off the app loop immediately before writing keys
+// for a transcript-recovered agy prompt so a stale or changed question is refused.
+func (s *Server) verifyAgyTranscriptLive(pid int, prompt *screenprompt.Prompt, expectedIdentity string) bool {
+	if prompt == nil || expectedIdentity == "" {
+		return false
+	}
+	var pane *runtime.Pane
+	var rec tui.AgentRecord
+	var hasRec bool
+	s.app.Do(func() {
+		pane = s.sup.Get(pid)
+		rec, hasRec = s.app.SessionRecord(pid)
+	})
+	if pane == nil || pane.Snapshot().Dead {
+		return false
+	}
+	home, sessionID := resolveAgyHomeAndSession(pane, rec, hasRec)
+	id, _, ok := readAgyTranscript(home, sessionID, prompt, nil)
+	return ok && id == expectedIdentity
 }
 
 func (s *Server) hasAgySession(pid int) bool {
@@ -209,7 +265,7 @@ func (s *Server) pollAgyTranscript(pid int, p *screenprompt.Prompt) (string, api
 		}
 	}
 	signature := p.Signature()
-	if scan.latest.signature == signature && scan.latest.ok {
+	if !p.AgyTranscriptOnly && scan.latest.signature == signature && scan.latest.ok {
 		return scan.latest.id, scan.latest.params, true, false
 	}
 	if scan.result == nil {
@@ -220,8 +276,8 @@ func (s *Server) pollAgyTranscript(pid int, p *screenprompt.Prompt) (string, api
 		started := time.Now()
 		go func() {
 			home, sessionID := resolveAgyHomeAndSession(pane, rec, hasRec)
-			id, params, ok := readAgyTranscript(home, sessionID, &copyPrompt, &scan.cache)
-			result <- agyTranscriptResult{started: started, signature: signature, id: id, params: params, ok: ok}
+			id, params, ok, transcriptPending := readAgyTranscriptWithState(home, sessionID, &copyPrompt, &scan.cache)
+			result <- agyTranscriptResult{started: started, signature: signature, id: id, params: params, ok: ok, transcriptPending: transcriptPending}
 		}()
 	}
 	if scan.latest.signature == signature {

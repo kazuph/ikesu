@@ -15,6 +15,18 @@ var agyHeader = regexp.MustCompile(`^Question ([1-9][0-9]*)/([1-9][0-9]*):\s*(.*
 // Parse only the observed Question form, including its navigation footer.
 // Review screens are intentionally not actionable.
 func parseAgy(screen []string) *Prompt {
+	return parseAgyScreen(screen, false)
+}
+
+// ParseAgyTranscriptCandidate recognizes an active agy Question form whose body
+// or leading options scrolled completely off a narrow viewport. Because it lacks
+// visible body text or complete options, callers must verify and recover the full
+// prompt from a pending agy transcript before creating a decision.
+func ParseAgyTranscriptCandidate(screen []string) *Prompt {
+	return parseAgyScreen(screen, true)
+}
+
+func parseAgyScreen(screen []string, allowTranscriptOnly bool) *Prompt {
 	footerIdx, footerTrim, editor := findActiveAgyFooter(screen)
 	if footerIdx < 0 {
 		return nil
@@ -28,7 +40,12 @@ func parseAgy(screen []string) *Prompt {
 			if strings.TrimSpace(screen[i]) != "Your answer:" {
 				continue
 			}
-			if _, ok := agyview.HasWriteInOptionBlock(screen[:i]); ok {
+			if allowTranscriptOnly {
+				if _, _, _, ok := agyview.HasClippedWriteInOptionBlock(screen[:i]); ok {
+					yourAnswerIdx = i
+					break
+				}
+			} else if _, ok := agyview.HasWriteInOptionBlock(screen[:i]); ok {
 				yourAnswerIdx = i
 				break
 			}
@@ -40,8 +57,8 @@ func parseAgy(screen []string) *Prompt {
 		optionsEnd = yourAnswerIdx
 	}
 
-	optStart, ok := agyview.HasWriteInOptionBlock(screen[:optionsEnd])
-	if !ok {
+	optStart, firstID, totalItems, ok := agyview.HasClippedWriteInOptionBlock(screen[:optionsEnd])
+	if !ok || (!allowTranscriptOnly && firstID != 1) {
 		return nil
 	}
 	lastOptIdx := optionsEnd - 1
@@ -52,11 +69,13 @@ func parseAgy(screen []string) *Prompt {
 	headerRegion := screen[:optStart]
 	headerIdx := -1
 	var headerMatch []string
-	for i := len(headerRegion) - 1; i >= 0; i-- {
-		if m := agyHeader.FindStringSubmatch(strings.TrimSpace(headerRegion[i])); m != nil {
-			headerIdx = i
-			headerMatch = m
-			break
+	if firstID == 1 {
+		for i := len(headerRegion) - 1; i >= 0; i-- {
+			if m := agyHeader.FindStringSubmatch(strings.TrimSpace(headerRegion[i])); m != nil {
+				headerIdx = i
+				headerMatch = m
+				break
+			}
 		}
 	}
 
@@ -64,6 +83,7 @@ func parseAgy(screen []string) *Prompt {
 	var questionLabel *string
 	var title string
 	truncated := false
+	transcriptOnly := firstID > 1
 	columns := screenColumns(screen)
 
 	if headerIdx >= 0 {
@@ -119,22 +139,28 @@ func parseAgy(screen []string) *Prompt {
 		truncated = true
 		visibleBody := joinAgyTitle(extractClippedAgyBody(headerRegion), columns)
 		if visibleBody == "" {
-			return nil
+			if !allowTranscriptOnly {
+				return nil
+			}
+			transcriptOnly = true
+		} else {
+			title = TruncatedNotice + "\n\n" + visibleBody
 		}
-		title = TruncatedNotice + "\n\n" + visibleBody
 	}
 
 	p := &Prompt{
-		AgyQuestion:     true,
-		Truncated:       truncated,
-		TextOpen:        editor,
-		editorSubmitAll: editor && footerTrim == "enter Submit All · esc Back",
-		Cursor:          -1,
-		Progress:        -1,
-		Keys:            map[string]string{},
-		Checked:         map[string]bool{},
-		Question:        index,
-		Total:           total,
+		AgyQuestion:       true,
+		AgyTranscriptOnly: transcriptOnly,
+		AgyFirstOption:    firstID,
+		Truncated:         truncated,
+		TextOpen:          editor,
+		editorSubmitAll:   editor && footerTrim == "enter Submit All · esc Back",
+		Cursor:            -1,
+		Progress:          -1,
+		Keys:              map[string]string{},
+		Checked:           map[string]bool{},
+		Question:          index,
+		Total:             total,
 	}
 	if editor {
 		var text strings.Builder
@@ -149,9 +175,13 @@ func parseAgy(screen []string) *Prompt {
 	p.Params.QuestionLabel = questionLabel
 	p.Params.Title = title
 	p.Params.AllowText = true
+	for idNum := 1; idNum <= totalItems; idNum++ {
+		p.Items = append(p.Items, strconv.Itoa(idNum))
+	}
 
 	selected := 0
 	writeIn := false
+	nextID := firstID
 	prevOptionLine := ""
 	for _, line := range screen[optStart : lastOptIdx+1] {
 		row := agyview.OptionRow.FindStringSubmatch(line)
@@ -166,14 +196,14 @@ func parseAgy(screen []string) *Prompt {
 		}
 		prevOptionLine = line
 		id, value := row[2], strings.TrimSpace(row[3])
-		if id != strconv.Itoa(len(p.Items)+1) || value == "" {
+		if id != strconv.Itoa(nextID) || value == "" {
 			return nil
 		}
-		p.Items = append(p.Items, id)
 		if row[1] != "" {
 			selected++
-			p.Cursor = len(p.Items) - 1
+			p.Cursor = nextID - 1
 		}
+		nextID++
 		if value == "Write-in..." {
 			if writeIn {
 				return nil
@@ -187,7 +217,13 @@ func parseAgy(screen []string) *Prompt {
 		}
 		p.Params.Options = append(p.Params.Options, api.DecisionOption{ID: id, Label: value, Role: "other"})
 	}
-	if !writeIn || selected != 1 || len(p.Params.Options) == 0 {
+	if !writeIn || nextID != totalItems+1 {
+		return nil
+	}
+	if firstID == 1 && (selected != 1 || len(p.Params.Options) == 0) {
+		return nil
+	}
+	if firstID > 1 && selected > 1 {
 		return nil
 	}
 	if editor && p.Cursor != len(p.Items)-1 {
@@ -338,6 +374,41 @@ func (p *Prompt) MatchesClippedAgyEdit(current *Prompt) bool {
 		return false
 	}
 	return origBody != "" && strings.HasSuffix(origBody, currBody)
+}
+
+// MatchesTranscriptAgyEdit verifies that a Write-in editor view parsed as a
+// transcript-only candidate (empty body or top-clipped options) still matches
+// the original agy prompt's option suffix, allow-text/multi-select flags, and
+// finality before sending editor keys.
+func (p *Prompt) MatchesTranscriptAgyEdit(current *Prompt) bool {
+	if p == nil || current == nil || !p.AgyQuestion || !current.AgyQuestion || !current.TextOpen {
+		return false
+	}
+	if !p.AgyTranscriptOnly && !current.AgyTranscriptOnly {
+		return false
+	}
+	if current.editorSubmitAll && p.Total > 1 && p.Question < p.Total {
+		return false
+	}
+	if p.Params.AllowText != current.Params.AllowText ||
+		p.Params.MultiSelect != current.Params.MultiSelect ||
+		p.TextID != current.TextID {
+		return false
+	}
+	if len(current.Params.Options) == 0 && p.Total != 1 {
+		return false
+	}
+	origByID := make(map[string]string, len(p.Params.Options))
+	for _, o := range p.Params.Options {
+		origByID[o.ID] = stableText(o.Label)
+	}
+	for _, co := range current.Params.Options {
+		want, ok := origByID[co.ID]
+		if !ok || want != stableText(co.Label) {
+			return false
+		}
+	}
+	return true
 }
 
 func joinAgyTitle(lines []string, columns int) string {

@@ -144,7 +144,21 @@ func (s *Server) readScreenPrompt(pid int) *screenprompt.Prompt {
 			return expanded
 		}
 	}
-	return current
+	if current != nil {
+		return current
+	}
+	if agent == "agy" && (strings.Contains(footer, "↑/↓ navigate") || strings.Contains(footer, "esc back")) {
+		expandedCand := screenprompt.ParseAgyTranscriptCandidate(expandedLines)
+		currentCand := screenprompt.ParseAgyTranscriptCandidate(p.DetectionScreenLines())
+		if expandedCand != nil && (currentCand == nil ||
+			(expandedCand.Cursor >= 0 && currentCand.Cursor < 0) ||
+			expandedCand.AgyFirstOption < currentCand.AgyFirstOption ||
+			len(expandedCand.Params.Options) > len(currentCand.Params.Options)) {
+			return expandedCand
+		}
+		return currentCand
+	}
+	return nil
 }
 
 func (s *Server) hasScreenOptions(pid int) bool {
@@ -367,6 +381,7 @@ func (h *screenPromptHub) scan(s *Server) {
 				}
 			}
 			changedIdentity := transcriptOK && w.transcriptID != "" && transcriptID != w.transcriptID
+			changedAgy := w.prompt != nil && w.prompt.AgyTranscriptOnly && w.agyIdentity != "" && !agyPending && (!agyOK || agyID != w.agyIdentity)
 			if transcriptPending && w.transcriptID != "" && p != nil && p.Signature() != w.signature {
 				w.lastMatched = false
 				continue
@@ -382,7 +397,7 @@ func (h *screenPromptHub) scan(s *Server) {
 				s.updateScreenPrompt(w)
 			}
 
-			if p == nil || changedIdentity || p.Signature() != w.signature {
+			if p == nil || changedIdentity || changedAgy || p.Signature() != w.signature {
 				w.lastMatched = false
 				w.mismatches++
 				if w.preview != nil {
@@ -438,6 +453,9 @@ func (h *screenPromptHub) scan(s *Server) {
 					if s.waitAgyQuestion(pid, w, agyOK, agyPending) {
 						continue
 					}
+					if w.prompt != nil && w.prompt.AgyTranscriptOnly && !agyOK {
+						continue
+					}
 					s.beginScreenPrompt(pid, w)
 					continue
 				}
@@ -485,6 +503,9 @@ func (h *screenPromptHub) scan(s *Server) {
 				continue
 			}
 			if s.waitAgyQuestion(pid, w, agyOK, agyPending) {
+				continue
+			}
+			if w.prompt.AgyTranscriptOnly && !agyOK {
 				continue
 			}
 			s.beginScreenPrompt(pid, w)

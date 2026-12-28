@@ -27,6 +27,7 @@ type mailWrite struct {
 	// regular mail: mark this dispatch delivered on write completion.
 	msgID        int64
 	codexSession string
+	agySession   string
 	// job mail batch: mark exactly the message ids whose bodies were
 	// written. Marking by room+recipient would race a completion that
 	// arrives between payload assembly and write completion — it would
@@ -139,7 +140,7 @@ func (s *Server) mailWorker() {
 							if w.codexSession != "" {
 								status = s.app.PaneAgentStatusKey(pane)
 							}
-							if !regularMailCanSubmit(status) {
+							if !regularMailCanSubmit(status) || s.agyMailBlockedOnLoop(pane, w.owner) {
 								return
 							}
 						}
@@ -205,6 +206,11 @@ func (s *Server) deliverMailWrite(w mailWrite) (bool, error) {
 	// a live agent foreground at the moment of the write.
 	if w.codexSession == "" && !mailForegroundReady(p) {
 		return false, errMailTargetNotAgent
+	}
+	// Hold mail/nudges whenever an agy pane is displaying or awaiting an
+	// ask_question so Enter cannot auto-confirm the highlighted choice.
+	if s.agyAskBlockingDelivery(w.pane, p, w.agySession) {
+		return false, runtime.ErrMailInputActive
 	}
 	done, err := p.WriteMail(w.payload)
 	if err != nil {
@@ -1134,6 +1140,13 @@ func (s *Server) applyPaneMailSnapshot(pid int, target mailQueryTarget, snapshot
 		}
 		return live
 	}
+	if s.agyMailBlockedOnLoop(pid, target.owner) {
+		if len(snapshot.regular) > 0 || len(snapshot.jobs) > 0 {
+			s.deferMailForPane(pid, target.owner)
+		}
+		return false
+	}
+	agySession := s.agySessionIDOnLoop(pid)
 	if regularMailCanSubmit(status) || len(snapshot.regular) > 0 && regularMailCanSubmit(s.app.PaneAgentStatusKey(pid)) {
 		for _, m := range snapshot.regular {
 			if !regularMailCanSubmit(status) && m.CodexSession == "" {
@@ -1155,7 +1168,7 @@ func (s *Server) applyPaneMailSnapshot(pid int, target mailQueryTarget, snapshot
 			if m.CodexSession != "" && target.owner != nil && !target.owner.BracketedPasteMode() {
 				body = strings.NewReplacer("\n", " / ", "\t", " ").Replace(body)
 			}
-			ok, stale := s.enqueueMailAtEpoch(mailWrite{pane: pid, owner: target.owner, payload: s.encodeMailFor(pid, body), msgID: m.ID, codexSession: m.CodexSession}, &snapshot.epoch)
+			ok, stale := s.enqueueMailAtEpoch(mailWrite{pane: pid, owner: target.owner, payload: s.encodeMailFor(pid, body), msgID: m.ID, codexSession: m.CodexSession, agySession: agySession}, &snapshot.epoch)
 			if !ok {
 				return stale
 			}
@@ -1185,7 +1198,7 @@ func (s *Server) applyPaneMailSnapshot(pid int, target mailQueryTarget, snapshot
 		s.deferMailForPane(pid, target.owner)
 		return false
 	}
-	ok, stale := s.enqueueMailAtEpoch(mailWrite{pane: pid, owner: target.owner, payload: s.encodeMailFor(pid, strings.Join(bodies, "\n")), msgIDs: ids, room: dispatch.JobsRoom, toAgent: fmtPaneID(pid)}, &snapshot.epoch)
+	ok, stale := s.enqueueMailAtEpoch(mailWrite{pane: pid, owner: target.owner, payload: s.encodeMailFor(pid, strings.Join(bodies, "\n")), msgIDs: ids, room: dispatch.JobsRoom, toAgent: fmtPaneID(pid), agySession: agySession}, &snapshot.epoch)
 	if ok && delivered != nil {
 		*delivered = true
 	}

@@ -21,7 +21,7 @@ func agyPromptMatches(orig *screenprompt.Prompt, signature string, current *scre
 	if current.Signature() == signature {
 		return true
 	}
-	return editing && orig != nil && orig.MatchesClippedAgyEdit(current)
+	return editing && orig != nil && (orig.MatchesClippedAgyEdit(current) || orig.MatchesTranscriptAgyEdit(current))
 }
 
 // A positive pane ID with no watch selects durable mail instead of screen input.
@@ -152,6 +152,12 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 	if w.prompt.Final && w.prompt.Cursor < 0 {
 		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "final confirmation prompt has no supported cursor row"}
 	}
+	if w.prompt.AgyQuestion && w.prompt.AgyTranscriptOnly && w.agyIdentity == "" {
+		return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "cannot verify the recorded agy question"}
+	}
+	if w.prompt.AgyQuestion && w.prompt.Cursor < 0 {
+		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "agy prompt cursor is off-screen; widen the pane or answer in the pane"}
+	}
 	if d.MultiSelect && w.prompt.TextID != "" && w.prompt.Checked[w.prompt.TextID] && p.Text == nil {
 		// The checked free input would be submitted with the answer. Refuse
 		// before the answer is recorded so the decision stays pending.
@@ -210,9 +216,10 @@ func (s *Server) startScreenAnswer(pid int, w *screenPromptWatch, answer api.Dec
 	prompt := w.prompt
 	signature := w.signature
 	recorded := w.transcriptID != ""
+	agyIdentity := w.agyIdentity
 	w.editingText = (prompt.Params.MultiSelect || prompt.CodexQuestion || prompt.AgyQuestion || prompt.Params.Origin != nil && prompt.Params.Origin.Tool != "") && answer.Text != nil
 	go func() {
-		err := s.deliverScreenAnswer(pid, signature, prompt, answer, recorded)
+		err := s.deliverScreenAnswer(pid, signature, prompt, answer, recorded, agyIdentity)
 		s.app.Do(func() {
 			w.editingText = false
 			w.deliveryFinished = true
@@ -432,7 +439,7 @@ func (s *Server) waitMultiSelectState(pid int, signature string, desired map[str
 	}
 }
 
-func (s *Server) deliverScreenAnswer(pid int, signature string, prompt *screenprompt.Prompt, answer api.DecisionAnswer, recorded bool) error {
+func (s *Server) deliverScreenAnswer(pid int, signature string, prompt *screenprompt.Prompt, answer api.DecisionAnswer, recorded bool, agyIdentity string) error {
 	if prompt.Params.Origin != nil && prompt.Params.Origin.Tool != "" && answer.Text != nil {
 		return s.deliverClaudePermissionText(pid, signature, prompt, answer)
 	}
@@ -440,6 +447,9 @@ func (s *Server) deliverScreenAnswer(pid int, signature string, prompt *screenpr
 		return s.deliverMCPAnswer(pid, signature, prompt, answer)
 	}
 	if prompt.AgyQuestion {
+		if prompt.AgyTranscriptOnly && !s.verifyAgyTranscriptLive(pid, prompt, agyIdentity) {
+			return fmt.Errorf("recorded agy question changed before input delivery")
+		}
 		if answer.Text != nil {
 			return s.deliverAgyWriteIn(pid, signature, prompt, *answer.Text)
 		}

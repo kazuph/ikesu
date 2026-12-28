@@ -46,11 +46,15 @@ func screenDisplayParams(w *screenPromptWatch) api.DecisionCreateParams {
 		if w.displayParams.QuestionLabel != nil {
 			params.QuestionLabel = w.displayParams.QuestionLabel
 		}
-		params.Options = append([]api.DecisionOption(nil), w.prompt.Params.Options...)
-		for i := range params.Options {
-			if i < len(w.displayParams.Options) {
-				params.Options[i].Label = w.displayParams.Options[i].Label
-				params.Options[i].Description = w.displayParams.Options[i].Description
+		if w.prompt.AgyTranscriptOnly && len(w.displayParams.Options) > len(w.prompt.Params.Options) {
+			params.Options = append([]api.DecisionOption(nil), w.displayParams.Options...)
+		} else {
+			params.Options = append([]api.DecisionOption(nil), w.prompt.Params.Options...)
+			for i := range params.Options {
+				if i < len(w.displayParams.Options) {
+					params.Options[i].Label = w.displayParams.Options[i].Label
+					params.Options[i].Description = w.displayParams.Options[i].Description
+				}
 			}
 		}
 	}

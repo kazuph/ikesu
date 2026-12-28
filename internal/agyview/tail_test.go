@@ -22,6 +22,9 @@ func TestTailAcceptsObservedStatusAndQuotaRows(t *testing.T) {
 		// 2026-12-15, p17: no reset time after a percentage that has none to show.
 		"quota without reset times": {status, "Gemini 5h 77% (36m) · wk 35% (4d17h) │ Claude/GPT 5h 0% · wk 0%"},
 		"quota all without reset":   {status, "Gemini 5h 0% · wk 0% │ Claude/GPT 5h 0% · wk 0% │ Argon wk 0%"},
+		// 2026-12-28, agy 1.6.4: queued messages replace "esc to cancel" with the edit hint.
+		"queued messages status":            {"  Press up to edit queued messages    auto · Gemini Neon · high · 1 task(s) · /tasks"},
+		"queued messages status with quota": {"  Press up to edit queued messages    auto · Gemini Neon · high", "Gemini 5h 41% (2h31m) · wk 51% (1h17m) │ Claude/GPT 5h 0% · wk 0%"},
 	} {
 		if !Tail(rows) {
 			t.Errorf("%s: rejected %q", name, rows)
@@ -159,5 +162,32 @@ func TestHasCurrentFooterAndWriteInOptionBlockForClippedPrompt(t *testing.T) {
 	}
 	if HasCurrentFooter(missingWriteIn) {
 		t.Fatal("HasCurrentFooter accepted clipped prompt without Write-in...")
+	}
+
+	// Narrow 14-row viewport where option 1 scrolled above the top edge.
+	topClippedOptions := []string{
+		"  2. 2番目の案を選ぶ",
+		"  3. 3番目の案を選ぶ",
+		"  4. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"  Press up to edit queued messages    auto · Gemini Neon · high",
+		"Gemini 5h 39% (2h35m) · wk 50% (1h21m) │ Claude/GPT 5h 0% · wk 0%",
+	}
+	if !HasCurrentFooter(topClippedOptions) {
+		t.Fatal("HasCurrentFooter rejected top-clipped options ending with Write-in... and queued status")
+	}
+
+	// Unrelated prose above a partial numbered list must still be rejected.
+	proseAbovePartial := []string{
+		"Here is some unrelated output",
+		"  2. 2番目の案を選ぶ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel",
+	}
+	if HasCurrentFooter(proseAbovePartial) {
+		t.Fatal("HasCurrentFooter accepted unrelated prose above partial option list")
 	}
 }
