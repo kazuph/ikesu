@@ -252,18 +252,25 @@ func (h *screenPromptHub) scan(s *Server) {
 		var agyObsLines, agyScreenLines []string
 		var agyObsRev uint64
 		var agyObsAt time.Time
-		if pane := s.sup.Get(pid); pane != nil && !pane.Snapshot().Dead && s.screenPromptAgent(pid, pane.Snapshot()) == "agy" {
+		var obsSeqBefore uint64
+		if pane := s.sup.Get(pid); pane != nil && !pane.Snapshot().Dead {
 			knownSess := s.knownAgySessionOnLoop(pid)
 			s.withAgyObsLock(pid, func() {
+				if s.agyBeforeReadPromptHook != nil {
+					s.agyBeforeReadPromptHook()
+				}
 				p, agyObsLines, agyScreenLines, agyObsRev, agyObsAt = s.readScreenPromptObserved(pid)
 				if s.agyAfterReadPromptHook != nil {
 					s.agyAfterReadPromptHook()
 				}
 				if len(agyObsLines) > 0 {
 					s.observeVisibleAgyAsk(pid, pane, agyObsLines, agyObsAt, agyObsRev, knownSess)
-				} else if (w == nil || w.resolved || w.prompt == nil || !w.prompt.AgyQuestion) && (p == nil || !p.AgyQuestion) && agyScreenLinesClearlyNonAsk(agyScreenLines) {
+				} else if s.screenPromptAgent(pid, pane.Snapshot()) == "agy" &&
+					(w == nil || w.resolved || w.prompt == nil || !w.prompt.AgyQuestion) &&
+					(p == nil || !p.AgyQuestion) && agyScreenLinesClearlyNonAsk(agyScreenLines) {
 					s.noteAgyAskCleared(pid)
 				}
+				obsSeqBefore = s.agyObsSeq(pid)
 			})
 		} else {
 			p, agyObsLines, agyScreenLines, agyObsRev, agyObsAt = s.readScreenPromptObserved(pid)
@@ -292,8 +299,11 @@ func (h *screenPromptHub) scan(s *Server) {
 						s.cancelScreenPrompt(w)
 						delete(h.watches, pid)
 						delete(h.agyTranscripts, pid)
+						if s.agyBeforeClearAfterCancelHook != nil {
+							s.agyBeforeClearAfterCancelHook()
+						}
 						s.withAgyObsLock(pid, func() {
-							s.noteAgyAskCleared(pid)
+							s.noteAgyAskClearedIfUnchanged(pid, obsSeqBefore)
 						})
 					}
 				} else {
@@ -488,8 +498,11 @@ func (h *screenPromptHub) scan(s *Server) {
 				w = nil
 				if pane := s.sup.Get(pid); pane != nil && !pane.Snapshot().Dead && s.screenPromptAgent(pid, pane.Snapshot()) == "agy" &&
 					len(agyObsLines) == 0 && (p == nil || !p.AgyQuestion) && agyScreenLinesClearlyNonAsk(agyScreenLines) {
+					if s.agyBeforeClearAfterCancelHook != nil {
+						s.agyBeforeClearAfterCancelHook()
+					}
 					s.withAgyObsLock(pid, func() {
-						s.noteAgyAskCleared(pid)
+						s.noteAgyAskClearedIfUnchanged(pid, obsSeqBefore)
 					})
 				}
 			} else {

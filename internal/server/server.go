@@ -264,6 +264,8 @@ type Server struct {
 	agyRecordBeforeReadHook       func()
 	agyPollTranscriptHook         func()
 	agyAfterReadPromptHook        func()
+	agyBeforeReadPromptHook       func()
+	agyBeforeClearAfterCancelHook func()
 	mailDeliverBeforeCheck        func(context.Context, mailWrite) error
 	mailDeliverBeforeDBFailHook   func()
 	mailDeliverAfterLockCheckHook func()
