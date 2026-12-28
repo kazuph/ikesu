@@ -167,3 +167,93 @@ func TestAgyScanRetryIsBoundedPerGeneration(t *testing.T) {
 		t.Fatal("successful generation must not be rescanned")
 	}
 }
+
+func TestObserveAgyLiveSessionRejectsNonAgyResumeAndConflictingAgy(t *testing.T) {
+	if os.Getenv("AGY_LIVE_TEST_HELPER") == "1" {
+		fmt.Println("ready")
+		var b [1]byte
+		_, _ = os.Stdin.Read(b[:])
+		return
+	}
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	binDir := t.TempDir()
+	agyBin := filepath.Join(binDir, "agy")
+	if err := os.Symlink(exe, agyBin); err != nil {
+		t.Fatal(err)
+	}
+
+	// Start a live agy process with NO presence lock and no --conversation flag.
+	cmd := exec.Command(agyBin, "-test.run=^TestObserveAgyLiveSessionRejectsNonAgyResumeAndConflictingAgy$")
+	cmd.Env = append(os.Environ(), "AGY_LIVE_TEST_HELPER=1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = in.Close()
+		_ = cmd.Wait()
+	}()
+	var b [6]byte
+	if _, err := out.Read(b[:]); err != nil {
+		t.Fatal(err)
+	}
+	pid := cmd.Process.Pid
+	id1 := "11111111-2222-4333-8444-555555555555"
+	id2 := "22222222-3333-4444-8555-666666666666"
+
+	// 1. A sibling non-agy process carrying --resume must NEVER be adopted as agy's session.
+	jobWithNonAgy := platform.ForegroundJob{
+		ProcessGroupID: pid,
+		Processes: []platform.ForegroundProcess{
+			{PID: pid, Name: platform.ProcName(pid), Argv: []string{"agy"}},
+			{PID: pid + 99999, Name: "grok", Argv: []string{"grok", "--resume", id1}},
+		},
+	}
+	if got, ok := ObserveAgyLiveSession(home, jobWithNonAgy); ok || got != "" {
+		t.Fatalf("ObserveAgyLiveSession adopted non-agy --resume: got=%q ok=%v", got, ok)
+	}
+
+	// 2. Single agy process with explicit --conversation is accepted when presence is absent.
+	jobSingleFlag := platform.ForegroundJob{
+		ProcessGroupID: pid,
+		Processes: []platform.ForegroundProcess{
+			{PID: pid, Name: platform.ProcName(pid), Argv: []string{"agy", "--conversation", id1}},
+		},
+	}
+	if got, ok := ObserveAgyLiveSession(home, jobSingleFlag); !ok || got != id1 {
+		t.Fatalf("ObserveAgyLiveSession single agy flag = (%q, %v), want (%q, true)", got, ok, id1)
+	}
+
+	// 3. Conflicting --conversation flags on agy fail closed.
+	jobConflict := platform.ForegroundJob{
+		ProcessGroupID: pid,
+		Processes: []platform.ForegroundProcess{
+			{PID: pid, Name: platform.ProcName(pid), Argv: []string{"agy", "--conversation", id1, "--conversation", id2}},
+		},
+	}
+	if got, ok := ObserveAgyLiveSession(home, jobConflict); ok || got != "" {
+		t.Fatalf("ObserveAgyLiveSession accepted conflicting flags: got=%q ok=%v", got, ok)
+	}
+
+	// 4. Incomplete foreground job always fails closed.
+	jobIncomplete := jobSingleFlag
+	jobIncomplete.Incomplete = true
+	if got, ok := ObserveAgyLiveSession(home, jobIncomplete); ok || got != "" {
+		t.Fatalf("ObserveAgyLiveSession accepted incomplete job: got=%q ok=%v", got, ok)
+	}
+}

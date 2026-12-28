@@ -451,15 +451,29 @@ func (s *Supervisor) TakePendingInputs() map[int][]byte {
 // without ending this server's input. A handoff sends the copy first and
 // calls TakePendingInputs only once the next server has it.
 func (s *Supervisor) PendingInputs() map[int][]byte {
+	inputs, _ := s.PendingInputsForHandoff()
+	return inputs
+}
+
+// PendingInputsForHandoff atomically computes both the raw bytes transferred
+// per pane and the exact set of writer completion channels carried with them,
+// ensuring guarded segments excluded from transfer are never paired with
+// another write's completion on the importer.
+func (s *Supervisor) PendingInputsForHandoff() (map[int][]byte, map[<-chan error]bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := map[int][]byte{}
+	carried := map[<-chan error]bool{}
 	for id, p := range s.panes {
-		if b := p.writer.pending(); len(b) > 0 {
+		b, chans := p.writer.pendingForHandoff()
+		if len(b) > 0 {
 			out[id] = b
 		}
+		for ch := range chans {
+			carried[ch] = true
+		}
 	}
-	return out
+	return out, carried
 }
 
 // RestorePendingInputs writes input carried from the previous server ahead

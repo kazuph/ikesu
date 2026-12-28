@@ -50,8 +50,9 @@ func (p *Pane) WriteMail(data []byte) (<-chan error, error) {
 }
 
 // WriteMailChecked behaves like WriteMail and additionally runs valid right
-// before the PTY writer emits the first byte; if valid returns false the write
-// is dropped with ErrPTYInputStale without sending any bytes.
+// before the PTY writer emits the first byte (and again before any remaining
+// chunks or trailing submit CR); if valid returns false before any byte is
+// written, the write is dropped with ErrPTYInputStale without sending any bytes.
 func (p *Pane) WriteMailChecked(data []byte, valid func() bool) (<-chan error, error) {
 	p.inputMu.Lock()
 	defer p.inputMu.Unlock()
@@ -65,7 +66,11 @@ func (p *Pane) WriteMailChecked(data []byte, valid func() bool) (<-chan error, e
 	p.externalInputSeq.Add(1)
 	p.manualInputSeq.Add(1)
 	done := make(chan error, 1)
-	if err := p.writer.enqueue(data, done, valid); err != nil {
+	if valid != nil && len(data) > 1 && data[len(data)-1] == '\r' {
+		if err := p.writer.enqueueGuardedMail(data[:len(data)-1], data[len(data)-1:], done, valid); err != nil {
+			return nil, err
+		}
+	} else if err := p.writer.enqueue(data, done, valid); err != nil {
 		return nil, err
 	}
 	p.markProcessChanged()

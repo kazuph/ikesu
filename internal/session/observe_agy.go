@@ -93,6 +93,43 @@ func ObserveAgyPresence(job platform.ForegroundJob, env []string) (string, AgyPr
 	return observeAgyPresence(home, job)
 }
 
+// ObserveAgyLiveSession identifies the unique active agy conversation from live
+// foreground evidence only. Presence lock takes precedence; when presence is
+// verified absent, only agy processes' own launch flags are inspected and any
+// conflicting or unreadable flags fail closed.
+func ObserveAgyLiveSession(home string, job platform.ForegroundJob) (string, bool) {
+	if !filepath.IsAbs(home) || job.Incomplete {
+		return "", false
+	}
+	id, state := observeAgyPresence(home, job)
+	switch state {
+	case AgyPresenceUnique:
+		return id, id != ""
+	case AgyPresenceAbsent:
+		var launchID string
+		for _, p := range job.Processes {
+			if detect.Identify(p.Name, firstArg(p.Argv)) != "agy" {
+				continue
+			}
+			value, _, ok := ObserveNativeResume(p)
+			if !ok {
+				return "", false
+			}
+			if value == "" {
+				continue
+			}
+			if launchID != "" && launchID != value {
+				return "", false
+			}
+			launchID = value
+		}
+		return launchID, launchID != ""
+	case AgyPresenceUnknown, AgyPresenceAmbiguous:
+		return "", false
+	}
+	return "", false
+}
+
 // SelectAgySession reconciles live FD evidence, an exact launch flag and a
 // previous association. An unknown previous start is common after handoff;
 // retain its confirmed ID until a live FD identifies the current session.

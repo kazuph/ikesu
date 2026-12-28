@@ -139,26 +139,23 @@ func (s *Server) readScreenPrompt(pid int) *screenprompt.Prompt {
 	if expanded != nil && expanded.Params.Kind == "tool_permission" && (current != nil && current.Params.Kind == "tool_permission" || current == nil && strings.Contains(footer, "esc") && strings.Contains(footer, "cancel")) {
 		return expanded
 	}
-	if expanded != nil && expanded.AgyQuestion && (strings.Contains(footer, "↑/↓ navigate") || expanded.TextOpen && strings.Contains(footer, "esc back")) {
-		if current == nil || (current.Truncated && !expanded.Truncated) {
-			return expanded
+	if agent == "agy" {
+		// Current cursor position must come strictly from visible viewport rows;
+		// scrollback history may only recover clipped header/body text when the
+		// visible screen already contains the full option block and live cursor.
+		if current != nil {
+			if expanded != nil && expanded.AgyQuestion && current.Truncated && !expanded.Truncated && expanded.TextOpen == current.TextOpen && len(expanded.Items) == len(current.Items) && (strings.Contains(footer, "↑/↓ navigate") || expanded.TextOpen && strings.Contains(footer, "esc back")) {
+				expanded.Cursor = current.Cursor
+				return expanded
+			}
+			return current
 		}
-	}
-	if current != nil {
-		return current
-	}
-	if agent == "agy" && (strings.Contains(footer, "↑/↓ navigate") || strings.Contains(footer, "esc back")) {
-		expandedCand := screenprompt.ParseAgyTranscriptCandidate(expandedLines)
-		currentCand := screenprompt.ParseAgyTranscriptCandidate(p.DetectionScreenLines())
-		if expandedCand != nil && (currentCand == nil ||
-			(expandedCand.Cursor >= 0 && currentCand.Cursor < 0) ||
-			expandedCand.AgyFirstOption < currentCand.AgyFirstOption ||
-			len(expandedCand.Params.Options) > len(currentCand.Params.Options)) {
-			return expandedCand
+		if strings.Contains(footer, "↑/↓ navigate") || strings.Contains(footer, "esc back") {
+			return screenprompt.ParseAgyTranscriptCandidate(p.DetectionScreenLines())
 		}
-		return currentCand
+		return nil
 	}
-	return nil
+	return current
 }
 
 func (s *Server) hasScreenOptions(pid int) bool {
@@ -381,7 +378,7 @@ func (h *screenPromptHub) scan(s *Server) {
 				}
 			}
 			changedIdentity := transcriptOK && w.transcriptID != "" && transcriptID != w.transcriptID
-			changedAgy := w.prompt != nil && w.prompt.AgyTranscriptOnly && w.agyIdentity != "" && !agyPending && (!agyOK || agyID != w.agyIdentity)
+			changedAgy := w.prompt != nil && w.prompt.AgyQuestion && w.agyIdentity != "" && !agyPending && ((agyOK && agyID != w.agyIdentity) || (w.prompt.AgyTranscriptOnly && !agyOK))
 			if transcriptPending && w.transcriptID != "" && p != nil && p.Signature() != w.signature {
 				w.lastMatched = false
 				continue

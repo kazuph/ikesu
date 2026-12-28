@@ -152,7 +152,7 @@ func (s *Server) deliverAgyWriteIn(pid int, signature string, prompt *screenprom
 			return fmt.Errorf("server stopped during input delivery")
 		}
 	}
-	if agyIdentity != "" && !s.verifyAgyTranscriptIdentityLive(pid, agyIdentity) {
+	if agyIdentity != "" && !s.verifyAgyTranscriptEditLive(pid, current, agyIdentity) {
 		return fmt.Errorf("recorded agy question changed before pasting write-in")
 	}
 	open := true
@@ -215,7 +215,7 @@ func (s *Server) deliverAgyWriteIn(pid int, signature string, prompt *screenprom
 			return fmt.Errorf("server stopped during input delivery")
 		}
 	}
-	if agyIdentity != "" && !s.verifyAgyTranscriptIdentityLive(pid, agyIdentity) {
+	if agyIdentity != "" && !s.verifyAgyTranscriptEditLive(pid, current, agyIdentity) {
 		return fmt.Errorf("recorded agy question changed before submitting write-in")
 	}
 	return s.screenInputCheckedPaste(pid, signature, "\r", true, &open, nil, false, &text, nil)

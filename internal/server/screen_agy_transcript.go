@@ -3,18 +3,14 @@ package server
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
-	"github.com/kazuph/ikesu/internal/detect"
-	"github.com/kazuph/ikesu/internal/platform"
 	"github.com/kazuph/ikesu/internal/runtime"
 	"github.com/kazuph/ikesu/internal/screenprompt"
 	"github.com/kazuph/ikesu/internal/session"
-	"github.com/kazuph/ikesu/internal/tui"
 )
 
 // agy writes the ask_question tool call to transcript_full.jsonl before its TUI
@@ -23,12 +19,11 @@ import (
 const agyTranscriptWait = 500 * time.Millisecond
 
 type agyTranscriptResult struct {
-	started           time.Time
-	signature         string
-	id                string
-	params            api.DecisionCreateParams
-	ok                bool
-	transcriptPending bool
+	started   time.Time
+	signature string
+	id        string
+	params    api.DecisionCreateParams
+	ok        bool
 }
 
 type agyTranscriptScan struct {
@@ -83,6 +78,9 @@ func matchAgyQuestion(p *screenprompt.Prompt, q session.AgyQuestion) bool {
 		if p.Total > 1 && q.Index >= q.Total {
 			return false
 		}
+	}
+	if p.TextOpen && p.IsEditorSubmitAll() && q.Index != q.Total {
+		return false
 	}
 	if p.AgyTranscriptOnly {
 		writeInID, err := strconv.Atoi(p.TextID)
@@ -155,157 +153,134 @@ func agyQuestionPresentation(p api.DecisionCreateParams, q session.AgyQuestion) 
 	return screenprompt.PresentParams(p)
 }
 
-func foregroundHasAgyProcess(job platform.ForegroundJob) bool {
-	for _, proc := range job.Processes {
-		argv0 := ""
-		if len(proc.Argv) > 0 {
-			argv0 = proc.Argv[0]
-		}
-		if detect.Identify(proc.Name, argv0) == "agy" {
-			return true
-		}
-	}
-	return false
-}
-
-// resolveAgyHomeAndSession prefers live foreground session evidence over a
-// stored SessionRecord so switching conversations inside an agy pane cannot
-// consult the previous conversation's transcript. When a real agy process is
-// in the foreground, only verified live evidence (unique presence lock, or
-// explicit launch flag when presence is verified absent) is trusted; stored
-// rec is used only when no foreground agy process exists (e.g. unit fixtures).
-func resolveAgyHomeAndSession(pane *runtime.Pane, rec tui.AgentRecord, hasRec bool) (string, string) {
-	if pane == nil {
-		return "", ""
-	}
-	env := pane.SessionEnvironment()
-	home := ""
-	for _, item := range env {
-		if strings.HasPrefix(item, "HOME=") {
-			home = strings.TrimPrefix(item, "HOME=")
-		}
-	}
-	if home == "" {
-		var err error
-		home, err = os.UserHomeDir()
-		if err != nil {
-			return "", ""
-		}
-	}
-	job := pane.LiveForegroundJob()
-	if job.Incomplete {
-		return home, ""
-	}
-	id, state := session.ObserveAgyPresence(job, env)
-	switch state {
-	case session.AgyPresenceUnique:
-		if id != "" {
-			return home, id
-		}
-		return home, ""
-	case session.AgyPresenceAmbiguous:
-		return home, ""
-	case session.AgyPresenceAbsent:
-		for _, proc := range job.Processes {
-			if value, _, ok := session.ObserveNativeResume(proc); ok && value != "" {
-				return home, value
-			}
-		}
-		return home, ""
-	case session.AgyPresenceUnknown:
-	}
-	if foregroundHasAgyProcess(job) {
-		// Real agy process with unknown presence (unreadable FDs): fail closed.
-		return home, ""
-	}
-	if hasRec && rec.Agent == "agy" && rec.Kind == "id" && rec.Value != "" {
-		return home, rec.Value
-	}
-	return home, ""
+func agyQuestionIdentity(sessionID string, q session.AgyQuestion) string {
+	identity, _ := json.Marshal([]any{"agy", sessionID, q.StepIndex, q.Index})
+	return string(identity)
 }
 
 func readAgyTranscript(home, sessionID string, p *screenprompt.Prompt, cache *session.AgyQuestionCache) (string, api.DecisionCreateParams, bool) {
-	id, params, ok, _ := readAgyTranscriptWithState(home, sessionID, p, cache)
-	return id, params, ok
-}
-
-func readAgyTranscriptWithState(home, sessionID string, p *screenprompt.Prompt, cache *session.AgyQuestionCache) (string, api.DecisionCreateParams, bool, bool) {
 	if home == "" || sessionID == "" || p == nil || !p.AgyQuestion {
-		return "", api.DecisionCreateParams{}, false, false
+		return "", api.DecisionCreateParams{}, false
 	}
 	if cache == nil {
 		cache = new(session.AgyQuestionCache)
 	}
 	questions, pending, ok := cache.ReadLatest(home, sessionID)
 	if !ok || !pending || len(questions) == 0 {
-		return "", api.DecisionCreateParams{}, false, false
+		return "", api.DecisionCreateParams{}, false
 	}
 	match := chooseAgyQuestion(p, questions)
 	if match == nil {
-		return "", api.DecisionCreateParams{}, false, true
+		return "", api.DecisionCreateParams{}, false
 	}
 	params := agyQuestionPresentation(p.Params, *match)
-	identity, _ := json.Marshal([]any{"agy", sessionID, match.StepIndex, match.Index})
-	return string(identity), params, true, true
+	return agyQuestionIdentity(sessionID, *match), params, true
 }
 
 // verifyAgyTranscriptLive runs off the app loop before sending keys for a
-// transcript-backed agy prompt so a stale or replaced question is refused.
+// transcript-backed agy prompt so a stale, replaced, or switched-session
+// question is refused.
 func (s *Server) verifyAgyTranscriptLive(pid int, prompt *screenprompt.Prompt, expectedIdentity string) bool {
 	if prompt == nil || expectedIdentity == "" {
 		return false
 	}
-	pane, rec, hasRec := s.agyPaneSnapshotForVerify(pid)
-	if pane == nil {
-		return false
-	}
-	home, sessionID := resolveAgyHomeAndSession(pane, rec, hasRec)
-	id, _, ok := readAgyTranscript(home, sessionID, prompt, nil)
-	return ok && id == expectedIdentity
+	var pane *runtime.Pane
+	s.app.Do(func() { pane = s.sup.Get(pid) })
+	return s.verifyAgyTranscriptLiveForPane(pid, pane, prompt, expectedIdentity)
 }
 
-// verifyAgyTranscriptIdentityLive verifies off the app loop that the exact
-// recorded agy question identity (sessionID, stepIndex, questionIndex) is still
-// pending in transcript_full.jsonl, including while the Write-in editor is open
-// and has clipped additional rows off the top of the viewport.
-func (s *Server) verifyAgyTranscriptIdentityLive(pid int, expectedIdentity string) bool {
-	if expectedIdentity == "" {
+func (s *Server) verifyAgyTranscriptLiveForPane(pid int, pane *runtime.Pane, prompt *screenprompt.Prompt, expectedIdentity string) bool {
+	if pane == nil || pane.Snapshot().Dead || prompt == nil || expectedIdentity == "" {
 		return false
 	}
-	pane, rec, hasRec := s.agyPaneSnapshotForVerify(pid)
-	if pane == nil {
+	home, sessionID, ok := resolveAgyLiveHomeAndSession(pane)
+	if !ok || home == "" || sessionID == "" {
 		return false
 	}
-	home, sessionID := resolveAgyHomeAndSession(pane, rec, hasRec)
-	if home == "" || sessionID == "" {
+	st := s.mailAgyState(pid)
+	st.mu.Lock()
+	id, _, matched := readAgyTranscript(home, sessionID, prompt, &st.cache)
+	st.mu.Unlock()
+	return matched && id == expectedIdentity
+}
+
+// verifyAgyTranscriptEditLive verifies off the app loop that expectedIdentity
+// is still pending for the live agy session AND that the currently visible
+// Write-in editor screen (question number, visible body, options, and finality)
+// is consistent with that exact question rather than another question in the
+// same ask_question call.
+func (s *Server) verifyAgyTranscriptEditLive(pid int, current *screenprompt.Prompt, expectedIdentity string) bool {
+	if current == nil || !current.AgyQuestion || !current.TextOpen || expectedIdentity == "" {
 		return false
 	}
-	var cache session.AgyQuestionCache
-	questions, pending, ok := cache.ReadLatest(home, sessionID)
-	if !ok || !pending || len(questions) == 0 {
+	var pane *runtime.Pane
+	s.app.Do(func() { pane = s.sup.Get(pid) })
+	return s.verifyAgyTranscriptEditLiveForPane(pid, pane, current, expectedIdentity)
+}
+
+func (s *Server) verifyAgyTranscriptEditLiveForPane(pid int, pane *runtime.Pane, current *screenprompt.Prompt, expectedIdentity string) bool {
+	if pane == nil || pane.Snapshot().Dead || current == nil || !current.AgyQuestion || !current.TextOpen || expectedIdentity == "" {
 		return false
 	}
-	for _, q := range questions {
-		identity, _ := json.Marshal([]any{"agy", sessionID, q.StepIndex, q.Index})
-		if string(identity) == expectedIdentity {
-			return true
+	home, sessionID, ok := resolveAgyLiveHomeAndSession(pane)
+	if !ok || home == "" || sessionID == "" {
+		return false
+	}
+	st := s.mailAgyState(pid)
+	st.mu.Lock()
+	questions, pending, readOK := st.cache.ReadLatest(home, sessionID)
+	st.mu.Unlock()
+	if !readOK || !pending || len(questions) == 0 {
+		return false
+	}
+	var target *session.AgyQuestion
+	for i := range questions {
+		if agyQuestionIdentity(sessionID, questions[i]) == expectedIdentity {
+			target = &questions[i]
+			break
 		}
 	}
-	return false
+	if target == nil {
+		return false
+	}
+	return matchAgyEditAgainstQuestion(current, *target)
 }
 
-func (s *Server) agyPaneSnapshotForVerify(pid int) (*runtime.Pane, tui.AgentRecord, bool) {
-	var pane *runtime.Pane
-	var rec tui.AgentRecord
-	var hasRec bool
-	s.app.Do(func() {
-		pane = s.sup.Get(pid)
-		rec, hasRec = s.app.SessionRecord(pid)
-	})
-	if pane == nil || pane.Snapshot().Dead {
-		return nil, tui.AgentRecord{}, false
+func matchAgyEditAgainstQuestion(current *screenprompt.Prompt, q session.AgyQuestion) bool {
+	if current == nil || !current.AgyQuestion || !current.TextOpen || q.Question == "" {
+		return false
 	}
-	return pane, rec, hasRec
+	if current.Params.MultiSelect != q.Multi {
+		return false
+	}
+	writeInID, err := strconv.Atoi(current.TextID)
+	if err != nil || writeInID < 2 || len(q.Options) != writeInID-1 {
+		return false
+	}
+	if !current.Truncated && current.Total > 0 {
+		if q.Total != current.Total || q.Index != current.Question {
+			return false
+		}
+	}
+	if current.IsEditorSubmitAll() && q.Index != q.Total {
+		return false
+	}
+	if visible := compactQuestion(agyVisibleQuestionText(current)); visible != "" && !strings.Contains(compactQuestion(q.Question), visible) {
+		return false
+	}
+	if len(current.Params.Options) == 0 && q.Total != 1 {
+		return false
+	}
+	for _, opt := range current.Params.Options {
+		idx, err := strconv.Atoi(opt.ID)
+		if err != nil || idx < 1 || idx > len(q.Options) {
+			return false
+		}
+		if !agyOptionLabelMatches(opt.Label, q.Options[idx-1]) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) hasAgySession(pid int) bool {
@@ -325,7 +300,6 @@ func (s *Server) pollAgyTranscript(pid int, p *screenprompt.Prompt) (string, api
 	if pane == nil || pane.Snapshot().Dead {
 		return "", api.DecisionCreateParams{}, false, false
 	}
-	rec, hasRec := s.app.SessionRecord(pid)
 	if s.screenPrompts.agyTranscripts == nil {
 		s.screenPrompts.agyTranscripts = map[int]*agyTranscriptScan{}
 	}
@@ -342,9 +316,6 @@ func (s *Server) pollAgyTranscript(pid int, p *screenprompt.Prompt) (string, api
 		}
 	}
 	signature := p.Signature()
-	if !p.AgyTranscriptOnly && scan.latest.signature == signature && scan.latest.ok {
-		return scan.latest.id, scan.latest.params, true, false
-	}
 	if scan.result == nil {
 		scan.result = make(chan agyTranscriptResult, 1)
 		result := scan.result
@@ -352,9 +323,13 @@ func (s *Server) pollAgyTranscript(pid int, p *screenprompt.Prompt) (string, api
 		copyPrompt.Params.Options = append([]api.DecisionOption(nil), p.Params.Options...)
 		started := time.Now()
 		go func() {
-			home, sessionID := resolveAgyHomeAndSession(pane, rec, hasRec)
-			id, params, ok, transcriptPending := readAgyTranscriptWithState(home, sessionID, &copyPrompt, &scan.cache)
-			result <- agyTranscriptResult{started: started, signature: signature, id: id, params: params, ok: ok, transcriptPending: transcriptPending}
+			home, sessionID, liveOK := resolveAgyLiveHomeAndSession(pane)
+			if !liveOK {
+				result <- agyTranscriptResult{started: started, signature: signature}
+				return
+			}
+			id, params, ok := readAgyTranscript(home, sessionID, &copyPrompt, &scan.cache)
+			result <- agyTranscriptResult{started: started, signature: signature, id: id, params: params, ok: ok}
 		}()
 	}
 	if scan.latest.signature == signature {

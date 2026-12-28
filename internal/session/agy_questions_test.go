@@ -146,16 +146,102 @@ func (r *failingReader) Read(p []byte) (int, error) {
 
 func TestAgyQuestionCacheReadFromReturnsNonEOFError(t *testing.T) {
 	t.Parallel()
-	var cache AgyQuestionCache
+	var state agyQuestionState
 	line := agyAskLine(t, 1, "", []map[string]any{{"question": "Q", "options": []string{"A", "B"}}}) + "\n"
 	wantErr := errors.New("simulated I/O failure")
-	if err := cache.readFrom(&failingReader{data: []byte(line), err: wantErr}); !errors.Is(err, wantErr) {
+	if err := state.readFrom(&failingReader{data: []byte(line), err: wantErr}); !errors.Is(err, wantErr) {
 		t.Fatalf("readFrom = %v, want %v", err, wantErr)
 	}
-	if err := cache.readFrom(strings.NewReader(line)); err != nil {
+	state = agyQuestionState{}
+	if err := state.readFrom(strings.NewReader(line)); err != nil {
 		t.Fatalf("readFrom EOF failed: %v", err)
 	}
-	if !cache.pending || len(cache.questions) != 1 {
-		t.Fatalf("unexpected cache state after EOF: pending=%v qs=%+v", cache.pending, cache.questions)
+	if !state.pending || len(state.questions) != 1 {
+		t.Fatalf("unexpected state after EOF: pending=%v qs=%+v", state.pending, state.questions)
+	}
+}
+
+func TestAgyQuestionCacheFailClosedOnSameLenReplacePartialAndCorrupt(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	id := "22222222-3333-4444-8555-666666666666"
+	nonPending := `{"step_index":10,"source":"MODEL","type":"GENERIC","status":"DONE","content":"pad-content-here-12345678901234567890123456789012345678901234567890123456789012345678901234567890"}`
+	pendingLine := agyAskLine(t, 10, "", []map[string]any{{"question": "Q", "options": []string{"A", "B"}}})
+	// Pad nonPending or pendingLine so both files have identical byte length.
+	if len(nonPending) < len(pendingLine) {
+		nonPending = `{"step_index":10,"source":"MODEL","type":"GENERIC","status":"DONE","content":"` + strings.Repeat("x", len(pendingLine)-len(`{"step_index":10,"source":"MODEL","type":"GENERIC","status":"DONE","content":""}`)) + `"}`
+	} else if len(pendingLine) < len(nonPending) {
+		pendingLine = agyAskLine(t, 10, strings.Repeat("y", len(nonPending)-len(pendingLine)), []map[string]any{{"question": "Q", "options": []string{"A", "B"}}})
+	}
+	if len(nonPending) != len(pendingLine) {
+		t.Fatalf("test setup lengths differ: %d vs %d", len(nonPending), len(pendingLine))
+	}
+
+	path := writeAgyTranscript(t, home, id, "transcript_full.jsonl", []string{nonPending})
+	var cache AgyQuestionCache
+	_, pending, ok := cache.ReadLatest(home, id)
+	if !ok || pending {
+		t.Fatalf("initial nonPending: ok=%v pending=%v", ok, pending)
+	}
+
+	// 1. Atomic rename replacement with identical byte size and identical mtime
+	// must be detected via os.SameFile and reload from offset 0.
+	info1, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(pendingLine+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(tmp, info1.ModTime(), info1.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		t.Fatal(err)
+	}
+	qs, pending, ok := cache.ReadLatest(home, id)
+	if !ok || !pending || len(qs) != 1 {
+		t.Fatalf("same-length atomic replacement not detected: ok=%v pending=%v len=%d", ok, pending, len(qs))
+	}
+
+	// 2. Partial trailing line without newline must fail closed (ok=false) without
+	// advancing cache offset; once the newline arrives, read succeeds.
+	part := `{"step_index":11,"source":"MODEL","type":"GENERIC","status":"DONE","content":"Duration: 1s\nA1: A"}`
+	half := len(part) / 2
+	appendFile(t, path, part[:half])
+	if _, _, ok := cache.ReadLatest(home, id); ok {
+		t.Fatal("partial trailing JSONL line must fail closed")
+	}
+	appendFile(t, path, part[half:]+"\n")
+	_, pending, ok = cache.ReadLatest(home, id)
+	if !ok || pending {
+		t.Fatalf("completed line after partial write failed: ok=%v pending=%v", ok, pending)
+	}
+
+	// 3. Unparseable JSON or malformed ask_question args must fail closed without
+	// corrupting cache; rewriting a clean file recovers cleanly.
+	appendFile(t, path, `{"step_index":12,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"ask_question","args":"not-an-object"}]}`+"\n")
+	if _, _, ok := cache.ReadLatest(home, id); ok {
+		t.Fatal("malformed ask_question args must fail closed")
+	}
+	if err := os.WriteFile(path, []byte(pendingLine+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	qs, pending, ok = cache.ReadLatest(home, id)
+	if !ok || !pending || len(qs) != 1 {
+		t.Fatalf("recovery after rewrite failed: ok=%v pending=%v len=%d", ok, pending, len(qs))
+	}
+
+	// 4. Non-NotExist stat error on transcript_full.jsonl (e.g. a directory instead
+	// of a regular file) must NOT fall back to a stale transcript.jsonl.
+	id2 := "33333333-4444-4555-8666-777777777777"
+	writeAgyTranscript(t, home, id2, "transcript.jsonl", []string{nonPending})
+	fullAsDir := filepath.Join(home, ".gemini", "antigravity-cli", "brain", id2, ".system_generated", "logs", "transcript_full.jsonl")
+	if err := os.MkdirAll(fullAsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if gotPath, ok := AgyTranscriptPath(home, id2); ok {
+		t.Fatalf("non-regular transcript_full.jsonl fell back to %q", gotPath)
 	}
 }

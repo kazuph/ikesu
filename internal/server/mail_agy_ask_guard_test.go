@@ -58,9 +58,14 @@ func spawnAgyMailTestPaneWithPresence(t *testing.T, s *Server, rows int, home, s
 // Reproduces the incident where an agy pane was still reported as "working"
 // while displaying an ask_question (screen or transcript pending), and ikesu
 // mail delivered a message + "\r" that auto-confirmed "(Recommended)".
+// Exercises one live agy presence, one pane, and one cache continuously across
+// working+pending (0 bytes) -> answered (delivered once, DB matches).
 func TestAgyAskBlocksMailDeliveryEvenWhenStatusIsWorking(t *testing.T) {
 	teststate.Lock(t)
-	home := t.TempDir()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("HOME", home)
 	sessionID := "11111111-2222-4333-8444-555555555555"
 
@@ -68,7 +73,7 @@ func TestAgyAskBlocksMailDeliveryEvenWhenStatusIsWorking(t *testing.T) {
 	s.mailCh = make(chan mailWrite, 8)
 	s.mailInFlight = map[int64]bool{}
 	s.jobInFlight = map[string]bool{}
-	p, capture := spawnAgyMailTestPane(t, s, 14)
+	p, capture := spawnAgyMailTestPaneWithPresence(t, s, 14, home, sessionID)
 	defer s.sup.KillAll()
 
 	store, err := s.db()
@@ -89,7 +94,8 @@ func TestAgyAskBlocksMailDeliveryEvenWhenStatusIsWorking(t *testing.T) {
 	})
 
 	// Case 1: screen shows only a working/redraw frame (not even the footer),
-	// yet transcript has a pending ask_question, AND reported status is "working".
+	// yet live presence + transcript has a pending ask_question, AND reported
+	// status is "working". Must write 0 bytes.
 	paintScreen(p, "● Ran command\n──────────\nesc to cancel   auto · Gemini Neon · high\n")
 	s.app.SetReported(1, "agy", "working")
 	s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sessionID, Source: "observed:file"})
@@ -117,9 +123,8 @@ func TestAgyAskBlocksMailDeliveryEvenWhenStatusIsWorking(t *testing.T) {
 		t.Fatalf("mail was written to PTY while agy transcript had pending ask_question: %q", data)
 	}
 
-	// Case 2: even without a transcript file (unknown session), a visible agy
-	// question screen (bodyless + queued status) must block deliverMailWrite directly.
-	s.app.Do(func() { s.app.RecordSession(1, tui.AgentRecord{}) })
+	// Case 2: visible agy question screen (bodyless + queued status) must block
+	// deliverMailWrite directly.
 	paintScreen(p, strings.Join([]string{
 		"> 1. (Recommended) 公開する",
 		"  2. 保留する",
@@ -135,7 +140,7 @@ func TestAgyAskBlocksMailDeliveryEvenWhenStatusIsWorking(t *testing.T) {
 	}
 
 	// Case 2b: top-clipped narrow 14-row screen (option 1 scrolled off above top)
-	// must also block deliverMailWrite directly even without transcript.
+	// must also block deliverMailWrite directly.
 	paintScreen(p, strings.Join([]string{
 		"  2. 保留する",
 		"  3. やり直す",
@@ -149,10 +154,10 @@ func TestAgyAskBlocksMailDeliveryEvenWhenStatusIsWorking(t *testing.T) {
 		t.Fatalf("deliverMailWrite must defer with ErrMailInputActive on top-clipped agy ask screen: written=%v err=%v", written, werr)
 	}
 
-	// Case 3: once answered in transcript and prompt leaves screen, the queued mail delivers.
-	s.app.Do(func() {
-		s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sessionID, Source: "observed:file"})
-	})
+	// Case 3: on the SAME live presence, SAME pane, SAME cache, keep screen in
+	// "working" state and append the answer to transcript -> queued mail must
+	// deliver exactly once and DB pending becomes empty.
+	paintScreen(p, "● Ran command\n──────────\nesc to cancel   auto · Gemini Neon · high\n")
 	writeServerAgyTranscript(t, home, sessionID, []string{
 		agyTranscriptAskJSON(t, 10, []map[string]any{
 			{
@@ -163,7 +168,6 @@ func TestAgyAskBlocksMailDeliveryEvenWhenStatusIsWorking(t *testing.T) {
 		}),
 		`{"step_index":11,"source":"MODEL","type":"GENERIC","status":"DONE","content":"Created At: 2026-12-28T07:00:00+09:00\nA1: (Recommended) 公開する"}`,
 	})
-	paintScreen(p, "────────────────────────────────────────\n>\n────────────────────────────────────────\n? for shortcuts   auto · Gemini Neon · high\n")
 	s.app.Do(func() { s.flushMailForPane(1) })
 
 	deadline := time.Now().Add(5 * time.Second)
@@ -176,29 +180,38 @@ func TestAgyAskBlocksMailDeliveryEvenWhenStatusIsWorking(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(data), "should wait until answered\r") && len(pending) == 0 {
+		if string(data) == "should wait until answered\r" && len(pending) == 0 {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("queued mail did not deliver after agy ask completed: data=%q pending=%d", data, len(pending))
+			t.Fatalf("queued mail did not deliver once after agy ask completed: data=%q pending=%d", data, len(pending))
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 }
 
-// If a user cancels an ask_question back to agy's idle prompt ("? for shortcuts")
-// without an "\nA1: " entry in the transcript, mail must not deadlock.
-func TestAgyMailDoesNotDeadlockOnVisibleIdlePrompt(t *testing.T) {
+// Verifies P1-4 pair:
+// (A) An ask_question that was observed active and then cancelled back to agy's
+//
+//	strict idle prompt ("? for shortcuts") releases queued mail without deadlock.
+//
+// (B) A NEW pending ask_question written AFTER idle was observed (before its UI
+//
+//	redraws) or while output already started below "? for shortcuts" MUST hold.
+func TestAgyMailIdleCancelVsNewPendingBeforeDraw(t *testing.T) {
 	teststate.Lock(t)
-	home := t.TempDir()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("HOME", home)
 	sessionID := "22222222-3333-4444-8555-666666666666"
 
-	s := newTestServer(t, "mail-agy-idle-release")
+	s := newTestServer(t, "mail-agy-idle-pair")
 	s.mailCh = make(chan mailWrite, 8)
 	s.mailInFlight = map[int64]bool{}
 	s.jobInFlight = map[string]bool{}
-	p, capture := spawnAgyMailTestPane(t, s, 24)
+	p, capture := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessionID)
 	defer s.sup.KillAll()
 
 	store, err := s.db()
@@ -207,7 +220,8 @@ func TestAgyMailDoesNotDeadlockOnVisibleIdlePrompt(t *testing.T) {
 	}
 	defer store.Close()
 
-	// Stale pending ask_question in transcript, but screen clearly shows idle prompt.
+	// (A) First observe step 10 as active while non-idle (held), then return to
+	// strict idle (user pressed Esc to cancel without writing "\nA1: ") -> releases.
 	writeServerAgyTranscript(t, home, sessionID, []string{
 		agyTranscriptAskJSON(t, 10, []map[string]any{
 			{
@@ -217,6 +231,11 @@ func TestAgyMailDoesNotDeadlockOnVisibleIdlePrompt(t *testing.T) {
 			},
 		}),
 	})
+	paintScreen(p, "● Working\n──────────\nesc to cancel   auto · Gemini Neon · high\n")
+	if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("hold-step10\r"), msgID: 100}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
+		t.Fatalf("active step 10 must hold before cancel: written=%v err=%v", written, werr)
+	}
+	// Cancel back to strict idle -> step 10 is marked cancelled and mail delivers.
 	paintScreen(p, "────────────────────────────────────────\n>\n────────────────────────────────────────\n? for shortcuts   auto · Gemini Neon · high\n")
 	s.app.SetReported(1, "agy", "idle")
 	s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sessionID, Source: "observed:file"})
@@ -240,12 +259,35 @@ func TestAgyMailDoesNotDeadlockOnVisibleIdlePrompt(t *testing.T) {
 			t.Fatal(err)
 		}
 		if strings.Contains(string(data), "hello idle agy\r") {
-			return
+			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("mail deadlocked on visible idle agy prompt: data=%q", data)
+			t.Fatalf("mail deadlocked on cancelled idle agy prompt: data=%q", data)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+
+	// (B1) While the screen STILL shows the old strict idle frame, a NEW pending
+	// ask_question (step 15) is written to transcript (not yet drawn on screen).
+	// deliverMailWrite MUST hold rather than auto-confirming the incoming question.
+	time.Sleep(15 * time.Millisecond)
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		agyTranscriptAskJSON(t, 10, []map[string]any{
+			{"question": "キャンセルされた質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+		agyTranscriptAskJSON(t, 15, []map[string]any{
+			{"question": "新しく出た未描画の質問", "options": []string{"(Recommended) 進める", "止める"}, "is_multi_select": false},
+		}),
+	})
+	if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("must-hold-new-pending\r"), msgID: 101}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
+		t.Fatalf("new pending ask written after idle must hold: written=%v err=%v", written, werr)
+	}
+
+	// (B2) Even for a previously cancelled key, once new prompt content starts
+	// appearing below "? for shortcuts", the screen is no longer strictly idle.
+	paintScreen(p, "────────────────────────────────────────\n>\n────────────────────────────────────────\n? for shortcuts   auto · Gemini Neon · high\nQuestion 1/1: Drawing...\n")
+	if agyScreenIsStrictlyIdle(p) {
+		t.Fatal("agyScreenIsStrictlyIdle returned true when content appeared below '? for shortcuts'")
 	}
 }
 
@@ -359,5 +401,61 @@ func TestAgyMailFailClosedNonIdleAndWorkingResumeAndPreWriteCheck(t *testing.T) 
 			t.Fatalf("mail stayed blocked after returning directly to working: data=%q", data)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// Verifies P1-3: even for a non-agy mail (e.g. codex), the post-POLLOUT pre-write
+// guard rejects delivery with 0 bytes if the foreground agent switches away
+// (e.g. back to shell or into an agy ask screen) while the write is queued.
+func TestMailPreWriteGuardRejectsAgentSwitchBeforeWrite(t *testing.T) {
+	teststate.Lock(t)
+	s, p, store := newMailGateServer(t, "mail-agent-switch-guard", agentCatArgv(t, "codex"))
+	waitForegroundAgent(t, p, "codex")
+	s.app.SetReported(1, "codex", "idle")
+	gen := s.app.State().PaneGeneration(1)
+	msg, err := store.InsertPaneMessage("room", "", "sender", "p1", "for-codex-only", nil, false, gen)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Pause writer so deliverMailWrite enqueues its guarded write, then simulate
+	// switching the pane to agy displaying an ask prompt before resuming writer.
+	_, files, err := s.sup.PauseHandoff()
+	if err != nil {
+		t.Fatalf("PauseHandoff: %v", err)
+	}
+	for _, f := range files {
+		if err := f.Close(); err != nil {
+			t.Fatalf("close handoff fd: %v", err)
+		}
+	}
+	s.mailInFlight[msg.ID] = true
+	written, werr := s.deliverMailWrite(mailWrite{
+		pane:    1,
+		owner:   p,
+		payload: []byte("for-codex-only\r"),
+		msgID:   msg.ID,
+	})
+	if !written || werr != nil {
+		t.Fatalf("expected guarded mail enqueue to succeed: written=%v err=%v", written, werr)
+	}
+
+	// While queued before PTY write, pane switches to agy ask screen.
+	p.SetAgent("agy")
+	paintScreen(p, strings.Join([]string{
+		"> 1. (Recommended) 公開する",
+		"  2. 止める",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n"))
+
+	s.sup.ResumeHandoff()
+	s.mailAckWG.Wait()
+
+	// Mail must NOT have been marked delivered (stays pending in DB).
+	if !queuedIDs(t, store, "p1")[msg.ID] {
+		t.Fatal("mail for codex was marked delivered after pane switched to agy ask")
 	}
 }

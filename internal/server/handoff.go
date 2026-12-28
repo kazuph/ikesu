@@ -541,9 +541,11 @@ func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLi
 	// the pending input. Hold s.mu until it is taken.
 	// Mail writes the PTY writers accepted are carried to the importer,
 	// which acknowledges them once written there (FixHandoffAck). Resolve
-	// them before holding s.mu; mailDelivery is held, so no completion can
-	// acknowledge one here in between.
-	mail, mailPending := s.handOffMailLocked(handoffMailResolveWait)
+	// them before holding s.mu; mailDelivery is held and writers are paused,
+	// so PendingInputsForHandoff and handOffMailLocked classify guarded
+	// writes identically.
+	_, carriedDones := s.sup.PendingInputsForHandoff()
+	mail, mailPending := s.handOffMailWithCarriedLocked(handoffMailResolveWait, carriedDones)
 	s.keepMailAcksForLegacyImporterLocked(identity, mailPending)
 	s.mu.Lock()
 	closing := s.closing.Swap(2)

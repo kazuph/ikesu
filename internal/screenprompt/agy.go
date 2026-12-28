@@ -129,10 +129,13 @@ func parseAgyScreen(screen []string, allowTranscriptOnly bool) *Prompt {
 				return nil
 			}
 			index, total = 1, 1
+		} else if strings.Contains(footerTrim, "→ Next") {
+			if !agyFooter(footerTrim, false) {
+				return nil
+			}
+			index, total = 1, 2
 		} else if agySingleFooter(footerTrim) || agyFooter(footerTrim, true) {
 			index, total = 1, 1
-		} else if agyFooter(footerTrim, false) {
-			index, total = 1, 2
 		} else {
 			return nil
 		}
@@ -376,10 +379,14 @@ func (p *Prompt) MatchesClippedAgyEdit(current *Prompt) bool {
 	return origBody != "" && strings.HasSuffix(origBody, currBody)
 }
 
+// IsEditorSubmitAll reports whether the Write-in editor footer explicitly
+// declares "enter Submit All · esc Back" (final question of a set).
+func (p *Prompt) IsEditorSubmitAll() bool { return p != nil && p.editorSubmitAll }
+
 // MatchesTranscriptAgyEdit verifies that a Write-in editor view parsed as a
 // transcript-only candidate (empty body or top-clipped options) still matches
-// the original agy prompt's option suffix, allow-text/multi-select flags, and
-// finality before sending editor keys.
+// the original agy prompt's option suffix, visible header/body (when present),
+// allow-text/multi-select flags, and finality before sending editor keys.
 func (p *Prompt) MatchesTranscriptAgyEdit(current *Prompt) bool {
 	if p == nil || current == nil || !p.AgyQuestion || !current.AgyQuestion || !current.TextOpen {
 		return false
@@ -390,9 +397,15 @@ func (p *Prompt) MatchesTranscriptAgyEdit(current *Prompt) bool {
 	if current.editorSubmitAll && p.Total > 1 && p.Question < p.Total {
 		return false
 	}
+	if !p.Truncated && !current.Truncated && p.Total > 0 && current.Total > 0 && (p.Question != current.Question || p.Total != current.Total) {
+		return false
+	}
 	if p.Params.AllowText != current.Params.AllowText ||
 		p.Params.MultiSelect != current.Params.MultiSelect ||
 		p.TextID != current.TextID {
+		return false
+	}
+	if origBody, currBody := agyComparableBody(p), agyComparableBody(current); origBody != "" && currBody != "" && !strings.HasSuffix(origBody, currBody) && !strings.HasSuffix(currBody, origBody) {
 		return false
 	}
 	if len(current.Params.Options) == 0 && p.Total != 1 {
@@ -412,8 +425,9 @@ func (p *Prompt) MatchesTranscriptAgyEdit(current *Prompt) bool {
 }
 
 // MatchesTranscriptAgyView verifies that a scrolled agy prompt view still belongs
-// to the same transcript-backed prompt (matching allow-text/multi-select/TextID
-// and every visible option against the recovered full option list).
+// to the same transcript-backed prompt (matching allow-text/multi-select/TextID,
+// visible question numbering/body when present, and every visible option against
+// the recovered full option list).
 func (p *Prompt) MatchesTranscriptAgyView(current *Prompt, fullOptions []api.DecisionOption) bool {
 	if p == nil || current == nil || !p.AgyQuestion || !current.AgyQuestion {
 		return false
@@ -427,6 +441,12 @@ func (p *Prompt) MatchesTranscriptAgyView(current *Prompt, fullOptions []api.Dec
 		return false
 	}
 	if current.TextOpen && current.editorSubmitAll && p.Total > 1 && p.Question < p.Total {
+		return false
+	}
+	if !p.Truncated && !current.Truncated && p.Total > 0 && current.Total > 0 && (p.Question != current.Question || p.Total != current.Total) {
+		return false
+	}
+	if origBody, currBody := agyComparableBody(p), agyComparableBody(current); origBody != "" && currBody != "" && !strings.HasSuffix(origBody, currBody) && !strings.HasSuffix(currBody, origBody) {
 		return false
 	}
 	source := fullOptions

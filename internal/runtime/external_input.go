@@ -153,10 +153,21 @@ func (p *Pane) UserActive() bool {
 // the PTY can take them, no external input arrived since and the deadline
 // (when set) has not passed; otherwise they are dropped, never sent late.
 func (p *Pane) WriteScreenPrompt(data []byte, sequence *uint64, deadline time.Time) (int, error) {
+	if _, err := p.WriteScreenPromptChecked(data, sequence, deadline, nil); err != nil {
+		return 0, err
+	}
+	return len(data), nil
+}
+
+// WriteScreenPromptChecked behaves like WriteScreenPrompt and additionally
+// evaluates extraValid right before the PTY writer writes the first byte,
+// returning a completion channel that receives nil once written or
+// ErrPTYInputStale if dropped (including across live-handoff exclusion).
+func (p *Pane) WriteScreenPromptChecked(data []byte, sequence *uint64, deadline time.Time, extraValid func() bool) (<-chan error, error) {
 	p.inputMu.Lock()
 	defer p.inputMu.Unlock()
 	if p.UserActive() || sequence != nil && p.ExternalInputSequence() != *sequence {
-		return 0, fmt.Errorf("pane_user_active: external input interrupted screen prompt")
+		return nil, fmt.Errorf("pane_user_active: external input interrupted screen prompt")
 	}
 	// Linux accepts writes to a PTY master after its child exits, so an exited
 	// pane must count as a failed send instead of a delivered key.
@@ -164,20 +175,21 @@ func (p *Pane) WriteScreenPrompt(data []byte, sequence *uint64, deadline time.Ti
 	dead := p.dead
 	p.mu.Unlock()
 	if dead {
-		return 0, fmt.Errorf("pane exited: screen prompt key not delivered")
+		return nil, fmt.Errorf("pane exited: screen prompt key not delivered")
 	}
 	if p.currentPTY() == nil {
-		return 0, os.ErrClosed
+		return nil, os.ErrClosed
 	}
 	accepted := p.ExternalInputSequence()
 	valid := func() bool {
-		return p.ExternalInputSequence() == accepted && (deadline.IsZero() || time.Now().Before(deadline))
+		return p.ExternalInputSequence() == accepted && (deadline.IsZero() || time.Now().Before(deadline)) && (extraValid == nil || extraValid())
 	}
-	if err := p.writer.enqueue(data, nil, valid); err != nil {
-		return 0, err
+	done := make(chan error, 1)
+	if err := p.writer.enqueue(data, done, valid); err != nil {
+		return nil, err
 	}
 	p.markProcessChanged()
-	return len(data), nil
+	return done, nil
 }
 
 // WithIdleActivitySequence excludes new key input while fn validates and closes.

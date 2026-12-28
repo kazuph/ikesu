@@ -34,7 +34,6 @@ import (
 	"github.com/kazuph/ikesu/internal/render"
 	"github.com/kazuph/ikesu/internal/retained"
 	"github.com/kazuph/ikesu/internal/runtime"
-	"github.com/kazuph/ikesu/internal/session"
 	"github.com/kazuph/ikesu/internal/tui"
 )
 
@@ -246,7 +245,7 @@ type Server struct {
 	mailEpoch       map[int]uint64 // per-pane delivery and inbox changes invalidate snapshots
 	mailSendPending map[int64]*bool
 	mailAgyMu       sync.Mutex
-	mailAgyCaches   map[int]*session.AgyQuestionCache // guarded by mailAgyMu
+	mailAgyCaches   map[int]*agyMailPaneState // map guarded by mailAgyMu; each entry guarded by its own mu
 
 	jobProcs jobProcsT // local job numbering and cancellation monitors
 	jobCache jobCache
@@ -745,6 +744,7 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 		delete(s.lastStatus, pid)
 		delete(s.lastAgent, pid)
 		delete(s.notifyLast, pid)
+		s.deleteMailAgyCache(pid)
 	})
 	s.app.SetWarningsHook(s.agentSessionWarnings)
 	s.app.SetClosedSpaceHooks(s.recordClosedSpace, s.listClosedSpaces, s.reopenClosedSpace)

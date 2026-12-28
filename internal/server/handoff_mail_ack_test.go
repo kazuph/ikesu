@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/gob"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -28,16 +27,22 @@ func queuedIDs(t *testing.T, store *dispatch.Store, pane string) map[int64]bool 
 	return out
 }
 
-// A live handoff moves accepted, unwritten mail bytes to the importer. The
-// retiring server must not mark that mail delivered: nothing was written yet,
-// and a pane that closes before the importer writes it would keep a delivered
-// row for mail that never arrived (TLA+ MailDelivery handoff-lost-transferred).
+// A live handoff moves accepted, unwritten unguarded mail bytes to the importer
+// while keeping unstarted guarded mail in the ledger for post-handoff re-verification.
+// In both cases the retiring server must not mark unwritten mail delivered: nothing
+// was written yet, and a pane that closes before the importer writes it would keep
+// a delivered row for mail that never arrived (TLA+ MailDelivery handoff-lost-transferred).
 func TestHandoffTransferredMailIsNotDeliveredByRetiringServer(t *testing.T) {
 	teststate.Lock(t)
 	s, pane, store := newMailGateServer(t, "handoff-mail-old", agentCatArgv(t, "codex"))
 	waitForegroundAgent(t, pane, "codex")
 	s.app.SetReported(1, "codex", "idle")
-	m, err := store.InsertPaneMessage("room", "", "sender", "p1", "carried", nil, false, s.app.State().PaneGeneration(1))
+	gen := s.app.State().PaneGeneration(1)
+	carriedMsg, err := store.InsertPaneMessage("room", "", "sender", "p1", "carried", nil, false, gen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guardedMsg, err := store.InsertPaneMessage("room", "", "sender", "p1", "guarded", nil, false, gen)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,29 +51,54 @@ func TestHandoffTransferredMailIsNotDeliveredByRetiringServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, f := range files {
-		f.Close()
+		if err := f.Close(); err != nil {
+			t.Fatalf("close handoff fd: %v", err)
+		}
 	}
-	s.mailInFlight[m.ID] = true
-	if written, err := s.deliverMailWrite(mailWrite{pane: 1, owner: pane, payload: []byte("carried\r"), msgID: m.ID}); !written || err != nil {
-		t.Fatalf("write not accepted: %v %v", written, err)
+	// Unguarded write is carried raw to the importer.
+	s.mailInFlight[carriedMsg.ID] = true
+	wCarried := mailWrite{pane: 1, owner: pane, payload: []byte("carried\r"), msgID: carriedMsg.ID}
+	doneCarried, err := pane.WriteMail(wCarried.payload)
+	if err != nil {
+		t.Fatalf("WriteMail: %v", err)
+	}
+	uCarried := s.trackUnackedMailWithDone(wCarried, doneCarried)
+	s.mailAckWG.Add(1)
+	go func() {
+		defer s.mailAckWG.Done()
+		cerr := <-doneCarried
+		uCarried.resolve(cerr)
+		s.completeMailWrite(wCarried, cerr, uCarried)
+	}()
+
+	// Guarded deliverMailWrite is excluded from raw handoff transfer and remains
+	// undelivered so the importer re-verifies foreground/ask state before writing.
+	s.mailInFlight[guardedMsg.ID] = true
+	if written, err := s.deliverMailWrite(mailWrite{pane: 1, owner: pane, payload: []byte("guarded\r"), msgID: guardedMsg.ID}); !written || err != nil {
+		t.Fatalf("guarded write not accepted: %v %v", written, err)
 	}
 	// transferHandoff after the importer is running.
 	s.mailDelivery.Lock()
 	s.mu.Lock()
 	s.closing.Store(2)
+	_, carried := s.sup.PendingInputsForHandoff()
 	pending := s.sup.TakePendingInputs()
 	s.mu.Unlock()
-	mail, _ := s.handOffMailLocked(time.Second)
+	mail, _ := s.handOffMailWithCarriedLocked(time.Second, carried)
 	s.mailDelivery.Unlock()
 	s.mailAckWG.Wait()
-	if !strings.Contains(string(pending[1]), "carried") {
-		t.Fatalf("bytes not carried: %q", pending[1])
+	if string(pending[1]) != "carried\r" {
+		t.Fatalf("carried bytes mismatch: %q, want only carried", pending[1])
 	}
-	if !queuedIDs(t, store, "p1")[m.ID] {
+	queued := queuedIDs(t, store, "p1")
+	if !queued[carriedMsg.ID] {
 		t.Fatal("retiring server marked transferred, unwritten mail delivered")
 	}
-	if len(mail) != 1 || mail[0].MsgID != m.ID || !mail[0].Transferred {
-		t.Fatalf("handed-off mail = %+v", mail)
+	if !queued[guardedMsg.ID] {
+		t.Fatal("retiring server marked excluded guarded mail delivered")
+	}
+	if len(mail) != 1 || mail[0].MsgID != carriedMsg.ID || !mail[0].Transferred {
+		t.Fatalf("handed-off mail = %+v, want only carriedMsg transferred", mail)
 	}
 }
 
@@ -258,5 +288,130 @@ func TestHandoffToCurrentImporterLeavesMailToImporter(t *testing.T) {
 	}
 	if len(mail) != 1 || mail[0].MsgID != m.ID || mail[0].Transferred {
 		t.Fatalf("handed-off mail = %+v", mail)
+	}
+}
+
+// Mixed handoff with one guarded mail (excluded from raw transfer) and one
+// plain mail (transferred): retiring server and importer must use the exact
+// same decision, so the importer delivers and acknowledges only the plain mail
+// while the guarded mail writes 0 bytes and stays pending in the ledger.
+func TestHandoffMixedGuardedAndPlainMailConsistencyAndUndo(t *testing.T) {
+	teststate.Lock(t)
+	sOld, paneOld, store := newMailGateServer(t, "handoff-mixed-old", agentCatArgv(t, "codex"))
+	waitForegroundAgent(t, paneOld, "codex")
+	gen := sOld.app.State().PaneGeneration(1)
+
+	guardedMsg, err := store.InsertPaneMessage("room", "", "sender", "p1", "guarded-body", nil, false, gen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainMsg, err := store.InsertPaneMessage("room", "", "sender", "p1", "plain-body", nil, false, gen)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, files, err := sOld.sup.PauseHandoffContext(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if err := f.Close(); err != nil {
+			t.Fatalf("close pause fd: %v", err)
+		}
+	}
+
+	// Enqueue one guarded mail (will be excluded from transfer) and one plain
+	// mail (will be transferred as raw bytes).
+	sOld.mailInFlight[guardedMsg.ID] = true
+	wGuarded := mailWrite{pane: 1, owner: paneOld, payload: []byte("guarded-body\r"), msgID: guardedMsg.ID}
+	doneGuarded, err := paneOld.WriteMailChecked(wGuarded.payload, func() bool { return true })
+	if err != nil {
+		t.Fatalf("WriteMailChecked: %v", err)
+	}
+	uGuarded := sOld.trackUnackedMailWithDone(wGuarded, doneGuarded)
+
+	sOld.mailInFlight[plainMsg.ID] = true
+	wPlain := mailWrite{pane: 1, owner: paneOld, payload: []byte("plain-body\r"), msgID: plainMsg.ID}
+	donePlain, err := paneOld.WriteMail(wPlain.payload)
+	if err != nil {
+		t.Fatalf("WriteMail: %v", err)
+	}
+	uPlain := sOld.trackUnackedMailWithDone(wPlain, donePlain)
+
+	// 1. Snapshot + undo path: if final handoff fails before TakePendingInputs,
+	// only plainMsg is marked carried, and undoMailHandOffLocked restores normal
+	// completion on the retiring server.
+	sOld.mailDelivery.Lock()
+	pendingPreview, carriedPreview := sOld.sup.PendingInputsForHandoff()
+	if string(pendingPreview[1]) != "plain-body\r" {
+		sOld.mailDelivery.Unlock()
+		t.Fatalf("PendingInputsForHandoff bytes = %q, want plain-body only", pendingPreview[1])
+	}
+	if !carriedPreview[donePlain] || carriedPreview[doneGuarded] {
+		sOld.mailDelivery.Unlock()
+		t.Fatalf("carriedPreview mismatch: plain=%v guarded=%v", carriedPreview[donePlain], carriedPreview[doneGuarded])
+	}
+	mailPreview, pendingUnacked := sOld.handOffMailWithCarriedLocked(10*time.Millisecond, carriedPreview)
+	if len(mailPreview) != 1 || mailPreview[0].MsgID != plainMsg.ID || !mailPreview[0].Transferred {
+		sOld.mailDelivery.Unlock()
+		t.Fatalf("preview handed-off mail = %+v, want only plainMsg transferred", mailPreview)
+	}
+	sOld.undoMailHandOffLocked(pendingUnacked)
+	sOld.mailDelivery.Unlock()
+	if sOld.mailHandedOff {
+		t.Fatal("mailHandedOff remained true after undo")
+	}
+
+	// 2. Actual transfer path: PendingInputsForHandoff + TakePendingInputs
+	// excludes guardedMsg (resolving doneGuarded with ErrPTYInputStale) and
+	// transfers only plainMsg.
+	sOld.mailDelivery.Lock()
+	sOld.mu.Lock()
+	sOld.closing.Store(2)
+	_, takenCarried := sOld.sup.PendingInputsForHandoff()
+	takenBytes := sOld.sup.TakePendingInputs()
+	sOld.mu.Unlock()
+	// Drive completion goroutines just like deliverMailWrite does.
+	go sOld.completeMailWrite(wGuarded, <-doneGuarded, uGuarded)
+	go sOld.completeMailWrite(wPlain, <-donePlain, uPlain)
+	handedMail, _ := sOld.handOffMailWithCarriedLocked(time.Second, takenCarried)
+	sOld.mailDelivery.Unlock()
+	sOld.mailAckWG.Wait()
+
+	if string(takenBytes[1]) != "plain-body\r" {
+		t.Fatalf("takenBytes = %q, want plain-body only", takenBytes[1])
+	}
+	if len(handedMail) != 1 || handedMail[0].MsgID != plainMsg.ID || !handedMail[0].Transferred {
+		t.Fatalf("handedMail = %+v, want only plainMsg transferred", handedMail)
+	}
+
+	// 3. Importer restores takenBytes and adopts handedMail on a live PTY.
+	sNew, paneNew, storeNew := newMailGateServer(t, "handoff-mixed-new", agentCatArgv(t, "codex"))
+	waitForegroundAgent(t, paneNew, "codex")
+	genNew := sNew.app.State().PaneGeneration(1)
+	gNew, err := storeNew.InsertPaneMessage("room", "", "sender", "p1", "guarded-body", nil, false, genNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pNew, err := storeNew.InsertPaneMessage("room", "", "sender", "p1", "plain-body", nil, false, genNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sNew.adoptHandedOffMail([]handedOffMail{
+		{Pane: 1, MsgID: pNew.ID, Transferred: true},
+	}, sNew.sup.RestorePendingInputsDone(takenBytes))
+	sNew.mailAckWG.Wait()
+
+	queuedNew := queuedIDs(t, storeNew, "p1")
+	if queuedNew[pNew.ID] {
+		t.Fatal("transferred plain mail was not acknowledged after importer write")
+	}
+	if !queuedNew[gNew.ID] {
+		t.Fatal("excluded guarded mail was wrongly marked delivered on importer")
+	}
+	// Verify the retiring store also kept both undelivered (retiring server never acked).
+	queuedOld := queuedIDs(t, store, "p1")
+	if !queuedOld[guardedMsg.ID] || !queuedOld[plainMsg.ID] {
+		t.Fatalf("retiring server unexpectedly acknowledged mail: %v", queuedOld)
 	}
 }

@@ -206,17 +206,38 @@ func (s *Server) deliverMailWrite(w mailWrite) (bool, error) {
 	if w.codexSession == "" && !mailForegroundReady(p) {
 		return false, errMailTargetNotAgent
 	}
+	expectedAgent := foregroundAgent(p)
 	// Hold mail/nudges whenever an agy pane is displaying or awaiting an
 	// ask_question so Enter cannot auto-confirm the highlighted choice.
-	var valid func() bool
-	if isAgyMailTarget(p) {
-		if s.agyAskBlockingDelivery(w.pane, p) {
-			return false, runtime.ErrMailInputActive
+	if isAgyMailTarget(p) && s.agyAskBlockingDelivery(w.pane, p) {
+		return false, runtime.ErrMailInputActive
+	}
+	// Every mail write re-verifies foreground identity and agy/codex prompt
+	// state right after POLLOUT (before body bytes and again before CR) so a
+	// destination switch or newly appeared ask never receives stray Enter.
+	paneID, paneRef, codexSess := w.pane, p, w.codexSession
+	valid := func() bool {
+		if paneRef.Snapshot().Dead {
+			return false
 		}
-		paneID, paneRef := w.pane, p
-		valid = func() bool {
+		if codexSess != "" {
+			if currentCodexSession(paneRef) != codexSess {
+				return false
+			}
+			visible, _ := paneRef.ReadLines("visible", true)
+			return screenprompt.Parse("codex", visible) == nil
+		}
+		fg := foregroundAgent(paneRef)
+		if fg == "" {
+			return false
+		}
+		if expectedAgent != "" && fg != expectedAgent {
+			return false
+		}
+		if isAgyMailTarget(paneRef) {
 			return !s.agyAskBlockingDelivery(paneID, paneRef)
 		}
+		return true
 	}
 	done, err := p.WriteMailChecked(w.payload, valid)
 	if err != nil {
@@ -227,7 +248,7 @@ func (s *Server) deliverMailWrite(w mailWrite) (bool, error) {
 	// meanwhile so no flush writes it twice.
 	// written=true with no error means accepted: completeMailWrite records
 	// delivery and releases the in-flight markers when the bytes are written.
-	u := s.trackUnackedMail(w)
+	u := s.trackUnackedMailWithDone(w, done)
 	s.mailAckWG.Add(1)
 	go func() {
 		defer s.mailAckWG.Done()
@@ -242,6 +263,7 @@ func (s *Server) deliverMailWrite(w mailWrite) (bool, error) {
 // the writer reports it (written, handed to the next server, or not written).
 type unackedMailWrite struct {
 	w        mailWrite
+	done     <-chan error
 	resolved chan struct{}
 	result   error
 	// ackedAtHandoff is set under mailDelivery when a handoff to a legacy
@@ -255,7 +277,11 @@ func (u *unackedMailWrite) resolve(err error) {
 }
 
 func (s *Server) trackUnackedMail(w mailWrite) *unackedMailWrite {
-	u := &unackedMailWrite{w: w, resolved: make(chan struct{})}
+	return s.trackUnackedMailWithDone(w, nil)
+}
+
+func (s *Server) trackUnackedMailWithDone(w mailWrite, done <-chan error) *unackedMailWrite {
+	u := &unackedMailWrite{w: w, done: done, resolved: make(chan struct{})}
 	s.mailMu.Lock()
 	if s.mailUnacked == nil {
 		s.mailUnacked = make(map[*unackedMailWrite]struct{})
@@ -287,12 +313,16 @@ type handedOffMail struct {
 	Transferred  bool
 }
 
-// handOffMailLocked runs with mailDelivery held, after the pane writers gave
-// their unwritten input to the importer (TakePendingInputs). From now on this
-// server acknowledges none of its accepted writes: the importer marks each one
-// delivered only once it is written (in the importer for transferred bytes),
-// so a pane that closes first leaves the message undelivered.
+// handOffMailLocked runs with mailDelivery held, after the pane writers are
+// paused. carriedDones is the exact set of writer completion channels whose
+// bytes will be transferred by PendingInputs/TakePendingInputs; unresolved
+// guarded writes excluded from carriedDones are NOT included in handedOffMail
+// so another segment's completion on the importer can never acknowledge them.
 func (s *Server) handOffMailLocked(wait time.Duration) ([]handedOffMail, []*unackedMailWrite) {
+	return s.handOffMailWithCarriedLocked(wait, nil)
+}
+
+func (s *Server) handOffMailWithCarriedLocked(wait time.Duration, carriedDones map[<-chan error]bool) ([]handedOffMail, []*unackedMailWrite) {
 	s.mailHandedOff = true
 	s.mailMu.Lock()
 	pending := make([]*unackedMailWrite, 0, len(s.mailUnacked))
@@ -322,10 +352,14 @@ func (s *Server) handOffMailLocked(wait time.Duration) ([]handedOffMail, []*unac
 			}
 		}
 		if resolved {
-			if u.result != nil && !errors.Is(u.result, runtime.ErrPTYInputTransferred) {
+			if u.result != nil && !errors.Is(u.result, runtime.ErrPTYInputTransferred) && !errors.Is(u.result, runtime.ErrPTYInputPartialAborted) {
 				continue // not written anywhere; it stays queued
 			}
-			transferred = u.result != nil
+			transferred = errors.Is(u.result, runtime.ErrPTYInputTransferred)
+		} else if carriedDones != nil && !carriedDones[u.done] {
+			// Excluded from raw-byte handoff transfer (e.g. unstarted or
+			// partially-written guarded mail): never tie to importer's dones[pane].
+			continue
 		}
 		out = append(out, handedOffMail{Pane: u.w.pane, MsgID: u.w.msgID, MsgIDs: u.w.msgIDs, Room: u.w.room, ToAgent: u.w.toAgent, CodexSession: u.w.codexSession, Transferred: transferred})
 	}
@@ -419,6 +453,25 @@ func (s *Server) adoptHandedOffMail(mail []handedOffMail, dones map[int]<-chan e
 }
 
 func (s *Server) completeMailWrite(w mailWrite, err error, u *unackedMailWrite) {
+	if errors.Is(err, runtime.ErrPTYInputPartialAborted) {
+		// Body bytes already reached the PTY while trailing guarded CR was
+		// aborted at handoff: acknowledge to prevent duplicate body replay
+		// without sending an unverified CR.
+		fmt.Fprintf(os.Stderr, "ikesu mail: partial guarded write aborted at handoff on pane p%d; suppressing duplicate replay\n", w.pane)
+		s.mailDelivery.Lock()
+		s.untrackUnackedMail(u)
+		ackErr := s.acknowledgeMailWrite(w)
+		if ackErr != nil {
+			s.mailAwaitingAck = append(s.mailAwaitingAck, w)
+		}
+		s.mailDelivery.Unlock()
+		if ackErr != nil {
+			fmt.Fprintf(os.Stderr, "ikesu mail acknowledgement: %v\n", ackErr)
+			return
+		}
+		s.mailDone(w)
+		return
+	}
 	if err == nil || errors.Is(err, runtime.ErrPTYInputTransferred) {
 		s.mailDelivery.Lock()
 		if u != nil && u.ackedAtHandoff {

@@ -2,17 +2,62 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/vt"
 	"github.com/kazuph/ikesu/internal/api"
+	"github.com/kazuph/ikesu/internal/runtime"
 	"github.com/kazuph/ikesu/internal/screenprompt"
 	"github.com/kazuph/ikesu/internal/teststate"
 	"github.com/kazuph/ikesu/internal/tui"
 )
+
+func screenAgyTerminalWithPresence(t *testing.T, cols, rows int, home, sessionID string) (*Server, *runtime.Pane, string) {
+	t.Helper()
+	s := newTestServer(t, "screen-agy")
+	teststate.Setenv(t, "SHELL", "/bin/sh")
+	dir := t.TempDir()
+	capture := filepath.Join(dir, "keys")
+	presenceDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
+	if err := os.MkdirAll(presenceDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(presenceDir, sessionID+".lock")
+	if err := os.WriteFile(lockPath, []byte("lock"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := fmt.Sprintf("stty raw -echo; printf READY; exec 9<%q; exec %q > %q", lockPath, agentLink(t, "agy", "/bin/cat"), capture)
+	p, err := s.sup.SpawnWith(1, dir, cols, rows, []string{"HOME=" + home}, []string{agentLink(t, "agy", "/bin/sh"), "-c", script})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.SetAgent("agy")
+	s.app.SetReported(1, "agy", "blocked")
+	s.initDecisionHub()
+	s.app.SetQuitHook(s.stopDecisions)
+	done := make(chan struct{})
+	go func() { defer close(done); s.app.Run() }()
+	t.Cleanup(func() {
+		s.app.Stop()
+		<-done
+		s.sup.KillAll()
+		select {
+		case <-p.Exited():
+		case <-time.After(5 * time.Second):
+		}
+		if s.store != nil {
+			_ = s.store.Close()
+		}
+	})
+	waitPromptCondition(t, func() bool { return strings.Contains(p.ScreenText(), "READY") })
+	waitForegroundAgent(t, p, "agy")
+	return s, p, capture
+}
 
 func writeServerAgyTranscript(t *testing.T, home, sessionID string, lines []string) {
 	t.Helper()
@@ -189,7 +234,10 @@ func TestReadAgyTranscriptDisambiguatesMultiQuestionAndRejectsMismatch(t *testin
 
 func TestServerScanRecoversFullAgyQuestionFromTranscript(t *testing.T) {
 	teststate.Lock(t)
-	home := t.TempDir()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("HOME", home)
 	sessionID := "99999999-8888-7777-6666-555555555555"
 	fullQuestion := "動画とHTMLの確認をお願いします。先頭の背景説明と確認用のリンクをここに並べています。\n\n動画: /tmp/demo-video.mp4\n確認ページ: https://example.com/check.html\n\n最後の段落だけ画面に残っています。"
@@ -203,7 +251,7 @@ func TestServerScanRecoversFullAgyQuestionFromTranscript(t *testing.T) {
 		}),
 	})
 
-	s, p, _ := screenTerminal(t, "agy-question", "agy")
+	s, p, _ := screenAgyTerminalWithPresence(t, 160, 60, home, sessionID)
 	s.app.Do(func() {
 		s.app.SetReported(1, "agy", "blocked")
 		s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sessionID, Source: "observed:file"})
@@ -259,12 +307,15 @@ func TestServerScanRecoversFullAgyQuestionFromTranscript(t *testing.T) {
 
 func TestServerScanUpgradesExistingClippedAgyDecisionInPlace(t *testing.T) {
 	teststate.Lock(t)
-	home := t.TempDir()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("HOME", home)
 	sessionID := "12345678-1234-1234-1234-1234567890ab"
 	fullQuestion := "背景の全文です。ここは画面の高さからはみ出して先頭が消えていた確認事項の説明になります。\n\n確認URL: https://example.com/preview.html\n\n末尾だけ画面に残っています。"
 
-	s, p, _ := screenTerminal(t, "agy-question", "agy")
+	s, p, _ := screenAgyTerminalWithPresence(t, 160, 60, home, sessionID)
 	s.app.Do(func() {
 		s.app.SetReported(1, "agy", "blocked")
 	})
@@ -332,7 +383,10 @@ func TestServerScanUpgradesExistingClippedAgyDecisionInPlace(t *testing.T) {
 // Must recover full title/body/options from pending transcript and deliver answer.
 func TestServerScanRecoversBodylessNarrowAgyPromptAndDeliversAnswer(t *testing.T) {
 	teststate.Lock(t)
-	home := t.TempDir()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("HOME", home)
 	sessionID := "33333333-4444-4555-8666-777777777777"
 	fullQuestion := "狭いペイン（14行）で長文質問を出した時の再現テストです。\n\n確認ファイル: /tmp/sample-check.mp4\n\n推奨案を選んでよいか確認してください。"
@@ -351,7 +405,7 @@ func TestServerScanRecoversBodylessNarrowAgyPromptAndDeliversAnswer(t *testing.T
 		}),
 	})
 
-	s, p, written := screenTerminal(t, "agy-question", "agy")
+	s, p, written := screenAgyTerminalWithPresence(t, 120, 14, home, sessionID)
 	s.app.Do(func() {
 		s.app.SetReported(1, "agy", "blocked")
 		s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sessionID, Source: "observed:file"})
@@ -415,11 +469,14 @@ func TestServerScanRecoversBodylessNarrowAgyPromptAndDeliversAnswer(t *testing.T
 // refuse answering rather than guessing arrow/Enter keys.
 func TestServerScanBodylessAgyFailClosedWithoutTranscriptAndOffscreenCursor(t *testing.T) {
 	teststate.Lock(t)
-	home := t.TempDir()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("HOME", home)
 	sessionID := "44444444-5555-4666-8777-888888888888"
 
-	s, p, written := screenTerminal(t, "agy-question", "agy")
+	s, p, written := screenAgyTerminalWithPresence(t, 120, 14, home, sessionID)
 	s.app.Do(func() {
 		s.app.SetReported(1, "agy", "blocked")
 		s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sessionID, Source: "observed:file"})
@@ -508,7 +565,10 @@ func TestServerScanBodylessAgyFailClosedWithoutTranscriptAndOffscreenCursor(t *t
 // to a different question with identical visible options.
 func TestAgyTranscriptNavigationScrollAndIdentityChangeBeforeSubmit(t *testing.T) {
 	teststate.Lock(t)
-	home := t.TempDir()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("HOME", home)
 	sessionID := "66666666-7777-4888-8999-aaaaaaaaaaaa"
 
@@ -522,7 +582,7 @@ func TestAgyTranscriptNavigationScrollAndIdentityChangeBeforeSubmit(t *testing.T
 		}),
 	})
 
-	s, p, written := screenTerminal(t, "agy-question", "agy")
+	s, p, written := screenAgyTerminalWithPresence(t, 120, 14, home, sessionID)
 	s.app.Do(func() {
 		s.app.SetReported(1, "agy", "blocked")
 		s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sessionID, Source: "observed:file"})
@@ -594,7 +654,7 @@ func TestAgyTranscriptNavigationScrollAndIdentityChangeBeforeSubmit(t *testing.T
 			},
 		}),
 	})
-	s2, p2, written2 := screenTerminal(t, "agy-question", "agy")
+	s2, p2, written2 := screenAgyTerminalWithPresence(t, 120, 14, home, sessionID2)
 	s2.app.Do(func() {
 		s2.app.SetReported(1, "agy", "blocked")
 		s2.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sessionID2, Source: "observed:file"})
@@ -730,18 +790,480 @@ func TestVerifyAgyTranscriptPrefersLivePresenceOverStaleRecord(t *testing.T) {
 	if s.verifyAgyTranscriptLive(1, cand, string(oldIDBytes)) {
 		t.Fatal("verifyAgyTranscriptLive accepted stale oldSession despite liveSession presence lock")
 	}
-	if s.verifyAgyTranscriptIdentityLive(1, string(oldIDBytes)) {
-		t.Fatal("verifyAgyTranscriptIdentityLive accepted stale oldSession despite liveSession presence lock")
-	}
 	if !s.verifyAgyTranscriptLive(1, cand, string(liveIDBytes)) {
 		t.Fatal("verifyAgyTranscriptLive rejected matching liveSession presence lock")
 	}
-	if !s.verifyAgyTranscriptIdentityLive(1, string(liveIDBytes)) {
-		t.Fatal("verifyAgyTranscriptIdentityLive rejected matching liveSession presence lock")
-	}
 	// Also confirm direct resolution returns liveSession, not stale oldSession.
-	_, resolved := resolveAgyHomeAndSession(p, tui.AgentRecord{Agent: "agy", Kind: "id", Value: oldSession}, true)
-	if resolved != liveSession {
-		t.Fatalf("resolveAgyHomeAndSession = %q, want live %q", resolved, liveSession)
+	_, resolved, ok := resolveAgyLiveHomeAndSession(p)
+	if !ok || resolved != liveSession {
+		t.Fatalf("resolveAgyLiveHomeAndSession = (%q, %v), want live (%q, true)", resolved, ok, liveSession)
 	}
+}
+
+// Verifies P1-5: in a real 14-row PTY where "> 1. 案A" scrolled into scrollback
+// history and only "  2. 案B /   3. 案C /   4. Write-in..." remain on the 14
+// visible rows (no visible cursor), the decision is recovered from transcript
+// but answering fails closed with screen_prompt_unsupported and 0 bytes written.
+func TestAgy14RowHistoryCursorNotUsedForOffscreenViewport(t *testing.T) {
+	teststate.Lock(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	sessionID := "a1111111-2222-4333-8444-555555555555"
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		agyTranscriptAskJSON(t, 80, []map[string]any{
+			{
+				"question":        "14行ペインで1番のカーソル行だけ履歴へ流れた質問です。",
+				"options":         []string{"案A", "案B", "案C"},
+				"is_multi_select": false,
+			},
+		}),
+	})
+
+	s, p, written := screenAgyTerminalWithPresence(t, 120, 14, home, sessionID)
+	// Write >14 lines without clearing so "> 1. 案A" scrolls into history above
+	// the 14-row viewport while lines 2..4 + footer fill the visible 14 rows.
+	stream := strings.Join([]string{
+		"Question 1/1: 14行ペインで1番のカーソル行だけ履歴へ流れた質問です。",
+		"",
+		"> 1. 案A",
+		"  2. 案B",
+		"  3. 案C",
+		"  4. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+		"Gemini 5h 39% (2h35m) · wk 50% (1h21m)",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+		"",
+	}, "\r\n")
+	// First push "> 1. 案A" into scrollback, then draw the visible 14 rows starting at "  2. 案B".
+	p.WithEmu(func(e *vt.Emulator) {
+		_, _ = e.Write([]byte("\x1b[2J\x1b[H" + stream))
+		// Overwrite the visible 14 rows without erasing scrollback history.
+		vis := strings.Join([]string{
+			"  2. 案B",
+			"  3. 案C",
+			"  4. Write-in...",
+			"",
+			"  ↑/↓ Navigate · enter Select · esc Skip",
+			"esc to cancel                         auto · Gemini Neon · high",
+			"Gemini 5h 39% (2h35m) · wk 50% (1h21m)",
+		}, "\r\n")
+		_, _ = e.Write([]byte("\x1b[H\x1b[J" + vis))
+	})
+	// Sanity-check that history actually still has "> 1. 案A" while visible does not.
+	if !strings.Contains(strings.Join(p.DetectionLines(), "\n"), "> 1. 案A") {
+		t.Fatal("test setup failed: scrollback does not contain '> 1. 案A'")
+	}
+	if strings.Contains(strings.Join(p.DetectionScreenLines(), "\n"), "> 1. 案A") {
+		t.Fatal("test setup failed: visible screen unexpectedly contains '> 1. 案A'")
+	}
+
+	store, err := s.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decision api.Decision
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		scanScreen(s)
+		all, err := store.Decisions("pending")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(all) == 1 {
+			decision = all[0]
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if decision.DecisionID == "" {
+		t.Fatal("timed out waiting for recovered 14-row agy decision")
+	}
+
+	ans := answerScreen(s, decision, "1", nil)
+	if ans.Err == nil || ans.Err.Code != "screen_prompt_unsupported" {
+		t.Fatalf("expected screen_prompt_unsupported when cursor is only in scrollback, got %+v", ans.Err)
+	}
+	if got := readTestInput(t, written); got != "" {
+		t.Fatalf("must write 0 bytes when cursor is off-screen in scrollback, wrote %q", got)
+	}
+}
+
+// Verifies P1-6: when two questions in the same ask_question step share the
+// exact same options ("はい", "いいえ"):
+// (1) Q1's "→ Next · enter Write-in" footer matches ONLY Question 1/2, never 2/2.
+// (2) In Write-in editing mode, switching to Question 2/2 ("enter Submit All · esc Back"
+//
+//	or Question 2/2 header/body) is rejected by verifyAgyTranscriptEditLive.
+func TestAgySameOptionsTwoQuestionsNextDetectionAndEditGuard(t *testing.T) {
+	teststate.Lock(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	sessionID := "a2222222-3333-4444-8555-666666666666"
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		agyTranscriptAskJSON(t, 90, []map[string]any{
+			{"question": "第1問の固有本文です。", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+			{"question": "第2問の固有本文です。", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+
+	// (1) Clipped Q1 with "→ Next · enter Write-in" must match Question 1/2 only.
+	q1WriteInHover := []string{
+		"  1. はい",
+		"  2. いいえ",
+		"> 3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · → Next · enter Write-in · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}
+	candQ1 := screenprompt.ParseAgyTranscriptCandidate(q1WriteInHover)
+	if candQ1 == nil || candQ1.Final {
+		t.Fatalf("expected non-final Q1 candidate, got %+v", candQ1)
+	}
+	idQ1, paramsQ1, ok := readAgyTranscript(home, sessionID, candQ1, nil)
+	if !ok || paramsQ1.QuestionLabel == nil || *paramsQ1.QuestionLabel != "Question 1/2" || !strings.Contains(paramsQ1.Title, "第1問") {
+		t.Fatalf("Q1 Next+Write-in mis-matched: ok=%v label=%v title=%q", ok, paramsQ1.QuestionLabel, paramsQ1.Title)
+	}
+
+	// (2) Live Write-in edit verification must accept Q1 edit screen and reject Q2 edit screen.
+	s, p, _ := screenAgyTerminalWithPresence(t, 120, 24, home, sessionID)
+	q1Edit := screenprompt.Parse("agy", []string{
+		"────────────────────────────────────────",
+		"Question 1/2: 第1問の固有本文です。",
+		"",
+		"  1. はい",
+		"  2. いいえ",
+		"> 3. Write-in...",
+		"",
+		"Your answer:",
+		"自由記述",
+		"enter Submit · esc Back",
+		"esc to cancel                         auto · Gemini Neon · high",
+	})
+	if q1Edit == nil || !q1Edit.TextOpen {
+		t.Fatalf("expected Q1 edit prompt, got %+v", q1Edit)
+	}
+	if !s.verifyAgyTranscriptEditLiveForPane(1, p, q1Edit, idQ1) {
+		t.Fatal("verifyAgyTranscriptEditLiveForPane rejected valid Q1 edit screen")
+	}
+
+	// Switch to Q2 edit screen ("Question 2/2" + "enter Submit All · esc Back"): must reject!
+	q2Edit := screenprompt.Parse("agy", []string{
+		"────────────────────────────────────────",
+		"Question 2/2: 第2問の固有本文です。",
+		"",
+		"  1. はい",
+		"  2. いいえ",
+		"> 3. Write-in...",
+		"",
+		"Your answer:",
+		"自由記述",
+		"enter Submit All · esc Back",
+		"esc to cancel                         auto · Gemini Neon · high",
+	})
+	if q2Edit == nil || !q2Edit.TextOpen || !q2Edit.IsEditorSubmitAll() {
+		t.Fatalf("expected Q2 Submit All edit prompt, got %+v", q2Edit)
+	}
+	if s.verifyAgyTranscriptEditLiveForPane(1, p, q2Edit, idQ1) {
+		t.Fatal("verifyAgyTranscriptEditLiveForPane accepted Q2 edit screen for Q1 identity")
+	}
+
+	// Even a clipped Q2 edit screen (header scrolled off, only "enter Submit All · esc Back"
+	// visible) must reject Q1 identity because non-final Q1 cannot show Submit All.
+	q2EditClipped := screenprompt.ParseAgyTranscriptCandidate([]string{
+		"  1. はい",
+		"  2. いいえ",
+		"> 3. Write-in...",
+		"",
+		"Your answer:",
+		"自由記述",
+		"enter Submit All · esc Back",
+		"esc to cancel                         auto · Gemini Neon · high",
+	})
+	if q2EditClipped == nil || !q2EditClipped.TextOpen || !q2EditClipped.IsEditorSubmitAll() {
+		t.Fatalf("expected clipped Q2 Submit All edit candidate, got %+v", q2EditClipped)
+	}
+	if s.verifyAgyTranscriptEditLiveForPane(1, p, q2EditClipped, idQ1) {
+		t.Fatal("verifyAgyTranscriptEditLiveForPane accepted clipped Submit All edit screen for non-final Q1")
+	}
+}
+
+// Verifies P1-7: if the question changes while the final Enter key is queued in
+// a paused PTY writer (or if a handoff takes place before Enter is written),
+// 0 bytes are written and delivery reports an error.
+func TestAgyFinalEnterAbortedWhenQuestionChangesWhileWriterPausedOrOnHandoff(t *testing.T) {
+	teststate.Lock(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+
+	// Subcase 1: question changes in transcript while writer is paused before Enter writes.
+	sessionID1 := "a3333333-4444-4555-8666-777777777777"
+	writeServerAgyTranscript(t, home, sessionID1, []string{
+		agyTranscriptAskJSON(t, 100, []map[string]any{
+			{"question": "キュー待機前の質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+	s1, p1, written1 := screenAgyTerminalWithPresence(t, 120, 14, home, sessionID1)
+	paintScreen(p1, strings.Join([]string{
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n"))
+	store1, err := s1.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d1 api.Decision
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		scanScreen(s1)
+		all, err := store1.Decisions("pending")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(all) == 1 {
+			d1 = all[0]
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if d1.DecisionID == "" {
+		t.Fatal("timed out waiting for d1")
+	}
+
+	// Pause writer BEFORE answering so the final Enter waits in the PTY queue.
+	_, files1, err := s1.sup.PauseHandoff()
+	if err != nil {
+		t.Fatalf("PauseHandoff 1: %v", err)
+	}
+	for _, f := range files1 {
+		if err := f.Close(); err != nil {
+			t.Fatalf("close pause fd 1: %v", err)
+		}
+	}
+	ansDone1 := make(chan api.Response, 1)
+	go func() { ansDone1 <- answerScreen(s1, d1, "1", nil) }()
+	// Wait until the delivery goroutine has queued the Enter segment.
+	waitPromptCondition(t, func() bool {
+		return p1.InputBacklog() > 0
+	})
+	// Now swap the transcript to a brand-new step_index with identical visible options,
+	// then resume the writer -> post-POLLOUT extraValid must drop Enter with 0 bytes.
+	writeServerAgyTranscript(t, home, sessionID1, []string{
+		agyTranscriptAskJSON(t, 100, []map[string]any{
+			{"question": "キュー待機前の質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+		`{"step_index":101,"source":"MODEL","type":"GENERIC","status":"DONE","content":"Duration: 1s\nA1: はい"}`,
+		agyTranscriptAskJSON(t, 102, []map[string]any{
+			{"question": "キュー待機中に差し替わった新質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+	s1.sup.ResumeHandoff()
+	select {
+	case <-ansDone1:
+	case <-time.After(4 * time.Second):
+		t.Fatal("timed out waiting for answerScreen 1")
+	}
+	waitPromptCondition(t, func() bool {
+		var finished bool
+		var derr error
+		s1.app.Do(func() {
+			if w := s1.screenPrompts.watches[1]; w != nil {
+				finished, derr = w.deliveryFinished, w.deliveryErr
+			}
+		})
+		return finished && derr != nil
+	})
+	if got := readTestInput(t, written1); got != "" {
+		t.Fatalf("late Enter leaked after transcript swapped while queued: %q", got)
+	}
+
+	// Subcase 2: handoff occurs while final Enter is queued -> 0 raw bytes transferred
+	// and delivery finishes with error.
+	sessionID2 := "a4444444-5555-4666-8777-888888888888"
+	writeServerAgyTranscript(t, home, sessionID2, []string{
+		agyTranscriptAskJSON(t, 110, []map[string]any{
+			{"question": "handoff直前の質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+	s2, p2, written2 := screenAgyTerminalWithPresence(t, 120, 14, home, sessionID2)
+	paintScreen(p2, strings.Join([]string{
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n"))
+	store2, err := s2.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d2 api.Decision
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		scanScreen(s2)
+		all, err := store2.Decisions("pending")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(all) == 1 {
+			d2 = all[0]
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if d2.DecisionID == "" {
+		t.Fatal("timed out waiting for d2")
+	}
+	_, files2, err := s2.sup.PauseHandoff()
+	if err != nil {
+		t.Fatalf("PauseHandoff 2: %v", err)
+	}
+	for _, f := range files2 {
+		if err := f.Close(); err != nil {
+			t.Fatalf("close pause fd 2: %v", err)
+		}
+	}
+	ansDone2 := make(chan api.Response, 1)
+	go func() { ansDone2 <- answerScreen(s2, d2, "1", nil) }()
+	waitPromptCondition(t, func() bool {
+		return p2.InputBacklog() > 0
+	})
+	pending, carried := s2.sup.PendingInputsForHandoff()
+	if len(pending[1]) != 0 || len(carried) != 0 {
+		t.Fatalf("guarded screen answer Enter leaked into PendingInputsForHandoff: pending=%q carried=%d", pending[1], len(carried))
+	}
+	taken := s2.sup.TakePendingInputs()
+	if len(taken[1]) != 0 {
+		t.Fatalf("guarded screen answer Enter leaked into TakePendingInputs: taken=%q", taken[1])
+	}
+	select {
+	case <-ansDone2:
+	case <-time.After(4 * time.Second):
+		t.Fatal("timed out waiting for answerScreen 2")
+	}
+	waitPromptCondition(t, func() bool {
+		var finished bool
+		var derr error
+		s2.app.Do(func() {
+			if w := s2.screenPrompts.watches[1]; w != nil {
+				finished, derr = w.deliveryFinished, w.deliveryErr
+			}
+		})
+		return finished && derr != nil
+	})
+	if got := readTestInput(t, written2); got != "" {
+		t.Fatalf("handoff dropped Enter unexpectedly wrote bytes: %q", got)
+	}
+}
+
+// Verifies P2: on a normal (non-clipped, body-visible) agy question screen,
+// when a new ask_question step_index with identical visible text and options
+// appears, pollAgyTranscript detects the identity change and creates a fresh
+// decision rather than reusing the stale watch.
+func TestAgyNormalScreenSameTextNewStepUpdatesDecision(t *testing.T) {
+	teststate.Lock(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	sessionID := "a5555555-6666-4777-8888-999999999999"
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		agyTranscriptAskJSON(t, 200, []map[string]any{
+			{"question": "続行してよいですか？", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+
+	s, p, _ := screenAgyTerminalWithPresence(t, 120, 24, home, sessionID)
+	paintScreen(p, strings.Join([]string{
+		"────────────────────────────────────────",
+		"Question 1/1: 続行してよいですか？",
+		"",
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n"))
+
+	store, err := s.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var firstID string
+	var firstAgyID string
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		scanScreen(s)
+		var aid string
+		s.app.Do(func() {
+			if w := s.screenPrompts.watches[1]; w != nil {
+				firstID = w.decisionID
+				aid = w.agyIdentity
+			}
+		})
+		if firstID != "" && strings.Contains(aid, ",200,") {
+			firstAgyID = aid
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if firstID == "" || firstAgyID == "" {
+		t.Fatalf("timed out waiting for normal agy decision with step 200: id=%q agyID=%q", firstID, firstAgyID)
+	}
+
+	// Replace transcript with a NEW step_index (202) having identical visible text.
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		agyTranscriptAskJSON(t, 200, []map[string]any{
+			{"question": "続行してよいですか？", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+		`{"step_index":201,"source":"MODEL","type":"GENERIC","status":"DONE","content":"Duration: 1s\nA1: はい"}`,
+		agyTranscriptAskJSON(t, 202, []map[string]any{
+			{"question": "続行してよいですか？", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		scanScreen(s)
+		var curID, curAgyID string
+		s.app.Do(func() {
+			if w := s.screenPrompts.watches[1]; w != nil {
+				curID = w.decisionID
+				curAgyID = w.agyIdentity
+			}
+		})
+		if curID != "" && curID != firstID && strings.Contains(curAgyID, ",202,") {
+			all, err := store.Decisions("pending")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(all) != 1 || all[0].DecisionID != curID {
+				t.Fatalf("expected 1 fresh pending decision %q, got %+v", curID, all)
+			}
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for normal agy decision to update on new step_index 202")
 }

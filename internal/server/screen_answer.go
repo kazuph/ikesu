@@ -9,6 +9,7 @@ import (
 
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/dispatch"
+	"github.com/kazuph/ikesu/internal/runtime"
 	"github.com/kazuph/ikesu/internal/screenprompt"
 )
 
@@ -276,6 +277,7 @@ func (s *Server) screenInputCheckedPaste(pid int, signature, data string, verify
 // be read again, off the app loop, before the question can be verified.
 func (s *Server) screenInputOnce(pid int, signature, data string, verify bool, notesOpen *bool, cursor *int, paste bool, expectedText *string, check func(*screenprompt.Prompt) error) (unread bool, err error) {
 	err = fmt.Errorf("server stopped before input delivery")
+	var done <-chan error
 	s.app.Do(func() {
 		pane := s.sup.Get(pid)
 		if pane == nil || pane.Snapshot().Dead || !s.cfg.ScreenPrompts() {
@@ -290,15 +292,18 @@ func (s *Server) screenInputOnce(pid int, signature, data string, verify bool, n
 			err = fmt.Errorf("permission expired during input delivery")
 			return
 		}
+		var extraValid func() bool
 		if verify {
 			p := s.readScreenPrompt(pid)
 			editingAgy := notesOpen != nil && *notesOpen
 			var origPrompt *screenprompt.Prompt
 			var fullOpts []api.DecisionOption
+			var agyIdentity string
 			if w := s.screenPrompts.watches[pid]; w != nil {
 				origPrompt = w.prompt
+				agyIdentity = w.agyIdentity
 				if w.displayParams != nil {
-					fullOpts = w.displayParams.Options
+					fullOpts = append([]api.DecisionOption(nil), w.displayParams.Options...)
 				}
 			}
 			if w := s.screenPrompts.watches[pid]; w != nil && w.codexAnchorSession != "" && currentCodexSession(pane) != w.codexAnchorSession {
@@ -344,6 +349,49 @@ func (s *Server) screenInputOnce(pid int, signature, data string, verify bool, n
 				err = fmt.Errorf("agy editor contents changed during input delivery")
 				return
 			}
+			// Build a lock-safe post-POLLOUT pre-write check (no app-loop calls)
+			// so a question change or session switch between enqueue and PTY write
+			// drops the key with ErrPTYInputStale instead of delivering it late.
+			paneRef := pane
+			acceptedRev := pane.OutputRevision()
+			if p.AgyQuestion {
+				origCopy := origPrompt
+				wantCursor := cursor
+				wantText := expectedText
+				wantEditing := editingAgy
+				wantSig := signature
+				wantAgyID := agyIdentity
+				paneID := pid
+				extraValid = func() bool {
+					if paneRef.Snapshot().Dead {
+						return false
+					}
+					live := parseLiveAgyPromptForPane(paneRef)
+					if !agyPromptMatchesView(origCopy, fullOpts, wantSig, live, wantEditing) {
+						return false
+					}
+					if wantCursor != nil && live.Cursor != *wantCursor {
+						return false
+					}
+					if live.TextOpen != wantEditing {
+						return false
+					}
+					if wantText != nil && (!live.TextOpen || !agyTextMatches(live.TextValue, *wantText)) {
+						return false
+					}
+					if wantAgyID != "" {
+						if wantEditing {
+							return s.verifyAgyTranscriptEditLiveForPane(paneID, paneRef, live, wantAgyID)
+						}
+						return s.verifyAgyTranscriptLiveForPane(paneID, paneRef, live, wantAgyID)
+					}
+					return true
+				}
+			} else {
+				extraValid = func() bool {
+					return !paneRef.Snapshot().Dead && paneRef.OutputRevision() == acceptedRev
+				}
+			}
 		}
 		if paste {
 			if pane.BracketedPasteMode() {
@@ -355,9 +403,45 @@ func (s *Server) screenInputOnce(pid int, signature, data string, verify bool, n
 		}
 		watch := s.screenPrompts.watches[pid]
 		sequence := watch.answerInputSequence
-		_, err = pane.WriteScreenPrompt([]byte(data), &sequence, watch.permissionDeadline)
+		done, err = pane.WriteScreenPromptChecked([]byte(data), &sequence, watch.permissionDeadline, extraValid)
 	})
-	return unread, err
+	if err != nil || done == nil {
+		return unread, err
+	}
+	// Wait off the app loop so dropped/stale writes (including handoff exclusion
+	// or late question change) report failure instead of appearing successful.
+	select {
+	case werr := <-done:
+		return unread, werr
+	case <-s.decisions.stopped:
+		return unread, fmt.Errorf("server stopped during input delivery")
+	}
+}
+
+func parseLiveAgyPromptForPane(pane *runtime.Pane) *screenprompt.Prompt {
+	if pane == nil || pane.Snapshot().Dead {
+		return nil
+	}
+	visible, _ := pane.ReadLines("visible", true)
+	if !screenprompt.HasOptionRows(visible) {
+		return nil
+	}
+	screenLines := pane.DetectionScreenLines()
+	current := screenprompt.Parse("agy", screenLines)
+	footer := strings.ToLower(strings.Join(visible, " "))
+	if current != nil {
+		if current.Truncated && (strings.Contains(footer, "↑/↓ navigate") || current.TextOpen && strings.Contains(footer, "esc back")) {
+			if expanded := screenprompt.Parse("agy", pane.DetectionLines()); expanded != nil && expanded.AgyQuestion && !expanded.Truncated && expanded.TextOpen == current.TextOpen && len(expanded.Items) == len(current.Items) {
+				expanded.Cursor = current.Cursor
+				return expanded
+			}
+		}
+		return current
+	}
+	if strings.Contains(footer, "↑/↓ navigate") || strings.Contains(footer, "esc back") {
+		return screenprompt.ParseAgyTranscriptCandidate(screenLines)
+	}
+	return nil
 }
 
 // screenAnswerTyped notes that the answer to w sends no more keys, so that the
