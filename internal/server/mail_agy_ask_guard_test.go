@@ -2065,6 +2065,161 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 			t.Fatal("conversation B's first question stayed blocked after fast Esc despite prior A history (P1-2(b))")
 		}
 	})
+
+	// (4) P1-1 interaction invariance: toggling multi-select checkboxes
+	// ([ ] -> [✓] -> [x]) OR opening/closing Write-in editor on step 33 while
+	// identical-wording step 34 is appended MUST NOT advance episode/firstAt or
+	// attribute unrendered step 34.
+	t.Run("p1_1_checkbox_toggle_and_writein_open_keep_episode", func(t *testing.T) {
+		teststate.Lock(t)
+		home, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+
+		// Sub-case A: single-select Write-in open/close keeps the exact same episode.
+		sessSingle := "daaaaaaa-5555-4666-8777-888888888888"
+		t33 := time.Now().Add(-5 * time.Second)
+		writeServerAgyTranscript(t, home, sessSingle, []string{
+			agyTranscriptAskJSONAt(t, 33, t33, []map[string]any{
+				{"question": "同文面の確認質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+			}),
+		})
+		s1 := newTestServer(t, "mail-p1-1-writein-keep-ep")
+		s1.mailCh = make(chan mailWrite, 4)
+		s1.mailInFlight = map[int64]bool{}
+		s1.jobInFlight = map[string]bool{}
+		p1, _ := spawnAgyMailTestPaneWithPresence(t, s1, 24, home, sessSingle)
+		defer s1.sup.KillAll()
+
+		paintScreen(p1, askScreen)
+		lines1, ok := agyScreenHasAskLines(p1)
+		if !ok {
+			t.Fatal("expected single-select ask lines")
+		}
+		s1.observeVisibleAgyAsk(1, p1, lines1, sessSingle)
+		waitRecIdle(t, s1, 1)
+
+		time.Sleep(15 * time.Millisecond)
+		t34 := time.Now()
+		writeServerAgyTranscript(t, home, sessSingle, []string{
+			agyTranscriptAskJSONAt(t, 33, t33, []map[string]any{
+				{"question": "同文面の確認質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+			}),
+			`{"step_index":33,"source":"USER","type":"GENERIC","status":"DONE","content":"cancelled"}`,
+			agyTranscriptAskJSONAt(t, 34, t34, []map[string]any{
+				{"question": "同文面の確認質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+			}),
+		})
+
+		// User opens Write-in editor and types text on step 33, then backs out.
+		writeInScreen := strings.Join([]string{
+			"────────────────────────────────────────",
+			"Question 1/1: 同文面の確認質問",
+			"",
+			"  1. はい",
+			"  2. いいえ",
+			"> 3. Write-in...",
+			"",
+			"Your answer:",
+			"入力テスト",
+			"enter Submit · esc Back",
+			"esc to cancel                         auto · Gemini Neon · high",
+		}, "\n")
+		paintScreen(p1, writeInScreen)
+		linesEdit, ok := agyScreenHasAskLines(p1)
+		if !ok {
+			t.Fatal("expected write-in ask lines")
+		}
+		if askScreenSignature(lines1) != askScreenSignature(linesEdit) {
+			t.Fatalf("Write-in toggle changed askScreenSignature: %q vs %q", askScreenSignature(lines1), askScreenSignature(linesEdit))
+		}
+		s1.observeVisibleAgyAsk(1, p1, linesEdit, sessSingle)
+		waitRecIdle(t, s1, 1)
+		paintScreen(p1, askScreen)
+		linesBack, _ := agyScreenHasAskLines(p1)
+		s1.observeVisibleAgyAsk(1, p1, linesBack, sessSingle)
+		waitRecIdle(t, s1, 1)
+
+		paintScreen(p1, idleScreen)
+		p1.ReplayHistory("")
+		if _, blocked := s1.agyAskBlockingDeliveryBound(1, p1, 0, nil, "", false); !blocked {
+			t.Fatal("Write-in open/close advanced episode and falsely released unrendered step 34")
+		}
+
+		// Sub-case B: multi-select checkbox toggle ([ ] -> [✓] -> [x]) keeps same episode.
+		sessMulti := "daaaaaaa-6666-4777-8888-999999999999"
+		writeServerAgyTranscript(t, home, sessMulti, []string{
+			agyTranscriptAskJSONAt(t, 33, t33, []map[string]any{
+				{"question": "対象を選択してください", "options": []string{"Web", "API"}, "is_multi_select": true},
+			}),
+		})
+		s2 := newTestServer(t, "mail-p1-1-checkbox-keep-ep")
+		s2.mailCh = make(chan mailWrite, 4)
+		s2.mailInFlight = map[int64]bool{}
+		s2.jobInFlight = map[string]bool{}
+		p2, _ := spawnAgyMailTestPaneWithPresence(t, s2, 24, home, sessMulti)
+		defer s2.sup.KillAll()
+
+		multiUnchecked := strings.Join([]string{
+			"────────────────────────────────────────",
+			"Question 1/1: 対象を選択してください",
+			"",
+			"> 1. [ ] Web",
+			"  2. [ ] API",
+			"",
+			"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+			"esc to cancel                         auto · Gemini Neon · high",
+		}, "\n")
+		multiChecked := strings.Join([]string{
+			"────────────────────────────────────────",
+			"Question 1/1: 対象を選択してください",
+			"",
+			"  1. [✓] Web",
+			"> 2. [x] API",
+			"",
+			"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+			"esc to cancel                         auto · Gemini Neon · high",
+		}, "\n")
+
+		paintScreen(p2, multiUnchecked)
+		linesM1, ok := agyScreenHasAskLines(p2)
+		if !ok {
+			t.Fatal("expected multi-select ask lines")
+		}
+		s2.observeVisibleAgyAsk(1, p2, linesM1, sessMulti)
+		waitRecIdle(t, s2, 1)
+
+		time.Sleep(15 * time.Millisecond)
+		t34Multi := time.Now()
+		writeServerAgyTranscript(t, home, sessMulti, []string{
+			agyTranscriptAskJSONAt(t, 33, t33, []map[string]any{
+				{"question": "対象を選択してください", "options": []string{"Web", "API"}, "is_multi_select": true},
+			}),
+			`{"step_index":33,"source":"USER","type":"GENERIC","status":"DONE","content":"cancelled"}`,
+			agyTranscriptAskJSONAt(t, 34, t34Multi, []map[string]any{
+				{"question": "対象を選択してください", "options": []string{"Web", "API"}, "is_multi_select": true},
+			}),
+		})
+
+		paintScreen(p2, multiChecked)
+		linesM2, ok := agyScreenHasAskLines(p2)
+		if !ok {
+			t.Fatal("expected toggled multi-select ask lines")
+		}
+		if askScreenSignature(linesM1) != askScreenSignature(linesM2) {
+			t.Fatalf("checkbox toggle changed askScreenSignature: %q vs %q", askScreenSignature(linesM1), askScreenSignature(linesM2))
+		}
+		s2.observeVisibleAgyAsk(1, p2, linesM2, sessMulti)
+		waitRecIdle(t, s2, 1)
+
+		paintScreen(p2, idleScreen)
+		p2.ReplayHistory("")
+		if _, blocked := s2.agyAskBlockingDeliveryBound(1, p2, 0, nil, "", false); !blocked {
+			t.Fatal("multi-select checkbox toggle advanced episode and falsely released unrendered step 34")
+		}
+	})
 }
 
 // Verifies P2-1: once beginNormalShutdown() runs (synchronized via mailDelivery

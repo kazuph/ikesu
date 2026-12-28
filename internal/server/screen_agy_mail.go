@@ -101,9 +101,10 @@ func agyScreenHasAskLines(pane *runtime.Pane) ([]string, bool) {
 
 // askScreenSignature returns a normalized signature of ONLY the visible ask
 // block (heading/body, options, and ask footer), intentionally excluding
-// status/quota rows, blank lines, cursor marker differences, and unrelated
-// output (e.g. OSC) so repeated scans or unrelated redraws keep the exact same
-// ask episode and firstAt timestamp (P1-1).
+// status/quota rows, blank lines, cursor marker differences, multi-select
+// checkbox toggle states ([ ]/[x]/[✓]), Write-in editor open/close state, and
+// unrelated output (e.g. OSC) so user interaction on the same question keeps
+// the exact same ask episode and firstAt timestamp (P1-1).
 func askScreenSignature(lines []string) string {
 	if len(lines) == 0 {
 		return ""
@@ -114,12 +115,12 @@ func askScreenSignature(lines []string) string {
 	}
 	if parsed != nil && parsed.AgyQuestion {
 		var b strings.Builder
-		if parsed.TextOpen {
-			b.WriteString("edit:")
-		} else {
-			b.WriteString("single:")
+		b.WriteString("agy:")
+		qNum, qTot := 0, 0
+		if parsed.Question > 0 {
+			qNum, qTot = parsed.Question, parsed.Total
 		}
-		fmt.Fprintf(&b, "%d/%d:%s:%s", parsed.Question, parsed.Total, parsed.TextID, compactQuestion(agyVisibleQuestionText(parsed)))
+		fmt.Fprintf(&b, "%d/%d:%s:%s", qNum, qTot, parsed.TextID, compactQuestion(agyVisibleQuestionText(parsed)))
 		for _, opt := range parsed.Params.Options {
 			b.WriteByte('|')
 			b.WriteString(opt.ID)
@@ -151,6 +152,12 @@ func askScreenSignature(lines []string) string {
 			}
 			if isMultiSelectBlockBoundary(t) {
 				break
+			}
+			// Normalize option rows (both "> 1. [✓] Web" and "> [x] 1. Web") so
+			// cursor moves and space-key checkbox toggles keep the same episode.
+			if idx, lbl, ok := parseMultiSelectOptionRow(lines[i]); ok {
+				block = append(block, fmt.Sprintf("%d.%s", idx, compactQuestion(lbl)))
+				continue
 			}
 			// Normalize leading cursor marker so cursor moves don't start a new episode.
 			for _, cur := range []string{"> ", "❯ ", "› ", "▶ ", "▸ "} {
