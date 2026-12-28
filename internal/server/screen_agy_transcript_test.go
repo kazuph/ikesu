@@ -3605,4 +3605,352 @@ func TestAgyAnswerRefusesEmptyIdentityWhenScreenBecomesTranscriptOnly(t *testing
 			t.Fatalf("empty agyIdentity leaked Enter %q after screen became AgyTranscriptOnly (R15 P1-3)", got)
 		}
 	})
+
+	// R16 P1-3: full list -> screenInputOnce re-read sees AgyTranscriptOnly=true
+	// with empty agyIdentity -> enqueue ITSELF MUST fail (even if the screen
+	// later returns to a full list) with 0 PTY bytes.
+	t.Run("becomes_transcript_only_at_enqueue_reread_refuses_enqueue", func(t *testing.T) {
+		teststate.Lock(t)
+		home, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		sess := "ef222222-3333-4ccc-8333-333333333303"
+		s, p, written := screenAgyTerminalWithPresence(t, 120, 14, home, sess)
+		s.app.Do(func() { s.app.SetReported(1, "agy", "blocked") })
+		paintScreen(p, fullList)
+		p.ReplayHistory("")
+
+		store, err := s.db()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decision api.Decision
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			scanScreen(s)
+			all, err := store.Decisions("pending")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(all) == 1 {
+				decision = all[0]
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if decision.DecisionID == "" {
+			t.Fatal("timed out waiting for decision on full list")
+		}
+		var sig string
+		s.app.Do(func() {
+			if w := s.screenPrompts.watches[1]; w != nil {
+				sig = w.signature
+			}
+		})
+
+		// Shrink viewport so screenInputOnce's pre-enqueue re-read sees AgyTranscriptOnly=true
+		// with empty agyIdentity -> screenInputChecked MUST fail at enqueue time.
+		s.sup.Resize(1, 120, 5)
+		paintScreen(p, fullList)
+		p.ReplayHistory("")
+		cursor1 := 1
+		if err := s.screenInputChecked(1, sig, "\r", true, nil, &cursor1); err == nil {
+			t.Fatal("screenInputChecked enqueued Enter while re-read was AgyTranscriptOnly with empty agyIdentity (R16 P1-3)")
+		}
+		if p.InputBacklog() != 0 {
+			t.Fatalf("expected 0 PTY backlog after refused enqueue, got %d", p.InputBacklog())
+		}
+		// Even after restoring the 14-row full list, 0 bytes were ever written.
+		s.sup.Resize(1, 120, 14)
+		paintScreen(p, fullList)
+		p.ReplayHistory("")
+		if got := readTestInput(t, written); got != "" {
+			t.Fatalf("expected 0 PTY bytes after refused enqueue, got %q", got)
+		}
+	})
+}
+
+// Verifies R16 P1-4: agyPromptMatchesView NEVER relies solely on generic
+// Signature() for agy prompts, so with empty agyIdentity:
+//   - swapping "→ Next" (Total=2) <-> "enter Submit All" (Total=1) aborts CR
+//     with 0 bytes (same screen sends CR once);
+//   - swapping "待機時間を (5s) に変更" <-> "待機時間を (30s) に変更" aborts CR
+//     with 0 bytes (preserving meaningful numbers rather than stableText stripping).
+func TestAgyEmptyIdentityRejectsFinalityAndNumericBodyChanges(t *testing.T) {
+	nextScreen := strings.Join([]string{
+		"共通の末尾文です。",
+		"",
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · → Next · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+	submitAllScreen := strings.Join([]string{
+		"共通の末尾文です。",
+		"",
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Submit All · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+	body5sScreen := strings.Join([]string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 1/1: 待機時間を (5s) に変更しますか？",
+		"",
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+	body30sScreen := strings.Join([]string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 1/1: 待機時間を (30s) に変更しますか？",
+		"",
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+
+	for _, tc := range []struct {
+		name     string
+		initial  string
+		swapped  string
+		wantSend bool
+	}{
+		{name: "next_to_submit_all_aborts_0_bytes", initial: nextScreen, swapped: submitAllScreen, wantSend: false},
+		{name: "next_same_screen_sends_CR_once", initial: nextScreen, swapped: nextScreen, wantSend: true},
+		{name: "5s_to_30s_body_aborts_0_bytes", initial: body5sScreen, swapped: body30sScreen, wantSend: false},
+		{name: "5s_same_screen_sends_CR_once", initial: body5sScreen, swapped: body5sScreen, wantSend: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			teststate.Lock(t)
+			home, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", home)
+			sess := "ef333333-1111-4aaa-8111-111111111101"
+			// No transcript -> decision is created with empty agyIdentity.
+			s, p, written := screenAgyTerminalWithPresence(t, 120, 14, home, sess)
+			s.app.Do(func() { s.app.SetReported(1, "agy", "blocked") })
+			paintScreen(p, tc.initial)
+			p.ReplayHistory("")
+
+			store, err := s.db()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decision api.Decision
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				scanScreen(s)
+				all, err := store.Decisions("pending")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(all) == 1 {
+					decision = all[0]
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if decision.DecisionID == "" {
+				t.Fatal("timed out waiting for decision")
+			}
+
+			_, files, err := s.sup.PauseHandoff()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range files {
+				if err := f.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ansDone := make(chan api.Response, 1)
+			go func() { ansDone <- answerScreen(s, decision, "1", nil) }()
+			waitPromptCondition(t, func() bool { return p.InputBacklog() > 0 })
+
+			if tc.swapped != tc.initial {
+				paintScreen(p, tc.swapped)
+				p.ReplayHistory("")
+			}
+			s.sup.ResumeHandoff()
+			select {
+			case <-ansDone:
+			case <-time.After(4 * time.Second):
+				t.Fatal("timed out waiting for answerScreen")
+			}
+			if tc.wantSend {
+				waitPromptCondition(t, func() bool { return readTestInput(t, written) == "\r" })
+			} else {
+				waitPromptCondition(t, func() bool {
+					var finished bool
+					var derr error
+					s.app.Do(func() {
+						if w := s.screenPrompts.watches[1]; w != nil {
+							finished, derr = w.deliveryFinished, w.deliveryErr
+						}
+					})
+					return finished && derr != nil
+				})
+				if got := readTestInput(t, written); got != "" {
+					t.Fatalf("%s leaked CR %q (R16 P1-4)", tc.name, got)
+				}
+			}
+		})
+	}
+}
+
+// Verifies R16 P1-5: after restart/handoff (no in-memory watch), when DB holds
+// a pending decision D already bound to agy step 200:
+//   - if live transcript is a new identical-text step 202, reuseScreenPrompt
+//     MUST NOT reuse D(200) or re-point D at step 202, and answering D(200)
+//     writes 0 PTY bytes to step 202;
+//   - contrast when live transcript is STILL step 200 MUST reuse D(200) and
+//     deliver the answer successfully.
+func TestAgyRestoreNeverReusesDecisionBoundToDifferentStep(t *testing.T) {
+	askScreen := strings.Join([]string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 1/1: 同じ文面の引き継ぎ質問",
+		"",
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+
+	for _, liveStep := range []int{202, 200} {
+		name := fmt.Sprintf("live_step_%d", liveStep)
+		t.Run(name, func(t *testing.T) {
+			teststate.Lock(t)
+			home, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", home)
+			sess := "ef444444-1111-4aaa-8111-111111111101"
+			writeServerAgyTranscript(t, home, sess, []string{
+				agyTranscriptAskJSON(t, 200, []map[string]any{
+					{"question": "同じ文面の引き継ぎ質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+				}),
+			})
+
+			s, p, written := screenAgyTerminalWithPresence(t, 120, 14, home, sess)
+			s.app.Do(func() {
+				s.app.SetReported(1, "agy", "blocked")
+				s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sess, Source: "observed:file"})
+			})
+			paintScreen(p, askScreen)
+			p.ReplayHistory("")
+
+			store, err := s.db()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var dec200 api.Decision
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				scanScreen(s)
+				all, err := store.Decisions("pending")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(all) == 1 {
+					dec200 = all[0]
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if dec200.DecisionID == "" {
+				t.Fatal("timed out creating step 200 decision")
+			}
+			var bound200 string
+			s.app.Do(func() {
+				if w := s.screenPrompts.watches[1]; w != nil {
+					bound200 = w.agyIdentity
+				}
+			})
+			if bound200 == "" {
+				t.Fatal("expected step 200 decision to have bound agyIdentity")
+			}
+
+			// Simulate server restart / handoff: clear all in-memory watches & transcript caches
+			// while dec200 remains pending and bound to step 200 in SQLite!
+			s.app.Do(func() {
+				delete(s.screenPrompts.watches, 1)
+				delete(s.screenPrompts.agyTranscripts, 1)
+			})
+
+			if liveStep == 202 {
+				writeServerAgyTranscript(t, home, sess, []string{
+					agyTranscriptAskJSON(t, 200, []map[string]any{
+						{"question": "同じ文面の引き継ぎ質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+					}),
+					`{"step_index":200,"source":"USER","type":"GENERIC","status":"DONE","content":"cancelled"}`,
+					agyTranscriptAskJSON(t, 202, []map[string]any{
+						{"question": "同じ文面の引き継ぎ質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+					}),
+				})
+			}
+
+			// Re-scan after restart until watch is restored with bound identity.
+			var activeDecID, activeAgyID string
+			deadline = time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				scanScreen(s)
+				s.app.Do(func() {
+					if w := s.screenPrompts.watches[1]; w != nil && w.decisionID != "" && w.agyIdentity != "" {
+						activeDecID = w.decisionID
+						activeAgyID = w.agyIdentity
+					}
+				})
+				if activeDecID != "" {
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if activeDecID == "" {
+				t.Fatalf("timed out restoring watch for liveStep=%d", liveStep)
+			}
+
+			if liveStep == 202 {
+				if activeDecID == dec200.DecisionID {
+					t.Fatalf("restored watch reused step 200 decision %s for step 202 (agyID=%q, R16 P1-5)", dec200.DecisionID, activeAgyID)
+				}
+				ans := answerScreen(s, dec200, "1", nil)
+				if ans.Err == nil {
+					t.Fatalf("answering old step 200 decision unexpectedly succeeded against step 202 (R16 P1-5)")
+				}
+				if got := readTestInput(t, written); got != "" {
+					t.Fatalf("old step 200 decision leaked PTY bytes %q into step 202 (R16 P1-5)", got)
+				}
+			} else {
+				if activeDecID != dec200.DecisionID {
+					t.Fatalf("same step 200 did not reuse decision %s (got %s, R16 P1-5)", dec200.DecisionID, activeDecID)
+				}
+				ans := answerScreen(s, dec200, "1", nil)
+				if ans.Err != nil {
+					t.Fatalf("answering reused step 200 decision failed: %+v", ans.Err)
+				}
+				waitPromptCondition(t, func() bool { return readTestInput(t, written) == "\r" })
+			}
+		})
+	}
 }

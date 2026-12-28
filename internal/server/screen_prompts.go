@@ -281,7 +281,7 @@ func (h *screenPromptHub) scan(s *Server) {
 					}
 				} else {
 					w.clearNonAskStreak = 0
-					if p != nil && p.AgyQuestion && p.Signature() == w.prompt.Signature() {
+					if p != nil && p.AgyQuestion && p.Signature() == w.prompt.Signature() && agyPromptMatchesView(w.prompt, watchDisplayOptions(w), w.signature, p, p.TextOpen) {
 						w.mismatches = 0
 					}
 				}
@@ -440,7 +440,8 @@ func (h *screenPromptHub) scan(s *Server) {
 				s.updateScreenPrompt(w)
 			}
 
-			if p == nil || changedIdentity || changedAgy || p.Signature() != w.signature {
+			changedAgyView := w.prompt != nil && w.prompt.AgyQuestion && p != nil && p.AgyQuestion && !agyPromptMatchesView(w.prompt, watchDisplayOptions(w), w.signature, p, p.TextOpen)
+			if p == nil || changedIdentity || changedAgy || changedAgyView || p.Signature() != w.signature {
 				w.lastMatched = false
 				w.mismatches++
 				if w.preview != nil {
@@ -478,12 +479,27 @@ func (h *screenPromptHub) scan(s *Server) {
 				w.mismatches = 0
 				w.prompt = p
 				if agyOK {
+					bindOK := true
 					if w.decisionID != "" && w.agyIdentity == "" {
-						if store, err := s.db(); err == nil {
+						if store, err := s.db(); err != nil {
+							bindOK = false
+						} else if savedID, err := store.ScreenQuestionIdentity(w.decisionID); err != nil {
+							s.app.SetConfigWarning("screen question lookup: " + err.Error())
+							bindOK = false
+						} else if savedID != "" && savedID != agyID {
+							bindOK = false
+						} else if savedID == "" {
 							if err := store.BindScreenQuestion(w.decisionID, fmtPaneID(pid), agyID); err != nil {
 								s.app.SetConfigWarning("screen question identity: " + err.Error())
+								bindOK = false
 							}
 						}
+					}
+					if !bindOK {
+						// Fail closed: reused decision belongs to a different agy step
+						// or failed binding; never silently re-point it at the new step (R16 P1-5).
+						delete(h.watches, pid)
+						continue
 					}
 					w.agyIdentity = agyID
 					w.displayParams = &agyDisplay
@@ -642,17 +658,38 @@ func (s *Server) reuseScreenPrompt(pid int, w *screenPromptWatch) bool {
 			if w.prompt.CodexQuestion && !s.canReuseCodexQuestion(d, w) {
 				continue
 			}
+			if w.prompt.AgyQuestion {
+				savedID, err := store.ScreenQuestionIdentity(d.DecisionID)
+				if err != nil {
+					s.app.SetConfigWarning("screen question lookup: " + err.Error())
+					continue
+				}
+				if savedID != "" && savedID != w.agyIdentity {
+					// Never reuse a decision already bound to a different agy step (R16 P1-5).
+					continue
+				}
+				if w.agyIdentity != "" && savedID == "" {
+					if err := store.BindScreenQuestion(d.DecisionID, fmtPaneID(pid), w.agyIdentity); err != nil {
+						s.app.SetConfigWarning("screen question identity: " + err.Error())
+						continue
+					}
+				}
+			}
 			w.decisionID = d.DecisionID
 			if w.agyIdentity != "" {
-				if err := store.BindScreenQuestion(d.DecisionID, fmtPaneID(pid), w.agyIdentity); err != nil {
-					s.app.SetConfigWarning("screen question identity: " + err.Error())
-				}
 				s.updateScreenPrompt(w)
 			}
 			return true
 		}
 	}
 	return false
+}
+
+func watchDisplayOptions(w *screenPromptWatch) []api.DecisionOption {
+	if w == nil || w.displayParams == nil {
+		return nil
+	}
+	return w.displayParams.Options
 }
 
 func (s *Server) reconcileCodexScreenPrompt(pid int, w *screenPromptWatch, found bool) bool {

@@ -58,19 +58,21 @@ type agyMailPaneState struct {
 	// Unverified visual frame seen while an earlier conversation A is already
 	// recorded in this episode (e.g. SessionRecord lag for conversation B):
 	// pins the earliest capture time t1 so later B promotion never drifts to t3 (P1-A / P1-1).
-	pendingVisual          agyVisualPrompt
-	pendingVisualFirstAt   time.Time
-	recRunning             bool
-	recHasPending          bool
-	recPendingLines        []string
-	recPendingMatchable    bool
-	recPendingVisual       agyVisualPrompt
-	recPendingStrongVisual agyVisualPrompt
-	recPendingEpisode      uint64
-	recPendingFirstAt      time.Time
-	recPendingObservedAt   time.Time
-	recPendingRev          uint64
-	recPendingSess         string
+	pendingVisual           agyVisualPrompt
+	pendingVisualFirstAt    time.Time
+	recRunning              bool
+	recHasPending           bool
+	recPendingLines         []string
+	recPendingMatchable     bool
+	recPendingVisual        agyVisualPrompt
+	recPendingStrongVisual  agyVisualPrompt
+	recPendingStrongLines   []string
+	recPendingEpisode       uint64
+	recPendingFirstAt       time.Time
+	recPendingFirstAtPinned bool
+	recPendingObservedAt    time.Time
+	recPendingRev           uint64
+	recPendingSess          string
 }
 
 func (s *Server) mailAgyState(pid int) *agyMailPaneState {
@@ -445,13 +447,80 @@ func agyHistoryHasContiguousPriorOption(screenLines, expandedLines []string, fir
 	return false
 }
 
+// extractVisibleAgyLiveState reads ONLY visible screenLines to recover live
+// cursor position (0-based, or -1 if off-screen), whether an option row exists
+// on screen, and live Write-in editor text — never trusting history rows for
+// cursor or editor contents (R16 P2-1).
+func extractVisibleAgyLiveState(screenLines []string, totalItems int, wantEditor bool) (cursor int, textVal string, ok bool) {
+	cursor = -1
+	selected := 0
+	optRows := 0
+	limit := len(screenLines)
+	if wantEditor {
+		footerIdx := -1
+		for i := len(screenLines) - 1; i >= 0; i-- {
+			t := strings.TrimSpace(screenLines[i])
+			if (t == "enter Submit · esc Back" || t == "enter Submit All · esc Back") && agyview.Tail(screenLines[i+1:]) {
+				footerIdx = i
+				break
+			}
+		}
+		if footerIdx < 0 {
+			return -1, "", false
+		}
+		yourAnswerIdx := -1
+		for i := footerIdx - 1; i >= 0; i-- {
+			if !strings.HasPrefix(screenLines[i], " ") && !strings.HasPrefix(screenLines[i], "\t") && strings.TrimSpace(screenLines[i]) == "Your answer:" {
+				yourAnswerIdx = i
+				break
+			}
+		}
+		if yourAnswerIdx < 0 {
+			return -1, "", false
+		}
+		var b strings.Builder
+		for _, line := range screenLines[yourAnswerIdx+1 : footerIdx] {
+			b.WriteString(strings.TrimSpace(line))
+			b.WriteByte('\n')
+		}
+		textVal = b.String()
+		limit = yourAnswerIdx
+	}
+	for _, line := range screenLines[:limit] {
+		row := agyview.OptionRow.FindStringSubmatch(line)
+		if row == nil {
+			continue
+		}
+		n, err := strconv.Atoi(row[2])
+		if err != nil || n < 1 || (totalItems > 0 && n > totalItems) {
+			continue
+		}
+		optRows++
+		if row[1] != "" {
+			selected++
+			cursor = n - 1
+		}
+	}
+	if selected > 1 {
+		return -1, "", false
+	}
+	if !wantEditor && optRows == 0 {
+		return -1, "", false
+	}
+	if wantEditor && cursor >= 0 && totalItems > 0 && cursor != totalItems-1 {
+		return -1, "", false
+	}
+	return cursor, textVal, true
+}
+
 // parseAgyPromptFromSnapshot is the shared agy prompt parser for decision
 // scanning (readScreenPromptObserved) and pre-write answer re-checks
 // (parseLiveAgyPromptForPane). Whenever visible screenLines are top-clipped
-// (empty body, leading options clipped, or 0-option Write-in), it recovers
-// continuous heading and regular options from sanitized expandedLines while
-// ALWAYS preserving live cursor, editor text, and transcript-only requirement
-// strictly from visible screenLines (P1-4 / P1-D / P1-E).
+// (empty body, leading options clipped, leading wrapped continuation line of
+// option 1, or 0-option Write-in), it recovers continuous heading and regular
+// options from sanitized expandedLines while ALWAYS preserving live cursor,
+// editor text, and transcript-only requirement strictly from visible
+// screenLines (P1-4 / P1-D / P1-E / R16 P2-1).
 func parseAgyPromptFromSnapshot(visible, screenLines, expandedLines []string) *screenprompt.Prompt {
 	footer := strings.ToLower(strings.Join(visible, " "))
 	hasFooter := strings.Contains(footer, "↑/↓ navigate") || strings.Contains(footer, "esc back")
@@ -462,7 +531,48 @@ func parseAgyPromptFromSnapshot(visible, screenLines, expandedLines []string) *s
 		current = screenprompt.ParseAgyTranscriptCandidate(screenLines)
 	}
 	if current == nil {
-		return nil
+		// R16 P2-1: when visible screenLines starts on a wrapped continuation
+		// line of a preceding option (e.g. "補足" / "    詳細説明" above "> 2. 保留"),
+		// visible-only parsing fails (optStart != 0), yet sanitized history
+		// recovers the contiguous option block. Apply live cursor/text strictly
+		// from visible screenLines and force AgyTranscriptOnly = true.
+		if !hasFooter || agyHistoryPrefixLen(screenLines, expandedLines) <= 0 {
+			return nil
+		}
+		sanitized := sanitizeAgyExpandedHistory(screenLines, expandedLines)
+		expanded := screenprompt.Parse("agy", sanitized)
+		if expanded != nil && expanded.AgyQuestion && !expanded.Truncated {
+			visCursor, visText, ok := extractVisibleAgyLiveState(screenLines, len(expanded.Items), expanded.TextOpen)
+			if !ok {
+				return nil
+			}
+			expanded.Cursor = visCursor
+			if expanded.TextOpen {
+				expanded.TextValue = visText
+			}
+			expanded.AgyTranscriptOnly = true
+			return expanded
+		}
+		// Without a full "Question X/Y:" header, never promote unanchored
+		// history prose into a heading: parse ONLY the contiguous option block.
+		optBlock, ok := trimAgyContiguousOptions(sanitized)
+		if !ok {
+			return nil
+		}
+		expanded = screenprompt.ParseAgyTranscriptCandidate(optBlock)
+		if expanded == nil || !expanded.AgyQuestion || len(expanded.Params.Options) == 0 {
+			return nil
+		}
+		visCursor, visText, ok := extractVisibleAgyLiveState(screenLines, len(expanded.Items), expanded.TextOpen)
+		if !ok {
+			return nil
+		}
+		expanded.Cursor = visCursor
+		if expanded.TextOpen {
+			expanded.TextValue = visText
+		}
+		expanded.AgyTranscriptOnly = true
+		return expanded
 	}
 	needsExpand := current.Truncated || current.AgyTranscriptOnly || current.AgyFirstOption > 1 ||
 		len(current.Params.Options) == 0
@@ -880,6 +990,7 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 	st.recMu.Lock()
 	var episode uint64
 	var firstAt time.Time
+	var firstAtPinned bool
 	if !st.screenAskActive {
 		st.screenAskActive = true
 		st.screenAskEpisode++
@@ -928,6 +1039,7 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 				}
 			}
 			firstAt = st.screenAskSessFirstAt
+			firstAtPinned = true
 		} else {
 			// No conversation has been confirmed in this episode yet:
 			// screenAskSess is an unverified hint, so allow lagged A -> B
@@ -947,16 +1059,20 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 		st.recMu.Unlock()
 		return
 	}
-	// Keep the strongest compatible signature (full header / more options) and
-	// earliest observation time t1 separate from the latest raw frame so a
-	// subsequent clipped Write-in never degrades a distinct B:33 signature (R15 P1-1).
+	// Keep the strongest compatible signature (and its source lines for
+	// transcript consistency, R16 P1-2) and earliest observation time t1
+	// separate from the latest raw frame so a subsequent clipped Write-in never
+	// degrades a distinct B:33 signature (R15 P1-1).
 	obsAt := capturedAt
 	strongVis := snapVisual
+	strongLines := snap
 	if st.recHasPending && st.recPendingEpisode == episode && st.recPendingStrongVisual.valid() &&
 		!agyVisualIsDistinct(st.recPendingStrongVisual, snapVisual) {
 		strongVis = st.recPendingStrongVisual
+		strongLines = st.recPendingStrongLines
 		if agyVisualMoreComplete(strongVis, snapVisual) {
 			strongVis = snapVisual
+			strongLines = snap
 		}
 		if !st.recPendingObservedAt.IsZero() && st.recPendingObservedAt.Before(obsAt) {
 			obsAt = st.recPendingObservedAt
@@ -966,8 +1082,10 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 	st.recPendingMatchable = snapMatchable
 	st.recPendingVisual = snapVisual
 	st.recPendingStrongVisual = strongVis
+	st.recPendingStrongLines = strongLines
 	st.recPendingEpisode = episode
 	st.recPendingFirstAt = firstAt
+	st.recPendingFirstAtPinned = firstAtPinned
 	st.recPendingObservedAt = obsAt
 	st.recPendingRev = capturedRev
 	st.recPendingSess = capturedSess
@@ -989,8 +1107,10 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			curLines := st.recPendingLines
 			curVisual := st.recPendingVisual
 			curStrongVisual := st.recPendingStrongVisual
+			curStrongLines := st.recPendingStrongLines
 			curEpisode := st.recPendingEpisode
 			curFirstAt := st.recPendingFirstAt
+			curFirstAtPinned := st.recPendingFirstAtPinned
 			curObservedAt := st.recPendingObservedAt
 			curRev := st.recPendingRev
 			curSess := st.recPendingSess
@@ -998,15 +1118,17 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			st.recPendingMatchable = false
 			st.recPendingVisual = agyVisualPrompt{}
 			st.recPendingStrongVisual = agyVisualPrompt{}
+			st.recPendingStrongLines = nil
 			st.recPendingEpisode = 0
 			st.recPendingFirstAt = time.Time{}
+			st.recPendingFirstAtPinned = false
 			st.recPendingObservedAt = time.Time{}
 			st.recPendingRev = 0
 			st.recPendingSess = ""
 			st.recHasPending = false
 			st.recMu.Unlock()
 
-			s.recordVisibleAgyAskFromLines(pid, pane, curLines, curVisual, curStrongVisual, curEpisode, curFirstAt, curObservedAt, curRev, curSess)
+			s.recordVisibleAgyAskFromLines(pid, pane, curLines, curVisual, curStrongVisual, curStrongLines, curEpisode, curFirstAt, curFirstAtPinned, curObservedAt, curRev, curSess)
 		}
 	}()
 }
@@ -1334,7 +1456,38 @@ func matchMultiSelectAgyBlock(lines []string, questions []session.AgyQuestion) b
 //   - Session check (P1-2(b)): only mismatches against capturedSess (if known)
 //     are rejected, never blocking a new conversation B's first question merely
 //     because lastSessionID was A.
-func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapLines []string, curVisual, curStrongVisual agyVisualPrompt, episode uint64, firstAt, observedAt time.Time, capturedRev uint64, capturedSess string) {
+func agyStringSlicesEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// agyPendingLinesMatchSameQuestion confirms that BOTH snapLines and the
+// stronger source lines that proved visual distinctness (curStrongLines) match
+// the EXACT same transcript question in questions (R16 P1-2).
+func agyPendingLinesMatchSameQuestion(snapLines, strongLines []string, questions []session.AgyQuestion) bool {
+	if len(strongLines) == 0 || agyStringSlicesEqual(snapLines, strongLines) {
+		return agyVisibleScreenMatchesPendingLines(snapLines, questions)
+	}
+	if !agyVisibleScreenMatchesPendingLines(snapLines, questions) || !agyVisibleScreenMatchesPendingLines(strongLines, questions) {
+		return false
+	}
+	for i := range questions {
+		qSlice := questions[i : i+1]
+		if agyVisibleScreenMatchesPendingLines(snapLines, qSlice) && agyVisibleScreenMatchesPendingLines(strongLines, qSlice) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapLines []string, curVisual, curStrongVisual agyVisualPrompt, curStrongLines []string, episode uint64, firstAt time.Time, firstAtPinned bool, observedAt time.Time, capturedRev uint64, capturedSess string) {
 	if pane == nil || pane.Snapshot().Dead || !agyLinesHaveAsk(snapLines) {
 		return
 	}
@@ -1386,19 +1539,22 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 		// If an earlier conversation A already committed in this episode before
 		// this queued B frame runs:
 		//   - reject lingering A frames (same rev or visually compatible, P1-2);
-		//   - for genuinely distinct B queued with ID=B before A committed,
-		//     switch the timestamp check to B's own carried-forward t1 rather
-		//     than A's earlier episode start time (R15 P2-1).
+		//   - ONLY when firstAt was borrowed from A's earlier episode start
+		//     (!firstAtPinned), switch the timestamp check to B's own
+		//     carried-forward t1 (R15 P2-1 / R16 P1-1 — never advance an already
+		//     pinned B firstAt on re-scan!).
 		st.recMu.Lock()
 		if st.recRecordedEpisode == episode && st.recRecordedSess != "" && st.recRecordedSess != sessionID {
 			if capturedRev == st.recRecordedRev || !agyVisualIsDistinct(st.recRecordedVisual, curStrongVisual) {
 				st.recMu.Unlock()
 				return
 			}
-			if st.pendingVisual.valid() && agyVisualCompatible(st.pendingVisual, curStrongVisual) && !st.pendingVisualFirstAt.IsZero() {
-				firstAt = st.pendingVisualFirstAt
-			} else if !observedAt.IsZero() && (firstAt.IsZero() || observedAt.After(firstAt)) {
-				firstAt = observedAt
+			if !firstAtPinned {
+				if st.pendingVisual.valid() && agyVisualCompatible(st.pendingVisual, curStrongVisual) && !st.pendingVisualFirstAt.IsZero() {
+					firstAt = st.pendingVisualFirstAt
+				} else if !observedAt.IsZero() && (firstAt.IsZero() || observedAt.After(firstAt)) {
+					firstAt = observedAt
+				}
 			}
 		}
 		st.recMu.Unlock()
@@ -1428,7 +1584,7 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 			}
 		}
 	}
-	if !agyVisibleScreenMatchesPendingLines(snapLines, questions) {
+	if !agyPendingLinesMatchSameQuestion(snapLines, curStrongLines, questions) {
 		return
 	}
 	if episode != 0 {

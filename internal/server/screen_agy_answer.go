@@ -195,7 +195,7 @@ func (s *Server) deliverAgyWriteIn(pid int, signature string, prompt *screenprom
 			if interrupted {
 				return fmt.Errorf("pane_user_active: external input interrupted delivery")
 			}
-			if !agyPromptMatchesView(prompt, fullOpts, signature, current, true) || !current.TextOpen {
+			if current == nil || (current.AgyTranscriptOnly && agyIdentity == "") || !agyPromptMatchesView(prompt, fullOpts, signature, current, true) || !current.TextOpen {
 				return fmt.Errorf("agy editor changed after paste")
 			}
 			if agyTextIdentity(current.TextValue) == agyTextIdentity(text) ||

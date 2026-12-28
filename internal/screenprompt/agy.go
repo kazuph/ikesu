@@ -355,13 +355,55 @@ func extractClippedAgyBody(lines []string) []string {
 	return trimmed[start:]
 }
 
+func agyComparableLabel(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
 func agyComparableBody(p *Prompt) string {
 	text := p.Params.Title
 	if text != "" && p.Params.Body != nil && questionHeading(*p.Params.Body) == text && len([]rune(*p.Params.Body)) > questionBodyThreshold {
 		text = *p.Params.Body
 	}
 	text = strings.TrimSpace(strings.TrimPrefix(text, TruncatedNotice))
-	return stableText(text)
+	return strings.Join(strings.Fields(text), " ")
+}
+
+// MatchesAgyExactView verifies that two agy prompts represent the exact same
+// question view — checking finality (Question / Total / editorSubmitAll),
+// Truncated, raw unstripped body text (preserving meaningful numbers like
+// "(5s)" vs "(30s)"), AllowText / MultiSelect / TextID, and option labels
+// verbatim rather than relying on the generic Signature() (R16 P1-4).
+func (p *Prompt) MatchesAgyExactView(current *Prompt) bool {
+	if p == nil || current == nil || !p.AgyQuestion || !current.AgyQuestion {
+		return false
+	}
+	if p.Params.AllowText != current.Params.AllowText ||
+		p.Params.MultiSelect != current.Params.MultiSelect ||
+		p.TextID != current.TextID ||
+		p.Question != current.Question ||
+		p.Total != current.Total ||
+		p.Truncated != current.Truncated {
+		return false
+	}
+	if p.TextOpen && current.TextOpen {
+		if p.editorSubmitAll != current.editorSubmitAll {
+			return false
+		}
+	} else if !p.TextOpen && current.TextOpen {
+		if current.editorSubmitAll && (p.Total == 0 || p.Question < p.Total) {
+			return false
+		}
+	}
+	if len(p.Params.Options) != len(current.Params.Options) {
+		return false
+	}
+	for i, o := range p.Params.Options {
+		co := current.Params.Options[i]
+		if o.ID != co.ID || agyComparableLabel(o.Label) != agyComparableLabel(co.Label) {
+			return false
+		}
+	}
+	return agyComparableBody(p) == agyComparableBody(current)
 }
 
 // MatchesClippedAgyEdit verifies that a newly opened/expanded Write-in editor view
@@ -382,7 +424,7 @@ func (p *Prompt) MatchesClippedAgyEdit(current *Prompt) bool {
 	}
 	for i, o := range p.Params.Options {
 		co := current.Params.Options[i]
-		if o.ID != co.ID || stableText(o.Label) != stableText(co.Label) {
+		if o.ID != co.ID || agyComparableLabel(o.Label) != agyComparableLabel(co.Label) {
 			return false
 		}
 	}
@@ -472,11 +514,11 @@ func (p *Prompt) MatchesTranscriptAgyEdit(current *Prompt) bool {
 	}
 	origByID := make(map[string]string, len(p.Params.Options))
 	for _, o := range p.Params.Options {
-		origByID[o.ID] = stableText(o.Label)
+		origByID[o.ID] = agyComparableLabel(o.Label)
 	}
 	for _, co := range current.Params.Options {
 		want, ok := origByID[co.ID]
-		if !ok || want != stableText(co.Label) {
+		if !ok || want != agyComparableLabel(co.Label) {
 			return false
 		}
 	}
@@ -502,6 +544,9 @@ func (p *Prompt) MatchesTranscriptAgyView(current *Prompt, fullOptions []api.Dec
 	if current.TextOpen && current.editorSubmitAll && p.Total > 1 && p.Question < p.Total {
 		return false
 	}
+	if !p.TextOpen && !current.TextOpen && p.Total > 0 && current.Total > 0 && p.Total != current.Total {
+		return false
+	}
 	if !p.Truncated && !current.Truncated && p.Total > 0 && current.Total > 0 && (p.Question != current.Question || p.Total != current.Total) {
 		return false
 	}
@@ -514,7 +559,7 @@ func (p *Prompt) MatchesTranscriptAgyView(current *Prompt, fullOptions []api.Dec
 	}
 	byID := make(map[string]string, len(source))
 	for _, o := range source {
-		byID[o.ID] = stableText(o.Label)
+		byID[o.ID] = agyComparableLabel(o.Label)
 	}
 	// Never let a 0-regular-option clipped view pass via an empty option loop
 	// when history cannot recover any regular options (Fail Closed, P1-4).
@@ -523,7 +568,7 @@ func (p *Prompt) MatchesTranscriptAgyView(current *Prompt, fullOptions []api.Dec
 	}
 	for _, co := range current.Params.Options {
 		want, ok := byID[co.ID]
-		if !ok || want != stableText(co.Label) {
+		if !ok || want != agyComparableLabel(co.Label) {
 			return false
 		}
 	}

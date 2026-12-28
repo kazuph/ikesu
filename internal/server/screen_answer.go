@@ -20,11 +20,14 @@ func agyPromptMatchesView(orig *screenprompt.Prompt, fullOpts []api.DecisionOpti
 	if current == nil {
 		return false
 	}
-	if current.Signature() == signature {
-		return true
+	if !current.AgyQuestion && (orig == nil || !orig.AgyQuestion) {
+		return current.Signature() == signature
 	}
 	if orig == nil {
 		return false
+	}
+	if orig.MatchesAgyExactView(current) {
+		return true
 	}
 	if editing && (orig.MatchesClippedAgyEdit(current) || orig.MatchesTranscriptAgyEdit(current)) {
 		return true
@@ -309,6 +312,10 @@ func (s *Server) screenInputOnce(pid int, signature, data string, verify bool, n
 			}
 			if w := s.screenPrompts.watches[pid]; w != nil && w.codexAnchorSession != "" && currentCodexSession(pane) != w.codexAnchorSession {
 				err = fmt.Errorf("Codex session changed during input delivery")
+				return
+			}
+			if p != nil && p.AgyQuestion && p.AgyTranscriptOnly && agyIdentity == "" {
+				err = fmt.Errorf("recorded agy question identity missing during input delivery")
 				return
 			}
 			if !agyPromptMatchesView(origPrompt, fullOpts, signature, p, editingAgy) {
