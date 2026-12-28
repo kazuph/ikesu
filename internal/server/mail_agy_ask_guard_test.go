@@ -2323,7 +2323,7 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 		defer s.sup.KillAll()
 
 		// Seed prior recorded episode from conversation A STILL active on the
-		// pane (no intermediate non-ask screen was observed before B appeared).
+		// pane (with A's own question text so B's question is visually distinct).
 		st := s.mailAgyState(1)
 		st.mu.Lock()
 		st.lastSessionID = sessionA
@@ -2334,10 +2334,12 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 		st.screenAskEpisode = 1
 		st.screenAskFirstAt = time.Now().Add(-time.Minute)
 		st.screenAskRev = p.OutputRevision()
+		st.screenAskVisual = "Question 1/1: 会話Aの旧質問\n1. はい\n2. いいえ\n3. Write-in..."
 		st.screenAskSess = sessionA
 		st.recRecordedEpisode = 1
 		st.recRecordedSess = sessionA
 		st.recRecordedRev = p.OutputRevision()
+		st.recRecordedVisual = st.screenAskVisual
 		st.recMu.Unlock()
 		st.mu.Unlock()
 
@@ -2408,9 +2410,21 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 			t.Fatal(err)
 		}
 
-		// Seed A recorded at current rev before B renders.
-		paintScreen(p, askScreen)
+		// Seed A recorded at current rev with A's own question text before B renders.
+		askScreenA := strings.Join([]string{
+			"────────────────────────────────────────",
+			"Question 1/1: 会話Aの確認質問",
+			"",
+			"> 1. はい",
+			"  2. いいえ",
+			"  3. Write-in...",
+			"",
+			"  ↑/↓ Navigate · enter Select · esc Skip",
+			"esc to cancel                         auto · Gemini Neon · high",
+		}, "\n")
+		paintScreen(p, askScreenA)
 		revA := p.OutputRevision()
+		visA := agyAskVisualSignature(p.DetectionScreenLines())
 		st := s.mailAgyState(1)
 		st.mu.Lock()
 		st.lastSessionID = sessionA
@@ -2421,14 +2435,16 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 		st.screenAskEpisode = 1
 		st.screenAskFirstAt = time.Now().Add(-time.Minute)
 		st.screenAskRev = revA
+		st.screenAskVisual = visA
 		st.screenAskSess = sessionA
 		st.recRecordedEpisode = 1
 		st.recRecordedSess = sessionA
 		st.recRecordedRev = revA
+		st.recRecordedVisual = visA
 		st.recMu.Unlock()
 		st.mu.Unlock()
 
-		// B renders (OutputRevision advances!).
+		// B renders a visually distinct question (OutputRevision advances!).
 		paintScreen(p, askScreen)
 		p.ReplayHistory("")
 		linesB1, capAtB1, revB1, ok := agyScreenHasAskLines(p)
@@ -2472,9 +2488,10 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 			t.Fatal("conversation B retry failed to record B:33 and open after Esc (R10 P1-4)")
 		}
 
-		// Sub-case (b): A recorded (even after A cursor redraw) -> screen DOES NOT
-		// redraw (OutputRevision unchanged) while SessionRecord + live FD switch
-		// to B with identical unrendered pending -> MUST NOT record B (0 bytes).
+		// Sub-case (b): A recorded -> screen stays on A's visual question (even
+		// after A cursor move OR OSC title bump advancing OutputRevision) while
+		// SessionRecord + live FD switch to B with identical unrendered pending
+		// -> MUST NOT record B (0 bytes).
 		sStale := newTestServer(t, "mail-p1-4-stale-frame")
 		sStale.mailCh = make(chan mailWrite, 4)
 		sStale.mailInFlight = map[int64]bool{}
@@ -2483,6 +2500,7 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 		defer sStale.sup.KillAll()
 		paintScreen(pStale, askScreen)
 		revStale0 := pStale.OutputRevision()
+		visStale0 := agyAskVisualSignature(pStale.DetectionScreenLines())
 		stS := sStale.mailAgyState(1)
 		stS.mu.Lock()
 		stS.lastSessionID = sessionA
@@ -2493,35 +2511,430 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 		stS.screenAskEpisode = 1
 		stS.screenAskFirstAt = time.Now().Add(-time.Minute)
 		stS.screenAskRev = revStale0
+		stS.screenAskVisual = visStale0
 		stS.screenAskSess = sessionA
 		stS.recRecordedEpisode = 1
 		stS.recRecordedSess = sessionA
 		stS.recRecordedRev = revStale0
+		stS.recRecordedVisual = visStale0
 		stS.recMu.Unlock()
 		stS.mu.Unlock()
-		// A redraws its own cursor once -> observeVisibleAgyAsk under sessionA
-		// advances recRecordedRev to the latest A frame!
-		paintScreen(pStale, askScreen)
-		pStale.ReplayHistory("")
-		linesA2, atA2, revA2, ok := agyScreenHasAskLines(pStale)
-		if !ok || revA2 == revStale0 {
-			t.Fatal("expected A redraw")
+		// OSC title update bumps OutputRevision WITHOUT changing visible text!
+		pStale.ReplayHistory("\x1b]0;osc-title-only\x07")
+		linesOSC, atOSC, revOSC, ok := agyScreenHasAskLines(pStale)
+		if !ok || revOSC == revStale0 {
+			t.Fatalf("expected rev bump on OSC: ok=%v rev0=%d revOSC=%d", ok, revStale0, revOSC)
 		}
-		sStale.observeVisibleAgyAsk(1, pStale, linesA2, atA2, revA2, sessionA)
-		waitRecIdle(t, sStale, 1)
-		// Now WITHOUT any redraw (rev == revA2), SessionRecord + FD point to B:
-		linesUnchanged, atUnchanged, revUnchanged, ok := agyScreenHasAskLines(pStale)
-		if !ok || revUnchanged != revA2 {
-			t.Fatalf("expected unchanged rev=%d, got %d", revA2, revUnchanged)
-		}
-		sStale.observeVisibleAgyAsk(1, pStale, linesUnchanged, atUnchanged, revUnchanged, sessionB)
+		sStale.observeVisibleAgyAsk(1, pStale, linesOSC, atOSC, revOSC, sessionB)
 		waitRecIdle(t, sStale, 1)
 		paintScreen(pStale, idleScreen)
 		if _, blocked := sStale.agyAskBlockingDeliveryBound(1, pStale, 0, nil, "", false); !blocked {
-			t.Fatal("lingering A frame with unchanged OutputRevision falsely recorded B's unrendered pending (R10 P1-4)")
+			t.Fatal("OSC-only OutputRevision bump on lingering A frame falsely recorded B's unrendered pending (R11 P1-3)")
 		}
 		if b, err := os.ReadFile(capStale); err != nil && !os.IsNotExist(err) || len(b) != 0 {
-			t.Fatalf("expected 0 PTY bytes on lingering A frame, got %q err=%v", b, err)
+			t.Fatalf("expected 0 PTY bytes on OSC-only lingering A frame, got %q err=%v", b, err)
+		}
+	})
+
+	// (3c) R11 P1-1: A recorded (episode 1) -> clear non-ask (noteAgyAskCleared)
+	// -> B:33 first observation at t1 fails FD lookup (episode 2) -> B:34
+	// appended at t2 -> B:33 re-read at t3 MUST NOT treat episode 1's A as a
+	// conversation switch or advance B's firstAt from t1 to t3; B:34 stays
+	// 0-byte blocked.
+	t.Run("p1_1_prior_episode_A_does_not_advance_new_episode_B_firstAt", func(t *testing.T) {
+		teststate.Lock(t)
+		home, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		sessionA := "daaaaaaa-3333-4444-8555-666666666681"
+		sessionB := "daaaaaaa-4444-4555-8666-777777777782"
+		t33 := time.Now().Add(-5 * time.Second)
+		writeServerAgyTranscript(t, home, sessionB, []string{
+			agyTranscriptAskJSONAt(t, 33, t33, []map[string]any{
+				{"question": "同文面の確認質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+			}),
+		})
+
+		s := newTestServer(t, "mail-r11-p1-1-prior-ep")
+		s.mailCh = make(chan mailWrite, 4)
+		s.mailInFlight = map[int64]bool{}
+		s.jobInFlight = map[string]bool{}
+		p, capPath := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessionB)
+		defer s.sup.KillAll()
+
+		// Seed episode 1 recorded for A, followed by clear non-ask (noteAgyAskCleared).
+		st := s.mailAgyState(1)
+		st.mu.Lock()
+		st.lastSessionID = sessionA
+		st.seenActiveKey = sessionA + ":9"
+		st.seenEpisode = 1
+		st.recMu.Lock()
+		st.screenAskActive = true
+		st.screenAskEpisode = 1
+		st.screenAskFirstAt = time.Now().Add(-time.Minute)
+		st.screenAskRev = p.OutputRevision()
+		st.screenAskSess = sessionA
+		st.recRecordedEpisode = 1
+		st.recRecordedSess = sessionA
+		st.recRecordedRev = p.OutputRevision()
+		st.recRecordedVisual = "Question 1/1: 会話Aの質問"
+		st.recMu.Unlock()
+		st.mu.Unlock()
+		s.noteAgyAskCleared(1)
+
+		// Temporarily hide lockB so B:33's first observation at t1 fails FD lookup.
+		lockB := filepath.Join(home, ".gemini", "antigravity-cli", "presence", sessionB+".lock")
+		stagingB := filepath.Join(home, ".gemini", "antigravity-cli", "staging-r11-"+sessionB+".lock")
+		if err := os.Rename(lockB, stagingB); err != nil {
+			t.Fatal(err)
+		}
+
+		paintScreen(p, askScreen)
+		p.ReplayHistory("")
+		lines1, t1, rev1, ok := agyScreenHasAskLines(p)
+		if !ok {
+			t.Fatal("expected B:33 ask lines")
+		}
+		s.observeVisibleAgyAsk(1, p, lines1, t1, rev1, sessionB)
+		waitRecIdle(t, s, 1)
+
+		// Append B:34 at t2 > t1 while B:33 stays on screen, and restore lockB.
+		time.Sleep(15 * time.Millisecond)
+		t2 := time.Now()
+		writeServerAgyTranscript(t, home, sessionB, []string{
+			agyTranscriptAskJSONAt(t, 33, t33, []map[string]any{
+				{"question": "同文面の確認質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+			}),
+			`{"step_index":33,"source":"USER","type":"GENERIC","status":"DONE","content":"cancelled"}`,
+			agyTranscriptAskJSONAt(t, 34, t2, []map[string]any{
+				{"question": "同文面の確認質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+			}),
+		})
+		if err := os.Rename(stagingB, lockB); err != nil {
+			t.Fatal(err)
+		}
+
+		// Re-read B:33 at t3 > t2: MUST keep episode 2's firstAt == t1 (NOT t3)
+		// and reject B:34!
+		time.Sleep(15 * time.Millisecond)
+		lines3, t3, rev3, ok := agyScreenHasAskLines(p)
+		if !ok {
+			t.Fatal("expected B:33 ask lines at t3")
+		}
+		s.observeVisibleAgyAsk(1, p, lines3, t3, rev3, sessionB)
+		waitRecIdle(t, s, 1)
+
+		st.recMu.Lock()
+		gotFirstAt := st.screenAskFirstAt
+		gotSessFirstAt := st.screenAskSessFirstAt
+		st.recMu.Unlock()
+		if !gotFirstAt.Equal(t1) || !gotSessFirstAt.IsZero() {
+			t.Fatalf("episode 2 drifted B firstAt from t1=%v: firstAt=%v sessFirstAt=%v (R11 P1-1)", t1, gotFirstAt, gotSessFirstAt)
+		}
+
+		paintScreen(p, idleScreen)
+		p.ReplayHistory("")
+		if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); !blocked {
+			t.Fatal("B:34 appended at t2 was falsely released by episode 1's recRecordedSess=A advancing firstAt to t3 (R11 P1-1)")
+		}
+		if b, err := os.ReadFile(capPath); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+			t.Fatalf("expected 0 PTY bytes on blocked B:34, got %q err=%v", b, err)
+		}
+	})
+
+	// (3d) R11 P1-3: A recorded -> B renders a distinct question (rev+1) ->
+	// scan observes B while async SessionRecord is STILL A -> SessionRecord
+	// later updates to B -> B MUST be recorded and open after Esc (the earlier
+	// stale-A scan must NOT have consumed B's rev/visual into A's record).
+	t.Run("p1_3_delayed_session_record_does_not_consume_real_B_redraw", func(t *testing.T) {
+		teststate.Lock(t)
+		home, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		sessionA := "daaaaaaa-3333-4444-8555-666666666691"
+		sessionB := "daaaaaaa-4444-4555-8666-777777777792"
+		t33 := time.Now().Add(-5 * time.Second)
+		writeServerAgyTranscript(t, home, sessionB, []string{
+			agyTranscriptAskJSONAt(t, 33, t33, []map[string]any{
+				{"question": "会話Bの新しい質問", "options": []string{"採用", "却下"}, "is_multi_select": false},
+			}),
+		})
+
+		s := newTestServer(t, "mail-r11-p1-3-delayed-rec")
+		s.mailCh = make(chan mailWrite, 4)
+		s.mailInFlight = map[int64]bool{}
+		s.jobInFlight = map[string]bool{}
+		p, _ := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessionB)
+		defer s.sup.KillAll()
+
+		askA := strings.Join([]string{
+			"────────────────────────────────────────",
+			"Question 1/1: 会話Aの旧質問",
+			"",
+			"> 1. はい",
+			"  2. いいえ",
+			"  3. Write-in...",
+			"",
+			"  ↑/↓ Navigate · enter Select · esc Skip",
+			"esc to cancel                         auto · Gemini Neon · high",
+		}, "\n")
+		askB := strings.Join([]string{
+			"────────────────────────────────────────",
+			"Question 1/1: 会話Bの新しい質問",
+			"",
+			"> 1. 採用",
+			"  2. 却下",
+			"  3. Write-in...",
+			"",
+			"  ↑/↓ Navigate · enter Select · esc Skip",
+			"esc to cancel                         auto · Gemini Neon · high",
+		}, "\n")
+
+		paintScreen(p, askA)
+		revA := p.OutputRevision()
+		visA := agyAskVisualSignature(p.DetectionScreenLines())
+		st := s.mailAgyState(1)
+		st.mu.Lock()
+		st.lastSessionID = sessionA
+		st.seenActiveKey = sessionA + ":9"
+		st.seenEpisode = 1
+		st.recMu.Lock()
+		st.screenAskActive = true
+		st.screenAskEpisode = 1
+		st.screenAskFirstAt = time.Now().Add(-time.Minute)
+		st.screenAskRev = revA
+		st.screenAskVisual = visA
+		st.screenAskSess = sessionA
+		st.recRecordedEpisode = 1
+		st.recRecordedSess = sessionA
+		st.recRecordedRev = revA
+		st.recRecordedVisual = visA
+		st.recMu.Unlock()
+		st.mu.Unlock()
+
+		// B renders its distinct question, advancing OutputRevision.
+		paintScreen(p, askB)
+		p.ReplayHistory("")
+		linesB, atB, revB, ok := agyScreenHasAskLines(p)
+		if !ok || revB == revA {
+			t.Fatalf("expected B redraw: ok=%v revA=%d revB=%d", ok, revA, revB)
+		}
+		// Scan runs BEFORE async SessionRecord updates (still reporting sessionA!).
+		s.observeVisibleAgyAsk(1, p, linesB, atB, revB, sessionA)
+		waitRecIdle(t, s, 1)
+
+		// Now SessionRecord catches up to sessionB and scan observes the SAME screen!
+		s.observeVisibleAgyAsk(1, p, linesB, time.Now(), revB, sessionB)
+		waitRecIdle(t, s, 1)
+
+		paintScreen(p, idleScreen)
+		p.ReplayHistory("")
+		if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); blocked {
+			t.Fatal("delayed SessionRecord=A scan consumed real B redraw and dropped B:33 (R11 P1-3)")
+		}
+	})
+
+	// (3e) R11 P1-4: multi-select 33 recorded -> 34 appended -> partial redraw
+	// showing spinner "⠋ Loading..." + Question 1/1 + checked options with
+	// Navigate footer missing MUST NOT clear episode; returning footer keeps
+	// episode/firstAt and rejects unrendered 34.
+	t.Run("p1_4_spinner_partial_redraw_with_ask_fragments_keeps_episode", func(t *testing.T) {
+		teststate.Lock(t)
+		home, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		sess := "daaaaaaa-6666-4777-8888-999999999914"
+		t33 := time.Now().Add(-5 * time.Second)
+		writeServerAgyTranscript(t, home, sess, []string{
+			agyTranscriptAskJSONAt(t, 33, t33, []map[string]any{
+				{"question": "対象を選択してください", "options": []string{"Web", "API"}, "is_multi_select": true},
+			}),
+		})
+		s := newTestServer(t, "mail-r11-p1-4-spinner")
+		s.mailCh = make(chan mailWrite, 4)
+		s.mailInFlight = map[int64]bool{}
+		s.jobInFlight = map[string]bool{}
+		p, capPath := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sess)
+		defer s.sup.KillAll()
+		s.app.SetReported(1, "agy", "idle")
+
+		multiFull := strings.Join([]string{
+			"────────────────────────────────────────",
+			"Question 1/1: 対象を選択してください",
+			"",
+			"> 1. [ ] Web",
+			"  2. [ ] API",
+			"",
+			"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+			"esc to cancel                         auto · Gemini Neon · high",
+		}, "\n")
+		paintScreen(p, multiFull)
+		lines1, at1, rev1, ok := agyScreenHasAskLines(p)
+		if !ok {
+			t.Fatal("expected multi-select ask")
+		}
+		s.observeVisibleAgyAsk(1, p, lines1, at1, rev1, sess)
+		waitRecIdle(t, s, 1)
+		st := s.mailAgyState(1)
+		st.recMu.Lock()
+		epBefore := st.screenAskEpisode
+		firstAtBefore := st.screenAskFirstAt
+		st.recMu.Unlock()
+
+		time.Sleep(15 * time.Millisecond)
+		t34 := time.Now()
+		writeServerAgyTranscript(t, home, sess, []string{
+			agyTranscriptAskJSONAt(t, 33, t33, []map[string]any{
+				{"question": "対象を選択してください", "options": []string{"Web", "API"}, "is_multi_select": true},
+			}),
+			`{"step_index":33,"source":"USER","type":"GENERIC","status":"DONE","content":"cancelled"}`,
+			agyTranscriptAskJSONAt(t, 34, t34, []map[string]any{
+				{"question": "対象を選択してください", "options": []string{"Web", "API"}, "is_multi_select": true},
+			}),
+		})
+
+		// Partial redraw: spinner + Question 1/1 + checked options, Navigate footer missing!
+		spinnerPartial := strings.Join([]string{
+			"⠋ Loading...",
+			"Question 1/1: 対象を選択してください",
+			"",
+			"> 1. [✓] Web",
+			"  2. [ ] API",
+			"esc to cancel                         auto · Gemini Neon · high",
+		}, "\n")
+		paintScreen(p, spinnerPartial)
+		if agyScreenLinesClearlyNonAsk(p.DetectionScreenLines()) {
+			t.Fatal("spinner partial redraw with Question 1/1 + checked options classified as clearly non-ask (R11 P1-4)")
+		}
+		_, _, _, _, _ = s.agyMailBlockedOnLoop(1, p)
+
+		// Footer returns -> MUST keep exact episode & firstAt and reject 34!
+		paintScreen(p, multiFull)
+		lines2, at2, rev2, ok := agyScreenHasAskLines(p)
+		if !ok {
+			t.Fatal("expected restored multi-select ask")
+		}
+		s.observeVisibleAgyAsk(1, p, lines2, at2, rev2, sess)
+		waitRecIdle(t, s, 1)
+		st.recMu.Lock()
+		epAfter := st.screenAskEpisode
+		firstAtAfter := st.screenAskFirstAt
+		st.recMu.Unlock()
+		if epAfter != epBefore || !firstAtAfter.Equal(firstAtBefore) {
+			t.Fatalf("spinner partial redraw advanced episode/firstAt (R11 P1-4): ep %d->%d firstAt %v->%v", epBefore, epAfter, firstAtBefore, firstAtAfter)
+		}
+
+		paintScreen(p, idleScreen)
+		p.ReplayHistory("")
+		if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); !blocked {
+			t.Fatal("unrendered multi-select step 34 was falsely released after spinner partial redraw (R11 P1-4)")
+		}
+		if b, err := os.ReadFile(capPath); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+			t.Fatalf("expected 0 PTY bytes, got %q err=%v", b, err)
+		}
+	})
+
+	// (3f) R11 P1-5:
+	//   (a) Normal screen opens Write-in where visible viewport holds ONLY
+	//       "Your answer:" + input + "enter Submit · esc Back" + status while
+	//       immediate scrollback history holds the continuous heading & options
+	//       ending in "> 3. Write-in..." -> agyScreenAskSnapshot selects
+	//       expandedLines so transcript matching succeeds and Esc opens delivery.
+	//   (b) Contrast: an older turn's question sits in scrollback separated by
+	//       another turn ("● Ran cmd" / prose) before the current options-less
+	//       Write-in -> agySelectAskLines MUST NOT borrow the older question.
+	t.Run("p1_5_writein_expanded_continuous_vs_unrelated_prior_turn", func(t *testing.T) {
+		teststate.Lock(t)
+		home, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		sess := "daaaaaaa-7777-4888-8999-aaaaaaaaaa15"
+		t33 := time.Now().Add(-5 * time.Second)
+		writeServerAgyTranscript(t, home, sess, []string{
+			agyTranscriptAskJSONAt(t, 33, t33, []map[string]any{
+				{"question": "履歴連続Write-inの質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+			}),
+		})
+
+		s := newTestServer(t, "mail-r11-p1-5-writein")
+		s.mailCh = make(chan mailWrite, 4)
+		s.mailInFlight = map[int64]bool{}
+		s.jobInFlight = map[string]bool{}
+		// 5-row narrow viewport so options scroll directly into scrollback while
+		// visible rows show ONLY "Your answer:" + 2 input lines + footer + status
+		// (and 4-line idleScreen still fits cleanly after Esc).
+		p, _ := spawnAgyMailTestPaneWithPresence(t, s, 5, home, sess)
+		defer s.sup.KillAll()
+
+		continuousWriteIn := strings.Join([]string{
+			"Question",
+			"────────────────────────────────────────",
+			"Question 1/1: 履歴連続Write-inの質問",
+			"",
+			"  1. はい",
+			"  2. いいえ",
+			"> 3. Write-in...",
+			"",
+			"Your answer:",
+			"テスト入力1行目",
+			"テスト入力2行目",
+			"enter Submit · esc Back",
+			"esc to cancel                         auto · Gemini Neon · high",
+		}, "\n")
+		paintScreen(p, continuousWriteIn)
+		askLines, screenLines, capAt, capRev, hasAsk := agyScreenAskSnapshot(p)
+		if !hasAsk {
+			t.Fatal("expected hasAsk=true for continuous narrow Write-in")
+		}
+		if agyLinesCanMatchTranscript(screenLines) {
+			t.Fatalf("test setup expected options-less visible screenLines, got %q", screenLines)
+		}
+		if !agyLinesCanMatchTranscript(askLines) {
+			t.Fatalf("agyScreenAskSnapshot failed to recover continuous expandedLines (R11 P1-5): %q", askLines)
+		}
+		s.observeVisibleAgyAsk(1, p, askLines, capAt, capRev, sess)
+		waitRecIdle(t, s, 1)
+		paintScreen(p, idleScreen)
+		p.ReplayHistory("")
+		if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); blocked {
+			t.Fatal("continuous narrow Write-in failed to record step 33 and open after Esc (R11 P1-5)")
+		}
+
+		// Contrast (b): older question in scrollback separated by another turn
+		// MUST NOT be borrowed into the current options-less Write-in.
+		unrelatedExpanded := []string{
+			"Question",
+			"────────────────────────────────────────",
+			"Question 1/1: 過去ターンの質問",
+			"",
+			"  1. 古い案A",
+			"  2. 古い案B",
+			"> 3. Write-in...",
+			"",
+			"Your answer:",
+			"過去の回答",
+			"● Ran git status",
+			"別の出力行",
+			"Your answer:",
+			"今回の入力",
+			"enter Submit · esc Back",
+			"esc to cancel                         auto · Gemini Neon · high",
+		}
+		unrelatedScreen := unrelatedExpanded[12:]
+		selected, okSel := agySelectAskLines(unrelatedScreen, unrelatedExpanded)
+		if !okSel {
+			t.Fatal("expected mail blocking hasAsk=true on current Write-in")
+		}
+		if agyLinesCanMatchTranscript(selected) {
+			t.Fatalf("agySelectAskLines borrowed unrelated prior turn's question across turn boundary (R11 P1-5): %q", selected)
 		}
 	})
 

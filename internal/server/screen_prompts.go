@@ -116,10 +116,8 @@ func (s *Server) readScreenPromptObserved(pid int) (*screenprompt.Prompt, []stri
 	visible, screenLines, expandedLines, rev, capturedAt := p.ReadScreenPromptSnapshot()
 	var agyObsLines []string
 	if agent == "agy" {
-		if agyLinesHaveAsk(screenLines) {
-			agyObsLines = screenLines
-		} else if agyLinesHaveAsk(expandedLines) {
-			agyObsLines = expandedLines
+		if selected, ok := agySelectAskLines(screenLines, expandedLines); ok {
+			agyObsLines = selected
 		}
 	}
 	current := screenprompt.ParseWithTextID(agent, screenLines, textID)
@@ -453,6 +451,10 @@ func (h *screenPromptHub) scan(s *Server) {
 					delete(h.agyTranscripts, pid)
 				}
 				w = nil
+				if pane := s.sup.Get(pid); pane != nil && !pane.Snapshot().Dead && s.screenPromptAgent(pid, pane.Snapshot()) == "agy" &&
+					len(agyObsLines) == 0 && (p == nil || !p.AgyQuestion) && agyScreenLinesClearlyNonAsk(agyScreenLines) {
+					s.noteAgyAskCleared(pid)
+				}
 			} else {
 				wasMatched := w.lastMatched
 				w.lastMatched = true

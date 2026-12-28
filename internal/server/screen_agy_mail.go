@@ -43,11 +43,13 @@ type agyMailPaneState struct {
 	screenAskEpisode     uint64
 	screenAskFirstAt     time.Time
 	screenAskRev         uint64
+	screenAskVisual      string
 	screenAskSess        string
 	screenAskSessFirstAt time.Time
 	recRecordedEpisode   uint64
 	recRecordedSess      string
 	recRecordedRev       uint64
+	recRecordedVisual    string
 	recRunning           bool
 	recHasPending        bool
 	recPendingLines      []string
@@ -77,21 +79,106 @@ func (s *Server) deleteMailAgyCache(pid int) {
 	s.mailAgyMu.Unlock()
 }
 
-func agyLinesHaveAsk(lines []string) bool {
-	if agyview.HasCurrentFooter(lines) || screenprompt.Parse("agy", lines) != nil || screenprompt.ParseAgyTranscriptCandidate(lines) != nil {
-		return true
-	}
-	// Multi-select agy questions and narrow Write-in editors whose numbered
-	// options scrolled out of view still consume Enter if mail is typed into
-	// them and must not clear the active ask episode (P1-2).
+func agyLinesHaveMultiSelectFooter(lines []string) bool {
 	for i := len(lines) - 1; i >= 0; i-- {
 		t := strings.TrimSpace(lines[i])
-		if (strings.Contains(t, "↑/↓ Navigate") && strings.Contains(t, "Toggle") && strings.Contains(t, "esc Skip")) ||
-			((strings.Contains(t, "enter Submit") || strings.Contains(t, "enter Next")) && strings.Contains(t, "esc Back")) {
+		if strings.Contains(t, "↑/↓ Navigate") && strings.Contains(t, "Toggle") && strings.Contains(t, "esc Skip") {
 			return agyview.Tail(lines[i+1:])
 		}
 	}
 	return false
+}
+
+func agyLinesHaveWriteInFooter(lines []string) bool {
+	for i := len(lines) - 1; i >= 0; i-- {
+		t := strings.TrimSpace(lines[i])
+		if (strings.Contains(t, "enter Submit") || strings.Contains(t, "enter Next")) && strings.Contains(t, "esc Back") {
+			return agyview.Tail(lines[i+1:])
+		}
+	}
+	return false
+}
+
+// agyLinesCanMatchTranscript reports whether lines carry enough option/footer
+// structure for recordVisibleAgyAskFromLines to match against a pending
+// transcript question (unlike an options-less narrow Write-in footer).
+func agyLinesCanMatchTranscript(lines []string) bool {
+	if len(lines) == 0 {
+		return false
+	}
+	return screenprompt.Parse("agy", lines) != nil ||
+		screenprompt.ParseAgyTranscriptCandidate(lines) != nil ||
+		agyLinesHaveMultiSelectFooter(lines)
+}
+
+func agyLinesHaveAsk(lines []string) bool {
+	if agyview.HasCurrentFooter(lines) || agyLinesCanMatchTranscript(lines) {
+		return true
+	}
+	// Narrow Write-in editors whose numbered options scrolled out of view still
+	// consume Enter if mail is typed into them and must not clear the active
+	// ask episode (P1-2).
+	return agyLinesHaveWriteInFooter(lines)
+}
+
+// agyExpandedWriteInContinuous reports whether expandedLines recovers a
+// continuous Write-in option block immediately above the CURRENT "Your answer:"
+// input (closest to the active Write-in footer), rejecting any historical
+// question separated by another turn or unrelated output (P1-5).
+func agyExpandedWriteInContinuous(expandedLines []string) bool {
+	footerIdx := -1
+	for i := len(expandedLines) - 1; i >= 0; i-- {
+		t := strings.TrimSpace(expandedLines[i])
+		if (strings.Contains(t, "enter Submit") || strings.Contains(t, "enter Next")) && strings.Contains(t, "esc Back") {
+			if agyview.Tail(expandedLines[i+1:]) {
+				footerIdx = i
+			}
+			break
+		}
+	}
+	if footerIdx <= 0 {
+		return false
+	}
+	yaIdx := -1
+	for i := footerIdx - 1; i >= 0; i-- {
+		t := strings.TrimSpace(expandedLines[i])
+		if t == "Your answer:" {
+			yaIdx = i
+			break
+		}
+		if isMultiSelectBlockBoundary(t) {
+			return false
+		}
+	}
+	if yaIdx <= 0 {
+		return false
+	}
+	if _, _, _, ok := agyview.HasClippedWriteInOptionBlock(expandedLines[:yaIdx]); !ok {
+		return false
+	}
+	return screenprompt.Parse("agy", expandedLines) != nil || screenprompt.ParseAgyTranscriptCandidate(expandedLines) != nil
+}
+
+// agySelectAskLines separates mail blocking from transcript-matchable line
+// selection (P1-5): when screenLines is a narrow options-less Write-in screen
+// whose immediate history in expandedLines holds the continuous option block
+// directly above the current "Your answer:", it returns expandedLines for
+// recording; otherwise it prefers screenLines when screenLines already shows
+// an active ask without borrowing any older turn's question.
+func agySelectAskLines(screenLines, expandedLines []string) ([]string, bool) {
+	if agyLinesCanMatchTranscript(screenLines) {
+		return screenLines, true
+	}
+	if agyLinesHaveAsk(screenLines) {
+		if agyLinesHaveWriteInFooter(screenLines) && agyExpandedWriteInContinuous(expandedLines) {
+			return expandedLines, true
+		}
+		return screenLines, true
+	}
+	if agyLinesHaveAsk(expandedLines) {
+		return expandedLines, true
+	}
+	return nil, false
 }
 
 // agyScreenAskSnapshot captures screenLines, expandedLines, OutputRevision,
@@ -101,13 +188,8 @@ func agyScreenAskSnapshot(pane *runtime.Pane) (askLines, screenLines []string, c
 		return nil, nil, time.Time{}, 0, false
 	}
 	_, screenLines, expandedLines, rev, capturedAt := pane.ReadScreenPromptSnapshot()
-	if agyLinesHaveAsk(screenLines) {
-		return screenLines, screenLines, capturedAt, rev, true
-	}
-	if agyLinesHaveAsk(expandedLines) {
-		return expandedLines, screenLines, capturedAt, rev, true
-	}
-	return nil, screenLines, capturedAt, rev, false
+	askLines, hasAsk = agySelectAskLines(screenLines, expandedLines)
+	return askLines, screenLines, capturedAt, rev, hasAsk
 }
 
 // agyScreenHasAskLines captures the exact matching ask lines, pre-read
@@ -117,20 +199,84 @@ func agyScreenHasAskLines(pane *runtime.Pane) ([]string, time.Time, uint64, bool
 	return askLines, capturedAt, rev, ok
 }
 
+// agyLinesHaveAskFragment reports whether screenLines still contain structural
+// fragments of an agy ask prompt (heading, Write-in input, checked/cursor
+// option row, or partial footer) so a spinner during partial redraw never
+// clears the active ask episode (P1-4).
+func agyLinesHaveAskFragment(lines []string) bool {
+	for _, line := range lines {
+		t := strings.TrimSpace(line)
+		if t == "" {
+			continue
+		}
+		if strings.Contains(t, "Your answer:") ||
+			agyMultiHeaderRe.MatchString(t) ||
+			agyMultiCheckFirstRow.MatchString(line) ||
+			strings.Contains(t, "↑/↓ Navigate") ||
+			strings.Contains(t, "esc Skip") ||
+			strings.Contains(t, "esc Back") {
+			return true
+		}
+		if m := agyview.OptionRow.FindStringSubmatch(line); m != nil {
+			val := strings.TrimSpace(m[3])
+			if val == "Write-in..." || m[1] != "" || strings.HasPrefix(val, "[") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// agyAskVisualSignature normalizes the visible question/option text while
+// ignoring cursor movement, checkbox toggles, footers, status rows, and quota
+// counters so OSC/graphics-only output or cursor moves on conversation A's
+// lingering frame never masquerade as a newly rendered conversation B prompt
+// (P1-3).
+func agyAskVisualSignature(lines []string) string {
+	var out []string
+	for _, line := range lines {
+		t := strings.TrimSpace(line)
+		if t == "" {
+			continue
+		}
+		if strings.HasPrefix(t, "esc to cancel") ||
+			(strings.HasPrefix(t, "Press ") && strings.Contains(t, "to edit queued messages")) ||
+			strings.HasPrefix(t, "Gemini ") || strings.HasPrefix(t, "Claude/GPT ") ||
+			strings.HasPrefix(t, "Argon ") || t == "quota: --" ||
+			strings.Contains(t, "↑/↓ Navigate") ||
+			((strings.Contains(t, "enter Submit") || strings.Contains(t, "enter Next")) && strings.Contains(t, "esc Back")) {
+			continue
+		}
+		if idx, lbl, ok := parseMultiSelectOptionRow(line); ok {
+			out = append(out, fmt.Sprintf("%d. %s", idx, lbl))
+			continue
+		}
+		if m := agyview.OptionRow.FindStringSubmatch(line); m != nil {
+			out = append(out, fmt.Sprintf("%s. %s", m[2], stripMultiSelectCheckboxPrefix(m[3])))
+			continue
+		}
+		t = strings.TrimLeft(t, ">❯›▶▸ \t")
+		if t != "" {
+			out = append(out, t)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
 // agyScreenLinesClearlyNonAsk reports whether screenLines unambiguously show a
-// non-ask state (strict idle prompt or active working state without any ask /
-// Write-in footer), so partial redraws or Write-in frames never clear an
-// active ask episode (P1-2).
+// non-ask state (strict idle prompt, or active working state with NO remaining
+// ask structural fragments), so partial redraws or Write-in frames never clear
+// an active ask episode (P1-2 / P1-4).
 func agyScreenLinesClearlyNonAsk(screenLines []string) bool {
 	if len(screenLines) == 0 || agyLinesHaveAsk(screenLines) {
 		return false
 	}
 	screen := strings.Join(screenLines, "\n")
-	if strings.Contains(screen, "Your answer:") {
-		return false
-	}
 	if agyTextIsStrictlyIdle(screen) {
 		return true
+	}
+	if agyLinesHaveAskFragment(screenLines) {
+		return false
 	}
 	d := detect.Detect("agy", detect.Input{Screen: screen})
 	return d.State == detect.Working
@@ -228,23 +374,27 @@ func (s *Server) noteAgyAskCleared(pid int) {
 	}
 	st.recMu.Lock()
 	st.screenAskActive = false
+	st.screenAskSess = ""
 	st.screenAskSessFirstAt = time.Time{}
+	st.screenAskVisual = ""
 	st.recMu.Unlock()
 }
 
 // observeVisibleAgyAsk is the single entry point for recording visible agy ask
-// episodes across mail, decision scanning, and pre-write guards (P1-1..P1-4).
+// episodes across mail, decision scanning, and pre-write guards (P1-1..P1-5).
 // It acquires ONLY the lightweight memory-only recMu (zero I/O, never st.mu):
 //   - A new episode (episode++, firstAt=capturedAt) starts ONLY on a non-ask ->
-//     ask transition (!st.screenAskActive).
-//   - While st.screenAskActive stays true, viewport clipping, Write-in
-//     open/close, checkbox toggles, scrolling, cursor movement, and unrelated
-//     OSC output NEVER advance screenAskEpisode or screenAskFirstAt (P1-2).
-//   - Recorded completion is tracked by (recRecordedSess, recRecordedEpisode)
-//     so a failed first recording in a switched conversation B can still retry
-//     using B's fixed screenAskSessFirstAt (never advancing to time.Now()),
-//     while an unchanged OutputRevision (capturedRev == priorRev) refuses to
-//     misattribute A's lingering screen to B (P1-4).
+//     ask transition (!st.screenAskActive), never inheriting a prior episode's
+//     recRecordedSess (P1-1).
+//   - Already-recorded (episode, session) hits return without mutating
+//     recRecordedRev/recRecordedVisual so delayed async SessionRecord updates
+//     never consume a newly rendered conversation B prompt as A (P1-3).
+//   - Same-episode conversation switches require BOTH an OutputRevision advance
+//     AND a real visual question-text change (excluding OSC/graphics/cursor/
+//     checkbox/quota noise) so A's lingering frame cannot record B's unseen
+//     pending, while pinning B's firstAt for retries (P1-3 / P1-4).
+//   - A queued transcript-matchable snapshot is never overwritten by an
+//     options-less Write-in footer snapshot in the same episode/session (P1-5).
 func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []string, capturedAt time.Time, capturedRev uint64, capturedSess string) {
 	if pane == nil || pane.Snapshot().Dead || len(lines) == 0 || !agyLinesHaveAsk(lines) {
 		return
@@ -253,6 +403,7 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 		capturedAt = time.Now()
 	}
 	snap := append([]string(nil), lines...)
+	snapVisual := agyAskVisualSignature(snap)
 	st := s.mailAgyState(pid)
 	st.recMu.Lock()
 	var episode uint64
@@ -262,36 +413,35 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 		st.screenAskEpisode++
 		st.screenAskFirstAt = capturedAt
 		st.screenAskRev = capturedRev
+		st.screenAskVisual = snapVisual
 		st.screenAskSess = capturedSess
 		st.screenAskSessFirstAt = time.Time{}
 		episode = st.screenAskEpisode
 		firstAt = st.screenAskFirstAt
 	} else {
 		episode = st.screenAskEpisode
-		// Already recorded for this exact (episode, session): skip without
-		// starting another async recorder, while advancing recRecordedRev when
-		// the same session redraws its own ask (e.g. cursor movement) so a
-		// later session switch without redraw still sees a stale revision.
-		if st.recRecordedEpisode == episode && st.recRecordedSess != "" &&
-			(capturedSess == "" || st.recRecordedSess == capturedSess) {
-			if capturedSess == st.recRecordedSess && capturedRev > st.recRecordedRev {
-				st.recRecordedRev = capturedRev
-			}
+		sameEpisodeRecorded := st.recRecordedEpisode == episode && st.recRecordedSess != ""
+		// Already recorded for this exact (episode, session): return immediately
+		// without mutating recRecordedRev/recRecordedVisual (P1-3).
+		if sameEpisodeRecorded && (capturedSess == "" || st.recRecordedSess == capturedSess) {
 			st.recMu.Unlock()
 			return
 		}
-		priorSess := st.recRecordedSess
-		priorRev := st.recRecordedRev
-		if priorSess == "" {
-			priorSess = st.screenAskSess
-			priorRev = st.screenAskRev
+		priorSess := st.screenAskSess
+		priorRev := st.screenAskRev
+		priorVisual := st.screenAskVisual
+		if sameEpisodeRecorded {
+			priorSess = st.recRecordedSess
+			priorRev = st.recRecordedRev
+			priorVisual = st.recRecordedVisual
 		}
 		if capturedSess != "" && priorSess != "" && capturedSess != priorSess {
-			// Conversation switched without an intervening non-ask screen:
-			// require an actual screen redraw (capturedRev != priorRev) so
-			// conversation A's lingering frame cannot record B's unseen ask,
-			// and pin B's firstAt so retries never drift forward (P1-4).
-			if capturedRev == priorRev {
+			// Conversation switched within the same episode without an
+			// intervening non-ask screen: require BOTH an OutputRevision advance
+			// AND a visual question-text change so OSC/graphics/cursor-only
+			// changes on A's lingering frame never record B's unseen ask, and
+			// pin B's firstAt so retries never drift forward (P1-1 / P1-3).
+			if capturedRev == priorRev || (priorVisual != "" && snapVisual == priorVisual) {
 				st.recMu.Unlock()
 				return
 			}
@@ -304,14 +454,18 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			if st.screenAskSess == "" && capturedSess != "" {
 				st.screenAskSess = capturedSess
 			}
-			if capturedSess != "" && capturedSess == st.screenAskSess && capturedRev > st.screenAskRev {
-				st.screenAskRev = capturedRev
-			}
 			firstAt = st.screenAskFirstAt
 			if !st.screenAskSessFirstAt.IsZero() {
 				firstAt = st.screenAskSessFirstAt
 			}
 		}
+	}
+	// Preserve an already-queued transcript-matchable snapshot over an
+	// options-less Write-in footer frame in the same episode/session (P1-5).
+	if st.recHasPending && st.recPendingEpisode == episode && st.recPendingSess == capturedSess &&
+		agyLinesCanMatchTranscript(st.recPendingLines) && !agyLinesCanMatchTranscript(snap) {
+		st.recMu.Unlock()
+		return
 	}
 	st.recPendingLines = snap
 	st.recPendingEpisode = episode
@@ -703,11 +857,10 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 	if episode != 0 {
 		// Strict one-way lock order: st.mu -> st.recMu.
 		st.recMu.Lock()
-		if st.recRecordedEpisode != episode || st.recRecordedSess != sessionID || capturedRev > st.recRecordedRev {
-			st.recRecordedRev = capturedRev
-		}
 		st.recRecordedEpisode = episode
 		st.recRecordedSess = sessionID
+		st.recRecordedRev = capturedRev
+		st.recRecordedVisual = agyAskVisualSignature(snapLines)
 		if st.screenAskActive && st.screenAskEpisode == episode && st.screenAskSess == "" {
 			st.screenAskSess = sessionID
 		}

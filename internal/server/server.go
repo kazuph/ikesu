@@ -236,19 +236,23 @@ type Server struct {
 	// has not started (mailMu). mailHandedOff (under mailDelivery) marks that a
 	// committed live handoff gave them to the importer, which acknowledges
 	// them once they are written there; this server then never does.
-	mailUnacked       map[*unackedMailWrite]struct{}
-	mailHandedOff     bool
-	mailInFlight      map[int64]bool  // regular message ids staged for PTY write
-	jobInFlight       map[string]bool // job-mail batch keys staged for PTY write
-	mailDeferred      map[int]mailDeferredPane
-	mailDeferredSeq   uint64
-	mailEpoch         map[int]uint64 // per-pane delivery and inbox changes invalidate snapshots
-	mailSendPending   map[int64]*bool
-	mailAgyMu         sync.Mutex
-	mailAgyCaches     map[int]*agyMailPaneState // map guarded by mailAgyMu; each entry guarded by its own mu/recMu
-	shutdownAckMu     sync.Mutex
-	shutdownAckCtx    context.Context
-	shutdownAckCancel context.CancelFunc
+	mailUnacked               map[*unackedMailWrite]struct{}
+	mailHandedOff             bool
+	mailInFlight              map[int64]bool  // regular message ids staged for PTY write
+	jobInFlight               map[string]bool // job-mail batch keys staged for PTY write
+	mailDeferred              map[int]mailDeferredPane
+	mailDeferredSeq           uint64
+	mailEpoch                 map[int]uint64 // per-pane delivery and inbox changes invalidate snapshots
+	mailSendPending           map[int64]*bool
+	mailAgyMu                 sync.Mutex
+	mailAgyCaches             map[int]*agyMailPaneState // map guarded by mailAgyMu; each entry guarded by its own mu/recMu
+	shutdownAckMu             sync.Mutex
+	shutdownAckRootCtx        context.Context
+	shutdownAckCtx            context.Context
+	shutdownAckCancel         context.CancelFunc
+	shutdownAckDeadline       time.Time
+	shutdownAckDeadlineCancel context.CancelFunc
+	shutdownAckTimer          *time.Timer
 	// Test-only synchronization hooks (nil in production).
 	agySecondFDHook              func()
 	agyAfterSecondFDHook         func()
@@ -260,6 +264,7 @@ type Server struct {
 	mailDeliverBeforeCheck       func(context.Context, mailWrite) error
 	mailDeliverBeforeDBFailHook  func()
 	mailValidAfterCodexCheckHook func()
+	mailWorkerBeforeResultHook   func(mailWrite, bool, error)
 	mailWorkerAfterFinishHook    func(mailWrite, bool, error)
 
 	jobProcs jobProcsT // local job numbering and cancellation monitors
@@ -1027,10 +1032,17 @@ func (s *Server) cleanup() {
 	}
 }
 
-// beginNormalShutdown serializes the transition to closing==1 with mailDelivery
-// so no new PTY enqueue or Codex FailMessage DB update can slip past shutdown
-// while already-accepted mail acknowledgements continue cleanly (P2-1).
+// beginNormalShutdown arms the shared shutdown ACK deadline and publishes
+// closing==1 BEFORE acquiring mailDelivery.Lock() so any in-flight tick or
+// completeMailWrite waiting on a SQLite lock is interrupted within wait while
+// synchronizing against any active delivery critical section (P2-1).
 func (s *Server) beginNormalShutdown() {
+	s.beginNormalShutdownWithWait(mailAckShutdownWait)
+}
+
+func (s *Server) beginNormalShutdownWithWait(wait time.Duration) {
+	s.closing.CompareAndSwap(0, 1)
+	s.ensureShutdownAckDeadline(wait)
 	s.mailDelivery.Lock()
 	s.closing.CompareAndSwap(0, 1)
 	s.mailDelivery.Unlock()

@@ -443,8 +443,8 @@ func (p *Pane) flushPTYBatch(chunk []byte) {
 	clipboard := p.clipboard
 	p.clipboard = nil
 	p.scrollbarVisible = p.emu.ScrollbackLen() > 0
-	p.mu.Unlock()
 	p.revision.Add(1)
+	p.mu.Unlock()
 	p.markProcessOutput()
 	p.notifyChanged()
 	p.deliverClipboard(clipboard, false)

@@ -408,4 +408,137 @@ func TestShutdownRetriesFailedAckUntilRecoveryAndBoundsPersistentFailure(t *test
 			t.Fatalf("zero-budget shutdown unexpectedly wrote PTY bytes: %q err=%v", b, err)
 		}
 	})
+
+	// R11 P2-1: when mailWorker's tick is ALREADY holding mailDelivery.Lock()
+	// retrying 2 failed ACKs against a real SQLite BEGIN IMMEDIATE lock BEFORE
+	// shutdown begins, measuring from beginNormalShutdownWithWait(shortWait)
+	// through closeStoreAfterMailAcks(shortWait) MUST complete within the single
+	// shared budget (never stalling 2 * 5s at beginNormalShutdown) and recover
+	// both IDs to delivered when the lock releases in time.
+	t.Run("tick_in_flight_under_real_lock_bounded_from_beginNormalShutdown", func(t *testing.T) {
+		s, store, capPath := spawnCaptureServer(t, "mail-ack-tick-begin-bound-p2-1")
+		pane := s.sup.Get(1)
+		gen := s.app.State().PaneGeneration(1)
+		m1, err := store.InsertPaneMessage("room", "", "sender", "p1", "tick-locked-1", nil, false, gen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m2, err := store.InsertPaneMessage("room", "", "sender", "p1", "tick-locked-2", nil, false, gen)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		blocker, err := sqlite3.OpenFlags(dispatch.DBPath(s.session), sqlite3.OPEN_READWRITE|sqlite3.OPEN_URI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			_ = blocker.Exec("ROLLBACK")
+			_ = blocker.Close()
+		}()
+		if err := blocker.Exec("BEGIN IMMEDIATE"); err != nil {
+			t.Fatalf("BEGIN IMMEDIATE: %v", err)
+		}
+
+		s.mailDelivery.Lock()
+		s.mailInFlight[m1.ID] = true
+		s.mailInFlight[m2.ID] = true
+		s.mailAwaitingAck = append(s.mailAwaitingAck,
+			mailWrite{pane: 1, owner: pane, msgID: m1.ID},
+			mailWrite{pane: 1, owner: pane, msgID: m2.ID},
+		)
+		s.mailDelivery.Unlock()
+
+		workerDone := make(chan struct{})
+		go func() { s.mailWorker(); close(workerDone) }()
+
+		// Wait until mailWorker's tick has ACTUALLY acquired mailDelivery.Lock()
+		// and entered the SQLite BEGIN IMMEDIATE busy wait.
+		waitPromptCondition(t, func() bool {
+			if s.mailDelivery.TryLock() {
+				s.mailDelivery.Unlock()
+				return false
+			}
+			return true
+		})
+
+		// Measure strictly from beginNormalShutdownWithWait through closeStoreAfterMailAcks.
+		start := time.Now()
+		s.beginNormalShutdownWithWait(250 * time.Millisecond)
+		close(s.mailCh)
+		<-workerDone
+		s.closeStoreAfterMailAcks(250 * time.Millisecond)
+		elapsed := time.Since(start)
+		if elapsed > 900*time.Millisecond {
+			t.Fatalf("normal shutdown from beginNormalShutdown exceeded shared 250ms budget under in-flight tick lock: %v (R11 P2-1)", elapsed)
+		}
+		if b, err := os.ReadFile(capPath); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+			t.Fatalf("bounded beginNormalShutdown unexpectedly wrote PTY bytes: %q err=%v", b, err)
+		}
+	})
+
+	t.Run("tick_in_flight_under_real_lock_recovers_from_beginNormalShutdown", func(t *testing.T) {
+		s, store, capPath := spawnCaptureServer(t, "mail-ack-tick-begin-recover-p2-1")
+		pane := s.sup.Get(1)
+		gen := s.app.State().PaneGeneration(1)
+		m1, err := store.InsertPaneMessage("room", "", "sender", "p1", "tick-ok-1", nil, false, gen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m2, err := store.InsertPaneMessage("room", "", "sender", "p1", "tick-ok-2", nil, false, gen)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		blocker, err := sqlite3.OpenFlags(dispatch.DBPath(s.session), sqlite3.OPEN_READWRITE|sqlite3.OPEN_URI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer blocker.Close()
+		if err := blocker.Exec("BEGIN IMMEDIATE"); err != nil {
+			t.Fatalf("BEGIN IMMEDIATE: %v", err)
+		}
+
+		s.mailDelivery.Lock()
+		s.mailInFlight[m1.ID] = true
+		s.mailInFlight[m2.ID] = true
+		s.mailAwaitingAck = append(s.mailAwaitingAck,
+			mailWrite{pane: 1, owner: pane, msgID: m1.ID},
+			mailWrite{pane: 1, owner: pane, msgID: m2.ID},
+		)
+		s.mailDelivery.Unlock()
+
+		workerDone := make(chan struct{})
+		go func() { s.mailWorker(); close(workerDone) }()
+
+		waitPromptCondition(t, func() bool {
+			if s.mailDelivery.TryLock() {
+				s.mailDelivery.Unlock()
+				return false
+			}
+			return true
+		})
+
+		done := make(chan struct{})
+		go func() {
+			s.beginNormalShutdownWithWait(2 * time.Second)
+			close(s.mailCh)
+			<-workerDone
+			s.closeStoreAfterMailAcks(2 * time.Second)
+			close(done)
+		}()
+		time.Sleep(150 * time.Millisecond)
+		if err := blocker.Exec("ROLLBACK"); err != nil {
+			t.Fatalf("ROLLBACK: %v", err)
+		}
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("normal shutdown hung after SQLite lock released during in-flight tick")
+		}
+		if b, err := os.ReadFile(capPath); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+			t.Fatalf("tick recovery shutdown unexpectedly wrote PTY bytes: %q err=%v", b, err)
+		}
+		assertDeliveredIDs(t, dispatch.DBPath(s.session), "room", m1.ID, m2.ID)
+	})
 }

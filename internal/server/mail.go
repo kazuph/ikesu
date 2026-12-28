@@ -185,6 +185,9 @@ func (s *Server) mailWorker() {
 					err = nil
 				}
 			}
+			if hook := s.mailWorkerBeforeResultHook; hook != nil {
+				hook(w, written, err)
+			}
 			select {
 			case results <- mailDeliverResult{pane: pid, w: w, written: written, err: err}:
 			case <-drainDone:
@@ -268,7 +271,9 @@ func (s *Server) mailWorker() {
 			if s.closing.Load() != 0 {
 				continue
 			}
-			s.mailDelivery.Lock()
+			if !s.mailDelivery.TryLock() {
+				continue
+			}
 			if s.closing.Load() != 0 {
 				s.mailDelivery.Unlock()
 				continue
@@ -799,54 +804,78 @@ func (s *Server) completeMailWrite(w mailWrite, err error, u *unackedMailWrite) 
 // mailAckShutdownWait bounds how long shutdown waits for acknowledgements.
 // The panes are killed first, so every waiter already has its result; the
 // bound only guards a database that stopped answering.
-const mailAckShutdownWait = 5 * time.Second
+var mailAckShutdownWait = 5 * time.Second
 
 // ackContext returns the shared cancellable context used by mail ACK DB writes
-// so closeStoreAfterMailAcks can enforce one common deadline across both
-// already-running completeMailWrite calls and retry loops (P2-1).
+// so beginNormalShutdown and closeStoreAfterMailAcks enforce one common
+// deadline across already-running tick/completeMailWrite calls and retries (P2-1).
 func (s *Server) ackContext() context.Context {
 	s.shutdownAckMu.Lock()
 	defer s.shutdownAckMu.Unlock()
-	if s.shutdownAckCtx == nil {
-		s.shutdownAckCtx, s.shutdownAckCancel = context.WithCancel(context.Background())
+	if s.shutdownAckRootCtx == nil {
+		s.shutdownAckRootCtx, s.shutdownAckCancel = context.WithCancel(context.Background())
+		s.shutdownAckCtx = s.shutdownAckRootCtx
 	}
 	return s.shutdownAckCtx
 }
 
-func (s *Server) beginShutdownAckDeadline(deadline time.Time) (context.Context, func()) {
+func (s *Server) ensureShutdownAckDeadline(wait time.Duration) (context.Context, time.Time) {
 	s.shutdownAckMu.Lock()
-	if s.shutdownAckCtx == nil {
-		s.shutdownAckCtx, s.shutdownAckCancel = context.WithCancel(context.Background())
+	defer s.shutdownAckMu.Unlock()
+	if s.shutdownAckRootCtx == nil {
+		s.shutdownAckRootCtx, s.shutdownAckCancel = context.WithCancel(context.Background())
+		s.shutdownAckCtx = s.shutdownAckRootCtx
 	}
-	rootCancel := s.shutdownAckCancel
-	baseCtx := s.shutdownAckCtx
-	ctx, cancel := context.WithDeadline(baseCtx, deadline)
-	s.shutdownAckCtx = ctx
-	s.shutdownAckMu.Unlock()
-
-	var timer *time.Timer
-	if wait := time.Until(deadline); wait <= 0 {
-		rootCancel()
-	} else {
-		timer = time.AfterFunc(wait, rootCancel)
-	}
-	return ctx, func() {
-		if timer != nil {
-			timer.Stop()
+	candidate := time.Now().Add(wait)
+	if s.shutdownAckDeadline.IsZero() || candidate.Before(s.shutdownAckDeadline) {
+		s.shutdownAckDeadline = candidate
+		if s.shutdownAckTimer != nil {
+			s.shutdownAckTimer.Stop()
+			s.shutdownAckTimer = nil
 		}
-		cancel()
+		prevCancel := s.shutdownAckDeadlineCancel
+		rootCancel := s.shutdownAckCancel
+		ctx, cancel := context.WithDeadline(s.shutdownAckRootCtx, candidate)
+		s.shutdownAckCtx = ctx
+		s.shutdownAckDeadlineCancel = cancel
+		if prevCancel != nil {
+			prevCancel()
+		}
+		if rem := time.Until(candidate); rem <= 0 {
+			rootCancel()
+		} else {
+			s.shutdownAckTimer = time.AfterFunc(rem, rootCancel)
+		}
+	}
+	return s.shutdownAckCtx, s.shutdownAckDeadline
+}
+
+func (s *Server) stopShutdownAckDeadline() {
+	s.shutdownAckMu.Lock()
+	timer := s.shutdownAckTimer
+	s.shutdownAckTimer = nil
+	dlCancel := s.shutdownAckDeadlineCancel
+	s.shutdownAckDeadlineCancel = nil
+	rootCancel := s.shutdownAckCancel
+	s.shutdownAckMu.Unlock()
+	if timer != nil {
+		timer.Stop()
+	}
+	if dlCancel != nil {
+		dlCancel()
+	}
+	if rootCancel != nil {
 		rootCancel()
 	}
 }
 
 // closeStoreAfterMailAcks closes the store once every write the PTY writers
 // finished is acknowledged (and any temporarily failed ACKs in mailAwaitingAck
-// have been retried within wait on normal shutdown, P2-1), so the next server
-// does not deliver it again.
+// have been retried within the shared shutdown budget, P2-1), so the next
+// server does not deliver it again.
 func (s *Server) closeStoreAfterMailAcks(wait time.Duration) {
-	deadline := time.Now().Add(wait)
-	ackCtx, cleanup := s.beginShutdownAckDeadline(deadline)
-	defer cleanup()
+	ackCtx, deadline := s.ensureShutdownAckDeadline(wait)
+	defer s.stopShutdownAckDeadline()
 
 	acked := make(chan struct{})
 	go func() { s.mailAckWG.Wait(); close(acked) }()
@@ -868,12 +897,7 @@ func (s *Server) closeStoreAfterMailAcks(wait time.Duration) {
 func (s *Server) retryPendingAcksUntil(ctx context.Context, deadline time.Time) {
 	for {
 		if ctx.Err() != nil || !time.Now().Before(deadline) {
-			s.mailDelivery.Lock()
-			remaining := len(s.mailAwaitingAck)
-			s.mailDelivery.Unlock()
-			if remaining > 0 {
-				fmt.Fprintf(os.Stderr, "ikesu mail acknowledgement: shutdown closed store with %d unacknowledged write(s): %v\n", remaining, context.DeadlineExceeded)
-			}
+			fmt.Fprintf(os.Stderr, "ikesu mail acknowledgement: shutdown closed store before retrying pending acknowledgements: %v\n", context.DeadlineExceeded)
 			return
 		}
 		s.mailDelivery.Lock()
