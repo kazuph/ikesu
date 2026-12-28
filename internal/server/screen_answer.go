@@ -42,6 +42,43 @@ func agyPromptMatchesViewBound(orig *screenprompt.Prompt, fullOpts []api.Decisio
 	return orig.MatchesTranscriptAgyView(current, fullOpts)
 }
 
+// agyWatchMatchesCurrent reports whether current still represents the same agy
+// question as watch w across acceptance, periodic scan, UserActive recovery,
+// and write paths (R19 P2-B). For transcript-bound watches (w.agyIdentity != ""),
+// a header-clipped shrunk view whose Title gained TruncatedNotice (changing only
+// the generic Signature()) is still accepted when agyPromptMatchesViewBound
+// confirms finality, body suffix, and visible options. Unbound watches
+// (w.agyIdentity == "") continue to require an exact Signature() match.
+func agyWatchMatchesCurrent(w *screenPromptWatch, current *screenprompt.Prompt) bool {
+	if w == nil || w.prompt == nil || !w.prompt.AgyQuestion || current == nil || !current.AgyQuestion {
+		return false
+	}
+	bound := w.agyIdentity != ""
+	if !agyPromptMatchesViewBound(w.prompt, watchDisplayOptions(w), w.signature, current, current.TextOpen, bound) {
+		return false
+	}
+	if current.Signature() == w.signature {
+		return true
+	}
+	return bound && (w.prompt.Truncated || current.Truncated)
+}
+
+// shouldUpdateAgyWatchPrompt preserves an agy watch's stronger baseline prompt
+// against temporary Write-in editor views (R18 P1-1) and header-clipped shrunk
+// views (R19 P2-B).
+func shouldUpdateAgyWatchPrompt(orig, cur *screenprompt.Prompt) bool {
+	if orig == nil || !orig.AgyQuestion {
+		return true
+	}
+	if !orig.TextOpen && cur.TextOpen {
+		return false
+	}
+	if !orig.Truncated && cur.Truncated {
+		return false
+	}
+	return true
+}
+
 // A positive pane ID with no watch selects durable mail instead of screen input.
 // Decide from one snapshot so the original cannot be cancelled between reads.
 func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams) (*screenPromptWatch, int, error) {
@@ -138,15 +175,16 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 	if ok && w != nil && w.decisionID == d.DecisionID && w.waitAskRedraw(current, damaged, time.Now()) {
 		return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "質問を再確認しています。少し待ってからもう一度送ってください"}
 	}
+	isAgyWatch := w != nil && w.prompt != nil && w.prompt.AgyQuestion
+	agyMatched := isAgyWatch && agyWatchMatchesCurrent(w, current)
 	if ok && w != nil && w.decisionID == d.DecisionID && s.cfg.ScreenPrompts() && s.sup.Get(pid) != nil && !s.sup.Get(pid).Snapshot().Dead &&
-		w.prompt != nil && w.prompt.AgyQuestion && current != nil &&
-		!agyPromptMatchesViewBound(w.prompt, watchDisplayOptions(w), w.signature, current, current.TextOpen, w.agyIdentity != "") {
+		isAgyWatch && current != nil && !agyMatched {
 		// One-off agy view mismatch must NOT cancel the pending DB decision
 		// immediately; let normal consecutive scans decide cancellation so
 		// returning to the original screen can still answer (R17 P1-A / R18 P2-1).
 		return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "screen prompt no longer matches this decision"}
 	}
-	if !ok || w == nil || w.decisionID != d.DecisionID || !s.cfg.ScreenPrompts() || current != nil && current.Signature() != w.signature || current == nil && (!w.lastMatched || !damaged || w.freeTextAsk()) || s.sup.Get(pid) == nil || s.sup.Get(pid).Snapshot().Dead {
+	if !ok || w == nil || w.decisionID != d.DecisionID || !s.cfg.ScreenPrompts() || current != nil && !agyMatched && current.Signature() != w.signature || current == nil && (!w.lastMatched || !damaged || w.freeTextAsk()) || s.sup.Get(pid) == nil || s.sup.Get(pid).Snapshot().Dead {
 		if w == nil {
 			w = &screenPromptWatch{decisionID: d.DecisionID}
 		}
@@ -155,7 +193,7 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 		}
 		return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "screen prompt no longer matches this decision"}
 	}
-	if current != nil && (w.prompt == nil || !w.prompt.AgyQuestion || w.prompt.TextOpen || !current.TextOpen) {
+	if current != nil && shouldUpdateAgyWatchPrompt(w.prompt, current) {
 		w.prompt = current
 	}
 	if d.ExpiresUnixMS != nil && w.prompt.Params.Origin != nil && w.prompt.Params.Origin.Tool != "" {
@@ -201,7 +239,7 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 	if w.prompt.AgyQuestion && p.Text != nil && (strings.TrimSpace(*p.Text) == "" || strings.IndexFunc(*p.Text, func(r rune) bool { return unicode.IsControl(r) && r != '\n' }) >= 0 || answer.OptionID != nil) {
 		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "agy write-in requires safe nonempty text without an option"}
 	}
-	if w.prompt.AgyQuestion && w.prompt.TextOpen {
+	if w.prompt.AgyQuestion && liveOpen {
 		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "agy editor is already open"}
 	}
 	if p.Text != nil && w.prompt.TextID == "" && !(w.prompt.Params.Origin != nil && w.prompt.Params.Origin.Tool != "") {

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/kazuph/ikesu/internal/runtime"
+	"github.com/kazuph/ikesu/internal/screenprompt"
 	"github.com/kazuph/ikesu/internal/session"
 	"github.com/kazuph/ikesu/internal/teststate"
 	"github.com/kazuph/ikesu/internal/tui"
@@ -4677,8 +4679,8 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 			contLine string
 			opt1Text string
 		}{
-			{name: "col0_continuation", contLine: "補足", opt1Text: "案A補足"},
-			{name: "indented_continuation", contLine: "    詳細説明", opt1Text: "案A詳細説明"},
+			{name: "col0_continuation", contLine: "補足", opt1Text: "案A 補足"},
+			{name: "indented_continuation", contLine: "    詳細説明", opt1Text: "案A 詳細説明"},
 		} {
 			// R16 P2-1: test BOTH visible cut boundaries — expanded[2:] (visible
 			// starts on "> 2. 保留") AND expanded[1:] (visible starts on the wrapped
@@ -4716,7 +4718,7 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 					}
 
 					gotPrompt := parseAgyPromptFromSnapshot(visible, visible, expanded)
-					if gotPrompt == nil || !gotPrompt.AgyTranscriptOnly || gotPrompt.Cursor != 1 || len(gotPrompt.Params.Options) != 2 || compactQuestion(gotPrompt.Params.Options[0].Label) != compactQuestion(tc.opt1Text) {
+					if gotPrompt == nil || !gotPrompt.AgyTranscriptOnly || gotPrompt.Cursor != 1 || len(gotPrompt.Params.Options) != 2 || screenprompt.NormalizeAgyExactText(gotPrompt.Params.Options[0].Label) != screenprompt.NormalizeAgyExactText(tc.opt1Text) {
 						t.Fatalf("parseAgyPromptFromSnapshot disagreed (%s/%s): %+v", tc.name, cut.label, gotPrompt)
 					}
 					if !matchAgyQuestion(gotPrompt, qReal) || matchAgyQuestion(gotPrompt, qConflict) {
@@ -5465,6 +5467,295 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 					}
 				}
 			})
+		}
+	})
+
+	// (3h-r19a) R19 P1-A: without prior conversation A, when initial screen shows
+	// headerless "検証環境に反映しますか？" (all options, rejected against B:33
+	// "本番に反映しますか？") and a later same-episode Write-in re-scan retains ONLY
+	// the common suffix "反映しますか？" (still non-empty body), the longer
+	// contradicting body MUST remain stronger and BOTH snapshots MUST agree on the
+	// same question — keeping seenActiveKey empty and blocking mail (0 bytes).
+	// Contrast: initial "本番に反映しますか？" -> "反映しますか？" records & releases.
+	t.Run("r19_p1_a_common_suffix_rescan_never_overrides_longer_contradicting_body", func(t *testing.T) {
+		for _, matchingInitial := range []bool{false, true} {
+			name := "contradicting_stays_blocked"
+			if matchingInitial {
+				name = "matching_releases"
+			}
+			t.Run(name, func(t *testing.T) {
+				teststate.Lock(t)
+				home, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("HOME", home)
+				sessB := "df888888-2222-4bbb-8222-222222222202"
+				t0 := time.Now().Add(-5 * time.Second)
+				writeServerAgyTranscript(t, home, sessB, []string{
+					agyTranscriptAskJSONAt(t, 33, t0, []map[string]any{
+						{"question": "本番に反映しますか？", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+					}),
+				})
+
+				s := newTestServer(t, "mail-r19-p1-a-"+name)
+				s.mailCh = make(chan mailWrite, 4)
+				s.mailInFlight = map[int64]bool{}
+				s.jobInFlight = map[string]bool{}
+				p, capPath := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessB)
+				defer s.sup.KillAll()
+				s.sup.RestoreMailInputTimes(map[int]int64{1: 1})
+
+				initialBody := "検証環境に反映しますか？"
+				if matchingInitial {
+					initialBody = "本番に反映しますか？"
+				}
+				initialScreen := strings.Join([]string{
+					initialBody,
+					"",
+					"> 1. はい",
+					"  2. いいえ",
+					"  3. Write-in...",
+					"",
+					"  ↑/↓ Navigate · enter Select · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n")
+				suffixWriteIn := strings.Join([]string{
+					"反映しますか？",
+					"",
+					"  1. はい",
+					"  2. いいえ",
+					"> 3. Write-in...",
+					"",
+					"Your answer:",
+					"入力中",
+					"enter Submit · esc Back",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n")
+
+				paintScreen(p, initialScreen)
+				p.ReplayHistory("")
+				l1, at1, rev1, ok := agyScreenHasAskLines(p)
+				if !ok {
+					t.Fatal("expected initialScreen")
+				}
+				s.observeVisibleAgyAsk(1, p, l1, at1, rev1, sessB)
+				waitRecIdle(t, s, 1)
+
+				st := s.mailAgyState(1)
+				if !matchingInitial {
+					st.mu.Lock()
+					gotKey := st.seenActiveKey
+					st.mu.Unlock()
+					if gotKey != "" {
+						t.Fatalf("contradicting initial screen unexpectedly recorded seenActiveKey=%q (R19 P1-A)", gotKey)
+					}
+				}
+
+				// Same-episode re-scan with only the common suffix "反映しますか？" (no history).
+				p.WithEmu(func(e *vt.Emulator) {
+					_, _ = e.Write([]byte("\x1b[?1049h\x1b[2J\x1b[H" + strings.ReplaceAll(suffixWriteIn, "\n", "\r\n")))
+				})
+				p.ReplayHistory("")
+				l2, at2, rev2, ok := agyScreenHasAskLines(p)
+				if !ok {
+					t.Fatal("expected suffixWriteIn")
+				}
+				s.observeVisibleAgyAsk(1, p, l2, at2, rev2, sessB)
+				waitRecIdle(t, s, 1)
+
+				if !matchingInitial {
+					st.mu.Lock()
+					gotKey := st.seenActiveKey
+					st.mu.Unlock()
+					if gotKey != "" {
+						t.Fatalf("common-suffix re-scan recorded seenActiveKey=%q despite earlier contradicting body (R19 P1-A)", gotKey)
+					}
+				}
+
+				p.WithEmu(func(e *vt.Emulator) {
+					_, _ = e.Write([]byte("\x1b[?1049l"))
+				})
+				paintScreen(p, idleScreen)
+				p.ReplayHistory("")
+
+				if matchingInitial {
+					if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); blocked {
+						t.Fatalf("matching initial -> common-suffix Write-in failed to release after Esc (R19 P1-A)")
+					}
+				} else {
+					if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("must-hold-r19-p1-a\r"), msgID: 711}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
+						t.Fatalf("leaked mail delivery after common-suffix re-scan (R19 P1-A): written=%v err=%v", written, werr)
+					}
+					if b, err := os.ReadFile(capPath); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+						t.Fatalf("leaked PTY bytes after common-suffix re-scan: %q err=%v", b, err)
+					}
+				}
+			})
+		}
+	})
+
+	// (3h-r19b) R19 P1-B: pausing conversation A's async record in agyRecordAfterFDHook,
+	// clearing to idle (noteAgyAskCleared), switching to conversation B (new episode)
+	// with contradicting full list ("検証環境" vs B:33 "本番"), then resuming A MUST:
+	//   - keep rapid-Esc A's seenActiveKey recorded;
+	//   - NEVER clear newer episode B's retained strong pending observation;
+	//   - reject B's later body-less Write-in re-scan (B:33 stays unrecorded, 0 bytes).
+	t.Run("r19_p1_b_prior_episode_A_completion_never_clears_newer_episode_B_pending", func(t *testing.T) {
+		teststate.Lock(t)
+		home, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		sessA := "df999999-1111-4aaa-8111-111111111101"
+		sessB := "df999999-2222-4bbb-8222-222222222202"
+		t0 := time.Now().Add(-5 * time.Second)
+		writeServerAgyTranscript(t, home, sessA, []string{
+			agyTranscriptAskJSONAt(t, 31, t0, []map[string]any{
+				{"question": "会話Aの確認", "options": []string{"続行", "中止"}, "is_multi_select": false},
+			}),
+		})
+		writeServerAgyTranscript(t, home, sessB, []string{
+			agyTranscriptAskJSONAt(t, 33, t0, []map[string]any{
+				{"question": "本番に反映しますか？", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+			}),
+		})
+
+		s := newTestServer(t, "mail-r19-p1-b")
+		s.mailCh = make(chan mailWrite, 4)
+		s.mailInFlight = map[int64]bool{}
+		s.jobInFlight = map[string]bool{}
+		p, capPath := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessA)
+		defer s.sup.KillAll()
+		s.sup.RestoreMailInputTimes(map[int]int64{1: 1})
+
+		screenA := strings.Join([]string{
+			"Question",
+			"────────────────────────────────────────",
+			"Question 1/1: 会話Aの確認",
+			"",
+			"> 1. 続行",
+			"  2. 中止",
+			"  3. Write-in...",
+			"",
+			"  ↑/↓ Navigate · enter Select · esc Skip",
+			"esc to cancel                         auto · Gemini Neon · high",
+		}, "\n")
+		screenB := strings.Join([]string{
+			"Question",
+			"────────────────────────────────────────",
+			"Question 1/1: 検証環境に反映しますか？",
+			"",
+			"> 1. はい",
+			"  2. いいえ",
+			"  3. Write-in...",
+			"",
+			"  ↑/↓ Navigate · enter Select · esc Skip",
+			"esc to cancel                         auto · Gemini Neon · high",
+		}, "\n")
+		clippedWriteInB := strings.Join([]string{
+			"  1. はい",
+			"  2. いいえ",
+			"> 3. Write-in...",
+			"",
+			"Your answer:",
+			"入力中",
+			"enter Submit · esc Back",
+			"esc to cancel                         auto · Gemini Neon · high",
+		}, "\n")
+
+		// 1. Pause A's worker right after live FD resolution.
+		aEntered := make(chan struct{})
+		aRelease := make(chan struct{})
+		var aOnce sync.Once
+		s.agyRecordAfterFDHook = func() {
+			aOnce.Do(func() {
+				close(aEntered)
+				<-aRelease
+			})
+		}
+
+		paintScreen(p, screenA)
+		p.ReplayHistory("")
+		lA, atA, revA, ok := agyScreenHasAskLines(p)
+		if !ok {
+			t.Fatal("expected screenA")
+		}
+		s.observeVisibleAgyAsk(1, p, lA, atA, revA, sessA)
+		select {
+		case <-aEntered:
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for A to enter agyRecordAfterFDHook")
+		}
+
+		// 2. Clear to unambiguous idle (ending episode A) and switch to B (new episode B).
+		paintScreen(p, idleScreen)
+		p.ReplayHistory("")
+		s.noteAgyAskCleared(1)
+
+		presDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
+		if err := os.Rename(filepath.Join(presDir, sessA+".lock"), filepath.Join(presDir, sessB+".lock")); err != nil {
+			t.Fatal(err)
+		}
+		paintScreen(p, screenB)
+		p.ReplayHistory("")
+		lB, atB, revB, ok := agyScreenHasAskLines(p)
+		if !ok {
+			t.Fatal("expected screenB")
+		}
+		s.observeVisibleAgyAsk(1, p, lB, atB, revB, sessB)
+
+		// 3. Resume A and let both A (completes) and queued B (rejected on heading) finish.
+		close(aRelease)
+		waitRecIdle(t, s, 1)
+
+		st := s.mailAgyState(1)
+		st.mu.Lock()
+		gotKeyAfterAB := st.seenActiveKey
+		st.mu.Unlock()
+		if gotKeyAfterAB != sessA+":31" {
+			t.Fatalf("rapid-Esc A recording was not preserved (or B wrongly recorded): seenActiveKey=%q (R19 P1-B)", gotKeyAfterAB)
+		}
+		st.recMu.Lock()
+		epB := st.screenAskEpisode
+		pendEp := st.pending.episode
+		pendLines := len(st.pending.lines)
+		st.recMu.Unlock()
+		if pendEp != epB || pendLines == 0 {
+			t.Fatalf("episode A completion cleared newer episode B pending observation (R19 P1-B): epB=%d pendEp=%d pendLines=%d", epB, pendEp, pendLines)
+		}
+
+		// 4. Re-scan B as body-less Write-in (alt-screen, no history): MUST still reject B:33.
+		p.WithEmu(func(e *vt.Emulator) {
+			_, _ = e.Write([]byte("\x1b[?1049h\x1b[2J\x1b[H" + strings.ReplaceAll(clippedWriteInB, "\n", "\r\n")))
+		})
+		p.ReplayHistory("")
+		lClip, atClip, revClip, ok := agyScreenHasAskLines(p)
+		if !ok {
+			t.Fatal("expected clippedWriteInB")
+		}
+		s.observeVisibleAgyAsk(1, p, lClip, atClip, revClip, sessB)
+		waitRecIdle(t, s, 1)
+
+		st.mu.Lock()
+		gotKeyAfterRescan := st.seenActiveKey
+		st.mu.Unlock()
+		if gotKeyAfterRescan == sessB+":33" {
+			t.Fatalf("B:33 was recorded after body-less Write-in re-scan because episode B pending lines were lost (R19 P1-B)")
+		}
+
+		p.WithEmu(func(e *vt.Emulator) {
+			_, _ = e.Write([]byte("\x1b[?1049l"))
+		})
+		paintScreen(p, idleScreen)
+		p.ReplayHistory("")
+
+		if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("must-hold-r19-p1-b\r"), msgID: 712}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
+			t.Fatalf("leaked mail delivery for B:33 after episode A late completion (R19 P1-B): written=%v err=%v", written, werr)
+		}
+		if b, err := os.ReadFile(capPath); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+			t.Fatalf("leaked PTY bytes for B:33 (R19 P1-B): %q err=%v", b, err)
 		}
 	})
 

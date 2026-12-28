@@ -32,6 +32,13 @@ var agyHistoryOptionRowRe = regexp.MustCompile(`^(?:\s*([❯›>▶▸])\s*|\s+)
 // below the viewport (P1-5).
 var agyMultiTruncationRowRe = regexp.MustCompile(`(?i)^(?:\.{3,}|…|[↓▼▾].*|(?:[0-9]+[ \t]+)?more(?:[ \t]+options?)?(?:\.{3,}|…)?)$`)
 
+type agyPendingObservation struct {
+	episode uint64
+	visual  agyVisualPrompt
+	lines   []string
+	firstAt time.Time
+}
+
 type agyMailPaneState struct {
 	mu            sync.Mutex
 	cache         session.AgyQuestionCache
@@ -55,14 +62,10 @@ type agyMailPaneState struct {
 	recRecordedSess      string
 	recRecordedRev       uint64
 	recRecordedVisual    agyVisualPrompt
-	// Unverified visual frame seen while an earlier conversation A is already
-	// recorded in this episode (e.g. SessionRecord lag for conversation B):
-	// pins the earliest capture time t1 and strongest source lines across
-	// re-scans so later B promotion never drifts to t3 or drops a contradicting
-	// full heading (P1-A / P1-1 / R17 P1-E).
-	pendingVisual           agyVisualPrompt
-	pendingStrongLines      []string
-	pendingVisualFirstAt    time.Time
+	// Strongest unverified visual observation retained for the current episode
+	// (scoped by pending.episode so a finishing older episode NEVER clears a
+	// newer episode's retained observation, R14 P1-A / R17 P1-E / R19 P1-B).
+	pending                 agyPendingObservation
 	recRunning              bool
 	recHasPending           bool
 	recPendingLines         []string
@@ -219,43 +222,54 @@ func agyVisualMoreComplete(base, cand agyVisualPrompt) bool {
 	if len(cand.options) != len(base.options) {
 		return len(cand.options) > len(base.options)
 	}
-	return base.text == "" && cand.text != ""
+	if base.text == "" {
+		return cand.text != ""
+	}
+	if cand.text == "" {
+		return false
+	}
+	// Among suffix-related (or ellipsis-truncated) bodies, the longer text
+	// carries strictly more distinguishing information (R19 P1-A).
+	return len(cand.text) > len(base.text) &&
+		(strings.HasSuffix(cand.text, base.text) || agyOptionLabelMatches(base.text, cand.text))
 }
 
 // mergePendingObservation retains the strongest compatible visual observation
-// (header > option count > non-empty body, plus its source lines) and earliest
-// observation time t1 for the active episode — regardless of whether a prior
-// conversation A has already committed (R18 P1-2).
-func (st *agyMailPaneState) mergePendingObservation(vis agyVisualPrompt, lines []string, obsAt time.Time) {
-	if !vis.valid() || len(lines) == 0 {
+// (header > option count > longer suffix-compatible body, plus its source lines)
+// and earliest observation time t1 scoped strictly to episode (R18 P1-2 / R19 P1-A,B).
+func (st *agyMailPaneState) mergePendingObservation(episode uint64, vis agyVisualPrompt, lines []string, obsAt time.Time) {
+	if episode == 0 || !vis.valid() || len(lines) == 0 {
 		return
 	}
-	if !st.pendingVisual.valid() || agyVisualIsDistinct(st.pendingVisual, vis) {
-		st.pendingVisual = vis
-		st.pendingStrongLines = lines
-		st.pendingVisualFirstAt = obsAt
+	if st.pending.episode != episode || !st.pending.visual.valid() || agyVisualIsDistinct(st.pending.visual, vis) {
+		st.pending = agyPendingObservation{
+			episode: episode,
+			visual:  vis,
+			lines:   lines,
+			firstAt: obsAt,
+		}
 		return
 	}
-	if agyVisualMoreComplete(st.pendingVisual, vis) || len(st.pendingStrongLines) == 0 {
-		st.pendingVisual = vis
-		st.pendingStrongLines = lines
+	if agyVisualMoreComplete(st.pending.visual, vis) || len(st.pending.lines) == 0 {
+		st.pending.visual = vis
+		st.pending.lines = lines
 	}
-	if !obsAt.IsZero() && (st.pendingVisualFirstAt.IsZero() || obsAt.Before(st.pendingVisualFirstAt)) {
-		st.pendingVisualFirstAt = obsAt
+	if !obsAt.IsZero() && (st.pending.firstAt.IsZero() || obsAt.Before(st.pending.firstAt)) {
+		st.pending.firstAt = obsAt
 	}
 }
 
 // enrichWithPendingStrong upgrades a compatible weaker observation (e.g. a
-// heading-less/body-less Write-in) with the episode's stronger retained visual
-// signature, source lines, and earliest t1 (R18 P1-2).
-func (st *agyMailPaneState) enrichWithPendingStrong(vis agyVisualPrompt, lines []string, obsAt time.Time) (agyVisualPrompt, []string, time.Time) {
-	if st.pendingVisual.valid() && agyVisualCompatible(st.pendingVisual, vis) && len(st.pendingStrongLines) > 0 {
-		if agyVisualMoreComplete(vis, st.pendingVisual) {
-			vis = st.pendingVisual
-			lines = st.pendingStrongLines
+// heading-less/clipped Write-in) with the episode's stronger retained visual
+// signature, source lines, and earliest t1 (R18 P1-2 / R19 P1-B).
+func (st *agyMailPaneState) enrichWithPendingStrong(episode uint64, vis agyVisualPrompt, lines []string, obsAt time.Time) (agyVisualPrompt, []string, time.Time) {
+	if episode != 0 && st.pending.episode == episode && st.pending.visual.valid() && agyVisualCompatible(st.pending.visual, vis) && len(st.pending.lines) > 0 {
+		if agyVisualMoreComplete(vis, st.pending.visual) {
+			vis = st.pending.visual
+			lines = st.pending.lines
 		}
-		if !st.pendingVisualFirstAt.IsZero() && (obsAt.IsZero() || st.pendingVisualFirstAt.Before(obsAt)) {
-			obsAt = st.pendingVisualFirstAt
+		if !st.pending.firstAt.IsZero() && (obsAt.IsZero() || st.pending.firstAt.Before(obsAt)) {
+			obsAt = st.pending.firstAt
 		}
 	}
 	return vis, lines, obsAt
@@ -286,7 +300,7 @@ func agyAnalyzeLines(lines []string) (matchable bool, visual agyVisualPrompt) {
 			if err != nil || idx < 1 {
 				continue
 			}
-			opts[idx] = compactQuestion(opt.Label)
+			opts[idx] = screenprompt.NormalizeAgyExactText(opt.Label)
 			if minIdx == 0 || idx < minIdx {
 				minIdx = idx
 			}
@@ -307,7 +321,7 @@ func agyAnalyzeLines(lines []string) (matchable bool, visual agyVisualPrompt) {
 			hasHeader: hasHeader,
 			qIndex:    qIndex,
 			qTotal:    qTotal,
-			text:      compactQuestion(agyVisibleQuestionText(parsed)),
+			text:      screenprompt.NormalizeAgyExactText(agyVisibleQuestionText(parsed)),
 			textID:    parsed.TextID,
 			options:   opts,
 			minOptIdx: minIdx,
@@ -318,7 +332,7 @@ func agyAnalyzeLines(lines []string) (matchable bool, visual agyVisualPrompt) {
 		opts := make(map[int]string, len(blk.visibleOpts))
 		minIdx := 0
 		for idx, lbl := range blk.visibleOpts {
-			opts[idx] = compactQuestion(lbl)
+			opts[idx] = screenprompt.NormalizeAgyExactText(lbl)
 			if minIdx == 0 || idx < minIdx {
 				minIdx = idx
 			}
@@ -684,11 +698,11 @@ func agyPromptOptionsAgree(visiblePrompt, expandedPrompt *screenprompt.Prompt) b
 	}
 	expByID := make(map[string]string, len(expandedPrompt.Params.Options))
 	for _, o := range expandedPrompt.Params.Options {
-		expByID[o.ID] = compactQuestion(o.Label)
+		expByID[o.ID] = screenprompt.NormalizeAgyExactText(o.Label)
 	}
 	for _, vo := range visiblePrompt.Params.Options {
 		want, ok := expByID[vo.ID]
-		if !ok || want != compactQuestion(vo.Label) {
+		if !ok || want != screenprompt.NormalizeAgyExactText(vo.Label) {
 			return false
 		}
 	}
@@ -1007,9 +1021,7 @@ func (s *Server) noteAgyAskCleared(pid int) {
 	st.screenAskSess = ""
 	st.screenAskSessFirstAt = time.Time{}
 	st.screenAskVisual = agyVisualPrompt{}
-	st.pendingVisual = agyVisualPrompt{}
-	st.pendingStrongLines = nil
-	st.pendingVisualFirstAt = time.Time{}
+	st.pending = agyPendingObservation{}
 	st.recMu.Unlock()
 }
 
@@ -1057,11 +1069,9 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 		st.screenAskVisual = snapVisual
 		st.screenAskSess = capturedSess
 		st.screenAskSessFirstAt = time.Time{}
-		st.pendingVisual = agyVisualPrompt{}
-		st.pendingStrongLines = nil
-		st.pendingVisualFirstAt = time.Time{}
-		st.mergePendingObservation(snapVisual, snap, capturedAt)
+		st.pending = agyPendingObservation{}
 		episode = st.screenAskEpisode
+		st.mergePendingObservation(episode, snapVisual, snap, capturedAt)
 		firstAt = st.screenAskFirstAt
 	} else {
 		episode = st.screenAskEpisode
@@ -1074,7 +1084,7 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			// preserving t1 across clipped views (P1-1 / R17 P1-E / R18 P1-2).
 			if capturedSess == "" || st.recRecordedSess == capturedSess {
 				if capturedRev != st.recRecordedRev && agyVisualIsDistinct(st.recRecordedVisual, snapVisual) {
-					st.mergePendingObservation(snapVisual, snap, capturedAt)
+					st.mergePendingObservation(episode, snapVisual, snap, capturedAt)
 				}
 				st.recMu.Unlock()
 				return
@@ -1088,13 +1098,13 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			}
 			if st.screenAskSess != capturedSess || st.screenAskSessFirstAt.IsZero() {
 				st.screenAskSess = capturedSess
-				if st.pendingVisual.valid() && agyVisualCompatible(st.pendingVisual, snapVisual) && !st.pendingVisualFirstAt.IsZero() {
-					st.screenAskSessFirstAt = st.pendingVisualFirstAt
+				if st.pending.episode == episode && st.pending.visual.valid() && agyVisualCompatible(st.pending.visual, snapVisual) && !st.pending.firstAt.IsZero() {
+					st.screenAskSessFirstAt = st.pending.firstAt
 				} else {
 					st.screenAskSessFirstAt = capturedAt
 				}
 			}
-			st.mergePendingObservation(snapVisual, snap, st.screenAskSessFirstAt)
+			st.mergePendingObservation(episode, snapVisual, snap, st.screenAskSessFirstAt)
 			firstAt = st.screenAskSessFirstAt
 			firstAtPinned = true
 		} else {
@@ -1105,7 +1115,7 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			if capturedSess != "" {
 				st.screenAskSess = capturedSess
 			}
-			st.mergePendingObservation(snapVisual, snap, capturedAt)
+			st.mergePendingObservation(episode, snapVisual, snap, capturedAt)
 			firstAt = st.screenAskFirstAt
 		}
 	}
@@ -1121,7 +1131,7 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 	// Keep the strongest compatible signature (and its source lines for
 	// transcript consistency, R16 P1-2 / R17 P1-E / R18 P1-2) and earliest
 	// observation time t1 separate from the latest raw frame — consulting BOTH
-	// any active queue item AND episode-level pendingVisual/pendingStrongLines.
+	// any active queue item AND episode-level pending observation.
 	obsAt := capturedAt
 	strongVis := snapVisual
 	strongLines := snap
@@ -1137,7 +1147,7 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			obsAt = st.recPendingObservedAt
 		}
 	}
-	strongVis, strongLines, obsAt = st.enrichWithPendingStrong(strongVis, strongLines, obsAt)
+	strongVis, strongLines, obsAt = st.enrichWithPendingStrong(episode, strongVis, strongLines, obsAt)
 	st.recPendingLines = snap
 	st.recPendingMatchable = snapMatchable
 	st.recPendingVisual = snapVisual
@@ -1451,7 +1461,7 @@ func extractMultiSelectAgyBlock(lines []string) (multiSelectAgyBlock, bool) {
 	return multiSelectAgyBlock{
 		qIndex:         qIndex,
 		qTotal:         qTotal,
-		visibleHeading: compactQuestion(strings.Join(headerParts, " ")),
+		visibleHeading: screenprompt.NormalizeAgyExactText(strings.Join(headerParts, " ")),
 		visibleOpts:    visibleOpts,
 		writeInIdx:     writeInIdx,
 		maxIdx:         maxIdx,
@@ -1487,7 +1497,7 @@ func matchMultiSelectAgyBlock(lines []string, questions []session.AgyQuestion) b
 				if !agyOptionLabelMatches(blk.visibleHeading, q.Question) {
 					continue
 				}
-			} else if !strings.Contains(compactQuestion(q.Question), blk.visibleHeading) {
+			} else if !strings.Contains(screenprompt.NormalizeAgyExactText(q.Question), blk.visibleHeading) {
 				continue
 			}
 		}
@@ -1528,19 +1538,48 @@ func agyStringSlicesEqual(a, b []string) bool {
 	return true
 }
 
-// agyPendingLinesMatchSameQuestion confirms that BOTH snapLines and the
-// stronger source lines that proved visual distinctness (curStrongLines) match
-// the EXACT same transcript question in questions (R16 P1-2).
-func agyPendingLinesMatchSameQuestion(snapLines, strongLines []string, questions []session.AgyQuestion) bool {
-	if len(strongLines) == 0 || agyStringSlicesEqual(snapLines, strongLines) {
-		return agyVisibleScreenMatchesPendingLines(snapLines, questions)
+// agyPendingLinesMatchSameQuestion confirms that ALL non-empty distinct line
+// snapshots (snapLines, curStrongLines, and any same-episode compatible retained
+// epStrongLines — even when tied in completeness, R19 P1-A) match the EXACT same
+// transcript question in questions (R16 P1-2 / R19 P1-A).
+func agyPendingLinesMatchSameQuestion(snapLines, strongLines, epStrongLines []string, questions []session.AgyQuestion) bool {
+	unique := make([][]string, 0, 3)
+	for _, lines := range [][]string{snapLines, strongLines, epStrongLines} {
+		if len(lines) == 0 {
+			continue
+		}
+		dup := false
+		for _, prev := range unique {
+			if agyStringSlicesEqual(prev, lines) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			unique = append(unique, lines)
+		}
 	}
-	if !agyVisibleScreenMatchesPendingLines(snapLines, questions) || !agyVisibleScreenMatchesPendingLines(strongLines, questions) {
+	if len(unique) == 0 {
 		return false
+	}
+	if len(unique) == 1 {
+		return agyVisibleScreenMatchesPendingLines(unique[0], questions)
+	}
+	for _, lines := range unique {
+		if !agyVisibleScreenMatchesPendingLines(lines, questions) {
+			return false
+		}
 	}
 	for i := range questions {
 		qSlice := questions[i : i+1]
-		if agyVisibleScreenMatchesPendingLines(snapLines, qSlice) && agyVisibleScreenMatchesPendingLines(strongLines, qSlice) {
+		allMatch := true
+		for _, lines := range unique {
+			if !agyVisibleScreenMatchesPendingLines(lines, qSlice) {
+				allMatch = false
+				break
+			}
+		}
+		if allMatch {
 			return true
 		}
 	}
@@ -1564,16 +1603,18 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 	st := s.mailAgyState(pid)
 	if capturedSess != "" && capturedSess != sessionID {
 		// Preserve t1 and the strongest distinct signature observed under lagged
-		// SessionRecord before dropping due to session mismatch (R14 P1-A / R15 P1-1).
+		// SessionRecord before dropping due to session mismatch — ONLY while this
+		// episode is still active (R14 P1-A / R15 P1-1 / R19 P1-B).
 		if episode != 0 && curStrongVisual.valid() {
 			obs := observedAt
 			if obs.IsZero() {
 				obs = firstAt
 			}
 			st.recMu.Lock()
-			if st.recRecordedEpisode == episode && st.recRecordedSess != "" && st.recRecordedSess != sessionID &&
+			if st.screenAskActive && st.screenAskEpisode == episode &&
+				st.recRecordedEpisode == episode && st.recRecordedSess != "" && st.recRecordedSess != sessionID &&
 				capturedRev != st.recRecordedRev && agyVisualIsDistinct(st.recRecordedVisual, curStrongVisual) {
-				st.mergePendingObservation(curStrongVisual, curStrongLines, obs)
+				st.mergePendingObservation(episode, curStrongVisual, curStrongLines, obs)
 			}
 			st.recMu.Unlock()
 		}
@@ -1584,6 +1625,7 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	var epStrongLines []string
 	if episode != 0 {
 		// Strict one-way lock order: st.mu -> st.recMu.
 		// If an earlier conversation A already committed in this episode before
@@ -1595,7 +1637,10 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 		//     pinned B firstAt on re-scan!).
 		st.recMu.Lock()
 		if st.screenAskActive && st.screenAskEpisode == episode {
-			curStrongVisual, curStrongLines, _ = st.enrichWithPendingStrong(curStrongVisual, curStrongLines, time.Time{})
+			curStrongVisual, curStrongLines, _ = st.enrichWithPendingStrong(episode, curStrongVisual, curStrongLines, time.Time{})
+			if st.pending.episode == episode && st.pending.visual.valid() && agyVisualCompatible(st.pending.visual, curStrongVisual) && len(st.pending.lines) > 0 {
+				epStrongLines = st.pending.lines
+			}
 		}
 		if st.recRecordedEpisode == episode && st.recRecordedSess != "" && st.recRecordedSess != sessionID {
 			if capturedRev == st.recRecordedRev || !agyVisualIsDistinct(st.recRecordedVisual, curStrongVisual) {
@@ -1603,8 +1648,8 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 				return
 			}
 			if !firstAtPinned {
-				if st.pendingVisual.valid() && agyVisualCompatible(st.pendingVisual, curStrongVisual) && !st.pendingVisualFirstAt.IsZero() {
-					firstAt = st.pendingVisualFirstAt
+				if st.pending.episode == episode && st.pending.visual.valid() && agyVisualCompatible(st.pending.visual, curStrongVisual) && !st.pending.firstAt.IsZero() {
+					firstAt = st.pending.firstAt
 				} else if !observedAt.IsZero() && (firstAt.IsZero() || observedAt.After(firstAt)) {
 					firstAt = observedAt
 				}
@@ -1637,7 +1682,7 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 			}
 		}
 	}
-	if !agyPendingLinesMatchSameQuestion(snapLines, curStrongLines, questions) {
+	if !agyPendingLinesMatchSameQuestion(snapLines, curStrongLines, epStrongLines, questions) {
 		return
 	}
 	if episode != 0 {
@@ -1655,29 +1700,31 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 		st.recRecordedSess = sessionID
 		st.recRecordedRev = capturedRev
 		st.recRecordedVisual = curStrongVisual
-		// Carry forward a queued distinct visual frame's strongest signature and
-		// first observation time (t1) rather than clearing pendingVisual when A
-		// commits (R14 P1-A / R15 P1-1).
-		queuedStrong := st.recPendingStrongVisual
-		queuedStrongLines := st.recPendingStrongLines
-		if !queuedStrong.valid() {
-			queuedStrong = st.recPendingVisual
-			queuedStrongLines = st.recPendingLines
-		}
-		if st.recHasPending && st.recPendingEpisode == episode &&
-			st.recPendingRev != capturedRev && agyVisualIsDistinct(curStrongVisual, queuedStrong) {
-			obs := st.recPendingObservedAt
-			if obs.IsZero() {
-				obs = st.recPendingFirstAt
+		// Carry forward or clear pending observation ONLY for this completed
+		// episode; NEVER touch a newer episode's pending observation when an
+		// older episode finishes late (R14 P1-A / R15 P1-1 / R19 P1-B).
+		if st.screenAskActive && st.screenAskEpisode == episode {
+			queuedStrong := st.recPendingStrongVisual
+			queuedStrongLines := st.recPendingStrongLines
+			if !queuedStrong.valid() {
+				queuedStrong = st.recPendingVisual
+				queuedStrongLines = st.recPendingLines
 			}
-			st.mergePendingObservation(queuedStrong, queuedStrongLines, obs)
-		} else {
-			st.pendingVisual = agyVisualPrompt{}
-			st.pendingStrongLines = nil
-			st.pendingVisualFirstAt = time.Time{}
-		}
-		if st.screenAskActive && st.screenAskEpisode == episode && st.screenAskSess == "" {
-			st.screenAskSess = sessionID
+			if st.recHasPending && st.recPendingEpisode == episode &&
+				st.recPendingRev != capturedRev && agyVisualIsDistinct(curStrongVisual, queuedStrong) {
+				obs := st.recPendingObservedAt
+				if obs.IsZero() {
+					obs = st.recPendingFirstAt
+				}
+				st.mergePendingObservation(episode, queuedStrong, queuedStrongLines, obs)
+			} else if st.pending.episode == episode {
+				st.pending = agyPendingObservation{}
+			}
+			if st.screenAskSess == "" {
+				st.screenAskSess = sessionID
+			}
+		} else if st.pending.episode == episode {
+			st.pending = agyPendingObservation{}
 		}
 		st.recMu.Unlock()
 	}

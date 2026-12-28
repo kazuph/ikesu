@@ -281,7 +281,7 @@ func (h *screenPromptHub) scan(s *Server) {
 					}
 				} else {
 					w.clearNonAskStreak = 0
-					if p != nil && p.AgyQuestion && p.Signature() == w.prompt.Signature() && agyPromptMatchesViewBound(w.prompt, watchDisplayOptions(w), w.signature, p, p.TextOpen, w.agyIdentity != "") {
+					if agyWatchMatchesCurrent(w, p) {
 						w.mismatches = 0
 					}
 				}
@@ -424,7 +424,7 @@ func (h *screenPromptHub) scan(s *Server) {
 				}
 			}
 			changedIdentity := transcriptOK && w.transcriptID != "" && transcriptID != w.transcriptID
-			changedAgy := w.prompt != nil && w.prompt.AgyQuestion && w.agyIdentity != "" && !agyPending && ((agyOK && agyID != w.agyIdentity) || (w.prompt.AgyTranscriptOnly && !agyOK))
+			changedAgy := w.prompt != nil && w.prompt.AgyQuestion && w.agyIdentity != "" && !agyPending && ((agyOK && agyID != w.agyIdentity) || ((w.prompt.AgyTranscriptOnly || (p != nil && p.Truncated && p.Signature() != w.signature)) && !agyOK))
 			if transcriptPending && w.transcriptID != "" && p != nil && p.Signature() != w.signature {
 				w.lastMatched = false
 				continue
@@ -440,8 +440,11 @@ func (h *screenPromptHub) scan(s *Server) {
 				s.updateScreenPrompt(w)
 			}
 
-			changedAgyView := w.prompt != nil && w.prompt.AgyQuestion && p != nil && p.AgyQuestion && !agyPromptMatchesViewBound(w.prompt, watchDisplayOptions(w), w.signature, p, p.TextOpen, w.agyIdentity != "")
-			if p == nil || changedIdentity || changedAgy || changedAgyView || p.Signature() != w.signature {
+			isAgyWatch := w.prompt != nil && w.prompt.AgyQuestion
+			agyMatched := isAgyWatch && p != nil && p.AgyQuestion && agyWatchMatchesCurrent(w, p)
+			changedAgyView := isAgyWatch && p != nil && p.AgyQuestion && !agyMatched
+			sigMismatch := p != nil && !agyMatched && p.Signature() != w.signature
+			if p == nil || changedIdentity || changedAgy || changedAgyView || sigMismatch {
 				w.lastMatched = false
 				w.mismatches++
 				if w.preview != nil {
@@ -477,10 +480,10 @@ func (h *screenPromptHub) scan(s *Server) {
 					s.pushDecisionProjection()
 				}
 				w.mismatches = 0
-				// Never overwrite a choice-list agy baseline prompt with a
-				// temporary Write-in editor prompt (whose clipped placeholder
-				// Total=1 would discard the list's finality, R18 P1-1).
-				if w.prompt == nil || !w.prompt.AgyQuestion || w.prompt.TextOpen || !p.TextOpen {
+				// Preserve choice-list finality against temporary Write-in
+				// editor views (R18 P1-1) and complete headers against shrunk
+				// header-clipped views (R19 P2-B).
+				if shouldUpdateAgyWatchPrompt(w.prompt, p) {
 					w.prompt = p
 				}
 				if agyOK {

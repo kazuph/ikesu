@@ -45,8 +45,8 @@ func agyVisibleQuestionText(p *screenprompt.Prompt) string {
 }
 
 func agyOptionLabelMatches(screenLabel, transcriptLabel string) bool {
-	s := compactQuestion(screenLabel)
-	t := compactQuestion(transcriptLabel)
+	s := screenprompt.NormalizeAgyExactText(screenLabel)
+	t := screenprompt.NormalizeAgyExactText(transcriptLabel)
 	if s == "" || t == "" {
 		return false
 	}
@@ -67,13 +67,14 @@ func agyOptionLabelMatches(screenLabel, transcriptLabel string) bool {
 // agyQuestionTextMatches compares a parsed screen prompt's question text
 // against a transcript question: complete ("Question X/Y:", !Truncated) prompts
 // require exact or explicit ellipsis agreement, while genuinely top-clipped
-// (Truncated) prompts allow suffix (or explicit ellipsis) agreement (R15 P1-2).
+// (Truncated) prompts allow suffix (or explicit ellipsis) agreement (R15 P1-2),
+// preserving internal consecutive ASCII spaces and full-width spaces (R19 P1-C).
 func agyQuestionTextMatches(p *screenprompt.Prompt, transcriptQuestion string) bool {
-	visible := compactQuestion(agyVisibleQuestionText(p))
+	visible := screenprompt.NormalizeAgyExactText(agyVisibleQuestionText(p))
 	if visible == "" {
 		return true
 	}
-	full := compactQuestion(transcriptQuestion)
+	full := screenprompt.NormalizeAgyExactText(transcriptQuestion)
 	if full == "" {
 		return false
 	}
@@ -129,7 +130,7 @@ func matchAgyQuestion(p *screenprompt.Prompt, q session.AgyQuestion) bool {
 	if len(p.Params.Options) != len(q.Options) {
 		return false
 	}
-	if compactQuestion(agyVisibleQuestionText(p)) == "" || !agyQuestionTextMatches(p, q.Question) {
+	if screenprompt.NormalizeAgyExactText(agyVisibleQuestionText(p)) == "" || !agyQuestionTextMatches(p, q.Question) {
 		return false
 	}
 	for i, opt := range p.Params.Options {
