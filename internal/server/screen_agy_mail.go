@@ -35,7 +35,16 @@ var agyMultiTruncationRowRe = regexp.MustCompile(`(?i)^(?:\.{3,}|…|[↓▼▾]
 const (
 	maxAgyPendingConstraints = 4
 	maxAgyQuestionStates     = 8
+	maxAgyEpisodeObs         = 16
 )
+
+type agyEpisodeObs struct {
+	episode    uint64
+	rev        uint64
+	visual     agyVisualPrompt
+	lines      []string
+	observedAt time.Time
+}
 
 type agyVisualConstraint struct {
 	visual agyVisualPrompt
@@ -100,7 +109,13 @@ type agyMailPaneState struct {
 	// Strongest unverified visual observations retained for the current episode
 	// (scoped by pending.episode and pending.questionID, R14 P1-A / R19 P1-B /
 	// R20 P1 / R21 P1-B,C / R22 P1②,P2①).
-	pending                 agyPendingObservation
+	pending agyPendingObservation
+	// Bounded chronological observation history for the current active episode
+	// (cleared on !screenAskActive and noteAgyAskCleared) used to carry over
+	// compatible trailing observations across non-transitive 3-screen transitions
+	// (A ~ t1 ~ t2, A !~ t2) for both unrecorded and recorded A paths (R26 P1).
+	episodeObs              []agyEpisodeObs
+	episodeObsOverflow      bool
 	recRunning              bool
 	recHasPending           bool
 	recPendingLines         []string
@@ -255,11 +270,15 @@ func agyTextLangsIntersect(a, b agyTextLang) bool {
 	return false
 }
 
-// agyVisualTextsCompatible reports whether at least one full transcript string
-// T can produce both visual observations (kind, aHasHeader, aText) and
-// (kind, bHasHeader, bText), preserving exact matching semantics while keeping
-// top-clipped + tail-ellipsized views compatible with their expanded full
-// headers so fail-closed initial constraints are never dropped (R22 P1① / R25 P1).
+// agyVisualTextsCompatible reports whether two visual observations (kind,
+// aHasHeader, aText) and (kind, bHasHeader, bText) can represent the same
+// question text without contradiction. Full-header and non-ellipsized views
+// use exact language intersection matching agyQuestionTextMatches /
+// matchMultiSelectAgyBlock / agyOptionLabelMatches, while top-clipped +
+// tail-ellipsized views (!hasHeader && ell && prefix != "") intentionally use
+// the conservative superset Substr(prefix) so transitions such as headerless
+// multi-select "更新…" -> full header "更新対象の確認" keep fail-closed
+// initial constraints in the same questionID (R22 P1① / R25 P1 / R26).
 func agyVisualTextsCompatible(kind string, aHasHeader bool, aText string, bHasHeader bool, bText string) bool {
 	if aText == "" || bText == "" {
 		return true
@@ -271,9 +290,10 @@ func agyVisualTextsCompatible(kind string, aHasHeader bool, aText string, bHasHe
 }
 
 // agyVisualCompatible reports whether a and b describe the same question
-// without contradiction, using exact language intersection for body text and
-// option labels while rejecting distinct numbering, finality, multi-select
-// regular option counts, or incompatible shared options (P1-1 / P1-3 / R24 P2-B / R25 P1).
+// without contradiction, using text-language intersection (conservative
+// superset on top-clipped + tail-ellipsized text) for body text and option
+// labels while rejecting distinct numbering, finality, multi-select regular
+// option counts, or incompatible shared options (P1-1 / P1-3 / R24 P2-B / R25 P1).
 func agyVisualCompatible(a, b agyVisualPrompt) bool {
 	if !a.valid() || !b.valid() || a.kind != b.kind {
 		return false
@@ -546,32 +566,52 @@ func (p *agyPendingObservation) constraintLinesFor(vis agyVisualPrompt) [][]stri
 	return out
 }
 
-// mergePendingObservation retains a bounded antichain of non-subsumed visual
-// constraints scoped to a monotonic questionID:
-//   - new episode or clearly distinct question (!compatibleWith) allocates a
-//     brand-new questionID without mutating any prior questionID's gen (R22 P2①);
-//   - compatible non-subsumed constraints/overflow bump this questionID's gen
-//     and sync into st.questionStates (which survives noteAgyAskCleared, R22 P1②).
-func (st *agyMailPaneState) mergePendingObservation(episode uint64, vis agyVisualPrompt, lines []string, obsAt time.Time) {
+// recordEpisodeObsLocked appends a bounded observation entry for the current
+// episode so non-transitive 3-screen transitions (A ~ t1 ~ t2, A !~ t2) can
+// carry over t1's earliest timestamp and constraints onto t2's new questionID
+// across both unrecorded and recorded A paths (R26 P1).
+func (st *agyMailPaneState) recordEpisodeObsLocked(episode uint64, rev uint64, vis agyVisualPrompt, lines []string, obsAt time.Time) {
 	if episode == 0 || !vis.valid() || len(lines) == 0 {
 		return
 	}
-	if st.pending.episode != episode || !st.pending.visual.valid() || !st.pending.compatibleWith(vis) {
-		st.questionSeq++
-		st.pending = agyPendingObservation{
-			episode:     episode,
-			questionID:  st.questionSeq,
-			gen:         1,
-			visual:      vis,
-			lines:       lines,
-			constraints: []agyVisualConstraint{{visual: vis, lines: lines}},
-			overflowed:  false,
-			firstAt:     obsAt,
-		}
-		st.syncQuestionStateLocked()
+	if st.recRecordedEpisode == episode && st.recRecordedSess != "" && rev == st.recRecordedRev {
 		return
 	}
-	// Check whether an existing constraint already subsumes vis (nothing new).
+	if n := len(st.episodeObs); n > 0 && st.episodeObs[n-1].episode == episode {
+		prev := &st.episodeObs[n-1]
+		equiv := agyVisualSubsumes(prev.visual, vis) && agyVisualSubsumes(vis, prev.visual)
+		if prev.rev == rev {
+			if equiv {
+				return
+			}
+			if agyVisualMoreComplete(prev.visual, vis) {
+				prev.visual = vis
+				prev.lines = lines
+				return
+			}
+		} else if equiv {
+			prevIsRecorded := st.recRecordedEpisode == episode && st.recRecordedSess != "" && prev.rev == st.recRecordedRev
+			prevIsObserved := st.recObservedEpisode == episode && st.recObservedSess != "" && prev.rev == st.recObservedRev
+			if !prevIsRecorded && !prevIsObserved {
+				return
+			}
+		}
+	}
+	if len(st.episodeObs) >= maxAgyEpisodeObs {
+		st.episodeObsOverflow = true
+		return
+	}
+	st.episodeObs = append(st.episodeObs, agyEpisodeObs{
+		episode:    episode,
+		rev:        rev,
+		visual:     vis,
+		lines:      lines,
+		observedAt: obsAt,
+	})
+}
+
+func (st *agyMailPaneState) mergeConstraintIntoPendingLocked(vis agyVisualPrompt, lines []string, obsAt time.Time) bool {
+	changed := false
 	subsumedByExisting := false
 	for _, c := range st.pending.constraints {
 		if agyVisualSubsumes(c.visual, vis) {
@@ -596,8 +636,7 @@ func (st *agyMailPaneState) mergePendingObservation(episode uint64, vis agyVisua
 			// a distinct question (R21 P1-B / R22 P1②).
 			st.pending.overflowed = true
 		}
-		st.pending.gen++
-		st.syncQuestionStateLocked()
+		changed = true
 	}
 	if agyVisualMoreComplete(st.pending.visual, vis) || len(st.pending.lines) == 0 {
 		st.pending.visual = vis
@@ -605,6 +644,62 @@ func (st *agyMailPaneState) mergePendingObservation(episode uint64, vis agyVisua
 	}
 	if !obsAt.IsZero() && (st.pending.firstAt.IsZero() || obsAt.Before(st.pending.firstAt)) {
 		st.pending.firstAt = obsAt
+	}
+	return changed
+}
+
+// mergePendingObservation retains a bounded antichain of non-subsumed visual
+// constraints scoped to a monotonic questionID:
+//   - new episode or clearly distinct question (!compatibleWith) allocates a
+//     brand-new questionID without mutating any prior questionID's gen (R22 P2①),
+//     and carries over any contiguous compatible trailing observations from
+//     st.episodeObs (stopping at recorded A's rev, a distinct live-observed rev,
+//     or any incompatible observation) so non-transitive 3-screen transitions
+//     preserve t1's earliest timestamp and candidate constraints (R26 P1);
+//   - compatible non-subsumed constraints/overflow bump this questionID's gen
+//     and sync into st.questionStates (which survives noteAgyAskCleared, R22 P1②).
+func (st *agyMailPaneState) mergePendingObservation(episode uint64, vis agyVisualPrompt, lines []string, obsAt time.Time) {
+	if episode == 0 || !vis.valid() || len(lines) == 0 {
+		return
+	}
+	if st.pending.episode != episode || !st.pending.visual.valid() || !st.pending.compatibleWith(vis) {
+		st.questionSeq++
+		st.pending = agyPendingObservation{
+			episode:     episode,
+			questionID:  st.questionSeq,
+			gen:         1,
+			visual:      vis,
+			lines:       lines,
+			constraints: []agyVisualConstraint{{visual: vis, lines: lines}},
+			overflowed:  st.episodeObsOverflow,
+			firstAt:     obsAt,
+		}
+		var carry []agyEpisodeObs
+		for i := len(st.episodeObs) - 1; i >= 0; i-- {
+			o := st.episodeObs[i]
+			if o.episode != episode {
+				break
+			}
+			if st.recRecordedEpisode == episode && st.recRecordedSess != "" && o.rev == st.recRecordedRev {
+				break
+			}
+			if st.recObservedEpisode == episode && st.recObservedSess != "" && o.rev == st.recObservedRev && agyVisualIsDistinct(st.recObservedVisual, vis) {
+				break
+			}
+			if !agyVisualCompatible(o.visual, vis) {
+				break
+			}
+			carry = append(carry, o)
+		}
+		for i := len(carry) - 1; i >= 0; i-- {
+			st.mergeConstraintIntoPendingLocked(carry[i].visual, carry[i].lines, carry[i].observedAt)
+		}
+		st.syncQuestionStateLocked()
+		return
+	}
+	if st.mergeConstraintIntoPendingLocked(vis, lines, obsAt) {
+		st.pending.gen++
+		st.syncQuestionStateLocked()
 	}
 }
 
@@ -1402,6 +1497,8 @@ func (s *Server) noteAgyAskCleared(pid int) {
 	st.screenAskSessFirstAt = time.Time{}
 	st.screenAskVisual = agyVisualPrompt{}
 	st.pending = agyPendingObservation{}
+	st.episodeObs = nil
+	st.episodeObsOverflow = false
 	st.recMu.Unlock()
 }
 
@@ -1450,8 +1547,11 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 		st.screenAskSess = capturedSess
 		st.screenAskSessFirstAt = time.Time{}
 		st.pending = agyPendingObservation{}
+		st.episodeObs = nil
+		st.episodeObsOverflow = false
 		episode = st.screenAskEpisode
 		st.mergePendingObservation(episode, snapVisual, snap, capturedAt)
+		st.recordEpisodeObsLocked(episode, capturedRev, snapVisual, snap, capturedAt)
 		firstAt = st.screenAskFirstAt
 	} else {
 		episode = st.screenAskEpisode
@@ -1460,11 +1560,16 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			// Already recorded for this exact (episode, session): never mutate
 			// recRecordedRev/recRecordedVisual, but pin the first observation
 			// time and strongest source lines of any genuinely distinct
-			// unverified prompt (SessionRecord lag for conversation B),
-			// preserving t1 across clipped views (P1-1 / R17 P1-E / R18 P1-2).
+			// unverified prompt (SessionRecord lag for conversation B), and
+			// record any new-rev observation into episodeObs so a subsequent
+			// distinct redraw (A ~ t1 ~ t2, A !~ t2) inherits t1's earliest
+			// timestamp and candidate constraints (P1-1 / R17 P1-E / R18 P1-2 / R26 P1).
 			if capturedSess == "" || st.recRecordedSess == capturedSess {
-				if capturedRev != st.recRecordedRev && agyVisualIsDistinct(st.recRecordedVisual, snapVisual) {
-					st.mergePendingObservation(episode, snapVisual, snap, capturedAt)
+				if capturedRev != st.recRecordedRev {
+					if agyVisualIsDistinct(st.recRecordedVisual, snapVisual) {
+						st.mergePendingObservation(episode, snapVisual, snap, capturedAt)
+					}
+					st.recordEpisodeObsLocked(episode, capturedRev, snapVisual, snap, capturedAt)
 				}
 				st.recMu.Unlock()
 				return
@@ -1472,19 +1577,25 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			// Conversation switched within an already-recorded episode without
 			// an intervening non-ask screen: require BOTH an OutputRevision
 			// advance AND a genuinely distinct structured visual prompt (P1-1 / P1-3).
+			// Even when compatible with recorded A, retain new-rev observations
+			// in episodeObs so a later distinct B redraw inherits t1 (R26 P1).
 			if capturedRev == st.recRecordedRev || !agyVisualIsDistinct(st.recRecordedVisual, snapVisual) {
+				if capturedRev != st.recRecordedRev {
+					st.recordEpisodeObsLocked(episode, capturedRev, snapVisual, snap, capturedAt)
+				}
 				st.recMu.Unlock()
 				return
 			}
+			st.mergePendingObservation(episode, snapVisual, snap, capturedAt)
 			if st.screenAskSess != capturedSess || st.screenAskSessFirstAt.IsZero() {
 				st.screenAskSess = capturedSess
-				if st.pending.episode == episode && st.pending.visual.valid() && st.pending.compatibleWith(snapVisual) && !st.pending.firstAt.IsZero() {
+				if st.pending.episode == episode && st.pending.visual.valid() && !st.pending.firstAt.IsZero() {
 					st.screenAskSessFirstAt = st.pending.firstAt
 				} else {
 					st.screenAskSessFirstAt = capturedAt
 				}
 			}
-			st.mergePendingObservation(episode, snapVisual, snap, st.screenAskSessFirstAt)
+			st.recordEpisodeObsLocked(episode, capturedRev, snapVisual, snap, capturedAt)
 			firstAt = st.screenAskSessFirstAt
 			firstAtPinned = true
 		} else {
@@ -1496,6 +1607,7 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 				st.screenAskSess = capturedSess
 			}
 			st.mergePendingObservation(episode, snapVisual, snap, capturedAt)
+			st.recordEpisodeObsLocked(episode, capturedRev, snapVisual, snap, capturedAt)
 			firstAt = st.screenAskFirstAt
 		}
 	}
