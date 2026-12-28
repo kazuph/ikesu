@@ -57,6 +57,10 @@ type screenPromptWatch struct {
 	claudeSessionStart  time.Time
 	claudeSessionGroup  int
 	agyIdentity         string
+	agyAcceptVerifyKey  string
+	agyAcceptVerifyRev  uint64
+	agyAcceptVerifyID   string
+	agyAcceptVerifyOK   bool
 	displayParams       *api.DecisionCreateParams
 	decisionID          string
 	prompt              *screenprompt.Prompt
@@ -424,7 +428,7 @@ func (h *screenPromptHub) scan(s *Server) {
 				}
 			}
 			changedIdentity := transcriptOK && w.transcriptID != "" && transcriptID != w.transcriptID
-			changedAgy := w.prompt != nil && w.prompt.AgyQuestion && w.agyIdentity != "" && !agyPending && ((agyOK && agyID != w.agyIdentity) || ((w.prompt.AgyTranscriptOnly || (p != nil && p.Truncated && p.Signature() != w.signature)) && !agyOK))
+			changedAgy := w.prompt != nil && w.prompt.AgyQuestion && w.agyIdentity != "" && !agyPending && ((agyOK && agyID != w.agyIdentity) || ((w.prompt.AgyTranscriptOnly || (p != nil && (w.prompt.Truncated || p.Truncated) && p.Signature() != w.signature)) && !agyOK))
 			if transcriptPending && w.transcriptID != "" && p != nil && p.Signature() != w.signature {
 				w.lastMatched = false
 				continue
@@ -482,9 +486,18 @@ func (h *screenPromptHub) scan(s *Server) {
 				w.mismatches = 0
 				// Preserve choice-list finality against temporary Write-in
 				// editor views (R18 P1-1) and complete headers against shrunk
-				// header-clipped views (R19 P2-B).
+				// header-clipped views (R19 P2-B). When a transcript-bound shrunk
+				// watch recovers its full header (!p.Truncated), advance BOTH
+				// w.prompt and w.signature once live transcript verification
+				// confirms the same agyIdentity (R20 P2-2).
 				if shouldUpdateAgyWatchPrompt(w.prompt, p) {
-					w.prompt = p
+					upgradedFromTruncated := w.prompt != nil && w.prompt.AgyQuestion && w.prompt.Truncated && !p.Truncated
+					if !upgradedFromTruncated {
+						w.prompt = p
+					} else if w.agyIdentity != "" && agyOK && agyID == w.agyIdentity {
+						w.prompt = p
+						w.signature = p.Signature()
+					}
 				}
 				if agyOK {
 					bindOK := true

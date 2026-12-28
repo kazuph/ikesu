@@ -23,6 +23,16 @@ func screenColumns(lines []string) int {
 	return width
 }
 
+// ScreenColumns returns the inferred terminal width for a screen snapshot.
+func ScreenColumns(lines []string) int { return screenColumns(lines) }
+
+// WrappedSeparator returns the separator ("", or " ") between two physically
+// consecutive wrapped rows using the same CJK/ASCII rules as single-choice
+// parsing while preserving spaces internal to each row (R20 P2-3).
+func WrappedSeparator(previous, next string, columns int) string {
+	return wrappedSeparator(previous, next, columns)
+}
+
 func cjk(r rune) bool {
 	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
 }

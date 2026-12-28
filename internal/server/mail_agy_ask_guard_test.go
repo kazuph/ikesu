@@ -5759,6 +5759,276 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 		}
 	})
 
+	// (3h-r20p1) R20 P1: when an initial observation has a shorter body
+	// ("対象の確認") with a specific contradicting option ("更新先を検証環境にする")
+	// and a later same-episode re-scan gains a longer body ("更新対象の確認") while
+	// ellipsizing option 1 ("更新先を…"), NEITHER subsumes the other — BOTH
+	// constraints MUST be retained across repeated re-scans so B:33 ("更新先を本番環境にする")
+	// stays unrecorded and mail is rejected with 0 PTY bytes.
+	// Contrast: initial option "更新先を本番環境にする" releases after Esc.
+	t.Run("r20_p1_cross_degraded_body_and_ellipsized_option_retains_both_constraints", func(t *testing.T) {
+		for _, matchingInitial := range []bool{false, true} {
+			name := "contradicting_stays_blocked"
+			if matchingInitial {
+				name = "matching_releases"
+			}
+			t.Run(name, func(t *testing.T) {
+				teststate.Lock(t)
+				home, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("HOME", home)
+				sessB := "dfaaaaaa-2222-4bbb-8222-222222222202"
+				t0 := time.Now().Add(-5 * time.Second)
+				writeServerAgyTranscript(t, home, sessB, []string{
+					agyTranscriptAskJSONAt(t, 33, t0, []map[string]any{
+						{"question": "更新対象の確認", "options": []string{"更新先を本番環境にする", "保留"}, "is_multi_select": false},
+					}),
+				})
+
+				s := newTestServer(t, "mail-r20-p1-"+name)
+				s.mailCh = make(chan mailWrite, 4)
+				s.mailInFlight = map[int64]bool{}
+				s.jobInFlight = map[string]bool{}
+				p, capPath := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessB)
+				defer s.sup.KillAll()
+				s.sup.RestoreMailInputTimes(map[int]int64{1: 1})
+
+				initOpt1 := "更新先を検証環境にする"
+				if matchingInitial {
+					initOpt1 = "更新先を本番環境にする"
+				}
+				initialScreen := strings.Join([]string{
+					"対象の確認",
+					"",
+					"> 1. " + initOpt1,
+					"  2. 保留",
+					"  3. Write-in...",
+					"",
+					"  ↑/↓ Navigate · enter Select · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n")
+				crossRescan := strings.Join([]string{
+					"更新対象の確認",
+					"",
+					"> 1. 更新先を…",
+					"  2. 保留",
+					"  3. Write-in...",
+					"",
+					"  ↑/↓ Navigate · enter Select · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n")
+
+				paintScreen(p, initialScreen)
+				p.ReplayHistory("")
+				l1, at1, rev1, ok := agyScreenHasAskLines(p)
+				if !ok {
+					t.Fatal("expected initialScreen")
+				}
+				s.observeVisibleAgyAsk(1, p, l1, at1, rev1, sessB)
+				waitRecIdle(t, s, 1)
+
+				st := s.mailAgyState(1)
+				if !matchingInitial {
+					st.mu.Lock()
+					gotKey := st.seenActiveKey
+					st.mu.Unlock()
+					if gotKey != "" {
+						t.Fatalf("contradicting initial screen recorded seenActiveKey=%q (R20 P1)", gotKey)
+					}
+				}
+
+				// Re-scan twice with longer body + ellipsized option 1 (no history).
+				for i := 0; i < 2; i++ {
+					p.WithEmu(func(e *vt.Emulator) {
+						_, _ = e.Write([]byte("\x1b[?1049h\x1b[2J\x1b[H" + strings.ReplaceAll(crossRescan, "\n", "\r\n")))
+					})
+					p.ReplayHistory("")
+					l2, at2, rev2, ok := agyScreenHasAskLines(p)
+					if !ok {
+						t.Fatalf("rescan %d: expected crossRescan", i)
+					}
+					s.observeVisibleAgyAsk(1, p, l2, at2, rev2, sessB)
+					waitRecIdle(t, s, 1)
+					if !matchingInitial {
+						st.mu.Lock()
+						gotKey := st.seenActiveKey
+						st.mu.Unlock()
+						if gotKey != "" {
+							t.Fatalf("rescan %d: cross-degraded screen recorded seenActiveKey=%q despite initial contradicting option (R20 P1)", i, gotKey)
+						}
+					}
+				}
+
+				p.WithEmu(func(e *vt.Emulator) {
+					_, _ = e.Write([]byte("\x1b[?1049l"))
+				})
+				paintScreen(p, idleScreen)
+				p.ReplayHistory("")
+
+				if matchingInitial {
+					if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); blocked {
+						t.Fatalf("matching initial -> ellipsized rescan failed to release after Esc (R20 P1)")
+					}
+				} else {
+					if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("must-hold-r20-p1\r"), msgID: 713}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
+						t.Fatalf("leaked mail delivery after cross-degraded rescan (R20 P1): written=%v err=%v", written, werr)
+					}
+					if b, err := os.ReadFile(capPath); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+						t.Fatalf("leaked PTY bytes after cross-degraded rescan: %q err=%v", b, err)
+					}
+				}
+			})
+		}
+	})
+
+	// (3h-r20p23) R20 P2-3: multi-select line wrapping joins CJK rows without
+	// synthetic ASCII space, joins English word wraps with a single ASCII space,
+	// and rejects same-row double ASCII space or full-width space mismatches.
+	t.Run("r20_p2_3_multiselect_cjk_and_english_wrap_preserves_internal_spaces", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			question    string
+			options     []string
+			screen      string
+			wantRelease bool
+		}{
+			{
+				name:     "cjk_wrapped_option_and_heading_releases",
+				question: "本番環境に反映しますか？",
+				options:  []string{"ログを残す", "本番環境に反映する"},
+				screen: strings.Join([]string{
+					"Question",
+					"────────────────────────────────────────",
+					"Question 1/1: 本番環境に",
+					"反映しますか？",
+					"",
+					"> 1. [ ] ログを残す",
+					"  2. [ ] 本番環境に",
+					"    反映する",
+					"  3. Write-in...",
+					"",
+					"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n"),
+				wantRelease: true,
+			},
+			{
+				name:     "english_wrapped_option_and_heading_releases",
+				question: "Deploy to production now?",
+				options:  []string{"Keep logs", "Apply changes safely"},
+				screen: strings.Join([]string{
+					"Question",
+					"────────────────────────────────────────",
+					"Question 1/1: Deploy to",
+					"production now?",
+					"",
+					"> 1. [ ] Keep logs",
+					"  2. [ ] Apply changes",
+					"    safely",
+					"  3. Write-in...",
+					"",
+					"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n"),
+				wantRelease: true,
+			},
+			{
+				name:     "same_row_double_ascii_space_rejected",
+				question: "出力形式を選んでください",
+				options:  []string{"ログを残す", "ファイル名を『A B』にする"},
+				screen: strings.Join([]string{
+					"Question",
+					"────────────────────────────────────────",
+					"Question 1/1: 出力形式を選んでください",
+					"",
+					"> 1. [ ] ログを残す",
+					"  2. [ ] ファイル名を『A  B』にする",
+					"  3. Write-in...",
+					"",
+					"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n"),
+				wantRelease: false,
+			},
+			{
+				name:     "same_row_fullwidth_space_rejected",
+				question: "確認 A B を実行しますか",
+				options:  []string{"ログを残す", "本番環境に反映する"},
+				screen: strings.Join([]string{
+					"Question",
+					"────────────────────────────────────────",
+					"Question 1/1: 確認 A\u3000B を実行しますか",
+					"",
+					"> 1. [ ] ログを残す",
+					"  2. [ ] 本番環境に反映する",
+					"  3. Write-in...",
+					"",
+					"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n"),
+				wantRelease: false,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				teststate.Lock(t)
+				home, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("HOME", home)
+				sess := "dfbbbbbb-2222-4bbb-8222-222222222202"
+				t0 := time.Now().Add(-5 * time.Second)
+				writeServerAgyTranscript(t, home, sess, []string{
+					agyTranscriptAskJSONAt(t, 33, t0, []map[string]any{
+						{"question": tc.question, "options": tc.options, "is_multi_select": true},
+					}),
+				})
+
+				s := newTestServer(t, "mail-r20-p2-3-"+tc.name)
+				s.mailCh = make(chan mailWrite, 4)
+				s.mailInFlight = map[int64]bool{}
+				s.jobInFlight = map[string]bool{}
+				p, capPath := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sess)
+				defer s.sup.KillAll()
+				s.sup.RestoreMailInputTimes(map[int]int64{1: 1})
+
+				paintScreen(p, tc.screen)
+				p.ReplayHistory("")
+				lines, at, rev, ok := agyScreenHasAskLines(p)
+				if !ok {
+					t.Fatalf("%s: expected multi-select ask lines", tc.name)
+				}
+				s.observeVisibleAgyAsk(1, p, lines, at, rev, sess)
+				waitRecIdle(t, s, 1)
+
+				paintScreen(p, idleScreen)
+				p.ReplayHistory("")
+
+				if tc.wantRelease {
+					if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); blocked {
+						t.Fatalf("%s: multi-select wrap failed to record/release after Esc (R20 P2-3)", tc.name)
+					}
+				} else {
+					st := s.mailAgyState(1)
+					st.mu.Lock()
+					gotKey := st.seenActiveKey
+					st.mu.Unlock()
+					if gotKey != "" {
+						t.Fatalf("%s: space mismatch unexpectedly recorded seenActiveKey=%q (R20 P2-3)", tc.name, gotKey)
+					}
+					if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("must-hold-r20-p2-3\r"), msgID: 714}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
+						t.Fatalf("%s: leaked mail delivery on space mismatch (R20 P2-3): written=%v err=%v", tc.name, written, werr)
+					}
+					if b, err := os.ReadFile(capPath); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+						t.Fatalf("%s: leaked PTY bytes: %q err=%v", tc.name, b, err)
+					}
+				}
+			})
+		}
+	})
+
 	// (3i) R12 P1-E: while async recording is paused in agyRecordFDHook,
 	//   (1) a queued complete multi-select snapshot MUST NOT be overwritten by a
 	//       Toggle-footer-only partial frame (0 option rows);

@@ -14,6 +14,13 @@ import (
 	"github.com/kazuph/ikesu/internal/screenprompt"
 )
 
+const errAgyTranscriptUnread = "agy_transcript_unread"
+
+type screenTranscriptRefresh struct {
+	pid int
+	agy bool
+}
+
 func screenOrigin(d api.Decision) bool { return d.Origin != nil && d.Origin.Reason == "screen_prompt" }
 
 func agyPromptMatchesView(orig *screenprompt.Prompt, fullOpts []api.DecisionOption, signature string, current *screenprompt.Prompt, editing bool) bool {
@@ -193,8 +200,32 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 		}
 		return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "screen prompt no longer matches this decision"}
 	}
+	// When accepting a transcript-bound agy prompt across a signature difference
+	// (e.g. header-clipped shrink or header recovery), require an off-loop live
+	// transcript verification that uniquely matches w.agyIdentity BEFORE updating
+	// w.prompt/w.signature or marking the DB decision answered (R20 P2-1 / P2-2).
+	if agyMatched && current != nil && current.Signature() != w.signature {
+		pane := s.sup.Get(pid)
+		curRev := pane.OutputRevision()
+		key := agyTranscriptPollKey(current)
+		if w.agyAcceptVerifyKey != key || w.agyAcceptVerifyRev != curRev {
+			return nil, 0, &api.Error{Code: errAgyTranscriptUnread, Message: "cannot verify the recorded agy question against the current screen"}
+		}
+		verified := w.agyAcceptVerifyOK && w.agyAcceptVerifyID == w.agyIdentity
+		w.agyAcceptVerifyKey = ""
+		w.agyAcceptVerifyRev = 0
+		w.agyAcceptVerifyID = ""
+		w.agyAcceptVerifyOK = false
+		if !verified {
+			return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "cannot verify the recorded agy question against the current screen"}
+		}
+	}
 	if current != nil && shouldUpdateAgyWatchPrompt(w.prompt, current) {
+		upgradedFromTruncated := w.prompt != nil && w.prompt.AgyQuestion && w.prompt.Truncated && !current.Truncated
 		w.prompt = current
+		if upgradedFromTruncated && w.agyIdentity != "" {
+			w.signature = current.Signature()
+		}
 	}
 	if d.ExpiresUnixMS != nil && w.prompt.Params.Origin != nil && w.prompt.Params.Origin.Tool != "" {
 		w.permissionDeadline = time.UnixMilli(*d.ExpiresUnixMS)
@@ -616,34 +647,85 @@ func (s *Server) screenAnswerTyped(pid int, w *screenPromptWatch) {
 	}
 }
 
-// unreadClaudeTranscript reports the pane whose transcript must be read before
-// the decision can be answered, or 0. The client is told only that the question
-// could not be verified. It runs on the app loop.
-func (s *Server) unreadClaudeTranscript(req *api.Request, resp api.Response) int {
+// unreadScreenTranscript reports the pane whose transcript (Claude or agy) must
+// be read off the app loop before the decision can be answered. The client is
+// told only ErrDecisionStale when retries exhaust. Runs on the app loop.
+func (s *Server) unreadScreenTranscript(req *api.Request, resp api.Response) screenTranscriptRefresh {
 	var p api.DecisionAnswerParams
-	if resp.Err == nil || resp.Err.Code != errClaudeTranscriptUnread {
-		return 0
+	if resp.Err == nil {
+		return screenTranscriptRefresh{}
+	}
+	var isAgy bool
+	switch resp.Err.Code {
+	case errClaudeTranscriptUnread:
+		isAgy = false
+	case errAgyTranscriptUnread:
+		isAgy = true
+	default:
+		return screenTranscriptRefresh{}
 	}
 	resp.Err.Code = api.ErrDecisionStale
 	if req.DecodeParams(&p) != nil {
-		return 0
+		return screenTranscriptRefresh{}
 	}
 	for pid, w := range s.screenPrompts.watches {
 		if w.decisionID == p.DecisionID {
-			return pid
+			return screenTranscriptRefresh{pid: pid, agy: isAgy}
 		}
 	}
-	return 0
+	return screenTranscriptRefresh{}
+}
+
+// refreshAgyTranscriptForAccept verifies off the app loop that the live agy
+// transcript uniquely matches the watch's bound agyIdentity for the current
+// screen snapshot before AnswerDecision updates the DB (R20 P2-1).
+func (s *Server) refreshAgyTranscriptForAccept(pid int) {
+	var pane *runtime.Pane
+	var watch *screenPromptWatch
+	var current *screenprompt.Prompt
+	var wantID string
+	var rev uint64
+	s.app.Do(func() {
+		pane = s.sup.Get(pid)
+		watch = s.screenPrompts.watches[pid]
+		if pane == nil || pane.Snapshot().Dead || watch == nil || watch.agyIdentity == "" {
+			return
+		}
+		rev = pane.OutputRevision()
+		current = s.readScreenPrompt(pid)
+		wantID = watch.agyIdentity
+	})
+	if pane == nil || watch == nil || current == nil || !current.AgyQuestion || wantID == "" {
+		return
+	}
+	var verified bool
+	if current.TextOpen {
+		verified = s.verifyAgyTranscriptEditLiveForPane(pid, pane, current, wantID)
+	} else {
+		verified = s.verifyAgyTranscriptLiveForPane(pid, pane, current, wantID)
+	}
+	key := agyTranscriptPollKey(current)
+	s.app.Do(func() {
+		if w := s.screenPrompts.watches[pid]; w != nil && w == watch && w.agyIdentity == wantID {
+			w.agyAcceptVerifyKey = key
+			w.agyAcceptVerifyRev = rev
+			w.agyAcceptVerifyID = wantID
+			w.agyAcceptVerifyOK = verified
+		}
+	})
 }
 
 // answerAfterReading repeats an answer that needs the pane's transcript, which
 // it reads off the app loop. answer runs the whole request again on the loop,
 // so an answer, a new question or a closed pane in between is noticed there.
-// answer returns the pane that still has to be read, or 0.
-func (s *Server) answerAfterReading(pid int, answer func() (unread int)) {
-	for try := 1; pid != 0 && try < claudeTranscriptTries; try++ {
-		s.refreshClaudeTranscript(pid)
-		pid = answer()
+func (s *Server) answerAfterReading(unread screenTranscriptRefresh, answer func() screenTranscriptRefresh) {
+	for try := 1; unread.pid != 0 && try < claudeTranscriptTries; try++ {
+		if unread.agy {
+			s.refreshAgyTranscriptForAccept(unread.pid)
+		} else {
+			s.refreshClaudeTranscript(unread.pid)
+		}
+		unread = answer()
 	}
 }
 

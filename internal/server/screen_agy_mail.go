@@ -32,11 +32,19 @@ var agyHistoryOptionRowRe = regexp.MustCompile(`^(?:\s*([❯›>▶▸])\s*|\s+)
 // below the viewport (P1-5).
 var agyMultiTruncationRowRe = regexp.MustCompile(`(?i)^(?:\.{3,}|…|[↓▼▾].*|(?:[0-9]+[ \t]+)?more(?:[ \t]+options?)?(?:\.{3,}|…)?)$`)
 
+const maxAgyPendingConstraints = 4
+
+type agyVisualConstraint struct {
+	visual agyVisualPrompt
+	lines  []string
+}
+
 type agyPendingObservation struct {
-	episode uint64
-	visual  agyVisualPrompt
-	lines   []string
-	firstAt time.Time
+	episode     uint64
+	visual      agyVisualPrompt
+	lines       []string
+	constraints []agyVisualConstraint
+	firstAt     time.Time
 }
 
 type agyMailPaneState struct {
@@ -62,9 +70,10 @@ type agyMailPaneState struct {
 	recRecordedSess      string
 	recRecordedRev       uint64
 	recRecordedVisual    agyVisualPrompt
-	// Strongest unverified visual observation retained for the current episode
+	// Strongest unverified visual observations retained for the current episode
 	// (scoped by pending.episode so a finishing older episode NEVER clears a
-	// newer episode's retained observation, R14 P1-A / R17 P1-E / R19 P1-B).
+	// newer episode's retained observations, and retaining incomparable cross-
+	// degraded views in a bounded constraint list, R14 P1-A / R19 P1-B / R20 P1).
 	pending                 agyPendingObservation
 	recRunning              bool
 	recHasPending           bool
@@ -73,6 +82,7 @@ type agyMailPaneState struct {
 	recPendingVisual        agyVisualPrompt
 	recPendingStrongVisual  agyVisualPrompt
 	recPendingStrongLines   []string
+	recPendingConstraints   [][]string
 	recPendingEpisode       uint64
 	recPendingFirstAt       time.Time
 	recPendingFirstAtPinned bool
@@ -215,40 +225,124 @@ func agyVisualIsDistinct(prior, cur agyVisualPrompt) bool {
 	return !agyVisualCompatible(prior, cur)
 }
 
-func agyVisualMoreComplete(base, cand agyVisualPrompt) bool {
-	if cand.hasHeader != base.hasHeader {
-		return cand.hasHeader
+func agyVisualTextSubsumes(stronger, weaker string) bool {
+	if weaker == "" {
+		return true
 	}
-	if len(cand.options) != len(base.options) {
-		return len(cand.options) > len(base.options)
-	}
-	if base.text == "" {
-		return cand.text != ""
-	}
-	if cand.text == "" {
+	if stronger == "" {
 		return false
 	}
-	// Among suffix-related (or ellipsis-truncated) bodies, the longer text
-	// carries strictly more distinguishing information (R19 P1-A).
-	return len(cand.text) > len(base.text) &&
-		(strings.HasSuffix(cand.text, base.text) || agyOptionLabelMatches(base.text, cand.text))
+	if stronger == weaker {
+		return true
+	}
+	if len(stronger) > len(weaker) && strings.HasSuffix(stronger, weaker) {
+		return true
+	}
+	return agyOptionLabelMatches(weaker, stronger) && !agyOptionLabelMatches(stronger, weaker)
 }
 
-// mergePendingObservation retains the strongest compatible visual observation
-// (header > option count > longer suffix-compatible body, plus its source lines)
-// and earliest observation time t1 scoped strictly to episode (R18 P1-2 / R19 P1-A,B).
+// agyVisualSubsumes reports whether stronger preserves EVERY piece of
+// distinguishing information carried by weaker (header, question numbering,
+// body text, and every visible option label — never allowing a longer body to
+// discard a more specific option label, R20 P1).
+func agyVisualSubsumes(stronger, weaker agyVisualPrompt) bool {
+	if !stronger.valid() || !weaker.valid() || !agyVisualCompatible(stronger, weaker) {
+		return false
+	}
+	if weaker.hasHeader && !stronger.hasHeader {
+		return false
+	}
+	if weaker.qTotal > 0 && (stronger.qIndex != weaker.qIndex || stronger.qTotal != weaker.qTotal) {
+		return false
+	}
+	if !agyVisualTextSubsumes(stronger.text, weaker.text) {
+		return false
+	}
+	for idx, wlbl := range weaker.options {
+		slbl, ok := stronger.options[idx]
+		if !ok {
+			return false
+		}
+		if slbl != wlbl && !(agyOptionLabelMatches(wlbl, slbl) && !agyOptionLabelMatches(slbl, wlbl)) {
+			return false
+		}
+	}
+	return true
+}
+
+func agyVisualMoreComplete(base, cand agyVisualPrompt) bool {
+	return agyVisualSubsumes(cand, base) && !agyVisualSubsumes(base, cand)
+}
+
+func (p *agyPendingObservation) compatibleWith(vis agyVisualPrompt) bool {
+	if !p.visual.valid() || !vis.valid() {
+		return false
+	}
+	if len(p.constraints) == 0 {
+		return agyVisualCompatible(p.visual, vis)
+	}
+	for _, c := range p.constraints {
+		if !agyVisualCompatible(c.visual, vis) {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *agyPendingObservation) constraintLinesFor(vis agyVisualPrompt) [][]string {
+	if len(p.constraints) == 0 {
+		if p.visual.valid() && agyVisualCompatible(p.visual, vis) && len(p.lines) > 0 {
+			return [][]string{p.lines}
+		}
+		return nil
+	}
+	out := make([][]string, 0, len(p.constraints))
+	for _, c := range p.constraints {
+		if agyVisualCompatible(c.visual, vis) && len(c.lines) > 0 {
+			out = append(out, c.lines)
+		}
+	}
+	return out
+}
+
+// mergePendingObservation retains a bounded antichain of non-subsumed visual
+// constraints (replacing an existing constraint ONLY when the new observation
+// strictly subsumes ALL of its header/body/option information, R20 P1) and
+// earliest observation time t1 scoped strictly to episode (R18 P1-2 / R19 P1-B).
 func (st *agyMailPaneState) mergePendingObservation(episode uint64, vis agyVisualPrompt, lines []string, obsAt time.Time) {
 	if episode == 0 || !vis.valid() || len(lines) == 0 {
 		return
 	}
-	if st.pending.episode != episode || !st.pending.visual.valid() || agyVisualIsDistinct(st.pending.visual, vis) {
+	if st.pending.episode != episode || !st.pending.visual.valid() || !st.pending.compatibleWith(vis) {
 		st.pending = agyPendingObservation{
-			episode: episode,
-			visual:  vis,
-			lines:   lines,
-			firstAt: obsAt,
+			episode:     episode,
+			visual:      vis,
+			lines:       lines,
+			constraints: []agyVisualConstraint{{visual: vis, lines: lines}},
+			firstAt:     obsAt,
 		}
 		return
+	}
+	// Check whether an existing constraint already subsumes vis (nothing new).
+	subsumedByExisting := false
+	for _, c := range st.pending.constraints {
+		if agyVisualSubsumes(c.visual, vis) {
+			subsumedByExisting = true
+			break
+		}
+	}
+	if !subsumedByExisting {
+		kept := make([]agyVisualConstraint, 0, len(st.pending.constraints)+1)
+		for _, c := range st.pending.constraints {
+			if agyVisualSubsumes(vis, c.visual) {
+				continue
+			}
+			kept = append(kept, c)
+		}
+		if len(kept) < maxAgyPendingConstraints {
+			kept = append(kept, agyVisualConstraint{visual: vis, lines: lines})
+		}
+		st.pending.constraints = kept
 	}
 	if agyVisualMoreComplete(st.pending.visual, vis) || len(st.pending.lines) == 0 {
 		st.pending.visual = vis
@@ -261,9 +355,9 @@ func (st *agyMailPaneState) mergePendingObservation(episode uint64, vis agyVisua
 
 // enrichWithPendingStrong upgrades a compatible weaker observation (e.g. a
 // heading-less/clipped Write-in) with the episode's stronger retained visual
-// signature, source lines, and earliest t1 (R18 P1-2 / R19 P1-B).
+// signature, source lines, and earliest t1 (R18 P1-2 / R19 P1-B / R20 P1).
 func (st *agyMailPaneState) enrichWithPendingStrong(episode uint64, vis agyVisualPrompt, lines []string, obsAt time.Time) (agyVisualPrompt, []string, time.Time) {
-	if episode != 0 && st.pending.episode == episode && st.pending.visual.valid() && agyVisualCompatible(st.pending.visual, vis) && len(st.pending.lines) > 0 {
+	if episode != 0 && st.pending.episode == episode && st.pending.visual.valid() && st.pending.compatibleWith(vis) && len(st.pending.lines) > 0 {
 		if agyVisualMoreComplete(vis, st.pending.visual) {
 			vis = st.pending.visual
 			lines = st.pending.lines
@@ -1148,11 +1242,16 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 		}
 	}
 	strongVis, strongLines, obsAt = st.enrichWithPendingStrong(episode, strongVis, strongLines, obsAt)
+	var pendingConstraints [][]string
+	if st.pending.episode == episode {
+		pendingConstraints = st.pending.constraintLinesFor(strongVis)
+	}
 	st.recPendingLines = snap
 	st.recPendingMatchable = snapMatchable
 	st.recPendingVisual = snapVisual
 	st.recPendingStrongVisual = strongVis
 	st.recPendingStrongLines = strongLines
+	st.recPendingConstraints = pendingConstraints
 	st.recPendingEpisode = episode
 	st.recPendingFirstAt = firstAt
 	st.recPendingFirstAtPinned = firstAtPinned
@@ -1178,6 +1277,7 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			curVisual := st.recPendingVisual
 			curStrongVisual := st.recPendingStrongVisual
 			curStrongLines := st.recPendingStrongLines
+			curConstraints := st.recPendingConstraints
 			curEpisode := st.recPendingEpisode
 			curFirstAt := st.recPendingFirstAt
 			curFirstAtPinned := st.recPendingFirstAtPinned
@@ -1189,6 +1289,7 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			st.recPendingVisual = agyVisualPrompt{}
 			st.recPendingStrongVisual = agyVisualPrompt{}
 			st.recPendingStrongLines = nil
+			st.recPendingConstraints = nil
 			st.recPendingEpisode = 0
 			st.recPendingFirstAt = time.Time{}
 			st.recPendingFirstAtPinned = false
@@ -1198,7 +1299,7 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			st.recHasPending = false
 			st.recMu.Unlock()
 
-			s.recordVisibleAgyAskFromLines(pid, pane, curLines, curVisual, curStrongVisual, curStrongLines, curEpisode, curFirstAt, curFirstAtPinned, curObservedAt, curRev, curSess)
+			s.recordVisibleAgyAskFromLines(pid, pane, curLines, curVisual, curStrongVisual, curStrongLines, curConstraints, curEpisode, curFirstAt, curFirstAtPinned, curObservedAt, curRev, curSess)
 		}
 	}()
 }
@@ -1368,8 +1469,9 @@ func extractMultiSelectAgyBlock(lines []string) (multiSelectAgyBlock, bool) {
 		idx   int
 		label string
 	}
+	columns := screenprompt.ScreenColumns(lines)
 	var revOpts []optEntry
-	var contLines []string
+	var contRawLines []string
 	optStart := optEnd + 1
 	expectedNext := -1
 	for i := optEnd; i >= 0; i-- {
@@ -1381,14 +1483,18 @@ func extractMultiSelectAgyBlock(lines []string) (multiSelectAgyBlock, bool) {
 			if expectedNext >= 0 && idx != expectedNext {
 				break
 			}
-			if len(contLines) > 0 {
-				var parts []string
-				parts = append(parts, lbl)
-				for k := len(contLines) - 1; k >= 0; k-- {
-					parts = append(parts, contLines[k])
+			if len(contRawLines) > 0 {
+				var b strings.Builder
+				b.WriteString(lbl)
+				prev := lines[i]
+				for k := len(contRawLines) - 1; k >= 0; k-- {
+					nextRaw := contRawLines[k]
+					b.WriteString(screenprompt.WrappedSeparator(prev, nextRaw, columns))
+					b.WriteString(strings.Trim(nextRaw, " \t"))
+					prev = nextRaw
 				}
-				lbl = strings.Join(parts, " ")
-				contLines = nil
+				lbl = b.String()
+				contRawLines = nil
 			}
 			revOpts = append(revOpts, optEntry{idx: idx, label: lbl})
 			expectedNext = idx - 1
@@ -1402,12 +1508,12 @@ func extractMultiSelectAgyBlock(lines []string) (multiSelectAgyBlock, bool) {
 			return multiSelectAgyBlock{}, false
 		}
 		// Wrapped continuation line of an option (including the last option
-		// directly above the footer): accumulate indented continuation lines
-		// and attach them once the option row above is reached (P1-5).
+		// directly above the footer): accumulate raw indented continuation lines
+		// and join with the same CJK/ASCII wrap rules as single-choice (P1-5 / R20 P2-3).
 		if !strings.HasPrefix(lines[i], " ") {
 			break
 		}
-		contLines = append(contLines, trim)
+		contRawLines = append(contRawLines, lines[i])
 	}
 	if len(revOpts) == 0 {
 		return multiSelectAgyBlock{}, false
@@ -1427,9 +1533,11 @@ func extractMultiSelectAgyBlock(lines []string) (multiSelectAgyBlock, bool) {
 	maxIdx := revOpts[0].idx
 
 	// Extract Question X/Y header and visible body lines strictly within the
-	// header region above optStart (stopping at any rule/tool/boundary line).
+	// header region above optStart (stopping at any rule/tool/boundary line),
+	// joining wrapped lines with single-choice CJK/ASCII wrap rules while
+	// preserving internal spaces and paragraph breaks (R20 P2-3).
 	qIndex, qTotal := 0, 0
-	var headerParts []string
+	var headerRaw []string
 	blockTop := optStart
 	for i := optStart - 1; i >= 0; i-- {
 		trim := strings.TrimSpace(lines[i])
@@ -1440,32 +1548,56 @@ func extractMultiSelectAgyBlock(lines []string) (multiSelectAgyBlock, bool) {
 		if m := agyMultiHeaderRe.FindStringSubmatch(trim); m != nil {
 			qIndex, _ = strconv.Atoi(m[1])
 			qTotal, _ = strconv.Atoi(m[2])
-			if first := strings.TrimSpace(m[3]); first != "" {
-				headerParts = append(headerParts, first)
+			if first := strings.Trim(m[3], " \t"); first != "" {
+				headerRaw = append(headerRaw, first)
 			}
 			for j := i + 1; j < optStart; j++ {
-				if bt := strings.TrimSpace(lines[j]); bt != "" {
-					headerParts = append(headerParts, bt)
-				}
+				headerRaw = append(headerRaw, lines[j])
 			}
 			break
 		}
 	}
 	if qIndex == 0 {
 		for j := blockTop; j < optStart; j++ {
-			if bt := strings.TrimSpace(lines[j]); bt != "" {
-				headerParts = append(headerParts, bt)
-			}
+			headerRaw = append(headerRaw, lines[j])
 		}
 	}
 	return multiSelectAgyBlock{
 		qIndex:         qIndex,
 		qTotal:         qTotal,
-		visibleHeading: screenprompt.NormalizeAgyExactText(strings.Join(headerParts, " ")),
+		visibleHeading: screenprompt.NormalizeAgyExactText(joinMultiSelectHeaderLines(headerRaw, columns)),
 		visibleOpts:    visibleOpts,
 		writeInIdx:     writeInIdx,
 		maxIdx:         maxIdx,
 	}, true
+}
+
+func joinMultiSelectHeaderLines(rawLines []string, columns int) string {
+	var paragraphs []string
+	var cur []string
+	flush := func() {
+		if len(cur) == 0 {
+			return
+		}
+		var b strings.Builder
+		for i, line := range cur {
+			if i > 0 {
+				b.WriteString(screenprompt.WrappedSeparator(cur[i-1], line, columns))
+			}
+			b.WriteString(strings.Trim(line, " \t"))
+		}
+		paragraphs = append(paragraphs, b.String())
+		cur = nil
+	}
+	for _, line := range rawLines {
+		if strings.Trim(line, " \t") == "" {
+			flush()
+			continue
+		}
+		cur = append(cur, line)
+	}
+	flush()
+	return strings.Join(paragraphs, "\n")
 }
 
 // matchMultiSelectAgyBlock enforces heading/option-count agreement between the
@@ -1539,12 +1671,12 @@ func agyStringSlicesEqual(a, b []string) bool {
 }
 
 // agyPendingLinesMatchSameQuestion confirms that ALL non-empty distinct line
-// snapshots (snapLines, curStrongLines, and any same-episode compatible retained
-// epStrongLines — even when tied in completeness, R19 P1-A) match the EXACT same
-// transcript question in questions (R16 P1-2 / R19 P1-A).
-func agyPendingLinesMatchSameQuestion(snapLines, strongLines, epStrongLines []string, questions []session.AgyQuestion) bool {
-	unique := make([][]string, 0, 3)
-	for _, lines := range [][]string{snapLines, strongLines, epStrongLines} {
+// snapshots (snapLines, curStrongLines, queued constraints, and all same-episode
+// compatible retained constraints — even when cross-degraded between body and
+// options, R19 P1-A / R20 P1) match the EXACT same transcript question in questions.
+func agyPendingLinesMatchSameQuestion(questions []session.AgyQuestion, sets ...[]string) bool {
+	unique := make([][]string, 0, len(sets))
+	for _, lines := range sets {
 		if len(lines) == 0 {
 			continue
 		}
@@ -1586,7 +1718,7 @@ func agyPendingLinesMatchSameQuestion(snapLines, strongLines, epStrongLines []st
 	return false
 }
 
-func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapLines []string, curVisual, curStrongVisual agyVisualPrompt, curStrongLines []string, episode uint64, firstAt time.Time, firstAtPinned bool, observedAt time.Time, capturedRev uint64, capturedSess string) {
+func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapLines []string, curVisual, curStrongVisual agyVisualPrompt, curStrongLines []string, curConstraints [][]string, episode uint64, firstAt time.Time, firstAtPinned bool, observedAt time.Time, capturedRev uint64, capturedSess string) {
 	if pane == nil || pane.Snapshot().Dead || !agyLinesHaveAsk(snapLines) {
 		return
 	}
@@ -1625,7 +1757,7 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	var epStrongLines []string
+	var epConstraints [][]string
 	if episode != 0 {
 		// Strict one-way lock order: st.mu -> st.recMu.
 		// If an earlier conversation A already committed in this episode before
@@ -1638,8 +1770,8 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 		st.recMu.Lock()
 		if st.screenAskActive && st.screenAskEpisode == episode {
 			curStrongVisual, curStrongLines, _ = st.enrichWithPendingStrong(episode, curStrongVisual, curStrongLines, time.Time{})
-			if st.pending.episode == episode && st.pending.visual.valid() && agyVisualCompatible(st.pending.visual, curStrongVisual) && len(st.pending.lines) > 0 {
-				epStrongLines = st.pending.lines
+			if st.pending.episode == episode {
+				epConstraints = st.pending.constraintLinesFor(curStrongVisual)
 			}
 		}
 		if st.recRecordedEpisode == episode && st.recRecordedSess != "" && st.recRecordedSess != sessionID {
@@ -1648,7 +1780,7 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 				return
 			}
 			if !firstAtPinned {
-				if st.pending.episode == episode && st.pending.visual.valid() && agyVisualCompatible(st.pending.visual, curStrongVisual) && !st.pending.firstAt.IsZero() {
+				if st.pending.episode == episode && st.pending.visual.valid() && st.pending.compatibleWith(curStrongVisual) && !st.pending.firstAt.IsZero() {
 					firstAt = st.pending.firstAt
 				} else if !observedAt.IsZero() && (firstAt.IsZero() || observedAt.After(firstAt)) {
 					firstAt = observedAt
@@ -1682,7 +1814,11 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 			}
 		}
 	}
-	if !agyPendingLinesMatchSameQuestion(snapLines, curStrongLines, epStrongLines, questions) {
+	allLineSets := make([][]string, 0, 2+len(curConstraints)+len(epConstraints))
+	allLineSets = append(allLineSets, snapLines, curStrongLines)
+	allLineSets = append(allLineSets, curConstraints...)
+	allLineSets = append(allLineSets, epConstraints...)
+	if !agyPendingLinesMatchSameQuestion(questions, allLineSets...) {
 		return
 	}
 	if episode != 0 {

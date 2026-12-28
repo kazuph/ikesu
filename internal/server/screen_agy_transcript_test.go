@@ -5811,3 +5811,291 @@ func TestAgyBoundHeaderOnlyClipConsistencyAcrossAcceptScanAndDelivery(t *testing
 		})
 	}
 }
+
+// Verifies R20 P2-1: when 1/3 and 2/3 share identical body ("最初の確認です") and
+// options ("案A", "案B") while 3/3 differs, binding 1/3 on the full view and then
+// clipping ONLY the header before the next scan makes live transcript selection
+// ambiguous (2 matches). Answering option 2 MUST refuse BEFORE AnswerDecision
+// updates the DB (Status=="pending", Answer==nil, !watch.resolved, 0 PTY bytes),
+// and restoring the 1/3 header MUST allow answering the SAME decision D (CR once).
+func TestAgyBoundShrinkAmbiguousLiveIDKeepsDecisionPendingBeforeDBUpdate(t *testing.T) {
+	teststate.Lock(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	sess := "f0888888-1111-4aaa-8111-111111111101"
+	writeServerAgyTranscript(t, home, sess, []string{
+		agyTranscriptAskJSON(t, 170, []map[string]any{
+			{"question": "最初の確認です", "options": []string{"案A", "案B"}, "is_multi_select": false},
+			{"question": "最初の確認です", "options": []string{"案A", "案B"}, "is_multi_select": false},
+			{"question": "最終確認", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+
+	full1of3 := strings.Join([]string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 1/3: 最初の確認です",
+		"",
+		"  1. 案A",
+		"> 2. 案B",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · → Next · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+	shrunkNoHeader := strings.Join([]string{
+		"最初の確認です",
+		"",
+		"  1. 案A",
+		"> 2. 案B",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · → Next · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+
+	s, p, written := screenAgyTerminalWithPresence(t, 120, 14, home, sess)
+	s.app.Do(func() {
+		s.app.SetReported(1, "agy", "blocked")
+		s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sess, Source: "observed:file"})
+	})
+	paintScreen(p, full1of3)
+	p.ReplayHistory("")
+
+	store, err := s.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dec api.Decision
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		scanScreen(s)
+		all, err := store.Decisions("pending")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var agyID string
+		s.app.Do(func() {
+			if w := s.screenPrompts.watches[1]; w != nil {
+				agyID = w.agyIdentity
+			}
+		})
+		if len(all) == 1 && agyID != "" {
+			dec = all[0]
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if dec.DecisionID == "" {
+		t.Fatal("timed out creating bound 1/3 decision")
+	}
+
+	// Clip ONLY the header (alt-screen, no history) and answer before the next scan.
+	p.WithEmu(func(e *vt.Emulator) {
+		_, _ = e.Write([]byte("\x1b[?1049h\x1b[2J\x1b[H" + strings.ReplaceAll(shrunkNoHeader, "\n", "\r\n")))
+	})
+	p.ReplayHistory("")
+
+	resp := answerScreen(s, dec, "2", nil)
+	if resp.Err == nil || resp.Err.Code != api.ErrDecisionStale {
+		t.Fatalf("ambiguous shrunk 1/3 vs 2/3 answer unexpectedly accepted: %+v (R20 P2-1)", resp.Err)
+	}
+	after, err := store.Decision(dec.DecisionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Status != "pending" || after.Answer != nil {
+		t.Fatalf("DB mutated on ambiguous shrunk answer (R20 P2-1): status=%q answer=%+v", after.Status, after.Answer)
+	}
+	var resolved bool
+	s.app.Do(func() {
+		if w := s.screenPrompts.watches[1]; w != nil {
+			resolved = w.resolved
+		}
+	})
+	if resolved {
+		t.Fatal("watch marked resolved on ambiguous shrunk answer (R20 P2-1)")
+	}
+	if got := readTestInput(t, written); got != "" {
+		t.Fatalf("ambiguous shrunk answer leaked PTY bytes %q (R20 P2-1)", got)
+	}
+
+	// Restore full 1/3 header -> answering the SAME decision ID succeeds with CR once.
+	p.WithEmu(func(e *vt.Emulator) {
+		_, _ = e.Write([]byte("\x1b[?1049l"))
+	})
+	paintScreen(p, full1of3)
+	p.ReplayHistory("")
+
+	okResp := answerScreen(s, dec, "2", nil)
+	if okResp.Err != nil {
+		t.Fatalf("re-answering same 1/3 decision after header recovery failed: %+v (R20 P2-1)", okResp.Err)
+	}
+	waitPromptCondition(t, func() bool { return readTestInput(t, written) == "\r" })
+}
+
+// Verifies R20 P2-2: binding an agy decision starting from a header-clipped
+// shrunk 2/2 view and then recovering the full 2/2 header MUST upgrade BOTH
+// w.prompt AND w.signature once live transcript verification confirms the same
+// agyIdentity, keeping the same decision alive across 3+ scans and delivering CR
+// once. Contrast: recovering a different question number (1/2) cancels/separates
+// the old decision with 0 PTY bytes.
+func TestAgyBoundShrunkStartUpgradesSignatureOnFullHeaderRecovery(t *testing.T) {
+	shrunk2of2 := strings.Join([]string{
+		"最終確認です",
+		"",
+		"  1. いいえ",
+		"> 2. はい",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Submit All · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+	full2of2 := strings.Join([]string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 2/2: 最終確認です",
+		"",
+		"  1. いいえ",
+		"> 2. はい",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Submit All · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+	full1of2 := strings.Join([]string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 1/2: 前段の質問",
+		"",
+		"  1. A",
+		"> 2. B",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · → Next · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+
+	for _, tc := range []struct {
+		name      string
+		recovered string
+		wantSame  bool
+	}{
+		{name: "same_question_2of2_recovery_keeps_id_and_sends_CR", recovered: full2of2, wantSame: true},
+		{name: "different_question_1of2_rejected_and_separated", recovered: full1of2, wantSame: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			teststate.Lock(t)
+			home, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", home)
+			sess := "f0999999-1111-4aaa-8111-111111111101"
+			writeServerAgyTranscript(t, home, sess, []string{
+				agyTranscriptAskJSON(t, 180, []map[string]any{
+					{"question": "前段の質問", "options": []string{"A", "B"}, "is_multi_select": false},
+					{"question": "最終確認です", "options": []string{"いいえ", "はい"}, "is_multi_select": false},
+				}),
+			})
+
+			s, p, written := screenAgyTerminalWithPresence(t, 120, 14, home, sess)
+			s.app.Do(func() {
+				s.app.SetReported(1, "agy", "blocked")
+				s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sess, Source: "observed:file"})
+			})
+			// Start directly on the shrunk 2/2 screen (empty history).
+			p.WithEmu(func(e *vt.Emulator) {
+				_, _ = e.Write([]byte("\x1b[?1049h\x1b[2J\x1b[H" + strings.ReplaceAll(shrunk2of2, "\n", "\r\n")))
+			})
+			p.ReplayHistory("")
+
+			store, err := s.db()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var dec api.Decision
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				scanScreen(s)
+				all, err := store.Decisions("pending")
+				if err != nil {
+					t.Fatal(err)
+				}
+				var agyID string
+				s.app.Do(func() {
+					if w := s.screenPrompts.watches[1]; w != nil {
+						agyID = w.agyIdentity
+					}
+				})
+				if len(all) == 1 && agyID != "" {
+					dec = all[0]
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if dec.DecisionID == "" {
+				t.Fatalf("%s: timed out creating shrunk bound 2/2 decision", tc.name)
+			}
+
+			// Recover full header screen and scan 3+ times (allowing async poll to settle).
+			p.WithEmu(func(e *vt.Emulator) {
+				_, _ = e.Write([]byte("\x1b[?1049l"))
+			})
+			paintScreen(p, tc.recovered)
+			p.ReplayHistory("")
+
+			if tc.wantSame {
+				fullParsed := screenprompt.Parse("agy", strings.Split(full2of2, "\n"))
+				if fullParsed == nil {
+					t.Fatal("failed to parse full2of2")
+				}
+				waitPromptCondition(t, func() bool {
+					scanScreen(s)
+					var upgraded bool
+					s.app.Do(func() {
+						if w := s.screenPrompts.watches[1]; w != nil && w.decisionID == dec.DecisionID &&
+							w.prompt != nil && !w.prompt.Truncated && w.signature == fullParsed.Signature() {
+							upgraded = true
+						}
+					})
+					return upgraded
+				})
+				// Scan 3 more times after upgrade -> MUST remain the exact same decision.
+				for i := 0; i < 3; i++ {
+					scanScreen(s)
+				}
+				var curID string
+				s.app.Do(func() {
+					if w := s.screenPrompts.watches[1]; w != nil {
+						curID = w.decisionID
+					}
+				})
+				if curID != dec.DecisionID {
+					t.Fatalf("%s: decision changed/cancelled after full header recovery (want=%s got=%s, R20 P2-2)", tc.name, dec.DecisionID, curID)
+				}
+				resp := answerScreen(s, dec, "2", nil)
+				if resp.Err != nil {
+					t.Fatalf("%s: answering same decision after full header recovery failed: %+v (R20 P2-2)", tc.name, resp.Err)
+				}
+				waitPromptCondition(t, func() bool { return readTestInput(t, written) == "\r" })
+			} else {
+				waitPromptCondition(t, func() bool {
+					scanScreen(s)
+					d, err := store.Decision(dec.DecisionID)
+					return err == nil && d.Status == "cancelled"
+				})
+				resp := answerScreen(s, dec, "2", nil)
+				if resp.Err == nil {
+					t.Fatalf("%s: old 2/2 decision unexpectedly accepted against 1/2 screen (R20 P2-2)", tc.name)
+				}
+				if got := readTestInput(t, written); got != "" {
+					t.Fatalf("%s: old 2/2 decision leaked PTY bytes %q into 1/2 screen (R20 P2-2)", tc.name, got)
+				}
+			}
+		})
+	}
+}

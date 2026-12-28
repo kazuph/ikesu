@@ -1540,7 +1540,7 @@ func (s *Server) attach(conn net.Conn) {
 			})
 		case "decision_answer":
 			tries := 0
-			answer := func() (unread int) {
+			answer := func() (unread screenTranscriptRefresh) {
 				s.app.Do(func() {
 					if m.DecisionAnswer == nil {
 						c.post(clientMsg{Type: "error", Reason: "decision_answer missing"})
@@ -1554,7 +1554,7 @@ func (s *Server) attach(conn net.Conn) {
 					}
 					resp := s.decisionRequestFromDisplay(req, c)
 					tries++
-					if unread = s.unreadClaudeTranscript(req, resp); unread != 0 && tries < claudeTranscriptTries {
+					if unread = s.unreadScreenTranscript(req, resp); unread.pid != 0 && tries < claudeTranscriptTries {
 						return
 					}
 					if resp.Err != nil {
@@ -1565,7 +1565,7 @@ func (s *Server) attach(conn net.Conn) {
 				})
 				return unread
 			}
-			if unread := answer(); unread != 0 {
+			if unread := answer(); unread.pid != 0 {
 				// Reading may take seconds; this client's keys must not wait.
 				go s.answerAfterReading(unread, answer)
 			}

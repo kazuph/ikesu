@@ -252,11 +252,11 @@ func (s *Server) dispatchContext(ctx context.Context, req *api.Request) (respons
 	if strings.HasPrefix(req.Method, "decision.") {
 		var resp api.Response
 		var delivery <-chan error
-		request := func() (unread int) {
+		request := func() (unread screenTranscriptRefresh) {
 			resp = api.Response{} // a stopped server gives no answer, also after a first try
 			s.app.DoContext(ctx, func() {
 				resp = s.decisionRequest(req)
-				unread = s.unreadClaudeTranscript(req, resp)
+				unread = s.unreadScreenTranscript(req, resp)
 				if req.Method == api.MethodDecisionAnswer && resp.Err == nil {
 					var p api.DecisionAnswerParams
 					if req.DecodeParams(&p) == nil {
