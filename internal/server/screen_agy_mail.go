@@ -32,15 +32,26 @@ var agyHistoryOptionRowRe = regexp.MustCompile(`^(?:\s*([❯›>▶▸])\s*|\s+)
 // below the viewport (P1-5).
 var agyMultiTruncationRowRe = regexp.MustCompile(`(?i)^(?:\.{3,}|…|[↓▼▾].*|(?:[0-9]+[ \t]+)?more(?:[ \t]+options?)?(?:\.{3,}|…)?)$`)
 
-const maxAgyPendingConstraints = 4
+const (
+	maxAgyPendingConstraints = 4
+	maxAgyQuestionStates     = 8
+)
 
 type agyVisualConstraint struct {
 	visual agyVisualPrompt
 	lines  []string
 }
 
+type agyQuestionGroupState struct {
+	episode    uint64
+	gen        uint64
+	overflowed bool
+	lines      [][]string
+}
+
 type agyPendingObservation struct {
 	episode     uint64
+	questionID  uint64
 	gen         uint64
 	visual      agyVisualPrompt
 	lines       []string
@@ -72,12 +83,22 @@ type agyMailPaneState struct {
 	recRecordedSess      string
 	recRecordedRev       uint64
 	recRecordedVisual    agyVisualPrompt
-	pendingGen           uint64
+	// Live-FD-confirmed session/frame guard decoupled from seenActiveKey so
+	// an unrecorded or aborted A observation still blocks same-frame B reuse
+	// without granting mail release authority (R22 P1③).
+	recObservedEpisode uint64
+	recObservedSess    string
+	recObservedRev     uint64
+	recObservedVisual  agyVisualPrompt
+	// Per-question-group state history retained across noteAgyAskCleared so
+	// in-flight reads and FD waits still see late constraints/overflow for
+	// their own questionID without interfering with distinct new questions
+	// (R22 P1② / P2①).
+	questionSeq    uint64
+	questionStates map[uint64]*agyQuestionGroupState
 	// Strongest unverified visual observations retained for the current episode
-	// (scoped by pending.episode so a finishing older episode NEVER clears a
-	// newer episode's retained observations, and retaining incomparable cross-
-	// degraded views in a bounded constraint list with fail-closed overflow and
-	// monotonic gen, R14 P1-A / R19 P1-B / R20 P1 / R21 P1-B,C).
+	// (scoped by pending.episode and pending.questionID, R14 P1-A / R19 P1-B /
+	// R20 P1 / R21 P1-B,C / R22 P1②,P2①).
 	pending                 agyPendingObservation
 	recRunning              bool
 	recHasPending           bool
@@ -88,6 +109,8 @@ type agyMailPaneState struct {
 	recPendingStrongLines   []string
 	recPendingConstraints   [][]string
 	recPendingOverflowed    bool
+	recPendingQuestionID    uint64
+	recPendingQuestionGen   uint64
 	recPendingEpisode       uint64
 	recPendingFirstAt       time.Time
 	recPendingFirstAtPinned bool
@@ -234,7 +257,7 @@ func agyTextHasEllipsis(s string) bool {
 	return strings.HasSuffix(s, "…") || strings.HasSuffix(s, "...")
 }
 
-func agyVisualTextSubsumes(stronger string, strongerHasHeader bool, weaker string) bool {
+func agyVisualTextSubsumes(stronger string, strongerHasHeader, strongerIsMulti bool, weaker string) bool {
 	if weaker == "" {
 		return true
 	}
@@ -247,20 +270,21 @@ func agyVisualTextSubsumes(stronger string, strongerHasHeader bool, weaker strin
 	wEll := agyTextHasEllipsis(weaker)
 	sEll := agyTextHasEllipsis(stronger)
 	if wEll {
-		// An ellipsized weaker body enforces a PREFIX constraint on the
-		// transcript question. A headerless non-ellipsized stronger body allows
-		// SUFFIX matching and therefore cannot guarantee weaker's prefix; only
-		// a prefix-anchored stronger body (full header or ellipsized) that
-		// starts with weaker's prefix subsumes weaker (R21 P1-A).
-		if !strongerHasHeader && !sEll {
-			return false
-		}
-		return agyOptionLabelMatches(weaker, stronger)
+		// An ellipsized weaker body is guaranteed to be satisfied by every
+		// transcript matching stronger ONLY for a single-choice full-header
+		// (prefix-anchored, !isMulti) stronger body that starts with weaker's
+		// prefix. Headerless single-choice (suffix-matching) and multi-select
+		// (literal substring matching) never subsume an ellipsized weaker body
+		// unless identical (R21 P1-A / R22 P1①).
+		return strongerHasHeader && !strongerIsMulti && agyOptionLabelMatches(weaker, stronger)
 	}
 	if sEll {
 		// Never let an ellipsized prefix constraint subsume a non-ellipsized
-		// exact/suffix constraint (R21 P1-A).
+		// exact/suffix/substring constraint (R21 P1-A).
 		return false
+	}
+	if strongerIsMulti {
+		return strings.Contains(stronger, weaker)
 	}
 	return len(stronger) > len(weaker) && strings.HasSuffix(stronger, weaker)
 }
@@ -268,8 +292,8 @@ func agyVisualTextSubsumes(stronger string, strongerHasHeader bool, weaker strin
 // agyVisualSubsumes reports whether stronger preserves EVERY piece of
 // distinguishing information carried by weaker (header, question numbering,
 // body text, and every visible option label — never allowing a longer body to
-// discard a more specific option label or mixing prefix/suffix ellipsis
-// semantics, R20 P1 / R21 P1-A).
+// discard a more specific option label or mixing prefix/suffix/substring
+// semantics, R20 P1 / R21 P1-A / R22 P1①).
 func agyVisualSubsumes(stronger, weaker agyVisualPrompt) bool {
 	if !stronger.valid() || !weaker.valid() || !agyVisualCompatible(stronger, weaker) {
 		return false
@@ -280,7 +304,7 @@ func agyVisualSubsumes(stronger, weaker agyVisualPrompt) bool {
 	if weaker.qTotal > 0 && (stronger.qIndex != weaker.qIndex || stronger.qTotal != weaker.qTotal) {
 		return false
 	}
-	if !agyVisualTextSubsumes(stronger.text, stronger.hasHeader, weaker.text) {
+	if !agyVisualTextSubsumes(stronger.text, stronger.hasHeader, stronger.kind == "M", weaker.text) {
 		return false
 	}
 	for idx, wlbl := range weaker.options {
@@ -295,9 +319,85 @@ func agyVisualSubsumes(stronger, weaker agyVisualPrompt) bool {
 	return true
 }
 
-func (st *agyMailPaneState) nextPendingGen() uint64 {
-	st.pendingGen++
-	return st.pendingGen
+func (st *agyMailPaneState) syncQuestionStateLocked() {
+	qid := st.pending.questionID
+	if qid == 0 {
+		return
+	}
+	if st.questionStates == nil {
+		st.questionStates = map[uint64]*agyQuestionGroupState{}
+	}
+	lines := make([][]string, 0, len(st.pending.constraints))
+	for _, c := range st.pending.constraints {
+		if len(c.lines) > 0 {
+			lines = append(lines, c.lines)
+		}
+	}
+	st.questionStates[qid] = &agyQuestionGroupState{
+		episode:    st.pending.episode,
+		gen:        st.pending.gen,
+		overflowed: st.pending.overflowed,
+		lines:      lines,
+	}
+	for len(st.questionStates) > maxAgyQuestionStates {
+		var oldest uint64
+		for id := range st.questionStates {
+			if id == qid {
+				continue
+			}
+			if oldest == 0 || id < oldest {
+				oldest = id
+			}
+		}
+		if oldest == 0 {
+			break
+		}
+		delete(st.questionStates, oldest)
+	}
+}
+
+// agyPriorOtherSessionBlocksLocked reports whether this episode already
+// live-observed or recorded a different agy session whose frame is NOT clearly
+// distinct (same OutputRevision or visually compatible), blocking same-frame
+// reuse across session switches (P1-2 / R22 P1③).
+func (st *agyMailPaneState) agyPriorOtherSessionBlocksLocked(episode uint64, sessionID string, capturedRev uint64, vis agyVisualPrompt) bool {
+	if episode == 0 || sessionID == "" {
+		return false
+	}
+	if st.recRecordedEpisode == episode && st.recRecordedSess != "" && st.recRecordedSess != sessionID {
+		if capturedRev == st.recRecordedRev || !agyVisualIsDistinct(st.recRecordedVisual, vis) {
+			return true
+		}
+	}
+	if st.recObservedEpisode == episode && st.recObservedSess != "" && st.recObservedSess != sessionID {
+		if capturedRev == st.recObservedRev || !agyVisualIsDistinct(st.recObservedVisual, vis) {
+			return true
+		}
+	}
+	return false
+}
+
+func (st *agyMailPaneState) hasPriorOtherSessionLocked(episode uint64, sessionID string) bool {
+	if episode == 0 || sessionID == "" {
+		return false
+	}
+	return (st.recRecordedEpisode == episode && st.recRecordedSess != "" && st.recRecordedSess != sessionID) ||
+		(st.recObservedEpisode == episode && st.recObservedSess != "" && st.recObservedSess != sessionID)
+}
+
+func (st *agyMailPaneState) recordObservedSessionLocked(episode uint64, sessionID string, capturedRev uint64, vis agyVisualPrompt) {
+	if episode == 0 || sessionID == "" || !vis.valid() {
+		return
+	}
+	if st.recObservedEpisode != episode || st.recObservedSess != sessionID ||
+		(capturedRev != st.recObservedRev && agyVisualIsDistinct(st.recObservedVisual, vis)) {
+		st.recObservedEpisode = episode
+		st.recObservedSess = sessionID
+		st.recObservedRev = capturedRev
+		st.recObservedVisual = vis
+	} else if agyVisualMoreComplete(st.recObservedVisual, vis) {
+		st.recObservedVisual = vis
+	}
 }
 
 func agyVisualMoreComplete(base, cand agyVisualPrompt) bool {
@@ -336,26 +436,28 @@ func (p *agyPendingObservation) constraintLinesFor(vis agyVisualPrompt) [][]stri
 }
 
 // mergePendingObservation retains a bounded antichain of non-subsumed visual
-// constraints (replacing an existing constraint ONLY when the new observation
-// strictly subsumes ALL of its header/body/option information, R20 P1 / R21 P1-A),
-// marks overflowed fail-closed if more than maxAgyPendingConstraints incomparable
-// constraints arrive in the same episode (R21 P1-B), and bumps pending.gen on
-// every constraint/overflow change so in-flight transcript reads detect stale
-// snapshots before commit (R21 P1-C).
+// constraints scoped to a monotonic questionID:
+//   - new episode or clearly distinct question (!compatibleWith) allocates a
+//     brand-new questionID without mutating any prior questionID's gen (R22 P2①);
+//   - compatible non-subsumed constraints/overflow bump this questionID's gen
+//     and sync into st.questionStates (which survives noteAgyAskCleared, R22 P1②).
 func (st *agyMailPaneState) mergePendingObservation(episode uint64, vis agyVisualPrompt, lines []string, obsAt time.Time) {
 	if episode == 0 || !vis.valid() || len(lines) == 0 {
 		return
 	}
 	if st.pending.episode != episode || !st.pending.visual.valid() || !st.pending.compatibleWith(vis) {
+		st.questionSeq++
 		st.pending = agyPendingObservation{
 			episode:     episode,
-			gen:         st.nextPendingGen(),
+			questionID:  st.questionSeq,
+			gen:         1,
 			visual:      vis,
 			lines:       lines,
 			constraints: []agyVisualConstraint{{visual: vis, lines: lines}},
 			overflowed:  false,
 			firstAt:     obsAt,
 		}
+		st.syncQuestionStateLocked()
 		return
 	}
 	// Check whether an existing constraint already subsumes vis (nothing new).
@@ -379,11 +481,12 @@ func (st *agyMailPaneState) mergePendingObservation(episode uint64, vis agyVisua
 			st.pending.constraints = kept
 		} else {
 			// Exceeding maxAgyPendingConstraints with a non-subsumed constraint
-			// fails closed for this episode until cleared or replaced by a
-			// distinct question (R21 P1-B).
+			// fails closed for this question group until cleared or replaced by
+			// a distinct question (R21 P1-B / R22 P1②).
 			st.pending.overflowed = true
 		}
-		st.pending.gen = st.nextPendingGen()
+		st.pending.gen++
+		st.syncQuestionStateLocked()
 	}
 	if agyVisualMoreComplete(st.pending.visual, vis) || len(st.pending.lines) == 0 {
 		st.pending.visual = vis
@@ -1233,7 +1336,7 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			}
 			if st.screenAskSess != capturedSess || st.screenAskSessFirstAt.IsZero() {
 				st.screenAskSess = capturedSess
-				if st.pending.episode == episode && st.pending.visual.valid() && agyVisualCompatible(st.pending.visual, snapVisual) && !st.pending.firstAt.IsZero() {
+				if st.pending.episode == episode && st.pending.visual.valid() && st.pending.compatibleWith(snapVisual) && !st.pending.firstAt.IsZero() {
 					st.screenAskSessFirstAt = st.pending.firstAt
 				} else {
 					st.screenAskSessFirstAt = capturedAt
@@ -1285,9 +1388,13 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 	strongVis, strongLines, obsAt = st.enrichWithPendingStrong(episode, strongVis, strongLines, obsAt)
 	var pendingConstraints [][]string
 	var pendingOverflowed bool
+	var pendingQuestionID uint64
+	var pendingQuestionGen uint64
 	if st.pending.episode == episode {
 		pendingConstraints = st.pending.constraintLinesFor(strongVis)
 		pendingOverflowed = st.pending.overflowed
+		pendingQuestionID = st.pending.questionID
+		pendingQuestionGen = st.pending.gen
 	}
 	st.recPendingLines = snap
 	st.recPendingMatchable = snapMatchable
@@ -1296,6 +1403,8 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 	st.recPendingStrongLines = strongLines
 	st.recPendingConstraints = pendingConstraints
 	st.recPendingOverflowed = pendingOverflowed
+	st.recPendingQuestionID = pendingQuestionID
+	st.recPendingQuestionGen = pendingQuestionGen
 	st.recPendingEpisode = episode
 	st.recPendingFirstAt = firstAt
 	st.recPendingFirstAtPinned = firstAtPinned
@@ -1323,6 +1432,8 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			curStrongLines := st.recPendingStrongLines
 			curConstraints := st.recPendingConstraints
 			curOverflowed := st.recPendingOverflowed
+			curQuestionID := st.recPendingQuestionID
+			curQuestionGen := st.recPendingQuestionGen
 			curEpisode := st.recPendingEpisode
 			curFirstAt := st.recPendingFirstAt
 			curFirstAtPinned := st.recPendingFirstAtPinned
@@ -1336,6 +1447,8 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			st.recPendingStrongLines = nil
 			st.recPendingConstraints = nil
 			st.recPendingOverflowed = false
+			st.recPendingQuestionID = 0
+			st.recPendingQuestionGen = 0
 			st.recPendingEpisode = 0
 			st.recPendingFirstAt = time.Time{}
 			st.recPendingFirstAtPinned = false
@@ -1345,7 +1458,7 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			st.recHasPending = false
 			st.recMu.Unlock()
 
-			s.recordVisibleAgyAskFromLines(pid, pane, curLines, curVisual, curStrongVisual, curStrongLines, curConstraints, curOverflowed, curEpisode, curFirstAt, curFirstAtPinned, curObservedAt, curRev, curSess)
+			s.recordVisibleAgyAskFromLines(pid, pane, curLines, curVisual, curStrongVisual, curStrongLines, curConstraints, curOverflowed, curQuestionID, curQuestionGen, curEpisode, curFirstAt, curFirstAtPinned, curObservedAt, curRev, curSess)
 		}
 	}()
 }
@@ -1764,7 +1877,7 @@ func agyPendingLinesMatchSameQuestion(questions []session.AgyQuestion, sets ...[
 	return false
 }
 
-func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapLines []string, curVisual, curStrongVisual agyVisualPrompt, curStrongLines []string, curConstraints [][]string, curOverflowed bool, episode uint64, firstAt time.Time, firstAtPinned bool, observedAt time.Time, capturedRev uint64, capturedSess string) {
+func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapLines []string, curVisual, curStrongVisual agyVisualPrompt, curStrongLines []string, curConstraints [][]string, curOverflowed bool, curQuestionID, curQuestionGen, episode uint64, firstAt time.Time, firstAtPinned bool, observedAt time.Time, capturedRev uint64, capturedSess string) {
 	if pane == nil || pane.Snapshot().Dead || !agyLinesHaveAsk(snapLines) {
 		return
 	}
@@ -1805,45 +1918,51 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 	defer st.mu.Unlock()
 	var epConstraints [][]string
 	var epOverflowed bool
-	var capturedPendingGen uint64
-	var capturedPendingActive bool
+	checkedGen := curQuestionGen
 	if episode != 0 {
 		// Strict one-way lock order: st.mu -> st.recMu.
-		// If an earlier conversation A already committed in this episode before
-		// this queued B frame runs:
-		//   - reject lingering A frames (same rev or visually compatible, P1-2);
-		//   - ONLY when firstAt was borrowed from A's earlier episode start
-		//     (!firstAtPinned), switch the timestamp check to B's own
-		//     carried-forward t1 (R15 P2-1 / R16 P1-1 — never advance an already
-		//     pinned B firstAt on re-scan!).
+		// 1. Block same-frame / same-rev reuse across a live session switch
+		//    (consulting BOTH recRecorded* and recObserved*, R22 P1③).
+		// 2. Record this live-FD-confirmed (sessionID, rev, visual) in
+		//    recObserved* without granting seenActiveKey authority (R22 P1③).
+		// 3. Read the latest per-questionID state from st.questionStates (which
+		//    survives noteAgyAskCleared, R22 P1②).
+		// 4. ONLY when switching to a genuinely distinct new question in a
+		//    different session (!firstAtPinned), refine firstAt to B's own t1
+		//    without allowing A's frame to be reused (R15 P2-1 / R22 P2①).
 		st.recMu.Lock()
-		if st.screenAskActive && st.screenAskEpisode == episode {
-			curStrongVisual, curStrongLines, _ = st.enrichWithPendingStrong(episode, curStrongVisual, curStrongLines, time.Time{})
-			if st.pending.episode == episode {
-				epConstraints = st.pending.constraintLinesFor(curStrongVisual)
-				epOverflowed = st.pending.overflowed
-				capturedPendingGen = st.pending.gen
-				capturedPendingActive = true
-			}
+		if st.agyPriorOtherSessionBlocksLocked(episode, sessionID, capturedRev, curStrongVisual) {
+			st.recMu.Unlock()
+			return
 		}
-		if st.recRecordedEpisode == episode && st.recRecordedSess != "" && st.recRecordedSess != sessionID {
-			if capturedRev == st.recRecordedRev || !agyVisualIsDistinct(st.recRecordedVisual, curStrongVisual) {
+		priorOther := st.hasPriorOtherSessionLocked(episode, sessionID)
+		st.recordObservedSessionLocked(episode, sessionID, capturedRev, curStrongVisual)
+		if curQuestionID != 0 {
+			qs := st.questionStates[curQuestionID]
+			if qs == nil {
 				st.recMu.Unlock()
 				return
 			}
-			if !firstAtPinned {
-				if st.pending.episode == episode && st.pending.visual.valid() && st.pending.compatibleWith(curStrongVisual) && !st.pending.firstAt.IsZero() {
-					firstAt = st.pending.firstAt
-				} else if !observedAt.IsZero() && (firstAt.IsZero() || observedAt.After(firstAt)) {
-					firstAt = observedAt
-				}
+			epConstraints = append([][]string(nil), qs.lines...)
+			epOverflowed = qs.overflowed
+			checkedGen = qs.gen
+		}
+		if st.screenAskActive && st.screenAskEpisode == episode && st.pending.episode == episode &&
+			(curQuestionID == 0 || st.pending.questionID == curQuestionID) {
+			curStrongVisual, curStrongLines, _ = st.enrichWithPendingStrong(episode, curStrongVisual, curStrongLines, time.Time{})
+		}
+		if priorOther && !firstAtPinned {
+			if st.pending.episode == episode && st.pending.questionID == curQuestionID && st.pending.visual.valid() && !st.pending.firstAt.IsZero() {
+				firstAt = st.pending.firstAt
+			} else if !observedAt.IsZero() && (firstAt.IsZero() || observedAt.After(firstAt)) {
+				firstAt = observedAt
 			}
 		}
 		st.recMu.Unlock()
 	}
 	if curOverflowed || epOverflowed {
-		// Bounded constraint list overflowed in this episode: cannot verify all
-		// earlier visual observations, so fail closed (R21 P1-B).
+		// Bounded constraint list overflowed for this question group: cannot
+		// verify all earlier visual observations, so fail closed (R21 P1-B / R22 P1②).
 		return
 	}
 	if s.agyRecordBeforeReadHook != nil {
@@ -1883,52 +2002,80 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 	}
 	if episode != 0 {
 		// Strict one-way lock order: st.mu -> st.recMu.
-		// Re-verify against any conversation A that finished committing in this
-		// same episode while this B observation was queued (P1-2), AND against
-		// any new compatible constraint or overflow that arrived while reading
-		// the transcript off recMu (R21 P1-C).
-		st.recMu.Lock()
-		if st.recRecordedEpisode == episode && st.recRecordedSess != "" && st.recRecordedSess != sessionID &&
-			(capturedRev == st.recRecordedRev || !agyVisualIsDistinct(st.recRecordedVisual, curStrongVisual)) {
-			st.recMu.Unlock()
-			return
-		}
-		if st.screenAskActive && st.screenAskEpisode == episode && st.pending.episode == episode &&
-			(st.pending.overflowed || !capturedPendingActive || st.pending.gen != capturedPendingGen) {
-			st.recMu.Unlock()
-			return
-		}
-		st.recRecordedEpisode = episode
-		st.recRecordedSess = sessionID
-		st.recRecordedRev = capturedRev
-		st.recRecordedVisual = curStrongVisual
-		// Carry forward or clear pending observation ONLY for this completed
-		// episode; NEVER touch a newer episode's pending observation when an
-		// older episode finishes late (R14 P1-A / R15 P1-1 / R19 P1-B).
-		if st.screenAskActive && st.screenAskEpisode == episode {
-			queuedStrong := st.recPendingStrongVisual
-			queuedStrongLines := st.recPendingStrongLines
-			if !queuedStrong.valid() {
-				queuedStrong = st.recPendingVisual
-				queuedStrongLines = st.recPendingLines
+		// Before committing, verify per-questionID state (which survives Esc /
+		// noteAgyAskCleared, R22 P1②). If the SAME questionID received newer
+		// constraints while we read off recMu, release recMu and re-verify
+		// against the already-read questions until stable; NEVER abort or clear
+		// a distinct new questionID's pending observation (R19 P1-B / R22 P2①).
+		committed := false
+		for attempt := 0; attempt < 8; attempt++ {
+			st.recMu.Lock()
+			if st.agyPriorOtherSessionBlocksLocked(episode, sessionID, capturedRev, curStrongVisual) {
+				st.recMu.Unlock()
+				return
 			}
-			if st.recHasPending && st.recPendingEpisode == episode &&
-				st.recPendingRev != capturedRev && agyVisualIsDistinct(curStrongVisual, queuedStrong) {
-				obs := st.recPendingObservedAt
-				if obs.IsZero() {
-					obs = st.recPendingFirstAt
+			if curQuestionID != 0 {
+				qs := st.questionStates[curQuestionID]
+				if qs == nil || qs.overflowed {
+					st.recMu.Unlock()
+					return
 				}
-				st.mergePendingObservation(episode, queuedStrong, queuedStrongLines, obs)
-			} else if st.pending.episode == episode {
+				if qs.gen != checkedGen {
+					latestLines := append([][]string(nil), qs.lines...)
+					latestGen := qs.gen
+					st.recMu.Unlock()
+					recheckSets := make([][]string, 0, len(allLineSets)+len(latestLines))
+					recheckSets = append(recheckSets, allLineSets...)
+					recheckSets = append(recheckSets, latestLines...)
+					if !agyPendingLinesMatchSameQuestion(questions, recheckSets...) {
+						return
+					}
+					allLineSets = recheckSets
+					checkedGen = latestGen
+					continue
+				}
+			}
+			st.recRecordedEpisode = episode
+			st.recRecordedSess = sessionID
+			st.recRecordedRev = capturedRev
+			st.recRecordedVisual = curStrongVisual
+			st.recObservedEpisode = episode
+			st.recObservedSess = sessionID
+			st.recObservedRev = capturedRev
+			st.recObservedVisual = curStrongVisual
+			samePendingGroup := st.pending.episode == episode && (curQuestionID == 0 || st.pending.questionID == curQuestionID)
+			if st.screenAskActive && st.screenAskEpisode == episode {
+				if samePendingGroup {
+					queuedStrong := st.recPendingStrongVisual
+					queuedStrongLines := st.recPendingStrongLines
+					if !queuedStrong.valid() {
+						queuedStrong = st.recPendingVisual
+						queuedStrongLines = st.recPendingLines
+					}
+					if st.recHasPending && st.recPendingEpisode == episode &&
+						st.recPendingRev != capturedRev && agyVisualIsDistinct(curStrongVisual, queuedStrong) {
+						obs := st.recPendingObservedAt
+						if obs.IsZero() {
+							obs = st.recPendingFirstAt
+						}
+						st.mergePendingObservation(episode, queuedStrong, queuedStrongLines, obs)
+					} else {
+						st.pending = agyPendingObservation{}
+					}
+				}
+				if st.screenAskSess == "" {
+					st.screenAskSess = sessionID
+				}
+			} else if samePendingGroup {
 				st.pending = agyPendingObservation{}
 			}
-			if st.screenAskSess == "" {
-				st.screenAskSess = sessionID
-			}
-		} else if st.pending.episode == episode {
-			st.pending = agyPendingObservation{}
+			st.recMu.Unlock()
+			committed = true
+			break
 		}
-		st.recMu.Unlock()
+		if !committed {
+			return
+		}
 	}
 	if st.lastSessionID != sessionID {
 		st.lastSessionID = sessionID
