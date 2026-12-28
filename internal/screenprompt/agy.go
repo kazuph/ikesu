@@ -525,10 +525,29 @@ func (p *Prompt) MatchesTranscriptAgyEdit(current *Prompt) bool {
 	return true
 }
 
+// agyPromptIsFinal reports whether a choice/editor prompt represents the final
+// question of an agy ask flow (exact Question == Total when unclipped, or
+// footer-derived Total == 1 / editorSubmitAll when top-clipped) (R17 P2-F).
+func agyPromptIsFinal(p *Prompt) (bool, bool) {
+	if p == nil || !p.AgyQuestion {
+		return false, false
+	}
+	if !p.Truncated && p.Total > 0 && p.Question > 0 {
+		return p.Question == p.Total, true
+	}
+	if p.TextOpen {
+		return p.editorSubmitAll, true
+	}
+	if p.Total > 0 {
+		return p.Total == 1, true
+	}
+	return false, false
+}
+
 // MatchesTranscriptAgyView verifies that a scrolled agy prompt view still belongs
 // to the same transcript-backed prompt (matching allow-text/multi-select/TextID,
-// visible question numbering/body when present, and every visible option against
-// the recovered full option list).
+// visible question numbering/finality/body when present, and every visible option
+// against the recovered full option list).
 func (p *Prompt) MatchesTranscriptAgyView(current *Prompt, fullOptions []api.DecisionOption) bool {
 	if p == nil || current == nil || !p.AgyQuestion || !current.AgyQuestion {
 		return false
@@ -544,11 +563,16 @@ func (p *Prompt) MatchesTranscriptAgyView(current *Prompt, fullOptions []api.Dec
 	if current.TextOpen && current.editorSubmitAll && p.Total > 1 && p.Question < p.Total {
 		return false
 	}
-	if !p.TextOpen && !current.TextOpen && p.Total > 0 && current.Total > 0 && p.Total != current.Total {
-		return false
-	}
-	if !p.Truncated && !current.Truncated && p.Total > 0 && current.Total > 0 && (p.Question != current.Question || p.Total != current.Total) {
-		return false
+	if !p.Truncated && !current.Truncated && p.Total > 0 && current.Total > 0 {
+		if p.Question != current.Question || p.Total != current.Total {
+			return false
+		}
+	} else if !p.TextOpen && !current.TextOpen {
+		if pf, pok := agyPromptIsFinal(p); pok {
+			if cf, cok := agyPromptIsFinal(current); cok && pf != cf {
+				return false
+			}
+		}
 	}
 	if !agyBodiesMatch(p, current) {
 		return false

@@ -131,7 +131,9 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 	if ok && w != nil && w.decisionID == d.DecisionID && w.waitAskRedraw(current, damaged, time.Now()) {
 		return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "質問を再確認しています。少し待ってからもう一度送ってください"}
 	}
-	if !ok || w == nil || w.decisionID != d.DecisionID || !s.cfg.ScreenPrompts() || current != nil && current.Signature() != w.signature || current == nil && (!w.lastMatched || !damaged || w.freeTextAsk()) || s.sup.Get(pid) == nil || s.sup.Get(pid).Snapshot().Dead {
+	agyMismatch := w != nil && w.prompt != nil && w.prompt.AgyQuestion && current != nil &&
+		!agyPromptMatchesView(w.prompt, watchDisplayOptions(w), w.signature, current, current.TextOpen)
+	if !ok || w == nil || w.decisionID != d.DecisionID || !s.cfg.ScreenPrompts() || agyMismatch || current != nil && current.Signature() != w.signature || current == nil && (!w.lastMatched || !damaged || w.freeTextAsk()) || s.sup.Get(pid) == nil || s.sup.Get(pid).Snapshot().Dead {
 		if w == nil {
 			w = &screenPromptWatch{decisionID: d.DecisionID}
 		}

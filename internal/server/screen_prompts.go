@@ -434,7 +434,7 @@ func (h *screenPromptHub) scan(s *Server) {
 				w.lastMatched = false
 				continue
 			}
-			if !ask && p != nil && !w.resolved && w.decisionID != "" && w.transcriptID == "" && !transcriptOK && p.MCPServer == w.prompt.MCPServer && p.Signature() != w.signature && s.screenRebuildFlood(pid) && p.ChoiceSignature() == w.prompt.ChoiceSignature() {
+			if !ask && p != nil && !p.AgyQuestion && (w.prompt == nil || !w.prompt.AgyQuestion) && !w.resolved && w.decisionID != "" && w.transcriptID == "" && !transcriptOK && p.MCPServer == w.prompt.MCPServer && p.Signature() != w.signature && s.screenRebuildFlood(pid) && p.ChoiceSignature() == w.prompt.ChoiceSignature() {
 				w.signature = p.Signature()
 				w.prompt = p
 				s.updateScreenPrompt(w)
@@ -668,6 +668,12 @@ func (s *Server) reuseScreenPrompt(pid int, w *screenPromptWatch) bool {
 					// Never reuse a decision already bound to a different agy step (R16 P1-5).
 					continue
 				}
+				if savedID == "" && !agyDecisionMatchesPromptExact(d, w.prompt) {
+					// Unbound agy decisions may be reused ONLY for complete, non-clipped
+					// prompts whose raw body, options (including numbers like "(5s)"),
+					// question label, and flags match verbatim (R17 P1-B).
+					continue
+				}
 				if w.agyIdentity != "" && savedID == "" {
 					if err := store.BindScreenQuestion(d.DecisionID, fmtPaneID(pid), w.agyIdentity); err != nil {
 						s.app.SetConfigWarning("screen question identity: " + err.Error())
@@ -690,6 +696,46 @@ func watchDisplayOptions(w *screenPromptWatch) []api.DecisionOption {
 		return nil
 	}
 	return w.displayParams.Options
+}
+
+func agyDecisionMatchesPromptExact(d api.Decision, p *screenprompt.Prompt) bool {
+	if p == nil || !p.AgyQuestion || p.Truncated || p.AgyTranscriptOnly {
+		return false
+	}
+	if d.AllowText != p.Params.AllowText || d.MultiSelect != p.Params.MultiSelect {
+		return false
+	}
+	dLabel, pLabel := "", ""
+	if d.QuestionLabel != nil {
+		dLabel = strings.TrimSpace(*d.QuestionLabel)
+	}
+	if p.Params.QuestionLabel != nil {
+		pLabel = strings.TrimSpace(*p.Params.QuestionLabel)
+	}
+	if dLabel != pLabel {
+		return false
+	}
+	dText := d.Title
+	if d.Body != nil && strings.HasPrefix(*d.Body, d.Title) {
+		dText = *d.Body
+	}
+	pText := p.Params.Title
+	if p.Params.Body != nil && strings.HasPrefix(*p.Params.Body, p.Params.Title) {
+		pText = *p.Params.Body
+	}
+	if strings.Join(strings.Fields(dText), " ") != strings.Join(strings.Fields(pText), " ") {
+		return false
+	}
+	if len(d.Options) != len(p.Params.Options) {
+		return false
+	}
+	for i, o := range d.Options {
+		po := p.Params.Options[i]
+		if o.ID != po.ID || strings.Join(strings.Fields(o.Label), " ") != strings.Join(strings.Fields(po.Label), " ") {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) reconcileCodexScreenPrompt(pid int, w *screenPromptWatch, found bool) bool {

@@ -422,7 +422,7 @@ func (s *Server) pollAgyTranscript(pid int, p *screenprompt.Prompt) (string, api
 		default:
 		}
 	}
-	signature := p.Signature()
+	signature := fmt.Sprintf("%s|%d/%d|%t|%s", p.Signature(), p.Question, p.Total, p.Truncated, agyVisibleQuestionText(p))
 	if scan.result == nil {
 		scan.result = make(chan agyTranscriptResult, 1)
 		result := scan.result

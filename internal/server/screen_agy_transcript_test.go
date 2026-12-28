@@ -3954,3 +3954,655 @@ func TestAgyRestoreNeverReusesDecisionBoundToDifferentStep(t *testing.T) {
 		})
 	}
 }
+
+// Verifies R17 P1-A: validateScreenAnswer checks agyPromptMatchesView BEFORE
+// overwriting w.prompt or calling AnswerDecision, so swapping (1) body "(5s)" ->
+// "(30s)", (2) option numeric diff "(5s)" -> "(30s)", or (3) clipped
+// "→ Next" -> "enter Submit All" right before the answer API call rejects with
+// ErrDecisionStale, never marks the decision answered, and writes 0 PTY bytes
+// (contrast: unchanged screen delivers CR once).
+func TestAgyValidateScreenAnswerRejectsPreAcceptNumericAndFinalitySwap(t *testing.T) {
+	body5s := strings.Join([]string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 1/1: 待機時間を (5s) に変更しますか？",
+		"",
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+	body30s := strings.Replace(body5s, "(5s)", "(30s)", 1)
+
+	opt5s := strings.Join([]string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 1/1: 待機時間を選んでください",
+		"",
+		"> 1. 待機 (5s)",
+		"  2. キャンセル",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+	opt30s := strings.Replace(opt5s, "(5s)", "(30s)", 1)
+
+	nextClipped := strings.Join([]string{
+		"共通の末尾文です。",
+		"",
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · → Next · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+	submitAllClipped := strings.Replace(nextClipped, "enter Select · → Next · esc Skip", "enter Submit All · esc Skip", 1)
+
+	for _, tc := range []struct {
+		name     string
+		initial  string
+		swapped  string
+		wantSend bool
+	}{
+		{name: "body_5s_to_30s_rejected", initial: body5s, swapped: body30s, wantSend: false},
+		{name: "option_5s_to_30s_rejected", initial: opt5s, swapped: opt30s, wantSend: false},
+		{name: "next_to_submit_all_rejected", initial: nextClipped, swapped: submitAllClipped, wantSend: false},
+		{name: "body_5s_unchanged_sends_CR", initial: body5s, swapped: body5s, wantSend: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			teststate.Lock(t)
+			home, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", home)
+			sess := "ef555555-1111-4aaa-8111-111111111101"
+			s, p, written := screenAgyTerminalWithPresence(t, 120, 14, home, sess)
+			s.app.Do(func() { s.app.SetReported(1, "agy", "blocked") })
+			paintScreen(p, tc.initial)
+			p.ReplayHistory("")
+
+			store, err := s.db()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decision api.Decision
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				scanScreen(s)
+				all, err := store.Decisions("pending")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(all) == 1 {
+					decision = all[0]
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if decision.DecisionID == "" {
+				t.Fatal("timed out waiting for decision")
+			}
+
+			// Swap screen right BEFORE calling answerScreen (no scan in between!).
+			if tc.swapped != tc.initial {
+				paintScreen(p, tc.swapped)
+				p.ReplayHistory("")
+			}
+			resp := answerScreen(s, decision, "1", nil)
+			if tc.wantSend {
+				if resp.Err != nil {
+					t.Fatalf("unchanged screen rejected: %+v", resp.Err)
+				}
+				waitPromptCondition(t, func() bool { return readTestInput(t, written) == "\r" })
+			} else {
+				if resp.Err == nil || resp.Err.Code != api.ErrDecisionStale {
+					t.Fatalf("%s expected ErrDecisionStale, got %+v (R17 P1-A)", tc.name, resp.Err)
+				}
+				after, err := store.Decision(decision.DecisionID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if after.Status == "answered" {
+					t.Fatalf("%s marked decision answered despite pre-accept mismatch (R17 P1-A)", tc.name)
+				}
+				if got := readTestInput(t, written); got != "" {
+					t.Fatalf("%s leaked PTY bytes %q (R17 P1-A)", tc.name, got)
+				}
+			}
+		})
+	}
+}
+
+// Verifies R17 P1-B: unbound (savedID=="") agy decision in DB (no in-memory
+// watch) MUST NOT be reused when raw body differs ("(5s)" -> "(30s)") or when
+// prompt is top-clipped, while verbatim identical "(5s)" full prompt still reuses.
+func TestAgyUnboundReuseRequiresVerbatimRawBodyAndOptions(t *testing.T) {
+	body5s := strings.Join([]string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 1/1: 待機時間を (5s) に変更しますか？",
+		"",
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+	body30s := strings.Replace(body5s, "(5s)", "(30s)", 1)
+
+	for _, nextScreen := range []struct {
+		name      string
+		screen    string
+		wantReuse bool
+	}{
+		{name: "different_30s_creates_new_and_blocks_old", screen: body30s, wantReuse: false},
+		{name: "identical_5s_reuses_old_decision", screen: body5s, wantReuse: true},
+	} {
+		t.Run(nextScreen.name, func(t *testing.T) {
+			teststate.Lock(t)
+			home, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", home)
+			sess := "ef666666-1111-4aaa-8111-111111111101"
+			s, p, written := screenAgyTerminalWithPresence(t, 120, 14, home, sess)
+			s.app.Do(func() { s.app.SetReported(1, "agy", "blocked") })
+			paintScreen(p, body5s)
+			p.ReplayHistory("")
+
+			store, err := s.db()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var oldDec api.Decision
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				scanScreen(s)
+				all, err := store.Decisions("pending")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(all) == 1 {
+					oldDec = all[0]
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if oldDec.DecisionID == "" {
+				t.Fatal("timed out creating unbound (5s) decision")
+			}
+
+			// Drop in-memory watch (simulating restart) and paint nextScreen.
+			s.app.Do(func() {
+				delete(s.screenPrompts.watches, 1)
+				delete(s.screenPrompts.agyTranscripts, 1)
+			})
+			paintScreen(p, nextScreen.screen)
+			p.ReplayHistory("")
+
+			var restoredID string
+			deadline = time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				scanScreen(s)
+				s.app.Do(func() {
+					if w := s.screenPrompts.watches[1]; w != nil && w.decisionID != "" {
+						restoredID = w.decisionID
+					}
+				})
+				if restoredID != "" {
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if restoredID == "" {
+				t.Fatal("timed out restoring watch")
+			}
+			if nextScreen.wantReuse {
+				if restoredID != oldDec.DecisionID {
+					t.Fatalf("identical (5s) prompt did not reuse unbound decision %s (got %s, R17 P1-B)", oldDec.DecisionID, restoredID)
+				}
+				ans := answerScreen(s, oldDec, "1", nil)
+				if ans.Err != nil {
+					t.Fatalf("reused identical (5s) answer failed: %+v", ans.Err)
+				}
+				waitPromptCondition(t, func() bool { return readTestInput(t, written) == "\r" })
+			} else {
+				if restoredID == oldDec.DecisionID {
+					t.Fatalf("unbound (5s) decision %s was reused for (30s) prompt (R17 P1-B)", oldDec.DecisionID)
+				}
+				ans := answerScreen(s, oldDec, "1", nil)
+				if ans.Err == nil {
+					t.Fatal("answering old (5s) decision succeeded against (30s) prompt (R17 P1-B)")
+				}
+				if got := readTestInput(t, written); got != "" {
+					t.Fatalf("old (5s) decision leaked PTY bytes %q into (30s) prompt (R17 P1-B)", got)
+				}
+			}
+		})
+	}
+}
+
+// Verifies R17 P1-C: agy is excluded from screenRebuildFlood in-place rewrite
+// so after 3 rebuilds in 30s, changing the heading ("検証環境" -> "本番") with
+// identical options does NOT reuse/overwrite the old decision ID, rejecting old
+// ID answers with 0 bytes (contrast: unchanged redraw keeps the same ID).
+func TestAgyExcludedFromScreenRebuildFloodInPlaceRewrite(t *testing.T) {
+	teststate.Lock(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	sess := "ef777777-1111-4aaa-8111-111111111101"
+	s, p, written := screenAgyTerminalWithPresence(t, 120, 14, home, sess)
+	s.app.Do(func() { s.app.SetReported(1, "agy", "blocked") })
+
+	stagingScreen := strings.Join([]string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 1/1: 検証環境に反映しますか？",
+		"",
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+	prodScreen := strings.Replace(stagingScreen, "検証環境に反映しますか？", "本番に反映しますか？", 1)
+
+	paintScreen(p, stagingScreen)
+	p.ReplayHistory("")
+	store, err := s.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stagingDec api.Decision
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		scanScreen(s)
+		all, err := store.Decisions("pending")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(all) == 1 {
+			stagingDec = all[0]
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if stagingDec.DecisionID == "" {
+		t.Fatal("timed out creating staging decision")
+	}
+
+	// Trigger screenRebuildFlood (3 rebuilds within 30s).
+	s.app.Do(func() {
+		s.noteScreenRebuild(1)
+		s.noteScreenRebuild(1)
+		s.noteScreenRebuild(1)
+	})
+
+	// Contrast: unchanged redraw keeps the exact same decision ID.
+	paintScreen(p, stagingScreen)
+	p.ReplayHistory("")
+	scanScreen(s)
+	var idAfterUnchanged string
+	s.app.Do(func() {
+		if w := s.screenPrompts.watches[1]; w != nil {
+			idAfterUnchanged = w.decisionID
+		}
+	})
+	if idAfterUnchanged != stagingDec.DecisionID {
+		t.Fatalf("unchanged redraw changed decision ID %s -> %s", stagingDec.DecisionID, idAfterUnchanged)
+	}
+
+	// Switch heading to production with identical options: MUST NOT rewrite stagingDec in-place!
+	paintScreen(p, prodScreen)
+	p.ReplayHistory("")
+	scanScreen(s)
+	scanScreen(s) // 2 mismatches cancel old watch; next scan creates fresh prod decision
+	scanScreen(s)
+	var idAfterProd string
+	s.app.Do(func() {
+		if w := s.screenPrompts.watches[1]; w != nil {
+			idAfterProd = w.decisionID
+		}
+	})
+	if idAfterProd == stagingDec.DecisionID {
+		t.Fatalf("screenRebuildFlood rewrote agy staging decision %s in-place for prod heading (R17 P1-C)", stagingDec.DecisionID)
+	}
+	ans := answerScreen(s, stagingDec, "1", nil)
+	if ans.Err == nil {
+		t.Fatal("old staging decision succeeded against prod heading after rebuild flood (R17 P1-C)")
+	}
+	if got := readTestInput(t, written); got != "" {
+		t.Fatalf("old staging decision leaked PTY bytes %q into prod heading (R17 P1-C)", got)
+	}
+}
+
+// Verifies R17 P1-D: when visible rows contain a stale "> 1. 過去の候補" ABOVE
+// a blank line separating it from the active contiguous option block ("  2. 保留" /
+// "  3. Write-in..."), extractVisibleAgyLiveState intersects ONLY the active
+// contiguous option block with visible rows so:
+//   - cursor on "> 1. 過去の候補" above the blank line yields Cursor==-1 and
+//     answering option 1 fails with screen_prompt_unsupported (0 PTY bytes);
+//   - cursor on "> 2. 保留" inside the active block yields Cursor==1 and
+//     answering option 2 sends "\r".
+func TestAgyVisibleBlankLineAboveActiveBlockNeverBorrowsStaleCursor(t *testing.T) {
+	t.Run("stale_cursor_above_blank_line_yields_minus1_and_0_bytes", func(t *testing.T) {
+		teststate.Lock(t)
+		home, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		sess := "ef888888-1111-4aaa-8111-111111111101"
+		writeServerAgyTranscript(t, home, sess, []string{
+			agyTranscriptAskJSON(t, 120, []map[string]any{
+				{"question": "正しい質問", "options": []string{"現在の候補1", "保留"}, "is_multi_select": false},
+			}),
+		})
+		// 9-row viewport with 1 unrelated history row pushed into scrollback + 8 visible rows.
+		s, p, written := screenAgyTerminalWithPresence(t, 120, 8, home, sess)
+		s.app.Do(func() {
+			s.app.SetReported(1, "agy", "blocked")
+			s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sess, Source: "observed:file"})
+		})
+		paintScreen(p, strings.Join([]string{
+			"過去の無関係な出力行",
+			"Question 1/1: 正しい質問",
+			"> 1. 過去の候補",
+			"",
+			"  2. 保留",
+			"  3. Write-in...",
+			"",
+			"  ↑/↓ Navigate · enter Select · esc Skip",
+			"esc to cancel                         auto · Gemini Neon · high",
+		}, "\n"))
+		p.ReplayHistory("")
+
+		live := parseLiveAgyPromptForPane(p)
+		if live != nil && live.Cursor != -1 {
+			t.Fatalf("borrowed stale '> 1. 過去の候補' cursor above blank line (R17 P1-D): cursor=%d", live.Cursor)
+		}
+		store, err := s.db()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decision api.Decision
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			scanScreen(s)
+			all, err := store.Decisions("pending")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(all) == 1 {
+				decision = all[0]
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if decision.DecisionID != "" {
+			ans := answerScreen(s, decision, "1", nil)
+			if ans.Err == nil || ans.Err.Code != "screen_prompt_unsupported" {
+				t.Fatalf("expected screen_prompt_unsupported for stale cursor above blank line, got %+v", ans.Err)
+			}
+		}
+		if got := readTestInput(t, written); got != "" {
+			t.Fatalf("stale cursor above blank line leaked PTY bytes %q (R17 P1-D)", got)
+		}
+	})
+
+	t.Run("active_block_option2_cursor_succeeds", func(t *testing.T) {
+		teststate.Lock(t)
+		home, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		sess := "ef888888-2222-4bbb-8222-222222222202"
+		writeServerAgyTranscript(t, home, sess, []string{
+			agyTranscriptAskJSON(t, 121, []map[string]any{
+				{"question": "正しい質問", "options": []string{"現在の候補1", "保留"}, "is_multi_select": false},
+			}),
+		})
+		s, p, written := screenAgyTerminalWithPresence(t, 120, 8, home, sess)
+		s.app.Do(func() {
+			s.app.SetReported(1, "agy", "blocked")
+			s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sess, Source: "observed:file"})
+		})
+		paintScreen(p, strings.Join([]string{
+			"過去の無関係な出力行",
+			"Question 1/1: 正しい質問",
+			"  1. 過去の候補",
+			"",
+			"> 2. 保留",
+			"  3. Write-in...",
+			"",
+			"  ↑/↓ Navigate · enter Select · esc Skip",
+			"esc to cancel                         auto · Gemini Neon · high",
+		}, "\n"))
+		p.ReplayHistory("")
+
+		live := parseLiveAgyPromptForPane(p)
+		if live == nil || live.Cursor != 1 {
+			t.Fatalf("expected live.Cursor==1 for active option 2 below blank line, got %+v", live)
+		}
+		store, err := s.db()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decision api.Decision
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			scanScreen(s)
+			all, err := store.Decisions("pending")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(all) == 1 {
+				decision = all[0]
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if decision.DecisionID == "" {
+			t.Fatal("timed out creating decision for valid option 2 below blank line")
+		}
+		ans := answerScreen(s, decision, "2", nil)
+		if ans.Err != nil {
+			t.Fatalf("answering valid option 2 failed: %+v", ans.Err)
+		}
+		waitPromptCondition(t, func() bool { return readTestInput(t, written) == "\r" })
+	})
+}
+
+// Verifies R17 P2-F: when a transcript-bound multi-question prompt shrinks so
+// its "Question X/Y:" header scrolls off (leaving Truncated=true with footer-
+// derived Total=1 for final or Total=2 for non-final), MatchesTranscriptAgyView
+// compares finality rather than raw placeholder Total:
+//   - Question 2/2 -> clipped final ("enter Submit All") sends CR once;
+//   - Question 1/3 -> clipped non-final ("→ Next") sends CR once;
+//   - Question 1/3 -> clipped final ("enter Submit All") aborts with 0 bytes.
+func TestAgyClippedFinalityShrinkMatchesBoundQuestionAndRejectsFinalityFlip(t *testing.T) {
+	q2of2Full := strings.Join([]string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 2/2: 最終確認です",
+		"",
+		"  1. はい",
+		"> 2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Submit All · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+	q2of2ClippedFinal := strings.Join([]string{
+		"> 2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Submit All · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+	q1of3Full := strings.Join([]string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 1/3: 第1問です",
+		"",
+		"  1. はい",
+		"> 2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · → Next · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+	q1of3ClippedNext := strings.Join([]string{
+		"> 2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · → Next · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+
+	for _, tc := range []struct {
+		name      string
+		questions []map[string]any
+		initial   string
+		shrunk    string
+		wantSend  bool
+	}{
+		{
+			name: "2of2_to_clipped_final_sends_CR",
+			questions: []map[string]any{
+				{"question": "第1問です", "options": []string{"案1", "案2"}, "is_multi_select": false},
+				{"question": "最終確認です", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+			},
+			initial:  q2of2Full,
+			shrunk:   q2of2ClippedFinal,
+			wantSend: true,
+		},
+		{
+			name: "1of3_to_clipped_nonfinal_sends_CR",
+			questions: []map[string]any{
+				{"question": "第1問です", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+				{"question": "第2問です", "options": []string{"案X", "案Y"}, "is_multi_select": false},
+				{"question": "第3問です", "options": []string{"案P", "案Q"}, "is_multi_select": false},
+			},
+			initial:  q1of3Full,
+			shrunk:   q1of3ClippedNext,
+			wantSend: true,
+		},
+		{
+			name: "1of3_to_clipped_final_flip_aborts_0_bytes",
+			questions: []map[string]any{
+				{"question": "第1問です", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+				{"question": "第2問です", "options": []string{"案X", "案Y"}, "is_multi_select": false},
+				{"question": "第3問です", "options": []string{"案P", "案Q"}, "is_multi_select": false},
+			},
+			initial:  q1of3Full,
+			shrunk:   q2of2ClippedFinal,
+			wantSend: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			teststate.Lock(t)
+			home, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", home)
+			sess := "ef999999-1111-4aaa-8111-111111111101"
+			writeServerAgyTranscript(t, home, sess, []string{
+				agyTranscriptAskJSON(t, 130, tc.questions),
+			})
+			s, p, written := screenAgyTerminalWithPresence(t, 120, 14, home, sess)
+			s.app.Do(func() {
+				s.app.SetReported(1, "agy", "blocked")
+				s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sess, Source: "observed:file"})
+			})
+			paintScreen(p, tc.initial)
+			p.ReplayHistory("")
+
+			store, err := s.db()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decision api.Decision
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				scanScreen(s)
+				all, err := store.Decisions("pending")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(all) == 1 {
+					var hasID bool
+					s.app.Do(func() {
+						if w := s.screenPrompts.watches[1]; w != nil && w.agyIdentity != "" {
+							hasID = true
+						}
+					})
+					if hasID {
+						decision = all[0]
+						break
+					}
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if decision.DecisionID == "" {
+				t.Fatal("timed out waiting for bound decision")
+			}
+
+			_, files, err := s.sup.PauseHandoff()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range files {
+				if err := f.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ansDone := make(chan api.Response, 1)
+			go func() { ansDone <- answerScreen(s, decision, "2", nil) }()
+			waitPromptCondition(t, func() bool { return p.InputBacklog() > 0 })
+
+			// Paint shrunk view in alt-screen so history cannot restore the header.
+			p.WithEmu(func(e *vt.Emulator) {
+				_, _ = e.Write([]byte("\x1b[?1049h\x1b[2J\x1b[H" + strings.ReplaceAll(tc.shrunk, "\n", "\r\n")))
+			})
+			p.ReplayHistory("")
+			s.sup.ResumeHandoff()
+
+			select {
+			case <-ansDone:
+			case <-time.After(4 * time.Second):
+				t.Fatal("timed out waiting for answerScreen")
+			}
+			if tc.wantSend {
+				waitPromptCondition(t, func() bool { return readTestInput(t, written) == "\r" })
+			} else {
+				waitPromptCondition(t, func() bool {
+					var finished bool
+					var derr error
+					s.app.Do(func() {
+						if w := s.screenPrompts.watches[1]; w != nil {
+							finished, derr = w.deliveryFinished, w.deliveryErr
+						}
+					})
+					return finished && derr != nil
+				})
+				if got := readTestInput(t, written); got != "" {
+					t.Fatalf("%s leaked CR %q (R17 P2-F)", tc.name, got)
+				}
+			}
+		})
+	}
+}

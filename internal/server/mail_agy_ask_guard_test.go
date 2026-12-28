@@ -5134,6 +5134,168 @@ func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(
 		}
 	})
 
+	// (3s) R17 P1-E: A has distinct options ("続行"/"中止") so B's clipped
+	// Write-in ("はい"/"いいえ") is still visually distinct from A on re-scan!
+	// While A is paused, B ("はい"/"いいえ") observes full list ("検証環境")
+	// then heading-less Write-in while live step 33 is "本番":
+	//   - A releases -> 1st B attempt rejected due to contradicting strong heading;
+	//   - BEFORE idle, re-scan the EXACT SAME heading-less Write-in ->
+	//     pendingStrongLines MUST persist across queue drain so re-scan ALSO
+	//     rejects "本番" (B:33 unrecorded + real mail delivery 0 PTY bytes)!
+	//   - Contrast: when full list matches "本番", delivery releases after Esc.
+	t.Run("r17_p1_e_rescan_of_clipped_writein_retains_contradicting_strong_lines", func(t *testing.T) {
+		for _, matchingHeading := range []bool{false, true} {
+			name := "contradicting_rescan_stays_blocked"
+			if matchingHeading {
+				name = "matching_rescan_releases"
+			}
+			t.Run(name, func(t *testing.T) {
+				teststate.Lock(t)
+				home, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("HOME", home)
+				sessA := "df666666-1111-4aaa-8111-111111111101"
+				sessB := "df666666-2222-4bbb-8222-222222222202"
+				t0 := time.Now().Add(-5 * time.Second)
+				writeServerAgyTranscript(t, home, sessA, []string{
+					agyTranscriptAskJSONAt(t, 31, t0, []map[string]any{
+						{"question": "会話Aの確認", "options": []string{"続行", "中止"}, "is_multi_select": false},
+					}),
+				})
+				writeServerAgyTranscript(t, home, sessB, []string{
+					agyTranscriptAskJSONAt(t, 33, t0, []map[string]any{
+						{"question": "本番に反映しますか？", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+					}),
+				})
+
+				s := newTestServer(t, "mail-r17-p1-e-"+name)
+				s.mailCh = make(chan mailWrite, 4)
+				s.mailInFlight = map[int64]bool{}
+				s.jobInFlight = map[string]bool{}
+				p, capPath := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessA)
+				defer s.sup.KillAll()
+				s.sup.RestoreMailInputTimes(map[int]int64{1: 1})
+
+				screenA := strings.Join([]string{
+					"Question",
+					"────────────────────────────────────────",
+					"Question 1/1: 会話Aの確認",
+					"",
+					"> 1. 続行",
+					"  2. 中止",
+					"  3. Write-in...",
+					"",
+					"  ↑/↓ Navigate · enter Select · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n")
+				strongHeading := "検証環境に反映しますか？"
+				if matchingHeading {
+					strongHeading = "本番に反映しますか？"
+				}
+				screenBFull := strings.Join([]string{
+					"Question",
+					"────────────────────────────────────────",
+					"Question 1/1: " + strongHeading,
+					"",
+					"> 1. はい",
+					"  2. いいえ",
+					"  3. Write-in...",
+					"",
+					"  ↑/↓ Navigate · enter Select · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n")
+				clippedWriteIn := strings.Join([]string{
+					"  1. はい",
+					"  2. いいえ",
+					"> 3. Write-in...",
+					"",
+					"Your answer:",
+					"入力中",
+					"enter Submit · esc Back",
+					"esc to cancel                         auto · Gemini Neon · high",
+				}, "\n")
+
+				paintScreen(p, screenA)
+				p.ReplayHistory("")
+				linesA, atA, revA, ok := agyScreenHasAskLines(p)
+				if !ok {
+					t.Fatal("expected ask lines A")
+				}
+
+				st := s.mailAgyState(1)
+				st.mu.Lock()
+				afterFD := make(chan struct{}, 1)
+				var calls atomic.Int32
+				s.agyRecordAfterFDHook = func() {
+					if calls.Add(1) == 1 {
+						afterFD <- struct{}{}
+					}
+				}
+				s.observeVisibleAgyAsk(1, p, linesA, atA, revA, sessA)
+				<-afterFD
+
+				presDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
+				if err := os.Rename(filepath.Join(presDir, sessA+".lock"), filepath.Join(presDir, sessB+".lock")); err != nil {
+					st.mu.Unlock()
+					t.Fatal(err)
+				}
+				paintScreen(p, screenBFull)
+				p.ReplayHistory("")
+				linesFull, t1, revFull, ok := agyScreenHasAskLines(p)
+				if !ok {
+					st.mu.Unlock()
+					t.Fatal("expected screenBFull")
+				}
+				s.observeVisibleAgyAsk(1, p, linesFull, t1, revFull, sessB)
+
+				p.WithEmu(func(e *vt.Emulator) {
+					_, _ = e.Write([]byte("\x1b[?1049h\x1b[2J\x1b[H" + strings.ReplaceAll(clippedWriteIn, "\n", "\r\n")))
+				})
+				p.ReplayHistory("")
+				linesClip, atClip, revClip, ok := agyScreenHasAskLines(p)
+				if !ok {
+					st.mu.Unlock()
+					t.Fatal("expected clippedWriteIn")
+				}
+				s.observeVisibleAgyAsk(1, p, linesClip, atClip, revClip, sessB)
+
+				// Release A -> first B attempt drains queue and rejects contradicting heading.
+				st.mu.Unlock()
+				waitRecIdle(t, s, 1)
+
+				// Re-scan the EXACT SAME heading-less Write-in BEFORE returning to idle!
+				s.observeVisibleAgyAsk(1, p, linesClip, time.Now(), revClip, sessB)
+				waitRecIdle(t, s, 1)
+
+				p.WithEmu(func(e *vt.Emulator) {
+					_, _ = e.Write([]byte("\x1b[?1049l"))
+				})
+				paintScreen(p, idleScreen)
+				p.ReplayHistory("")
+				if matchingHeading {
+					if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); blocked {
+						t.Fatal("matching strong heading failed to release after re-scan (R17 P1-E)")
+					}
+				} else {
+					st.mu.Lock()
+					gotKey := st.seenActiveKey
+					st.mu.Unlock()
+					if gotKey == sessB+":33" {
+						t.Fatalf("re-scan of clipped Write-in forgot contradicting strong lines and recorded %q (R17 P1-E)", gotKey)
+					}
+					if written, werr := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("must-hold-r17-p1-e\r"), msgID: 703}); written || !errors.Is(werr, runtime.ErrMailInputActive) {
+						t.Fatalf("re-scan of clipped Write-in leaked delivery (R17 P1-E): written=%v err=%v", written, werr)
+					}
+					if b, err := os.ReadFile(capPath); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+						t.Fatalf("expected 0 PTY bytes on R17 P1-E re-scan, got %q err=%v", b, err)
+					}
+				}
+			})
+		}
+	})
+
 	// (3i) R12 P1-E: while async recording is paused in agyRecordFDHook,
 	//   (1) a queued complete multi-select snapshot MUST NOT be overwritten by a
 	//       Toggle-footer-only partial frame (0 option rows);
