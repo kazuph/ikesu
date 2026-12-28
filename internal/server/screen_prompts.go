@@ -5,8 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/x/vt"
-
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/runtime"
 	"github.com/kazuph/ikesu/internal/screenprompt"
@@ -96,25 +94,29 @@ func (s *Server) screenAgentKind(pid int, detected string) string {
 }
 
 func (s *Server) readScreenPrompt(pid int) *screenprompt.Prompt {
-	prompt, _, _, _, _ := s.readScreenPromptObserved(pid)
+	prompt, _, _, _, _, _ := s.readScreenPromptObserved(pid)
 	return prompt
 }
 
-// readScreenPromptObserved reads visible, screenLines, expandedLines,
-// OutputRevision, and capturedAt under ONE pane.mu lock via
-// ReadScreenPromptSnapshot so screen prompt parsing and agy ask observation
-// never diverge across interleaved Esc or redraws (P1-3).
-func (s *Server) readScreenPromptObserved(pid int) (*screenprompt.Prompt, []string, []string, uint64, time.Time) {
+// readScreenPromptObserved reads pane Snapshot (including ForegroundAgent and
+// Dead), width, visible, screenLines, expandedLines, OutputRevision, and
+// capturedAt under ONE pane.mu lock via ReadScreenPromptSnapshotWithState so
+// foreground agent transitions, screen prompt parsing, and agy ask observation
+// never diverge across interleaved transitions, Esc, or redraws (P1-3 / R32 P1-1).
+func (s *Server) readScreenPromptObserved(pid int) (*screenprompt.Prompt, []string, []string, uint64, time.Time, string) {
 	p := s.sup.Get(pid)
-	if p == nil || p.Snapshot().Dead {
-		return nil, nil, nil, 0, time.Time{}
+	if p == nil {
+		return nil, nil, nil, 0, time.Time{}, ""
 	}
-	agent := s.screenPromptAgent(pid, p.Snapshot())
 	textID := ""
 	if w := s.screenPrompts.watches[pid]; w != nil && w.editingText {
 		textID = w.prompt.TextID
 	}
-	visible, screenLines, expandedLines, rev, capturedAt := p.ReadScreenPromptSnapshot()
+	sn, width, visible, screenLines, expandedLines, rev, capturedAt := p.ReadScreenPromptSnapshotWithState()
+	if sn.Dead {
+		return nil, nil, nil, 0, time.Time{}, ""
+	}
+	agent := s.screenPromptAgent(pid, sn)
 	var agyObsLines []string
 	if agent == "agy" {
 		if selected, ok := agySelectAskLines(screenLines, expandedLines); ok {
@@ -123,15 +125,13 @@ func (s *Server) readScreenPromptObserved(pid int) (*screenprompt.Prompt, []stri
 	}
 	current := screenprompt.ParseWithTextID(agent, screenLines, textID)
 	if w := s.screenPrompts.watches[pid]; w != nil && w.prompt != nil && w.prompt.CodexQuestion && current == nil {
-		return nil, agyObsLines, screenLines, rev, capturedAt
+		return nil, agyObsLines, screenLines, rev, capturedAt, agent
 	}
 	if !screenprompt.HasOptionRows(visible) {
-		return nil, agyObsLines, screenLines, rev, capturedAt
+		return nil, agyObsLines, screenLines, rev, capturedAt, agent
 	}
 	expanded := screenprompt.ParseWithTextID(agent, expandedLines, textID)
 	if agent == "claude" {
-		width := 0
-		p.WithEmu(func(e *vt.Emulator) { width = e.Width() })
 		for _, prompt := range []*screenprompt.Prompt{current, expanded} {
 			if prompt != nil && prompt.Params.Origin != nil && prompt.Params.Origin.Tool != "" {
 				prompt.Params.Origin.ScreenColumns = width
@@ -139,10 +139,10 @@ func (s *Server) readScreenPromptObserved(pid int) (*screenprompt.Prompt, []stri
 		}
 	}
 	if current != nil && current.MCPServer != "" {
-		return current, agyObsLines, screenLines, rev, capturedAt
+		return current, agyObsLines, screenLines, rev, capturedAt, agent
 	}
 	if expanded != nil && expanded.MCPServer != "" {
-		return nil, agyObsLines, screenLines, rev, capturedAt
+		return nil, agyObsLines, screenLines, rev, capturedAt, agent
 	}
 	if agent == "claude" && current != nil && !current.AskTabs && expanded != nil && expanded.AskTabs && sameClaudeAsk(current, expanded) {
 		// A tall question of several scrolled its tab bar above the visible
@@ -152,12 +152,12 @@ func (s *Server) readScreenPromptObserved(pid int) (*screenprompt.Prompt, []stri
 	}
 	footer := strings.ToLower(strings.Join(visible, " "))
 	if expanded != nil && expanded.Params.Kind == "tool_permission" && (current != nil && current.Params.Kind == "tool_permission" || current == nil && strings.Contains(footer, "esc") && strings.Contains(footer, "cancel")) {
-		return expanded, agyObsLines, screenLines, rev, capturedAt
+		return expanded, agyObsLines, screenLines, rev, capturedAt, agent
 	}
 	if agent == "agy" {
-		return parseAgyPromptFromSnapshot(visible, screenLines, expandedLines), agyObsLines, screenLines, rev, capturedAt
+		return parseAgyPromptFromSnapshot(visible, screenLines, expandedLines), agyObsLines, screenLines, rev, capturedAt, agent
 	}
-	return current, agyObsLines, screenLines, rev, capturedAt
+	return current, agyObsLines, screenLines, rev, capturedAt, agent
 }
 
 func (s *Server) hasScreenOptions(pid int) bool {
@@ -252,6 +252,7 @@ func (h *screenPromptHub) scan(s *Server) {
 		var agyObsLines, agyScreenLines []string
 		var agyObsRev uint64
 		var agyObsAt time.Time
+		var obsAgent string
 		var obsSeqBefore uint64
 		if pane := s.sup.Get(pid); pane != nil && !pane.Snapshot().Dead {
 			knownSess := s.knownAgySessionOnLoop(pid)
@@ -259,13 +260,13 @@ func (h *screenPromptHub) scan(s *Server) {
 				if s.agyBeforeReadPromptHook != nil {
 					s.agyBeforeReadPromptHook()
 				}
-				p, agyObsLines, agyScreenLines, agyObsRev, agyObsAt = s.readScreenPromptObserved(pid)
+				p, agyObsLines, agyScreenLines, agyObsRev, agyObsAt, obsAgent = s.readScreenPromptObserved(pid)
 				if s.agyAfterReadPromptHook != nil {
 					s.agyAfterReadPromptHook()
 				}
 				if len(agyObsLines) > 0 {
 					s.observeVisibleAgyAsk(pid, pane, agyObsLines, agyObsAt, agyObsRev, knownSess)
-				} else if s.screenPromptAgent(pid, pane.Snapshot()) == "agy" &&
+				} else if obsAgent == "agy" &&
 					(w == nil || w.resolved || w.prompt == nil || !w.prompt.AgyQuestion) &&
 					(p == nil || !p.AgyQuestion) && agyScreenLinesClearlyNonAsk(agyScreenLines) {
 					s.noteAgyAskCleared(pid)
@@ -273,7 +274,7 @@ func (h *screenPromptHub) scan(s *Server) {
 				obsSeqBefore = s.agyObsSeq(pid)
 			})
 		} else {
-			p, agyObsLines, agyScreenLines, agyObsRev, agyObsAt = s.readScreenPromptObserved(pid)
+			p, agyObsLines, agyScreenLines, agyObsRev, agyObsAt, obsAgent = s.readScreenPromptObserved(pid)
 			if s.agyAfterReadPromptHook != nil {
 				s.agyAfterReadPromptHook()
 			}
@@ -496,7 +497,7 @@ func (h *screenPromptHub) scan(s *Server) {
 					delete(h.agyTranscripts, pid)
 				}
 				w = nil
-				if pane := s.sup.Get(pid); pane != nil && !pane.Snapshot().Dead && s.screenPromptAgent(pid, pane.Snapshot()) == "agy" &&
+				if pane := s.sup.Get(pid); pane != nil && !pane.Snapshot().Dead && obsAgent == "agy" &&
 					len(agyObsLines) == 0 && (p == nil || !p.AgyQuestion) && agyScreenLinesClearlyNonAsk(agyScreenLines) {
 					if s.agyBeforeClearAfterCancelHook != nil {
 						s.agyBeforeClearAfterCancelHook()

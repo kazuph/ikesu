@@ -463,14 +463,29 @@ func (p *Pane) DetectionScreenLines() []string {
 // single p.mu lock so screen prompt detection and agy ask observation always
 // read one atomic terminal frame (P1-3).
 func (p *Pane) ReadScreenPromptSnapshot() (visible, screenLines, expandedLines []string, rev uint64, capturedAt time.Time) {
+	_, _, visible, screenLines, expandedLines, rev, capturedAt = p.ReadScreenPromptSnapshotWithState()
+	return visible, screenLines, expandedLines, rev, capturedAt
+}
+
+// ReadScreenPromptSnapshotWithState captures the pane Snapshot (including
+// Dead, AgentID, ForegroundAgent, and FgPID), terminal width, visible rows,
+// unwrapped screen lines, expanded detection lines, OutputRevision, and the
+// capture timestamp under ONE p.mu lock so foreground agent transitions and
+// screen contents can never diverge across separate lock intervals (R32 P1-1).
+func (p *Pane) ReadScreenPromptSnapshotWithState() (sn Snapshot, width int, visible, screenLines, expandedLines []string, rev uint64, capturedAt time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	capturedAt = time.Now()
-	rev = p.revision.Load()
+	sn = p.snapshotLocked()
+	rev = sn.Revision
+	if p.dead {
+		return sn, 0, nil, nil, nil, rev, capturedAt
+	}
+	width = p.emu.Width()
 	visible = p.readLinesLocked("visible", true)
 	screenLines = p.readLinesLocked("screen_detection", true)
 	expandedLines = p.readLinesLocked("detection", true)
-	return visible, screenLines, expandedLines, rev, capturedAt
+	return sn, width, visible, screenLines, expandedLines, rev, capturedAt
 }
 
 func (p *Pane) readLinesLocked(source string, strip bool) []string {

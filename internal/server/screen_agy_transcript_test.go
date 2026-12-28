@@ -2818,7 +2818,7 @@ func TestAgyDecisionAndAnswerCommonHistoryRecoveryAndZeroOptionFailClosed(t *tes
 			// 1. Decision scanning path (readScreenPromptObserved).
 			var obsPrompt *screenprompt.Prompt
 			s.app.Do(func() {
-				obsPrompt, _, _, _, _ = s.readScreenPromptObserved(1)
+				obsPrompt, _, _, _, _, _ = s.readScreenPromptObserved(1)
 			})
 			if obsPrompt == nil || len(obsPrompt.Params.Options) != 2 || !strings.Contains(obsPrompt.TextValue, "ライブ入力本文") {
 				t.Fatalf("readScreenPromptObserved failed recovery for rows=%d: %+v", htc.rows, obsPrompt)
@@ -2898,7 +2898,7 @@ func TestAgyHistoryRecoveryPreservesTranscriptOnlyAndBlocksConflictingDecisionAn
 
 		// Confirm visible alone is clipped at option 2 while recovery retains AgyTranscriptOnly=true.
 		var obs *screenprompt.Prompt
-		s.app.Do(func() { obs, _, _, _, _ = s.readScreenPromptObserved(1) })
+		s.app.Do(func() { obs, _, _, _, _, _ = s.readScreenPromptObserved(1) })
 		if obs == nil || !obs.AgyTranscriptOnly || len(obs.Params.Options) != 2 {
 			t.Fatalf("expected AgyTranscriptOnly=true with 2 recovered options, got %+v", obs)
 		}
@@ -3087,7 +3087,7 @@ func TestAgyHistoryStaleCursorSanitizedForRecoveryWhilePreservingOffscreenCursor
 				p.ReplayHistory("")
 
 				var obs *screenprompt.Prompt
-				s.app.Do(func() { obs, _, _, _, _ = s.readScreenPromptObserved(1) })
+				s.app.Do(func() { obs, _, _, _, _, _ = s.readScreenPromptObserved(1) })
 				if obs == nil || len(obs.Params.Options) != 2 || obs.Params.Options[0].Label != "本物の案A" {
 					t.Fatalf("marker=%s readScreenPromptObserved failed: %+v", mcase.marker, obs)
 				}
