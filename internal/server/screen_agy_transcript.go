@@ -218,9 +218,9 @@ func (s *Server) verifyAgyTranscriptLiveForPane(pid int, pane *runtime.Pane, pro
 		return false
 	}
 	// Re-verify live agy presence, foreground process generation, and transcript
-	// file identity AFTER releasing st.mu, and re-check live foreground again
-	// AFTER the slow FD check so a foreground switch during FD enumeration (with
-	// the original agy still alive in background) is rejected (P1-6 / 重大7).
+	// file identity AFTER releasing st.mu. Run transcriptSnapshotUnchanged
+	// BEFORE the final LiveForegroundJob check so any foreground switch during
+	// FD enumeration or file Stat is caught last (P1-1 / P1-6 / 重大7).
 	jobAfter := pane.LiveForegroundJob()
 	if !sameAgentProcessStarts(jobAfter, "agy", jobBefore.ProcessGroupID, startsBefore) {
 		return false
@@ -229,14 +229,17 @@ func (s *Server) verifyAgyTranscriptLiveForPane(pid int, pane *runtime.Pane, pro
 	if !okAfter || sessionAfter != sessionID {
 		return false
 	}
+	if !transcriptSnapshotUnchanged(home, sessionID, readPath, snapInfo) {
+		return false
+	}
+	if s.agyAfterFinalStatHook != nil {
+		s.agyAfterFinalStatHook()
+	}
 	if s.agyAfterSecondFDHook != nil {
 		s.agyAfterSecondFDHook()
 	}
 	jobFinal := pane.LiveForegroundJob()
-	if !sameAgentProcessStarts(jobFinal, "agy", jobBefore.ProcessGroupID, startsBefore) {
-		return false
-	}
-	return transcriptSnapshotUnchanged(home, sessionID, readPath, snapInfo)
+	return sameAgentProcessStarts(jobFinal, "agy", jobBefore.ProcessGroupID, startsBefore)
 }
 
 // verifyAgyTranscriptEditLive verifies off the app loop that expectedIdentity
@@ -287,8 +290,8 @@ func (s *Server) verifyAgyTranscriptEditLiveForPane(pid int, pane *runtime.Pane,
 	if matchCount != 1 || matchedID != expectedIdentity {
 		return false
 	}
-	// Re-verify live agy presence, process generation, and transcript identity
-	// after releasing st.mu, plus final foreground check after FD enumeration (P1-6).
+	// Re-verify live agy presence, transcript file identity, and final live
+	// foreground process generation after releasing st.mu (P1-1 / P1-6).
 	jobAfter := pane.LiveForegroundJob()
 	if !sameAgentProcessStarts(jobAfter, "agy", jobBefore.ProcessGroupID, startsBefore) {
 		return false
@@ -297,14 +300,17 @@ func (s *Server) verifyAgyTranscriptEditLiveForPane(pid int, pane *runtime.Pane,
 	if !okAfter || sessionAfter != sessionID {
 		return false
 	}
+	if !transcriptSnapshotUnchanged(home, sessionID, readPath, snapInfo) {
+		return false
+	}
+	if s.agyAfterFinalStatHook != nil {
+		s.agyAfterFinalStatHook()
+	}
 	if s.agyAfterSecondFDHook != nil {
 		s.agyAfterSecondFDHook()
 	}
 	jobFinal := pane.LiveForegroundJob()
-	if !sameAgentProcessStarts(jobFinal, "agy", jobBefore.ProcessGroupID, startsBefore) {
-		return false
-	}
-	return transcriptSnapshotUnchanged(home, sessionID, readPath, snapInfo)
+	return sameAgentProcessStarts(jobFinal, "agy", jobBefore.ProcessGroupID, startsBefore)
 }
 
 func transcriptSnapshotUnchanged(home, sessionID, readPath string, snapInfo os.FileInfo) bool {

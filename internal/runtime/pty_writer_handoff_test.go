@@ -300,3 +300,122 @@ func TestPTYWriterZeroProgressAtomicShortWriteAndHandoff(t *testing.T) {
 		t.Fatal("timed out waiting for unstartedDone")
 	}
 }
+
+// Verifies P2-2: WriteMailCheckedStart reports startCh=nil once written > 0
+// (even mid-short-write), holds startCh across (0, nil) zero-progress retries,
+// and reports ErrPTYInputStale on 0-byte drop or unstarted handoff exclusion.
+func TestPTYWriterWriteMailCheckedStartNotifications(t *testing.T) {
+	t.Parallel()
+	sup := NewSupervisor()
+	defer sup.KillAll()
+
+	p, err := sup.SpawnWith(1, t.TempDir(), 80, 24, nil, []string{"/bin/sh", "-c", "stty raw -echo; sleep 30"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, files, err := sup.PauseHandoff()
+	if err != nil {
+		t.Fatalf("PauseHandoff: %v", err)
+	}
+	for _, f := range files {
+		if err := f.Close(); err != nil {
+			t.Fatalf("close handoff fd: %v", err)
+		}
+	}
+
+	var zeroOnce atomic.Bool
+	var maxBytes atomic.Int32
+	blockSecond := make(chan struct{})
+	var writes atomic.Int32
+	p.writer.mu.Lock()
+	p.writer.writeFunc = func(_ *os.File, chunk []byte) (int, error) {
+		if zeroOnce.Swap(false) {
+			return 0, nil
+		}
+		if writes.Add(1) == 2 {
+			<-blockSecond
+		}
+		n := len(chunk)
+		if capN := int(maxBytes.Swap(0)); capN > 0 && capN < n {
+			n = capN
+		}
+		return n, nil
+	}
+	p.writer.mu.Unlock()
+
+	// 1. 0-byte stale drop notifies startCh with ErrPTYInputStale.
+	start1, done1, err := p.WriteMailCheckedStart([]byte("stale\r"), func() bool { return false })
+	if err != nil {
+		t.Fatalf("WriteMailCheckedStart 1: %v", err)
+	}
+	sup.ResumeHandoff()
+	select {
+	case err := <-start1:
+		if !errors.Is(err, ErrPTYInputStale) {
+			t.Fatalf("start1 = %v, want ErrPTYInputStale", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for start1 stale")
+	}
+	if err := <-done1; !errors.Is(err, ErrPTYInputStale) {
+		t.Fatalf("done1 = %v, want ErrPTYInputStale", err)
+	}
+
+	// 2. Zero-progress followed by short write notifies startCh=nil as soon as
+	// the first bytes are written, even while the remainder is still blocked.
+	zeroOnce.Store(true)
+	maxBytes.Store(3)
+	start2, done2, err := p.WriteMailCheckedStart([]byte("abcdef\r"), func() bool { return true })
+	if err != nil {
+		t.Fatalf("WriteMailCheckedStart 2: %v", err)
+	}
+	select {
+	case err := <-start2:
+		if err != nil {
+			t.Fatalf("start2 = %v, want nil", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for start2 nil on first chunk")
+	}
+	select {
+	case err := <-done2:
+		t.Fatalf("done2 completed prematurely while remainder blocked: %v", err)
+	default:
+	}
+	close(blockSecond)
+	select {
+	case err := <-done2:
+		if err != nil {
+			t.Fatalf("done2 = %v, want nil", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for done2 completion")
+	}
+
+	// 3. Unstarted guarded segment on handoff notifies startCh=ErrPTYInputStale.
+	_, files2, err := sup.PauseHandoff()
+	if err != nil {
+		t.Fatalf("PauseHandoff 2: %v", err)
+	}
+	for _, f := range files2 {
+		if err := f.Close(); err != nil {
+			t.Fatalf("close handoff fd 2: %v", err)
+		}
+	}
+	start3, done3, err := p.WriteMailCheckedStart([]byte("handoff-unstarted\r"), func() bool { return true })
+	if err != nil {
+		t.Fatalf("WriteMailCheckedStart 3: %v", err)
+	}
+	_ = sup.TakePendingInputs()
+	select {
+	case err := <-start3:
+		if !errors.Is(err, ErrPTYInputStale) {
+			t.Fatalf("start3 = %v, want ErrPTYInputStale", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for start3 handoff stale")
+	}
+	if err := <-done3; !errors.Is(err, ErrPTYInputStale) {
+		t.Fatalf("done3 = %v, want ErrPTYInputStale", err)
+	}
+}

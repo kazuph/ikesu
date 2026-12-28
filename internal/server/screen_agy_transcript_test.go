@@ -6,8 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/charmbracelet/x/vt"
 	"github.com/kazuph/ikesu/internal/api"
@@ -1676,10 +1679,11 @@ func TestAgyVerifyRejectsPresenceSwitchAtoBWithZeroScreenOutputDuringMutexWait(t
 	}
 }
 
-// Verifies P1-6 (answer side): if the foreground switches away AFTER the second
-// slow FD enumeration while an agy process remains alive in background holding
-// the lock FD, both verifyAgyTranscriptLiveForPane and
-// verifyAgyTranscriptEditLiveForPane reject with false (0 bytes written).
+// Verifies P1-6 (answer real input path + edit verify): if the terminal
+// foreground PGID switches to a different process group AFTER the final Stat
+// check while the original agy process stays alive in the background holding
+// the presence lock, both real selection answerScreen and write-in edit
+// verification reject with 0 bytes written.
 func TestAgyVerifyRejectsForegroundSwitchAfterSecondFDWithOriginalAlive(t *testing.T) {
 	teststate.Lock(t)
 	home, err := filepath.EvalSymlinks(t.TempDir())
@@ -1706,53 +1710,92 @@ func TestAgyVerifyRejectsForegroundSwitchAfterSecondFDWithOriginalAlive(t *testi
 		t.Fatal(err)
 	}
 
-	for _, mode := range []string{"select", "edit"} {
+	for _, mode := range []string{"select_real_answer", "edit"} {
 		t.Run(mode, func(t *testing.T) {
 			s := newTestServer(t, "agy-p1-6-answer-"+mode)
-			capture := filepath.Join(t.TempDir(), "keys")
-			triggerFile := filepath.Join(t.TempDir(), "trigger")
-			switchedFile := filepath.Join(t.TempDir(), "switched")
-			agyCat := agentLink(t, "agy", "/bin/cat")
-			script := fmt.Sprintf(
-				"stty raw -echo; printf READY; exec 9<%q; while [ ! -f %q ]; do sleep 0.02; done; (%q </dev/null >/dev/null 2>&1 &); touch %q; exec /bin/cat > %q",
-				lockPath, triggerFile, agyCat, switchedFile, capture,
-			)
-			p, err := s.sup.SpawnWith(1, t.TempDir(), 120, 24, []string{"HOME=" + home}, []string{agentLink(t, "agy", "/bin/sh"), "-c", script})
-			if err != nil {
-				t.Fatal(err)
-			}
+			p, capture, agyPID, initPGID, switchFG := spawnForegroundSwitchAgyPane(t, s, 120, 14, home, lockPath)
 			defer s.sup.KillAll()
-			waitPromptCondition(t, func() bool { return strings.Contains(p.ScreenText(), "READY") })
-			waitForegroundAgent(t, p, "agy")
 
-			s.agyAfterSecondFDHook = func() {
-				if err := os.WriteFile(triggerFile, []byte("go"), 0o600); err != nil {
-					t.Errorf("write trigger: %v", err)
-					return
-				}
-				deadline := time.Now().Add(3 * time.Second)
-				for time.Now().Before(deadline) {
-					if _, err := os.Stat(switchedFile); err == nil {
-						time.Sleep(60 * time.Millisecond)
-						return
-					}
-					time.Sleep(15 * time.Millisecond)
-				}
-			}
+			var hookCalled atomic.Bool
+			if mode == "select_real_answer" {
+				appDone := make(chan struct{})
+				go func() { s.app.Run(); close(appDone) }()
+				defer func() { s.app.Stop(); <-appDone }()
 
-			if mode == "select" {
-				cand := screenprompt.ParseAgyTranscriptCandidate([]string{
+				s.app.Do(func() {
+					s.app.SetReported(1, "agy", "blocked")
+					s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sessionID, Source: "observed:file"})
+				})
+				paintScreen(p, strings.Join([]string{
 					"> 1. はい",
 					"  2. いいえ",
 					"  3. Write-in...",
 					"",
 					"  ↑/↓ Navigate · enter Select · esc Skip",
 					"esc to cancel                         auto · Gemini Neon · high",
-				})
-				if s.verifyAgyTranscriptLiveForPane(1, p, cand, string(idBytes)) {
-					t.Fatal("verifyAgyTranscriptLiveForPane accepted after foreground switch (P1-6)")
+				}, "\n"))
+				store, err := s.db()
+				if err != nil {
+					t.Fatal(err)
 				}
+				var decision api.Decision
+				deadline := time.Now().Add(2 * time.Second)
+				for time.Now().Before(deadline) {
+					scanScreen(s)
+					all, err := store.Decisions("pending")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if len(all) == 1 {
+						decision = all[0]
+						break
+					}
+					time.Sleep(15 * time.Millisecond)
+				}
+				if decision.DecisionID == "" {
+					t.Fatal("timed out waiting for decision")
+				}
+
+				_, files, err := s.sup.PauseHandoff()
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, f := range files {
+					if err := f.Close(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				ansDone := make(chan api.Response, 1)
+				go func() { ansDone <- answerScreen(s, decision, "1", nil) }()
+				waitPromptCondition(t, func() bool { return p.InputBacklog() > 0 })
+
+				s.agyAfterFinalStatHook = func() {
+					if hookCalled.CompareAndSwap(false, true) {
+						switchFG()
+					}
+				}
+				s.sup.ResumeHandoff()
+				select {
+				case <-ansDone:
+				case <-time.After(5 * time.Second):
+					t.Fatal("timed out waiting for aborted answerScreen")
+				}
+				waitPromptCondition(t, func() bool {
+					var finished bool
+					var derr error
+					s.app.Do(func() {
+						if w := s.screenPrompts.watches[1]; w != nil {
+							finished, derr = w.deliveryFinished, w.deliveryErr
+						}
+					})
+					return finished && derr != nil
+				})
 			} else {
+				s.agyAfterFinalStatHook = func() {
+					if hookCalled.CompareAndSwap(false, true) {
+						switchFG()
+					}
+				}
 				editPrompt := screenprompt.Parse("agy", []string{
 					"────────────────────────────────────────",
 					"Question 1/1: 前面交代検証の質問です。",
@@ -1770,6 +1813,110 @@ func TestAgyVerifyRejectsForegroundSwitchAfterSecondFDWithOriginalAlive(t *testi
 					t.Fatal("verifyAgyTranscriptEditLiveForPane accepted after foreground switch (P1-6)")
 				}
 			}
+
+			if !hookCalled.Load() {
+				t.Fatal("agyAfterFinalStatHook was never reached")
+			}
+			if err := unix.Kill(agyPID, 0); err != nil {
+				t.Fatalf("original agy PID %d did not remain alive: %v", agyPID, err)
+			}
+			if curPGID := p.LiveForegroundJob().ProcessGroupID; curPGID == initPGID || curPGID <= 0 {
+				t.Fatalf("foreground PGID did not switch away from %d (got %d)", initPGID, curPGID)
+			}
+			if b, err := os.ReadFile(capture); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+				t.Fatalf("foreground switch leaked answer bytes: %q err=%v", b, err)
+			}
 		})
+	}
+}
+
+// Verifies P1-1 (answer real input path): if the screen changes away from the
+// prompt during/after final transcript Stat (agyAfterFinalStatHook) with the
+// transcript file unchanged, answerScreen drops with 0 bytes written.
+func TestAgyAnswerFinalStatHookCatchesScreenChange(t *testing.T) {
+	teststate.Lock(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	sessionID := "e4444444-5555-4666-8777-888888888888"
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		agyTranscriptAskJSON(t, 510, []map[string]any{
+			{"question": "最終Stat後の画面変化テストです。", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+	s, p, written := screenAgyTerminalWithPresence(t, 120, 14, home, sessionID)
+	paintScreen(p, strings.Join([]string{
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n"))
+	store, err := s.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decision api.Decision
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		scanScreen(s)
+		all, err := store.Decisions("pending")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(all) == 1 {
+			decision = all[0]
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if decision.DecisionID == "" {
+		t.Fatal("timed out waiting for decision")
+	}
+
+	_, files, err := s.sup.PauseHandoff()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ansDone := make(chan api.Response, 1)
+	go func() { ansDone <- answerScreen(s, decision, "1", nil) }()
+	waitPromptCondition(t, func() bool { return p.InputBacklog() > 0 })
+
+	var hookCalled atomic.Bool
+	s.agyAfterFinalStatHook = func() {
+		if hookCalled.CompareAndSwap(false, true) {
+			paintScreen(p, "────────────────────────────────────────\n>\n────────────────────────────────────────\n? for shortcuts   auto · Gemini Neon · high\n")
+			p.ReplayHistory("")
+		}
+	}
+	s.sup.ResumeHandoff()
+	select {
+	case <-ansDone:
+	case <-time.After(4 * time.Second):
+		t.Fatal("timed out waiting for aborted answerScreen")
+	}
+	waitPromptCondition(t, func() bool {
+		var finished bool
+		var derr error
+		s.app.Do(func() {
+			if w := s.screenPrompts.watches[1]; w != nil {
+				finished, derr = w.deliveryFinished, w.deliveryErr
+			}
+		})
+		return finished && derr != nil
+	})
+	if !hookCalled.Load() {
+		t.Fatal("agyAfterFinalStatHook was never reached")
+	}
+	if got := readTestInput(t, written); got != "" {
+		t.Fatalf("screen change after final Stat leaked answer bytes: %q", got)
 	}
 }

@@ -5,11 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/kazuph/ikesu/internal/runtime"
 	"github.com/kazuph/ikesu/internal/session"
@@ -532,18 +538,179 @@ func TestMailPreWriteGuardRejectsAgentSwitchBeforeWrite(t *testing.T) {
 	}
 }
 
-// Verifies P1-6 (mail side): if the foreground process switches AFTER the
-// second slow FD enumeration (even while the original agy process stays alive
-// in background holding the lock FD), agyAskBlockingDeliveryBound re-checks
-// LiveForegroundJob and rejects delivery (0 bytes).
-func TestAgyMailFinalForegroundRecheckRejectsSwitchWithOriginalProcessAlive(t *testing.T) {
+// TestHelperForegroundSwitchAgy is invoked as a subprocess by
+// spawnForegroundSwitchAgyPane to perform a deterministic POSIX tcsetpgrp
+// foreground PGID switch while keeping the original agy process alive with its
+// presence lock FD open.
+func TestHelperForegroundSwitchAgy(t *testing.T) {
+	if os.Getenv("FG_SWITCH_TEST_MODE") != "1" {
+		return
+	}
+	signal.Ignore(syscall.SIGTTOU, syscall.SIGTTIN)
+	stty := exec.Command("stty", "raw", "-echo")
+	stty.Stdin = os.Stdin
+	_ = stty.Run()
+
+	lockPath := os.Getenv("FG_SWITCH_TEST_LOCK")
+	agySleep := os.Getenv("FG_SWITCH_TEST_AGY_SLEEP")
+	pidFile := os.Getenv("FG_SWITCH_TEST_PID_FILE")
+	triggerFile := os.Getenv("FG_SWITCH_TEST_TRIGGER")
+	switchedFile := os.Getenv("FG_SWITCH_TEST_SWITCHED")
+	capturePath := os.Getenv("FG_SWITCH_TEST_CAPTURE")
+
+	lockFile, err := os.Open(lockPath)
+	if err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "ERR11:%v\n", err)
+		os.Exit(11)
+	}
+	defer func() { _ = lockFile.Close() }()
+
+	agyCmd := exec.Command(agySleep, "30")
+	agyCmd.Stdin = os.Stdin
+	agyCmd.Stdout = os.Stdout
+	agyCmd.Stderr = os.Stderr
+	agyCmd.ExtraFiles = []*os.File{lockFile}
+	agyCmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := agyCmd.Start(); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "ERR12:%v\n", err)
+		os.Exit(12)
+	}
+	defer func() {
+		if agyCmd.Process != nil {
+			_ = unix.Kill(agyCmd.Process.Pid, unix.SIGKILL)
+		}
+	}()
+	if err := unix.IoctlSetPointerInt(0, unix.TIOCSPGRP, agyCmd.Process.Pid); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "ERR13:%v\n", err)
+		os.Exit(13)
+	}
+	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(agyCmd.Process.Pid)), 0o600); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "ERR14:%v\n", err)
+		os.Exit(14)
+	}
+	_, _ = os.Stdout.WriteString("READY\n")
+
+	for {
+		if _, err := os.Stat(triggerFile); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	capFile, err := os.Create(capturePath)
+	if err != nil {
+		os.Exit(15)
+	}
+	defer func() { _ = capFile.Close() }()
+	catCmd := exec.Command("/bin/cat")
+	catCmd.Stdin = os.Stdin
+	catCmd.Stdout = capFile
+	catCmd.Stderr = os.Stderr
+	catCmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := catCmd.Start(); err != nil {
+		os.Exit(16)
+	}
+	defer func() {
+		if catCmd.Process != nil {
+			_ = unix.Kill(catCmd.Process.Pid, unix.SIGKILL)
+		}
+	}()
+	if err := unix.IoctlSetPointerInt(0, unix.TIOCSPGRP, catCmd.Process.Pid); err != nil {
+		os.Exit(17)
+	}
+	if err := os.WriteFile(switchedFile, []byte(strconv.Itoa(catCmd.Process.Pid)), 0o600); err != nil {
+		os.Exit(18)
+	}
+	_ = catCmd.Wait()
+	os.Exit(0)
+}
+
+// spawnForegroundSwitchAgyPane starts a real agy foreground job holding lockPath
+// in its own process group. Calling switchFG keeps the original agy process
+// alive in the background (with lockPath FD still open) while switching the
+// terminal's foreground PGID via TIOCSPGRP to a separate /bin/cat process.
+func spawnForegroundSwitchAgyPane(t *testing.T, s *Server, cols, rows int, home, lockPath string) (*runtime.Pane, string, int, int, func()) {
+	t.Helper()
+	dir := t.TempDir()
+	capture := filepath.Join(dir, "pty-in")
+	pidFile := filepath.Join(dir, "agy.pid")
+	triggerFile := filepath.Join(dir, "trigger")
+	switchedFile := filepath.Join(dir, "switched")
+	agySleep := agentLink(t, "agy", "/bin/sleep")
+	env := []string{
+		"HOME=" + home,
+		"FG_SWITCH_TEST_MODE=1",
+		"FG_SWITCH_TEST_LOCK=" + lockPath,
+		"FG_SWITCH_TEST_AGY_SLEEP=" + agySleep,
+		"FG_SWITCH_TEST_PID_FILE=" + pidFile,
+		"FG_SWITCH_TEST_TRIGGER=" + triggerFile,
+		"FG_SWITCH_TEST_SWITCHED=" + switchedFile,
+		"FG_SWITCH_TEST_CAPTURE=" + capture,
+	}
+	p, err := s.sup.SpawnWith(1, dir, cols, rows, env, []string{os.Args[0], "-test.run=^TestHelperForegroundSwitchAgy$"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(p.ScreenText(), "READY") {
+		if time.Now().After(deadline) {
+			t.Fatalf("foreground switch helper not ready; screen=%q dead=%v", p.ScreenText(), p.Snapshot().Dead)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	waitForegroundAgent(t, p, "agy")
+	pidBytes, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("read agy pid: %v", err)
+	}
+	agyPID, err := strconv.Atoi(strings.TrimSpace(string(pidBytes)))
+	if err != nil || agyPID <= 0 {
+		t.Fatalf("invalid agy pid %q: %v", pidBytes, err)
+	}
+	t.Cleanup(func() {
+		_ = unix.Kill(agyPID, unix.SIGKILL)
+		if b, err := os.ReadFile(switchedFile); err == nil {
+			if catPID, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && catPID > 0 {
+				_ = unix.Kill(catPID, unix.SIGKILL)
+			}
+		}
+	})
+	initPGID := p.LiveForegroundJob().ProcessGroupID
+	if initPGID != agyPID {
+		t.Fatalf("expected initial foreground PGID=%d (agy PID), got %d", agyPID, initPGID)
+	}
+	switchFG := func() {
+		if err := os.WriteFile(triggerFile, []byte("go"), 0o600); err != nil {
+			t.Errorf("write trigger: %v", err)
+			return
+		}
+		deadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(switchedFile); err == nil {
+				cur := p.LiveForegroundJob()
+				if cur.ProcessGroupID > 0 && cur.ProcessGroupID != initPGID {
+					return
+				}
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Errorf("timed out waiting for foreground PGID switch away from %d", initPGID)
+	}
+	return p, capture, agyPID, initPGID, switchFG
+}
+
+// Verifies P1-6 (mail real delivery path): if the terminal foreground PGID
+// switches to a different process group AFTER the final FD/Stat check while the
+// original agy process stays alive in the background holding the presence lock,
+// real deliverMailWrite rejects with 0 bytes and leaves the message queued.
+func TestAgyMailForegroundSwitchAfterSecondFDWithOriginalAlive(t *testing.T) {
 	teststate.Lock(t)
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
-	sessionID := "c1111111-2222-4333-8444-555555555555"
+	sessionID := "d2222222-3333-4444-8555-666666666666"
 	writeServerAgyTranscript(t, home, sessionID, []string{
 		`{"step_index":1,"source":"MODEL","type":"GENERIC","status":"DONE","content":"ready"}`,
 	})
@@ -560,53 +727,60 @@ func TestAgyMailFinalForegroundRecheckRejectsSwitchWithOriginalProcessAlive(t *t
 	s.mailCh = make(chan mailWrite, 4)
 	s.mailInFlight = map[int64]bool{}
 	s.jobInFlight = map[string]bool{}
-	capture := filepath.Join(t.TempDir(), "pty-in")
-	triggerFile := filepath.Join(t.TempDir(), "trigger")
-	switchedFile := filepath.Join(t.TempDir(), "switched")
-	// Start an agy process holding lockPath; when triggerFile appears, keep a
-	// background agy child alive holding lockPath while replacing foreground with /bin/cat.
-	agyCat := agentLink(t, "agy", "/bin/cat")
-	script := fmt.Sprintf(
-		"stty raw -echo; printf READY; exec 9<%q; while [ ! -f %q ]; do sleep 0.02; done; (%q </dev/null >/dev/null 2>&1 &); touch %q; exec /bin/cat > %q",
-		lockPath, triggerFile, agyCat, switchedFile, capture,
-	)
-	p, err := s.sup.SpawnWith(1, t.TempDir(), 90, 24, []string{"HOME=" + home}, []string{agentLink(t, "agy", "/bin/sh"), "-c", script})
+	p, capture, agyPID, initPGID, switchFG := spawnForegroundSwitchAgyPane(t, s, 90, 24, home, lockPath)
+	defer s.sup.KillAll()
+	paintScreen(p, "────────────────────────────────────────\n>\n────────────────────────────────────────\n? for shortcuts   auto · Gemini Neon · high\n")
+
+	store, err := s.db()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.sup.KillAll()
-	waitPromptCondition(t, func() bool { return strings.Contains(p.ScreenText(), "READY") })
-	waitForegroundAgent(t, p, "agy")
-	paintScreen(p, "────────────────────────────────────────\n>\n────────────────────────────────────────\n? for shortcuts   auto · Gemini Neon · high\n")
-
-	jobInit := p.LiveForegroundJob()
-	startsInit, ok := agentProcessStarts(jobInit, "agy")
-	if !ok {
-		t.Fatal("failed to capture initial agy process starts")
+	defer store.Close()
+	msg, err := store.InsertPaneMessage("default", "", "sender", "p1", "must-not-leak-fg-switch", nil, false, s.app.State().PaneGeneration(1))
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	// After second FD check completes, switch foreground away while keeping an
-	// agy process alive in background holding lockPath.
-	s.agyAfterSecondFDHook = func() {
-		if err := os.WriteFile(triggerFile, []byte("go"), 0o600); err != nil {
-			t.Errorf("write trigger: %v", err)
-			return
-		}
-		deadline := time.Now().Add(3 * time.Second)
-		for time.Now().Before(deadline) {
-			if _, err := os.Stat(switchedFile); err == nil {
-				// Wait briefly for exec /bin/cat to replace the shell image.
-				time.Sleep(60 * time.Millisecond)
-				return
-			}
-			time.Sleep(15 * time.Millisecond)
+	// Pause writer so deliverMailWrite passes pre-enqueue check and queues the
+	// guarded write; trigger the real foreground PGID switch inside the writer's
+	// post-POLLOUT pre-start valid() after the final Stat check.
+	_, files, err := s.sup.PauseHandoff()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if _, blocked := s.agyAskBlockingDeliveryBound(1, p, jobInit.ProcessGroupID, startsInit); !blocked {
-		t.Fatal("expected foreground switch after second FD check to block delivery (P1-6)")
+	s.mailInFlight[msg.ID] = true
+	if written, err := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("must-not-leak-fg-switch\r"), msgID: msg.ID}); !written || err != nil {
+		t.Fatalf("deliverMailWrite enqueue failed: written=%v err=%v", written, err)
+	}
+
+	var hookCalled atomic.Bool
+	s.agyAfterFinalStatHook = func() {
+		if hookCalled.CompareAndSwap(false, true) {
+			switchFG()
+		}
+	}
+	s.sup.ResumeHandoff()
+	s.mailAckWG.Wait()
+
+	if !hookCalled.Load() {
+		t.Fatal("agyAfterFinalStatHook was never reached in mail pre-start valid()")
+	}
+	if err := unix.Kill(agyPID, 0); err != nil {
+		t.Fatalf("original agy PID %d did not remain alive: %v", agyPID, err)
+	}
+	if curPGID := p.LiveForegroundJob().ProcessGroupID; curPGID == initPGID || curPGID <= 0 {
+		t.Fatalf("foreground PGID did not switch away from %d (got %d)", initPGID, curPGID)
 	}
 	if b, err := os.ReadFile(capture); err != nil && !os.IsNotExist(err) || len(b) != 0 {
-		t.Fatalf("unexpected bytes written: %q err=%v", b, err)
+		t.Fatalf("foreground switch leaked bytes: %q err=%v", b, err)
+	}
+	if !queuedIDs(t, store, "p1")[msg.ID] {
+		t.Fatal("rejected mail was wrongly marked delivered")
 	}
 }
 
@@ -660,7 +834,7 @@ func TestAgyMailSecondFDCheckCatchesLateAskOnScreenAndTranscript(t *testing.T) {
 					})
 				}
 			}
-			if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil); !blocked {
+			if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); !blocked {
 				t.Fatalf("mode=%s: ask arriving during second FD check was NOT blocked", mode)
 			}
 		})
@@ -711,11 +885,11 @@ func TestAgyMailAppLoopVisibleAskHoldReleasesAfterEscAndNeverMarksUnseenNonIdle(
 		}),
 	})
 	paintScreen(p, "● Working\n──────────\nesc to cancel   auto · Gemini Neon · high\n")
-	if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil); !blocked {
+	if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); !blocked {
 		t.Fatal("non-idle pending ask must block")
 	}
 	paintScreen(p, "────────────────────────────────────────\n>\n────────────────────────────────────────\n? for shortcuts   auto · Gemini Neon · high\n")
-	if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil); !blocked {
+	if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); !blocked {
 		t.Fatal("unseen non-idle pending ask must NOT be falsely released on strict idle (重大5)")
 	}
 
@@ -796,6 +970,8 @@ func TestMailWorkerSlowAgyPaneDoesNotBlockOtherPaneDelivery(t *testing.T) {
 	}
 	waitPromptCondition(t, func() bool { return strings.Contains(p2.ScreenText(), "READY") })
 	waitForegroundAgent(t, p2, "codex")
+	s.app.SetReported(1, "agy", "idle")
+	s.app.SetReported(2, "codex", "idle")
 
 	store, err := s.db()
 	if err != nil {
@@ -891,7 +1067,7 @@ func TestAgyMailRapidEscDuringSlowRecordAndNonBlockingAppLoop(t *testing.T) {
 		"  ↑/↓ Navigate · enter Select · esc Skip",
 		"esc to cancel                         auto · Gemini Neon · high",
 	}, "\n"))
-	s.recordVisibleAgyAskAsync(1, p, p.DetectionScreenLines())
+	s.recordVisibleAgyAskAsync(1, p, p.DetectionScreenLines(), time.Now())
 	select {
 	case <-enteredHook:
 	case <-time.After(3 * time.Second):
@@ -908,7 +1084,7 @@ func TestAgyMailRapidEscDuringSlowRecordAndNonBlockingAppLoop(t *testing.T) {
 		st.mu.Unlock()
 		return got == sessionID+":33"
 	})
-	if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil); blocked {
+	if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); blocked {
 		t.Fatal("delivery stayed blocked after rapid Esc despite snapshot seenActiveKey (P1-7)")
 	}
 
@@ -918,7 +1094,12 @@ func TestAgyMailRapidEscDuringSlowRecordAndNonBlockingAppLoop(t *testing.T) {
 	st.mu.Lock()
 	done := make(chan struct{})
 	go func() {
-		s.recordVisibleAgyAskAsync(1, p, []string{"dummy"})
+		s.recordVisibleAgyAskAsync(1, p, []string{
+			"> 1. はい",
+			"  2. いいえ",
+			"  ↑/↓ Navigate · enter Select · esc Skip",
+			"esc to cancel                         auto · Gemini Neon · high",
+		}, time.Now())
 		close(done)
 	}()
 	select {
@@ -930,9 +1111,11 @@ func TestAgyMailRapidEscDuringSlowRecordAndNonBlockingAppLoop(t *testing.T) {
 	st.mu.Unlock()
 }
 
-// Verifies P1-8: multi-select matching inspects ONLY the active question block
-// above the Toggle footer, rejecting a mismatched heading even with identical
-// options ("A"/"B") while ignoring unrelated numbered lines higher on screen.
+// Verifies P1-5 / P1-8: multi-select matching inspects ONLY the active question
+// block above the Toggle footer, requires exact heading match when Question X/Y
+// is visible (prefix only with explicit …/...), enforces Write-in option count,
+// supports wrapped continuation lines on the last option, and ignores real
+// OptionRow-shaped log lines higher on screen.
 func TestAgyMultiSelectVisibleBlockHeadingAndUnrelatedNumbers(t *testing.T) {
 	t.Parallel()
 	qSave := session.AgyQuestion{
@@ -952,8 +1135,8 @@ func TestAgyMultiSelectVisibleBlockHeadingAndUnrelatedNumbers(t *testing.T) {
 		Multi:     true,
 	}
 	screen := []string{
-		"1. 無関係な過去ログの手順1",
-		"2. 無関係な過去ログの手順2",
+		"  1. Foo",
+		"  2. Bar",
 		"────────────────────────────────────────",
 		"Question 1/1: 保存先を選んでください",
 		"",
@@ -965,89 +1148,189 @@ func TestAgyMultiSelectVisibleBlockHeadingAndUnrelatedNumbers(t *testing.T) {
 		"esc to cancel                         auto · Gemini Neon · high",
 	}
 	if !agyVisibleScreenMatchesPendingLines(screen, []session.AgyQuestion{qSave}) {
-		t.Fatal("valid multi-select with unrelated numbered log lines above rule was rejected (P1-8)")
+		t.Fatal("valid multi-select with OptionRow-shaped log lines above rule was rejected")
 	}
 	if agyVisibleScreenMatchesPendingLines(screen, []session.AgyQuestion{qDelete}) {
-		t.Fatal("mismatched multi-select heading with identical options A/B was falsely matched (P1-8)")
+		t.Fatal("mismatched multi-select heading with identical options A/B was falsely matched")
+	}
+
+	// Prefix mismatch without ellipsis ("削除する" vs "削除するな") must be rejected.
+	qDoNotDelete := session.AgyQuestion{
+		StepIndex: 12,
+		Index:     1,
+		Total:     1,
+		Question:  "削除するな",
+		Options:   []string{"A", "B"},
+		Multi:     true,
+	}
+	partialHeadingScreen := []string{
+		"────────────────────────────────────────",
+		"Question 1/1: 削除する",
+		"",
+		"> 1. [ ] A",
+		"  2. [ ] B",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}
+	if agyVisibleScreenMatchesPendingLines(partialHeadingScreen, []session.AgyQuestion{qDoNotDelete}) {
+		t.Fatal("non-ellipsized heading prefix ('削除する' vs '削除するな') falsely matched (P1-5)")
+	}
+	// Explicit ellipsis prefix ("削除する…") is allowed.
+	ellipsizedScreen := append([]string(nil), partialHeadingScreen...)
+	ellipsizedScreen[1] = "Question 1/1: 削除する…"
+	if !agyVisibleScreenMatchesPendingLines(ellipsizedScreen, []session.AgyQuestion{qDoNotDelete}) {
+		t.Fatal("ellipsized heading prefix ('削除する…' vs '削除するな') should match (P1-5)")
+	}
+
+	// Write-in option count mismatch: screen shows 1=A, 2=B, 3=Write-in... (2 options)
+	// while transcript has 3 options [A, B, C] -> must reject.
+	qThreeOpts := session.AgyQuestion{
+		StepIndex: 13,
+		Index:     1,
+		Total:     1,
+		Question:  "保存先を選んでください",
+		Options:   []string{"A", "B", "C"},
+		Multi:     true,
+	}
+	if agyVisibleScreenMatchesPendingLines(screen, []session.AgyQuestion{qThreeOpts}) {
+		t.Fatal("Write-in total mismatch (A/B/3.Write-in vs A/B/C) falsely matched (P1-5)")
+	}
+
+	// Wrapped continuation line on the last option directly above footer must match.
+	qWrapped := session.AgyQuestion{
+		StepIndex: 14,
+		Index:     1,
+		Total:     1,
+		Question:  "折返し候補の複数選択",
+		Options:   []string{"Alpha", "Beta option with a long label wrapping onto line two"},
+		Multi:     true,
+	}
+	wrappedScreen := []string{
+		"  1. Unrelated log line",
+		"────────────────────────────────────────",
+		"Question 1/1: 折返し候補の複数選択",
+		"",
+		"> 1. [ ] Alpha",
+		"  2. [ ] Beta option with a long label",
+		"         wrapping onto line two",
+		"",
+		"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}
+	if !agyVisibleScreenMatchesPendingLines(wrappedScreen, []session.AgyQuestion{qWrapped}) {
+		t.Fatal("multi-select with wrapped last option above footer was rejected (P1-5)")
 	}
 }
 
-// Verifies P1-9: when two writes are queued for the same pane in mailWorker and
-// the pane becomes blocked between finishing M1 and starting M2, M2 MUST NOT
-// be delivered (0 bytes, remains pending in DB).
+// Verifies P1-6: when two writes are queued for the same pane and the pane
+// becomes blocked after M1 starts, M2 MUST NOT be delivered (0 bytes, DB queued)
+// regardless of whether (a) M1's result is consumed before M2 arrives from mailCh
+// or (b) M2 enters pending[pid] before M1 finishes.
 func TestMailWorkerRechecksBlockedBeforeSecondQueuedItem(t *testing.T) {
-	teststate.Lock(t)
-	s := newTestServer(t, "mail-worker-p1-9-recheck")
-	s.mailCh = make(chan mailWrite, 8)
-	s.mailInFlight = map[int64]bool{}
-	s.jobInFlight = map[string]bool{}
-	cap1 := filepath.Join(t.TempDir(), "p1-in")
-	p1, err := s.sup.SpawnWith(1, t.TempDir(), 80, 24, nil, []string{"/bin/sh", "-c", "stty raw -echo; printf READY; exec " + agentLink(t, "codex", "/bin/cat") + " > " + cap1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.sup.KillAll()
-	waitPromptCondition(t, func() bool { return strings.Contains(p1.ScreenText(), "READY") })
-	waitForegroundAgent(t, p1, "codex")
-	s.app.SetReported(1, "codex", "idle")
+	for _, order := range []string{"m1_result_before_m2_mailCh", "m2_in_pending_before_m1_finishes"} {
+		t.Run(order, func(t *testing.T) {
+			teststate.Lock(t)
+			s := newTestServer(t, "mail-worker-p1-6-"+order)
+			s.mailCh = make(chan mailWrite, 8)
+			s.mailInFlight = map[int64]bool{}
+			s.jobInFlight = map[string]bool{}
+			cap1 := filepath.Join(t.TempDir(), "p1-in")
+			p1, err := s.sup.SpawnWith(1, t.TempDir(), 80, 24, nil, []string{"/bin/sh", "-c", "stty raw -echo; printf READY; exec " + agentLink(t, "codex", "/bin/cat") + " > " + cap1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.sup.KillAll()
+			waitPromptCondition(t, func() bool { return strings.Contains(p1.ScreenText(), "READY") })
+			waitForegroundAgent(t, p1, "codex")
+			s.app.SetReported(1, "codex", "idle")
 
-	store, err := s.db()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	gen := s.app.State().PaneGeneration(1)
-	m1, err := store.InsertPaneMessage("default", "", "sender", "p1", "first-msg", nil, false, gen)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m2, err := store.InsertPaneMessage("default", "", "sender", "p1", "second-blocked", nil, false, gen)
-	if err != nil {
-		t.Fatal(err)
-	}
+			store, err := s.db()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			gen := s.app.State().PaneGeneration(1)
+			m1, err := store.InsertPaneMessage("default", "", "sender", "p1", "first-msg", nil, false, gen)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m2, err := store.InsertPaneMessage("default", "", "sender", "p1", "second-blocked", nil, false, gen)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	appDone := make(chan struct{})
-	go func() { s.app.Run(); close(appDone) }()
-	workerDone := make(chan struct{})
-	go func() { s.mailWorker(); close(workerDone) }()
+			appDone := make(chan struct{})
+			go func() { s.app.Run(); close(appDone) }()
+			workerDone := make(chan struct{})
+			go func() { s.mailWorker(); close(workerDone) }()
 
-	// Flip pane to "blocked" while M1 is executing deliverMailWriteCtx so by the
-	// time M1 finishes and mailWorker considers M2, the pane is blocked.
-	var calls atomic.Int32
-	s.mailDeliverBeforeCheck = func(_ context.Context, w mailWrite) error {
-		if calls.Add(1) == 1 {
-			s.app.Do(func() { s.app.SetReported(1, "codex", "blocked") })
-		}
-		return nil
+			enteredM1 := make(chan struct{}, 1)
+			releaseM1 := make(chan struct{})
+			var calls atomic.Int32
+			s.mailDeliverBeforeCheck = func(_ context.Context, _ mailWrite) error {
+				if calls.Add(1) == 1 {
+					select {
+					case enteredM1 <- struct{}{}:
+					default:
+					}
+					<-releaseM1
+				}
+				return nil
+			}
+
+			s.mailInFlight[m1.ID] = true
+			s.mailInFlight[m2.ID] = true
+			s.mailCh <- mailWrite{pane: 1, owner: p1, payload: []byte("first-msg\r"), msgID: m1.ID}
+			select {
+			case <-enteredM1:
+			case <-time.After(3 * time.Second):
+				t.Fatal("timed out waiting for M1 to start")
+			}
+
+			if order == "m2_in_pending_before_m1_finishes" {
+				// Queue M2 while M1 is paused so mailWorker receives M2 into pending[1].
+				s.mailCh <- mailWrite{pane: 1, owner: p1, payload: []byte("second-blocked\r"), msgID: m2.ID}
+				waitPromptCondition(t, func() bool { return len(s.mailCh) == 0 })
+				s.app.Do(func() { s.app.SetReported(1, "codex", "blocked") })
+				close(releaseM1)
+			} else {
+				// Flip to blocked and let M1 completely finish and drain pending[1]
+				// BEFORE sending M2 on mailCh (hadPending==false case).
+				s.app.Do(func() { s.app.SetReported(1, "codex", "blocked") })
+				close(releaseM1)
+				waitPromptCondition(t, func() bool {
+					b, _ := os.ReadFile(cap1)
+					return string(b) == "first-msg\r" && !queuedIDs(t, store, "p1")[m1.ID]
+				})
+				s.mailCh <- mailWrite{pane: 1, owner: p1, payload: []byte("second-blocked\r"), msgID: m2.ID}
+			}
+
+			waitPromptCondition(t, func() bool {
+				b, _ := os.ReadFile(cap1)
+				return string(b) == "first-msg\r"
+			})
+			time.Sleep(250 * time.Millisecond)
+
+			b, err := os.ReadFile(cap1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(b) != "first-msg\r" {
+				t.Fatalf("order=%s: second queued message leaked after pane became blocked: %q", order, b)
+			}
+			if !queuedIDs(t, store, "p1")[m2.ID] {
+				t.Fatalf("order=%s: blocked second message was wrongly marked delivered", order)
+			}
+
+			close(s.mailCh)
+			<-workerDone
+			s.mailAckWG.Wait()
+			s.app.Stop()
+			<-appDone
+		})
 	}
-
-	s.mailInFlight[m1.ID] = true
-	s.mailInFlight[m2.ID] = true
-	s.mailCh <- mailWrite{pane: 1, owner: p1, payload: []byte("first-msg\r"), msgID: m1.ID}
-	s.mailCh <- mailWrite{pane: 1, owner: p1, payload: []byte("second-blocked\r"), msgID: m2.ID}
-
-	waitPromptCondition(t, func() bool {
-		b, _ := os.ReadFile(cap1)
-		return string(b) == "first-msg\r"
-	})
-	time.Sleep(250 * time.Millisecond)
-
-	b, err := os.ReadFile(cap1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(b) != "first-msg\r" {
-		t.Fatalf("second queued message leaked after pane became blocked: %q (P1-9)", b)
-	}
-	if !queuedIDs(t, store, "p1")[m2.ID] {
-		t.Fatal("blocked second message was wrongly marked delivered")
-	}
-
-	close(s.mailCh)
-	<-workerDone
-	s.mailAckWG.Wait()
-	s.app.Stop()
-	<-appDone
 }
 
 // Verifies P2-3: closing mailCh cancels an in-flight slow pre-write check so
@@ -1066,6 +1349,7 @@ func TestMailWorkerShutdownCancelsSlowCheckWithoutHangOrDBTouch(t *testing.T) {
 	defer s.sup.KillAll()
 	waitPromptCondition(t, func() bool { return strings.Contains(p1.ScreenText(), "READY") })
 	waitForegroundAgent(t, p1, "codex")
+	s.app.SetReported(1, "codex", "idle")
 
 	store, err := s.db()
 	if err != nil {
@@ -1093,6 +1377,8 @@ func TestMailWorkerShutdownCancelsSlowCheckWithoutHangOrDBTouch(t *testing.T) {
 		return ctx.Err()
 	}
 
+	appDone := make(chan struct{})
+	go func() { s.app.Run(); close(appDone) }()
 	workerDone := make(chan struct{})
 	go func() { s.mailWorker(); close(workerDone) }()
 
@@ -1115,10 +1401,566 @@ func TestMailWorkerShutdownCancelsSlowCheckWithoutHangOrDBTouch(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("slow pre-write check context was not canceled on shutdown")
 	}
+	s.app.Stop()
+	<-appDone
 	if b, err := os.ReadFile(cap1); err != nil && !os.IsNotExist(err) || len(b) != 0 {
 		t.Fatalf("canceled shutdown write leaked bytes: %q err=%v", b, err)
 	}
 	if !queuedIDs(t, store, "p1")[m.ID] {
 		t.Fatal("canceled shutdown write wrongly modified DB state")
 	}
+}
+
+// Verifies P1-1 (mail): if the screen changes to an ask DURING/AFTER the final
+// transcript file Stat (agyAfterFinalStatHook) with the transcript unchanged,
+// deliverMailWrite's pre-start valid() catches it and drops with 0 bytes.
+func TestAgyMailFinalStatHookCatchesScreenOnlyAsk(t *testing.T) {
+	teststate.Lock(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	sessionID := "d7777777-8888-4999-8aaa-bbbbbbbbbbbb"
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		`{"step_index":1,"source":"MODEL","type":"GENERIC","status":"DONE","content":"ready"}`,
+	})
+	s := newTestServer(t, "mail-p1-1-final-stat")
+	s.mailCh = make(chan mailWrite, 4)
+	s.mailInFlight = map[int64]bool{}
+	s.jobInFlight = map[string]bool{}
+	p, capture := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessionID)
+	defer s.sup.KillAll()
+	paintScreen(p, "────────────────────────────────────────\n>\n────────────────────────────────────────\n? for shortcuts   auto · Gemini Neon · high\n")
+
+	store, err := s.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	msg, err := store.InsertPaneMessage("default", "", "sender", "p1", "blocked-at-final-stat", nil, false, s.app.State().PaneGeneration(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, files, err := s.sup.PauseHandoff()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.mailInFlight[msg.ID] = true
+	if written, err := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("blocked-at-final-stat\r"), msgID: msg.ID}); !written || err != nil {
+		t.Fatalf("deliverMailWrite failed: written=%v err=%v", written, err)
+	}
+
+	var hookCalled atomic.Bool
+	s.agyAfterFinalStatHook = func() {
+		if hookCalled.CompareAndSwap(false, true) {
+			paintScreen(p, strings.Join([]string{
+				"> 1. (Recommended) 進める",
+				"  2. 止める",
+				"  3. Write-in...",
+				"",
+				"  ↑/↓ Navigate · enter Select · esc Skip",
+				"esc to cancel                         auto · Gemini Neon · high",
+			}, "\n"))
+			p.ReplayHistory("")
+		}
+	}
+	s.sup.ResumeHandoff()
+	s.mailAckWG.Wait()
+
+	if !hookCalled.Load() {
+		t.Fatal("agyAfterFinalStatHook was never reached")
+	}
+	if b, err := os.ReadFile(capture); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+		t.Fatalf("screen-only ask during final Stat leaked bytes: %q err=%v", b, err)
+	}
+	if !queuedIDs(t, store, "p1")[msg.ID] {
+		t.Fatal("rejected mail was wrongly marked delivered")
+	}
+}
+
+// Verifies P1-2: with the exact same agy PID and start time, switching sessions
+// between enqueue and pre-start valid() — (a) A -> B (B clean/no pending),
+// (b) A -> presence absent (strict idle), or (c) presence absent -> B — is
+// rejected with 0 bytes and leaves the message queued.
+func TestAgyMailPreStartRejectsSessionSwitchAtoBAndAbsent(t *testing.T) {
+	for _, tc := range []string{"A_to_B", "A_to_absent", "absent_to_B"} {
+		t.Run(tc, func(t *testing.T) {
+			teststate.Lock(t)
+			home, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", home)
+			sessionA := "d8888888-1111-4222-8333-444444444444"
+			sessionB := "d8888888-2222-4333-8444-555555555555"
+			writeServerAgyTranscript(t, home, sessionA, []string{
+				`{"step_index":1,"source":"MODEL","type":"GENERIC","status":"DONE","content":"readyA"}`,
+			})
+			writeServerAgyTranscript(t, home, sessionB, []string{
+				`{"step_index":1,"source":"MODEL","type":"GENERIC","status":"DONE","content":"readyB"}`,
+			})
+
+			presDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
+			if err := os.MkdirAll(presDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			lockA := filepath.Join(presDir, sessionA+".lock")
+			lockB := filepath.Join(presDir, sessionB+".lock")
+			stagingLock := filepath.Join(home, "staging.lock")
+			var initialFDPath string
+			if tc == "absent_to_B" {
+				if err := os.WriteFile(stagingLock, []byte("lock"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				initialFDPath = stagingLock
+			} else {
+				if err := os.WriteFile(lockA, []byte("lock"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				initialFDPath = lockA
+			}
+
+			s := newTestServer(t, "mail-p1-2-"+tc)
+			s.mailCh = make(chan mailWrite, 4)
+			s.mailInFlight = map[int64]bool{}
+			s.jobInFlight = map[string]bool{}
+			capture := filepath.Join(t.TempDir(), "pty-in")
+			script := fmt.Sprintf("stty raw -echo; printf READY; exec 9<%q; exec %q > %q", initialFDPath, agentLink(t, "agy", "/bin/cat"), capture)
+			p, err := s.sup.SpawnWith(1, t.TempDir(), 90, 24, []string{"HOME=" + home}, []string{agentLink(t, "agy", "/bin/sh"), "-c", script})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.sup.KillAll()
+			deadline := time.Now().Add(5 * time.Second)
+			for !strings.Contains(p.ScreenText(), "READY") {
+				if time.Now().After(deadline) {
+					t.Fatalf("foreground switch helper not ready; screen=%q dead=%v", p.ScreenText(), p.Snapshot().Dead)
+				}
+				time.Sleep(15 * time.Millisecond)
+			}
+			waitForegroundAgent(t, p, "agy")
+			paintScreen(p, "────────────────────────────────────────\n>\n────────────────────────────────────────\n? for shortcuts   auto · Gemini Neon · high\n")
+
+			store, err := s.db()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			msg, err := store.InsertPaneMessage("default", "", "sender", "p1", "session-bound-mail", nil, false, s.app.State().PaneGeneration(1))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			_, files, err := s.sup.PauseHandoff()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range files {
+				if err := f.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.mailInFlight[msg.ID] = true
+			if written, err := s.deliverMailWrite(mailWrite{pane: 1, owner: p, payload: []byte("session-bound-mail\r"), msgID: msg.ID}); !written || err != nil {
+				t.Fatalf("deliverMailWrite enqueue failed: written=%v err=%v", written, err)
+			}
+
+			switch tc {
+			case "A_to_B":
+				if err := os.Rename(lockA, lockB); err != nil {
+					t.Fatal(err)
+				}
+			case "A_to_absent":
+				// Move the held lock file outside the presence directory so the
+				// same live agy process no longer holds a presence/*.lock FD
+				// (macOS PROC_PIDFDVNODEPATHINFO retains unlinked vnode paths).
+				if err := os.Rename(lockA, stagingLock); err != nil {
+					t.Fatal(err)
+				}
+			case "absent_to_B":
+				if err := os.Rename(stagingLock, lockB); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			s.sup.ResumeHandoff()
+			s.mailAckWG.Wait()
+
+			if b, err := os.ReadFile(capture); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+				t.Fatalf("tc=%s: session switch leaked bytes: %q err=%v", tc, b, err)
+			}
+			if !queuedIDs(t, store, "p1")[msg.ID] {
+				t.Fatalf("tc=%s: rejected session-switched mail was wrongly marked delivered", tc)
+			}
+		})
+	}
+}
+
+// Verifies P1-3: agyMailBlockedOnLoop returns the exact askLines snapshot used
+// for detection so an immediate Esc before async handoff still records the step,
+// and watch-only or non-ask calls never overwrite a pending valid ask slot.
+func TestAgyMailExactAskLinesSnapshotAndNoOverwriteByNonAskOrWatch(t *testing.T) {
+	teststate.Lock(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	sessionID := "d9999999-1111-4222-8333-444444444444"
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		agyTranscriptAskJSON(t, 41, []map[string]any{
+			{"question": "ステップ41の質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+
+	s := newTestServer(t, "mail-p1-3-exact-lines")
+	s.mailCh = make(chan mailWrite, 4)
+	s.mailInFlight = map[int64]bool{}
+	s.jobInFlight = map[string]bool{}
+	p, _ := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessionID)
+	defer s.sup.KillAll()
+	s.app.SetReported(1, "agy", "idle")
+
+	paintScreen(p, strings.Join([]string{
+		"────────────────────────────────────────",
+		"Question 1/1: ステップ41の質問",
+		"",
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n"))
+	blocked, askLines := s.agyMailBlockedOnLoop(1, p)
+	if !blocked || len(askLines) == 0 {
+		t.Fatalf("expected blocked with exact askLines, got blocked=%v len=%d", blocked, len(askLines))
+	}
+
+	// Screen immediately flips to idle BEFORE recordVisibleAgyAskAsync is called.
+	paintScreen(p, "────────────────────────────────────────\n>\n────────────────────────────────────────\n? for shortcuts   auto · Gemini Neon · high\n")
+	idleLines := p.DetectionScreenLines()
+
+	// Pause first worker iteration so we can enqueue a valid slot and then try
+	// to clobber it with non-ask idle lines and watch-only blocked checks.
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	s.agyRecordFDHook = func() {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+	}
+	s.recordVisibleAgyAskAsync(1, p, askLines, time.Now())
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for async record hook")
+	}
+
+	// Queue another valid askLines slot, then attempt to overwrite with non-ask idleLines.
+	s.recordVisibleAgyAskAsync(1, p, askLines, time.Now())
+	s.recordVisibleAgyAskAsync(1, p, idleLines, time.Now())
+	st := s.mailAgyState(1)
+	st.recMu.Lock()
+	hasPending := st.recHasPending
+	pendingIsAsk := agyLinesHaveAsk(st.recPendingLines)
+	st.recMu.Unlock()
+	if !hasPending || !pendingIsAsk {
+		close(release)
+		t.Fatalf("non-ask lines clobbered pending ask slot: hasPending=%v pendingIsAsk=%v", hasPending, pendingIsAsk)
+	}
+
+	close(release)
+	waitPromptCondition(t, func() bool {
+		st.mu.Lock()
+		got := st.seenActiveKey
+		st.mu.Unlock()
+		return got == sessionID+":41"
+	})
+	if _, stillBlocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); stillBlocked {
+		t.Fatal("exact askLines snapshot failed to release delivery after Esc (P1-3)")
+	}
+}
+
+// Verifies P1-4 paired cases:
+//  1. Same step 33 (ModTime <= capturedAt) + fast Esc -> records step 33 and opens delivery.
+//  2. Step 33 screen captured -> fast Esc -> newer step 34 with identical wording
+//     appended to transcript (ModTime > capturedAt) -> MUST NOT record step 34
+//     and strict idle MUST remain blocked.
+func TestAgyMailRapidEscSameStepReleasesButNewerStepWithSameWordingStaysBlocked(t *testing.T) {
+	teststate.Lock(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	sessionID := "daaaaaaa-1111-4222-8333-444444444444"
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		agyTranscriptAskJSON(t, 33, []map[string]any{
+			{"question": "同文面の確認質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+
+	s := newTestServer(t, "mail-p1-4-step-attribution")
+	s.mailCh = make(chan mailWrite, 4)
+	s.mailInFlight = map[int64]bool{}
+	s.jobInFlight = map[string]bool{}
+	p, _ := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessionID)
+	defer s.sup.KillAll()
+
+	askScreen := strings.Join([]string{
+		"────────────────────────────────────────",
+		"Question 1/1: 同文面の確認質問",
+		"",
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+	idleScreen := "────────────────────────────────────────\n>\n────────────────────────────────────────\n? for shortcuts   auto · Gemini Neon · high\n"
+
+	// Case 1: step 33 with ModTime <= capturedAt -> fast Esc -> records step 33.
+	paintScreen(p, askScreen)
+	snap33 := p.DetectionScreenLines()
+	captured33 := time.Now().Add(time.Second) // strictly >= step 33 ModTime
+	paintScreen(p, idleScreen)
+	s.recordVisibleAgyAskFromLines(1, p, snap33, captured33)
+	if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); blocked {
+		t.Fatal("Case 1: same step 33 (ModTime <= capturedAt) should release after Esc")
+	}
+
+	// Case 2: capture step 33 screen at capturedAt, Esc to idle, then step 34
+	// with identical wording is appended AFTER capturedAt -> MUST NOT attribute
+	// old snap33 to step 34!
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	s.agyRecordFDHook = func() {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+	}
+	capturedBefore34 := time.Now()
+	s.recordVisibleAgyAskAsync(1, p, snap33, capturedBefore34)
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for FD hook in Case 2")
+	}
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		agyTranscriptAskJSON(t, 33, []map[string]any{
+			{"question": "同文面の確認質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+		`{"step_index":33,"source":"USER","type":"GENERIC","status":"DONE","content":"cancelled"}`,
+		agyTranscriptAskJSON(t, 34, []map[string]any{
+			{"question": "同文面の確認質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+	tPath, ok := session.AgyTranscriptPath(home, sessionID)
+	if !ok {
+		t.Fatal("missing transcript path")
+	}
+	future := capturedBefore34.Add(5 * time.Second)
+	if err := os.Chtimes(tPath, future, future); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	// Wait for the async worker to finish processing.
+	waitPromptCondition(t, func() bool {
+		st := s.mailAgyState(1)
+		st.recMu.Lock()
+		done := !st.recRunning && !st.recHasPending
+		st.recMu.Unlock()
+		return done
+	})
+
+	st := s.mailAgyState(1)
+	st.mu.Lock()
+	seenKey := st.seenActiveKey
+	st.mu.Unlock()
+	if seenKey == sessionID+":34" {
+		t.Fatal("old step 33 snapshot was falsely attributed to newer step 34 (P1-4)")
+	}
+	if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); !blocked {
+		t.Fatal("unseen step 34 was falsely released on strict idle (P1-4)")
+	}
+}
+
+// Verifies P2-1: once normal shutdown begins (closing=1), buffered mailCh items,
+// non-cooperative hooks returning after shutdown, and Codex session mismatch
+// FailMessage paths perform NO new PTY writes and NO DB mutations.
+func TestMailDeliveryNoNewPTYOrDBMutationAfterClosing(t *testing.T) {
+	teststate.Lock(t)
+	s := newTestServer(t, "mail-p2-1-closing")
+	s.mailCh = make(chan mailWrite, 8)
+	s.mailInFlight = map[int64]bool{}
+	s.jobInFlight = map[string]bool{}
+	cap1 := filepath.Join(t.TempDir(), "p1-closing")
+	p1, err := s.sup.SpawnWith(1, t.TempDir(), 80, 24, nil, []string{"/bin/sh", "-c", "stty raw -echo; printf READY; exec " + agentLink(t, "codex", "/bin/cat") + " > " + cap1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.sup.KillAll()
+	waitPromptCondition(t, func() bool { return strings.Contains(p1.ScreenText(), "READY") })
+	waitForegroundAgent(t, p1, "codex")
+	s.app.SetReported(1, "codex", "idle")
+
+	store, err := s.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	gen := s.app.State().PaneGeneration(1)
+	mNonCoop, err := store.InsertPaneMessage("default", "", "sender", "p1", "non-coop", nil, false, gen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mCodex, err := store.InsertPaneMessage("default", "", "sender", "p1", "codex-mismatch", nil, false, gen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mBuffered, err := store.InsertPaneMessage("default", "", "sender", "p1", "buffered-after-closing", nil, false, gen)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// (1) Non-cooperative before-check hook returns nil AFTER closing=1 -> 0 bytes, no DB change.
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	s.mailDeliverBeforeCheck = func(_ context.Context, _ mailWrite) error {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+		return nil // ignores ctx cancellation deliberately
+	}
+	res1 := make(chan error, 1)
+	go func() {
+		written, err := s.deliverMailWrite(mailWrite{pane: 1, owner: p1, payload: []byte("non-coop\r"), msgID: mNonCoop.ID})
+		if written || err != nil {
+			res1 <- fmt.Errorf("written=%v err=%w", written, err)
+			return
+		}
+		res1 <- nil
+	}()
+	<-entered
+	s.closing.Store(1)
+	close(release)
+	if err := <-res1; err != nil {
+		t.Fatalf("non-cooperative hook after closing=1 proceeded: %v", err)
+	}
+
+	// (2) Codex session mismatch after closing=1 must NOT call FailMessage in DB.
+	s.mailDeliverBeforeCheck = nil
+	if written, err := s.deliverMailWrite(mailWrite{pane: 1, owner: p1, payload: []byte("codex-mismatch\r"), msgID: mCodex.ID, codexSession: "other-codex-session"}); written || err != nil {
+		t.Fatalf("codex mismatch after closing=1 mutated state: written=%v err=%v", written, err)
+	}
+
+	// (3) Buffered mailCh item when closing=1 is set must NOT deliver.
+	appDone := make(chan struct{})
+	go func() { s.app.Run(); close(appDone) }()
+	workerDone := make(chan struct{})
+	go func() { s.mailWorker(); close(workerDone) }()
+	s.mailInFlight[mBuffered.ID] = true
+	s.mailCh <- mailWrite{pane: 1, owner: p1, payload: []byte("buffered-after-closing\r"), msgID: mBuffered.ID}
+	close(s.mailCh)
+	<-workerDone
+	s.mailAckWG.Wait()
+	s.app.Stop()
+	<-appDone
+
+	if b, err := os.ReadFile(cap1); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+		t.Fatalf("closing=1 leaked PTY bytes: %q err=%v", b, err)
+	}
+	queued := queuedIDs(t, store, "p1")
+	if !queued[mNonCoop.ID] || !queued[mCodex.ID] || !queued[mBuffered.ID] {
+		t.Fatalf("closing=1 mutated DB queued state: %v", queued)
+	}
+}
+
+// Verifies P2-2: when M1 and M2 are queued for the same agy pane and a single
+// transient OSC/output revision tick during M1's first pre-start valid() makes
+// M1 drop with 0-byte ErrPTYInputStale, M2 MUST NOT overtake M1; once the screen
+// stabilizes, M1 is delivered strictly before M2 (FIFO).
+func TestMailWorkerStrictFIFOOnZeroByteStaleRetry(t *testing.T) {
+	teststate.Lock(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	sessionID := "dbbbbbbb-1111-4222-8333-444444444444"
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		`{"step_index":1,"source":"MODEL","type":"GENERIC","status":"DONE","content":"ready"}`,
+	})
+
+	s := newTestServer(t, "mail-p2-2-fifo-stale")
+	s.mailCh = make(chan mailWrite, 8)
+	s.mailInFlight = map[int64]bool{}
+	s.jobInFlight = map[string]bool{}
+	p, capture := spawnAgyMailTestPaneWithPresence(t, s, 24, home, sessionID)
+	defer s.sup.KillAll()
+	paintScreen(p, "────────────────────────────────────────\n>\n────────────────────────────────────────\n? for shortcuts   auto · Gemini Neon · high\n")
+	s.app.SetReported(1, "agy", "idle")
+
+	store, err := s.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	gen := s.app.State().PaneGeneration(1)
+	m1, err := store.InsertPaneMessage("default", "", "sender", "p1", "first-fifo", nil, false, gen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2, err := store.InsertPaneMessage("default", "", "sender", "p1", "second-fifo", nil, false, gen)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Bump OutputRevision ONLY on the 2nd agyAfterFinalStatHook call (which is
+	// M1's post-POLLOUT pre-start valid(); the 1st call is M1's pre-enqueue check).
+	var statCalls atomic.Int32
+	s.agyAfterFinalStatHook = func() {
+		if statCalls.Add(1) == 2 {
+			p.ReplayHistory("") // advances OutputRevision without adding visible ask
+		}
+	}
+
+	appDone := make(chan struct{})
+	go func() { s.app.Run(); close(appDone) }()
+	workerDone := make(chan struct{})
+	go func() { s.mailWorker(); close(workerDone) }()
+
+	s.mailInFlight[m1.ID] = true
+	s.mailInFlight[m2.ID] = true
+	s.mailCh <- mailWrite{pane: 1, owner: p, payload: []byte("first-fifo\r"), msgID: m1.ID}
+	s.mailCh <- mailWrite{pane: 1, owner: p, payload: []byte("second-fifo\r"), msgID: m2.ID}
+
+	waitPromptCondition(t, func() bool {
+		b, _ := os.ReadFile(capture)
+		return string(b) == "first-fifo\rsecond-fifo\r"
+	})
+	if statCalls.Load() < 3 {
+		t.Fatalf("expected M1 pre-start stale + retry before M2, statCalls=%d", statCalls.Load())
+	}
+
+	close(s.mailCh)
+	<-workerDone
+	s.mailAckWG.Wait()
+	s.app.Stop()
+	<-appDone
 }

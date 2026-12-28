@@ -37,12 +37,22 @@ var errPaneClosed = errors.New("pane closed: input not accepted")
 var errHandedOff = errors.New("pane handed off: input not accepted by this server")
 
 // ptySegment is one accepted write. done, when set, receives nil once every
-// byte is written, or the reason it was not.
+// byte is written, or the reason it was not. startCh, when set, receives nil
+// once the first byte is written (after valid passes) or an error if dropped
+// before any byte is written.
 type ptySegment struct {
 	data    []byte
 	done    chan error
+	startCh chan error
 	valid   func() bool
 	started bool
+}
+
+func (s *ptySegment) notifyStart(err error) {
+	if s.startCh != nil {
+		s.startCh <- err
+		s.startCh = nil
+	}
 }
 
 // ptyWriter is the only writer of a pane's PTY. Every input path (keys,
@@ -90,11 +100,22 @@ func (w *ptyWriter) signal() {
 // enqueue accepts all of data or none of it, without waiting. valid, when
 // set, is checked before the first byte is written; a stale write is dropped.
 func (w *ptyWriter) enqueue(data []byte, done chan error, valid func() bool) error {
-	return w.enqueueReserved(data, done, valid, nil)
+	return w.enqueueReservedWithStart(data, done, nil, valid, nil)
+}
+
+func (w *ptyWriter) enqueueWithStart(data []byte, done, startCh chan error, valid func() bool) error {
+	return w.enqueueReservedWithStart(data, done, startCh, valid, nil)
 }
 
 func (w *ptyWriter) enqueueReserved(data []byte, done chan error, valid func() bool, op *InputOperation) error {
+	return w.enqueueReservedWithStart(data, done, nil, valid, op)
+}
+
+func (w *ptyWriter) enqueueReservedWithStart(data []byte, done, startCh chan error, valid func() bool, op *InputOperation) error {
 	if len(data) == 0 {
+		if startCh != nil {
+			startCh <- nil
+		}
 		if done != nil {
 			done <- nil
 		}
@@ -119,7 +140,7 @@ func (w *ptyWriter) enqueueReserved(data []byte, done chan error, valid func() b
 		w.reserved -= credit
 		op.reserved -= credit
 	}
-	w.segments = append(w.segments, ptySegment{data: append([]byte(nil), data...), done: done, valid: valid})
+	w.segments = append(w.segments, ptySegment{data: append([]byte(nil), data...), done: done, startCh: startCh, valid: valid})
 	w.queued += len(data)
 	w.mu.Unlock()
 	w.signal()
@@ -190,14 +211,17 @@ func (w *ptyWriter) finish(err error) []byte {
 	w.segments, w.queued = nil, 0
 	w.mu.Unlock()
 	var bytes []byte
-	for _, s := range segments {
+	for i := range segments {
+		s := &segments[i]
 		if !s.started && s.valid != nil && errors.Is(err, ErrPTYInputTransferred) {
+			s.notifyStart(ErrPTYInputStale)
 			if s.done != nil {
 				s.done <- ErrPTYInputStale
 			}
 			continue
 		}
 		bytes = append(bytes, s.data...)
+		s.notifyStart(err)
 		if s.done != nil {
 			s.done <- err
 		}
@@ -257,7 +281,7 @@ func (p *Pane) startPTYWriter() {
 				w.mu.Unlock()
 				// Wait for POLLOUT before running the pre-write guard so an ask
 				// that appears while blocked on a full PTY buffer is still caught
-				// before any byte (or trailing CR) is written.
+				// before any byte of the write is emitted.
 				if !p.waitWritable() {
 					if p.pausing.Load() {
 						continue
@@ -297,6 +321,7 @@ func (p *Pane) startPTYWriter() {
 						w.segments = w.segments[1:]
 						w.queued -= len(dropped.data)
 						w.mu.Unlock()
+						dropped.notifyStart(ErrPTYInputStale)
 						if dropped.done != nil {
 							dropped.done <- ErrPTYInputStale
 						}
@@ -311,11 +336,16 @@ func (p *Pane) startPTYWriter() {
 				}
 				written, err := writeFn(p.currentPTY(), chunk)
 				var finished *ptySegment
+				var startedCh chan error
 				w.mu.Lock()
 				if len(w.segments) > 0 {
 					head = &w.segments[0]
 					if written > 0 {
-						head.started = true
+						if !head.started {
+							head.started = true
+							startedCh = head.startCh
+							head.startCh = nil
+						}
 						head.data = head.data[written:]
 						w.queued -= written
 					}
@@ -326,6 +356,9 @@ func (p *Pane) startPTYWriter() {
 					}
 				}
 				w.mu.Unlock()
+				if startedCh != nil {
+					startedCh <- nil
+				}
 				if finished != nil && finished.done != nil {
 					finished.done <- nil
 				}

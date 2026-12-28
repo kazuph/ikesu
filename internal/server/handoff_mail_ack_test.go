@@ -466,3 +466,153 @@ func TestHandoffMixedGuardedAndPlainMailConsistencyAndUndo(t *testing.T) {
 		t.Fatalf("fastMail = %+v, want empty", fastMail)
 	}
 }
+
+// Verifies P1-7: consecutive live handoffs (A -> B -> C) carrying an
+// already-started remainder (R), plus an intermediate failed handoff rollback
+// on B, preserve mail ID tracking so the message is never re-delivered and is
+// acknowledged in the shared DB exactly once when C finishes writing R.
+func TestHandoffConsecutiveABCAndRollbackDeliversAndAcksOnce(t *testing.T) {
+	teststate.Lock(t)
+	sA, paneA, store := newMailGateServer(t, "handoff-abc-chain", agentCatArgv(t, "codex"))
+	waitForegroundAgent(t, paneA, "codex")
+	gen := sA.app.State().PaneGeneration(1)
+
+	msg, err := store.InsertPaneMessage("room", "", "sender", "p1", "part1part2", nil, false, gen)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate server A having already written "part1" and paused with remainder
+	// "part2\r" still pending as a carried write.
+	_, filesA, err := sA.sup.PauseHandoffContext(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range filesA {
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sA.mailInFlight[msg.ID] = true
+	wA := mailWrite{pane: 1, owner: paneA, payload: []byte("part2\r"), msgID: msg.ID}
+	doneA, err := paneA.WriteMail(wA.payload)
+	if err != nil {
+		t.Fatalf("A WriteMail remainder: %v", err)
+	}
+	uA := sA.trackUnackedMailWithDone(wA, doneA)
+	sA.mailAckWG.Add(1)
+	go func() {
+		defer sA.mailAckWG.Done()
+		cerr := <-doneA
+		uA.resolve(cerr)
+		sA.completeMailWrite(wA, cerr, uA)
+	}()
+
+	// Handoff A -> B.
+	sA.mailDelivery.Lock()
+	_, carriedA, excludedA := sA.sup.PendingInputsForHandoff()
+	mailAB, _ := sA.handOffMailWithCarriedLocked(30*time.Millisecond, carriedA, excludedA)
+	sA.mu.Lock()
+	sA.closing.Store(2)
+	takenAB := sA.sup.TakePendingInputs()
+	sA.mu.Unlock()
+	sA.mailDelivery.Unlock()
+	sA.mailAckWG.Wait()
+
+	if string(takenAB[1]) != "part2\r" || len(mailAB) != 1 || mailAB[0].MsgID != msg.ID || !mailAB[0].Transferred {
+		t.Fatalf("A->B handoff mismatch: bytes=%q mail=%+v", takenAB[1], mailAB)
+	}
+	if !queuedIDs(t, store, "p1")[msg.ID] {
+		t.Fatal("A wrongly acknowledged transferred mail")
+	}
+
+	// Server B imports and keeps its writer paused while another handoff arrives.
+	sB := newTestServer(t, sA.session)
+	sB.store = store
+	sB.mailInFlight = map[int64]bool{}
+	sB.jobInFlight = map[string]bool{}
+	capB := filepath.Join(t.TempDir(), "b-pty")
+	paneB, err := sB.sup.SpawnWith(1, t.TempDir(), 80, 24, nil, []string{"/bin/sh", "-c", "stty raw -echo; printf READY; exec " + agentLink(t, "codex", "/bin/cat") + " > " + capB})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sB.sup.KillAll()
+	waitPromptCondition(t, func() bool { return strings.Contains(paneB.ScreenText(), "READY") })
+	_, filesB, err := sB.sup.PauseHandoffContext(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range filesB {
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sB.adoptHandedOffMail(mailAB, sB.sup.RestorePendingInputsDone(takenAB))
+
+	// First B -> C attempt fails and rolls back on B; B must retain tracking.
+	sB.mailDelivery.Lock()
+	previewBytesB, carriedPreviewB, excludedPreviewB := sB.sup.PendingInputsForHandoff()
+	mailPreviewBC, pendingB := sB.handOffMailWithCarriedLocked(30*time.Millisecond, carriedPreviewB, excludedPreviewB)
+	if string(previewBytesB[1]) != "part2\r" || len(mailPreviewBC) != 1 || mailPreviewBC[0].MsgID != msg.ID || !mailPreviewBC[0].Transferred {
+		sB.mailDelivery.Unlock()
+		t.Fatalf("B->C rollback preview mismatch: bytes=%q mail=%+v", previewBytesB[1], mailPreviewBC)
+	}
+	sB.undoMailHandOffLocked(pendingB)
+	sB.mailDelivery.Unlock()
+	if sB.mailHandedOff {
+		t.Fatal("B mailHandedOff stayed true after rollback")
+	}
+
+	// Second B -> C attempt commits: B transfers remainder + msg ID to C and
+	// does NOT acknowledge in DB.
+	sB.mailDelivery.Lock()
+	_, carriedB, excludedB := sB.sup.PendingInputsForHandoff()
+	mailBC, _ := sB.handOffMailWithCarriedLocked(30*time.Millisecond, carriedB, excludedB)
+	sB.mu.Lock()
+	sB.closing.Store(2)
+	takenBC := sB.sup.TakePendingInputs()
+	sB.mu.Unlock()
+	sB.mailDelivery.Unlock()
+	sB.mailAckWG.Wait()
+
+	if string(takenBC[1]) != "part2\r" || len(mailBC) != 1 || mailBC[0].MsgID != msg.ID || !mailBC[0].Transferred {
+		t.Fatalf("B->C committed handoff lost mail tracking (P1-7): bytes=%q mail=%+v", takenBC[1], mailBC)
+	}
+	if !queuedIDs(t, store, "p1")[msg.ID] {
+		t.Fatal("B wrongly acknowledged mail transferred to C")
+	}
+	if b, err := os.ReadFile(capB); err != nil && !os.IsNotExist(err) || len(b) != 0 {
+		t.Fatalf("paused B unexpectedly wrote bytes: %q err=%v", b, err)
+	}
+
+	// Server C adopts mailBC, writes remainder "part2\r" once, and acknowledges
+	// msg in DB once (with mailInFlight keeping any sweep from redelivering).
+	sC := newTestServer(t, sA.session)
+	sC.store = store
+	sC.mailInFlight = map[int64]bool{}
+	sC.jobInFlight = map[string]bool{}
+	capC := filepath.Join(t.TempDir(), "c-pty")
+	paneC, err := sC.sup.SpawnWith(1, t.TempDir(), 80, 24, nil, []string{"/bin/sh", "-c", "stty raw -echo; printf READY; exec " + agentLink(t, "codex", "/bin/cat") + " > " + capC})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sC.sup.KillAll()
+	waitPromptCondition(t, func() bool { return strings.Contains(paneC.ScreenText(), "READY") })
+
+	sC.adoptHandedOffMail(mailBC, sC.sup.RestorePendingInputsDone(takenBC))
+	if !sC.mailInFlightSet()[msg.ID] && queuedIDs(t, store, "p1")[msg.ID] {
+		t.Fatal("C did not hold adopted mail in flight while writing remainder")
+	}
+	sC.mailAckWG.Wait()
+
+	waitPromptCondition(t, func() bool {
+		b, _ := os.ReadFile(capC)
+		return string(b) == "part2\r"
+	})
+	if queuedIDs(t, store, "p1")[msg.ID] {
+		t.Fatal("C did not acknowledge mail after writing remainder")
+	}
+	if sC.mailInFlightSet()[msg.ID] {
+		t.Fatal("C left mailInFlight marker after acknowledgement")
+	}
+}

@@ -55,23 +55,32 @@ func (p *Pane) WriteMail(data []byte) (<-chan error, error) {
 // ErrPTYInputStale without sending any bytes. Once written > 0, the single
 // segment finishes atomically.
 func (p *Pane) WriteMailChecked(data []byte, valid func() bool) (<-chan error, error) {
+	_, done, err := p.WriteMailCheckedStart(data, valid)
+	return done, err
+}
+
+// WriteMailCheckedStart behaves like WriteMailChecked and also returns started,
+// which receives nil once the first byte is written (after valid passes) or
+// ErrPTYInputStale/error if dropped before writing any byte (P2-2).
+func (p *Pane) WriteMailCheckedStart(data []byte, valid func() bool) (<-chan error, <-chan error, error) {
 	p.inputMu.Lock()
 	defer p.inputMu.Unlock()
 	if p.mailInputActiveLocked() {
-		return nil, ErrMailInputActive
+		return nil, nil, ErrMailInputActive
 	}
 	if p.currentPTY() == nil {
-		return nil, os.ErrClosed
+		return nil, nil, os.ErrClosed
 	}
 	p.lastExternalInput.Store(time.Now().UnixNano())
 	p.externalInputSeq.Add(1)
 	p.manualInputSeq.Add(1)
+	startCh := make(chan error, 1)
 	done := make(chan error, 1)
-	if err := p.writer.enqueue(data, done, valid); err != nil {
-		return nil, err
+	if err := p.writer.enqueueWithStart(data, done, startCh, valid); err != nil {
+		return nil, nil, err
 	}
 	p.markProcessChanged()
-	return done, nil
+	return startCh, done, nil
 }
 
 func (p *Pane) visibleAgentInputLocked() bool {

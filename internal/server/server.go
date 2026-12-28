@@ -249,6 +249,7 @@ type Server struct {
 	// Test-only synchronization hooks (nil in production).
 	agySecondFDHook         func()
 	agyAfterSecondFDHook    func()
+	agyAfterFinalStatHook   func()
 	agyVerifyBeforeLockHook func()
 	agyRecordFDHook         func()
 	mailDeliverBeforeCheck  func(context.Context, mailWrite) error
@@ -881,11 +882,16 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 			}
 		}
 		releaseGuardPruning()
-		// v0.4.451+ senders exclude unstarted guarded mail from PendingInputs
-		// so guarded mail never mixes with manual keystrokes and is re-verified
-		// from the durable ledger after handoff. Older (<= v0.4.450) senders
-		// concatenate inputs without boundaries, so preserve carried inputs
-		// intact without discarding manual keystrokes.
+		// Transfer contract (P2-3):
+		// - Between v0.4.451+ servers, unstarted guarded mail (0 bytes written)
+		//   is excluded from PendingInputs so it never mixes with manual input
+		//   and is re-verified from the durable ledger after handoff; only
+		//   already-started short-write remainders transfer and remain tracked
+		//   in mailUnacked across chained handoffs.
+		// - On a one-time upgrade from <= v0.4.450, the old sender concatenates
+		//   mail and manual keystrokes without boundaries; preserve carried
+		//   bytes intact without discarding manual input (operators verify no
+		//   agy pane is showing an active ask prompt before upgrading <= v0.4.450).
 		s.adoptHandedOffMail(final.Mail, s.sup.RestorePendingInputsDone(final.PendingInputs))
 		s.sup.StartImported()
 		s.sup.RestoreMailInputTimes(final.MailInputTimes)

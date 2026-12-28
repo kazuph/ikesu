@@ -29,11 +29,12 @@ type agyMailPaneState struct {
 
 	// Lightweight memory-only mutex used by recordVisibleAgyAskAsync so the app
 	// loop never blocks on slow st.mu transcript/FD I/O and rapid Esc never
-	// loses a captured visible-ask snapshot (P1-7 / P2-2).
+	// loses a captured visible-ask snapshot (P1-3 / P1-4 / P1-7 / P2-2).
 	recMu           sync.Mutex
 	recRunning      bool
 	recHasPending   bool
 	recPendingLines []string
+	recPendingAt    time.Time
 }
 
 func (s *Server) mailAgyState(pid int) *agyMailPaneState {
@@ -71,11 +72,19 @@ func agyLinesHaveAsk(lines []string) bool {
 	return false
 }
 
-func agyScreenHasAsk(pane *runtime.Pane) bool {
+func agyScreenHasAskLines(pane *runtime.Pane) ([]string, bool) {
 	if pane == nil || pane.Snapshot().Dead {
-		return false
+		return nil, false
 	}
-	return agyLinesHaveAsk(pane.DetectionScreenLines()) || agyLinesHaveAsk(pane.DetectionLines())
+	screenLines := pane.DetectionScreenLines()
+	if agyLinesHaveAsk(screenLines) {
+		return screenLines, true
+	}
+	detLines := pane.DetectionLines()
+	if agyLinesHaveAsk(detLines) {
+		return detLines, true
+	}
+	return nil, false
 }
 
 // agyScreenIsStrictlyIdle returns true only when agy's idle prompt is detected
@@ -120,19 +129,23 @@ func isAgyMailTarget(pane *runtime.Pane) bool {
 
 // agyMailBlockedOnLoop checks in-memory state on the app loop (zero file I/O)
 // to hold mail/nudges whenever an agy pane has an active ask watch or visible
-// ask screen. Transcript freshness is verified off the app loop in
-// agyAskBlockingDelivery so stale cached pending states never stall mail.
-func (s *Server) agyMailBlockedOnLoop(pid int, pane *runtime.Pane) bool {
+// ask screen. When a visible ask screen is detected, it returns the exact lines
+// slice used for that decision so the caller records that snapshot without
+// re-reading the screen or clobbering slots on watch-only/non-ask holds (P1-3).
+func (s *Server) agyMailBlockedOnLoop(pid int, pane *runtime.Pane) (bool, []string) {
 	if pane == nil || pane.Snapshot().Dead {
-		return false
+		return false, nil
 	}
 	if s.screenPromptAgent(pid, pane.Snapshot()) != "agy" {
-		return false
+		return false, nil
+	}
+	if askLines, ok := agyScreenHasAskLines(pane); ok {
+		return true, askLines
 	}
 	if w := s.screenPrompts.watches[pid]; w != nil && !w.resolved && w.prompt != nil && w.prompt.AgyQuestion {
-		return true
+		return true, nil
 	}
-	return agyScreenHasAsk(pane)
+	return false, nil
 }
 
 // noteAgySeenActive records that an ask_question for (sessionID, stepIndex)
@@ -170,22 +183,25 @@ func (s *Server) noteAgySeenActiveIdentity(pid int, identity string) {
 	s.noteAgySeenActive(pid, sid, int(stepF))
 }
 
-// recordVisibleAgyAskAsync captures the visible screen lines at the moment mail
-// is held and records the matching transcript step asynchronously off the app
-// loop. It acquires only the lightweight memory-only recMu (never st.mu) so the
-// app loop never blocks on slow transcript/FD I/O, and overwrites a single-slot
-// queue so rapid updates or quick Esc cancellations are never dropped (P1-7 / P2-2).
-func (s *Server) recordVisibleAgyAskAsync(pid int, pane *runtime.Pane, lines []string) {
-	if pane == nil || pane.Snapshot().Dead {
+// recordVisibleAgyAskAsync captures the visible screen lines and capture time
+// at the moment mail is held and records the matching transcript step
+// asynchronously off the app loop. It acquires only the lightweight memory-only
+// recMu (never st.mu) so the app loop never blocks on slow transcript/FD I/O,
+// ignores non-ask snapshots so watch-only/non-ask holds never overwrite valid
+// slots (P1-3), and preserves capturedAt to prevent misattributing an Esc'd
+// step to a later step with identical wording (P1-4).
+func (s *Server) recordVisibleAgyAskAsync(pid int, pane *runtime.Pane, lines []string, capturedAt time.Time) {
+	if pane == nil || pane.Snapshot().Dead || len(lines) == 0 || !agyLinesHaveAsk(lines) {
 		return
 	}
-	if len(lines) == 0 {
-		lines = pane.DetectionScreenLines()
+	if capturedAt.IsZero() {
+		capturedAt = time.Now()
 	}
 	snap := append([]string(nil), lines...)
 	st := s.mailAgyState(pid)
 	st.recMu.Lock()
 	st.recPendingLines = snap
+	st.recPendingAt = capturedAt
 	st.recHasPending = true
 	if st.recRunning {
 		st.recMu.Unlock()
@@ -202,11 +218,13 @@ func (s *Server) recordVisibleAgyAskAsync(pid int, pane *runtime.Pane, lines []s
 				return
 			}
 			curLines := st.recPendingLines
+			curAt := st.recPendingAt
 			st.recPendingLines = nil
+			st.recPendingAt = time.Time{}
 			st.recHasPending = false
 			st.recMu.Unlock()
 
-			s.recordVisibleAgyAskFromLines(pid, pane, curLines)
+			s.recordVisibleAgyAskFromLines(pid, pane, curLines, curAt)
 		}
 	}()
 }
@@ -289,6 +307,7 @@ func matchMultiSelectAgyBlock(lines []string, questions []session.AgyQuestion) b
 		label string
 	}
 	var revOpts []optEntry
+	var contLines []string
 	optStart := optEnd + 1
 	expectedNext := -1
 	for i := optEnd; i >= 0; i-- {
@@ -311,6 +330,15 @@ func matchMultiSelectAgyBlock(lines []string, questions []session.AgyQuestion) b
 			if lbl == "" {
 				break
 			}
+			if len(contLines) > 0 {
+				var parts []string
+				parts = append(parts, lbl)
+				for k := len(contLines) - 1; k >= 0; k-- {
+					parts = append(parts, contLines[k])
+				}
+				lbl = strings.Join(parts, " ")
+				contLines = nil
+			}
 			revOpts = append(revOpts, optEntry{idx: idx, label: lbl})
 			expectedNext = idx - 1
 			optStart = i
@@ -319,19 +347,23 @@ func matchMultiSelectAgyBlock(lines []string, questions []session.AgyQuestion) b
 			}
 			continue
 		}
-		// Wrapped continuation line between two option rows (e.g. option 1
-		// wrapped onto a second line above option 2): keep scanning upward for
-		// the preceding option row without advancing optStart into body text.
-		if len(revOpts) == 0 || !strings.HasPrefix(lines[i], " ") {
+		// Wrapped continuation line of an option (including the last option
+		// directly above the footer): accumulate indented continuation lines
+		// and attach them once the option row above is reached (P1-5).
+		if !strings.HasPrefix(lines[i], " ") {
 			break
 		}
+		contLines = append(contLines, trim)
 	}
 	if len(revOpts) == 0 {
 		return false
 	}
 	visibleOpts := map[int]string{}
+	writeInIdx := 0
 	for _, o := range revOpts {
-		if o.label != "Write-in..." {
+		if o.label == "Write-in..." {
+			writeInIdx = o.idx
+		} else {
 			visibleOpts[o.idx] = o.label
 		}
 	}
@@ -380,8 +412,19 @@ func matchMultiSelectAgyBlock(lines []string, questions []session.AgyQuestion) b
 		if qIndex > 0 && (q.Index != qIndex || q.Total != qTotal) {
 			continue
 		}
-		if visibleHeading != "" && !strings.Contains(compactQuestion(q.Question), visibleHeading) {
+		if writeInIdx > 0 && len(q.Options) != writeInIdx-1 {
 			continue
+		}
+		if visibleHeading != "" {
+			if qIndex > 0 {
+				// Full header visible (no top clipping): require exact match,
+				// allowing prefix match only when visibly truncated with …/... (P1-5).
+				if !agyOptionLabelMatches(visibleHeading, q.Question) {
+					continue
+				}
+			} else if !strings.Contains(compactQuestion(q.Question), visibleHeading) {
+				continue
+			}
 		}
 		allMatch := true
 		for idx, lbl := range visibleOpts {
@@ -399,8 +442,10 @@ func matchMultiSelectAgyBlock(lines []string, questions []session.AgyQuestion) b
 
 // recordVisibleAgyAskFromLines records the currently pending transcript step as
 // seenActive using the screen snapshot captured when mail was held, so a rapid
-// user Esc back to idle does not lose the observation (P1-7).
-func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapLines []string) {
+// user Esc back to idle does not lose the observation (P1-7). If the transcript
+// was modified after capturedAt, only a still-visible live ask matching the new
+// transcript may be recorded (preventing misattribution to a newer step, P1-4).
+func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapLines []string, capturedAt time.Time) {
 	if pane == nil || pane.Snapshot().Dead || !agyLinesHaveAsk(snapLines) {
 		return
 	}
@@ -413,31 +458,46 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 	}
 	st := s.mailAgyState(pid)
 	st.mu.Lock()
-	questions, pending, readOK := st.cache.ReadLatest(home, sessionID)
-	if readOK && pending && len(questions) > 0 && agyVisibleScreenMatchesPendingLines(snapLines, questions) {
-		if st.lastSessionID != sessionID {
-			st.lastSessionID = sessionID
-			st.seenActiveKey = ""
+	questions, pending, snapInfo, _, readOK := st.cache.ReadLatestSnapshot(home, sessionID)
+	if readOK && pending && len(questions) > 0 {
+		matchLines := snapLines
+		allow := true
+		needLive := (!capturedAt.IsZero() && snapInfo != nil && snapInfo.ModTime().After(capturedAt)) ||
+			(st.lastSessionID != "" && st.lastSessionID != sessionID)
+		if needLive {
+			liveLines, liveAsk := agyScreenHasAskLines(pane)
+			if !liveAsk {
+				allow = false
+			} else {
+				matchLines = liveLines
+			}
+		}
+		if allow && agyVisibleScreenMatchesPendingLines(matchLines, questions) {
+			if st.lastSessionID != sessionID {
+				st.lastSessionID = sessionID
+				st.seenActiveKey = ""
+				st.cancelledKey = ""
+			}
+			st.seenActiveKey = fmt.Sprintf("%s:%d", sessionID, questions[0].StepIndex)
 			st.cancelledKey = ""
 		}
-		st.seenActiveKey = fmt.Sprintf("%s:%d", sessionID, questions[0].StepIndex)
-		st.cancelledKey = ""
 	}
 	st.mu.Unlock()
 }
 
 // agyAskBlockingDeliveryBound performs strict pre-start (0-byte) verification
-// for an agy pane. It checks visible ask screens, live agy presence/session,
-// transcript pending status, transcript snapshot stability, OutputRevision,
-// and re-verifies the foreground agy process generation (expectedPGID +
-// expectedStarts) AFTER the final slow FD check (P1-6 / 重大4).
-func (s *Server) agyAskBlockingDeliveryBound(pid int, pane *runtime.Pane, expectedPGID int, expectedStarts map[int]time.Time) (string, bool) {
+// for an agy pane. It checks visible ask screens, live agy presence/session
+// (enforcing wantSession when enforceSession is true, P1-2), transcript pending
+// status, transcript snapshot stability, and finally re-verifies foreground
+// process generation, visible ask screen, target kind, and OutputRevision AFTER
+// all slow FD and file-Stat I/O (P1-1 / P1-6).
+func (s *Server) agyAskBlockingDeliveryBound(pid int, pane *runtime.Pane, expectedPGID int, expectedStarts map[int]time.Time, wantSession string, enforceSession bool) (string, bool) {
 	if !isAgyMailTarget(pane) {
 		return "", true
 	}
 	revBefore := pane.OutputRevision()
-	if agyScreenHasAsk(pane) {
-		s.recordVisibleAgyAskAsync(pid, pane, pane.DetectionScreenLines())
+	if askLines, ok := agyScreenHasAskLines(pane); ok {
+		s.recordVisibleAgyAskAsync(pid, pane, askLines, time.Now())
 		return "", true
 	}
 	strictIdle := agyScreenIsStrictlyIdle(pane)
@@ -458,7 +518,14 @@ func (s *Server) agyAskBlockingDeliveryBound(pid int, pane *runtime.Pane, expect
 
 	home, sessionID, state, ok := resolveAgyLiveHomeAndSessionStateFromJob(pane, jobBefore)
 	if !ok || home == "" || sessionID == "" {
-		if !strictIdle || state != session.AgyPresenceAbsent || agyScreenHasAsk(pane) {
+		if enforceSession && wantSession != "" {
+			return "", true
+		}
+		if askLines, hasAsk := agyScreenHasAskLines(pane); hasAsk {
+			s.recordVisibleAgyAskAsync(pid, pane, askLines, time.Now())
+			return "", true
+		}
+		if !strictIdle || state != session.AgyPresenceAbsent {
 			return "", true
 		}
 		if s.agySecondFDHook != nil {
@@ -476,19 +543,23 @@ func (s *Server) agyAskBlockingDeliveryBound(pid int, pane *runtime.Pane, expect
 			s.agyAfterSecondFDHook()
 		}
 		// Final re-check AFTER slow FD inspection: foreground process generation,
-		// screen ask, strict idle, and OutputRevision (P1-6 / 重大4).
+		// screen ask, strict idle, and OutputRevision (P1-1 / P1-6).
 		jobFinal := pane.LiveForegroundJob()
 		if !sameAgentProcessStarts(jobFinal, "agy", expectedPGID, expectedStarts) {
 			return "", true
 		}
-		if agyScreenHasAsk(pane) {
-			s.recordVisibleAgyAskAsync(pid, pane, pane.DetectionScreenLines())
+		if askLines, hasAsk := agyScreenHasAskLines(pane); hasAsk {
+			s.recordVisibleAgyAskAsync(pid, pane, askLines, time.Now())
 			return "", true
 		}
 		if !isAgyMailTarget(pane) || !agyScreenIsStrictlyIdle(pane) || pane.OutputRevision() != revBefore {
 			return "", true
 		}
 		return "", false
+	}
+
+	if enforceSession && sessionID != wantSession {
+		return sessionID, true
 	}
 
 	st := s.mailAgyState(pid)
@@ -533,25 +604,27 @@ func (s *Server) agyAskBlockingDeliveryBound(pid int, pane *runtime.Pane, expect
 	if !okAfter || sessionAfter != sessionID {
 		return sessionID, true
 	}
+	// Verify transcript file stability BEFORE the final live-foreground and
+	// screen/OutputRevision checks so any ask or foreground switch during
+	// file Stat I/O is caught last (P1-1 / P1-6).
+	if !transcriptSnapshotUnchanged(home, sessionID, readPath, snapInfo) {
+		return sessionID, true
+	}
+	if s.agyAfterFinalStatHook != nil {
+		s.agyAfterFinalStatHook()
+	}
 	if s.agyAfterSecondFDHook != nil {
 		s.agyAfterSecondFDHook()
 	}
-	// Final re-verification AFTER the second slow FD check (P1-6 / 重大4):
-	// 1. Live terminal foreground still matches expectedPGID + expectedStarts;
-	// 2. No ask appeared and OutputRevision did not move;
-	// 3. Transcript file (path/inode/size/mtime) did not change during the FD check.
 	jobFinal := pane.LiveForegroundJob()
 	if !sameAgentProcessStarts(jobFinal, "agy", expectedPGID, expectedStarts) {
 		return sessionID, true
 	}
-	if agyScreenHasAsk(pane) {
-		s.recordVisibleAgyAskAsync(pid, pane, pane.DetectionScreenLines())
+	if askLines, hasAsk := agyScreenHasAskLines(pane); hasAsk {
+		s.recordVisibleAgyAskAsync(pid, pane, askLines, time.Now())
 		return sessionID, true
 	}
 	if !isAgyMailTarget(pane) || pane.OutputRevision() != revBefore {
-		return sessionID, true
-	}
-	if !transcriptSnapshotUnchanged(home, sessionID, readPath, snapInfo) {
 		return sessionID, true
 	}
 	return sessionID, false
