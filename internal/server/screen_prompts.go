@@ -281,7 +281,7 @@ func (h *screenPromptHub) scan(s *Server) {
 					}
 				} else {
 					w.clearNonAskStreak = 0
-					if p != nil && p.AgyQuestion && p.Signature() == w.prompt.Signature() && agyPromptMatchesView(w.prompt, watchDisplayOptions(w), w.signature, p, p.TextOpen) {
+					if p != nil && p.AgyQuestion && p.Signature() == w.prompt.Signature() && agyPromptMatchesViewBound(w.prompt, watchDisplayOptions(w), w.signature, p, p.TextOpen, w.agyIdentity != "") {
 						w.mismatches = 0
 					}
 				}
@@ -440,7 +440,7 @@ func (h *screenPromptHub) scan(s *Server) {
 				s.updateScreenPrompt(w)
 			}
 
-			changedAgyView := w.prompt != nil && w.prompt.AgyQuestion && p != nil && p.AgyQuestion && !agyPromptMatchesView(w.prompt, watchDisplayOptions(w), w.signature, p, p.TextOpen)
+			changedAgyView := w.prompt != nil && w.prompt.AgyQuestion && p != nil && p.AgyQuestion && !agyPromptMatchesViewBound(w.prompt, watchDisplayOptions(w), w.signature, p, p.TextOpen, w.agyIdentity != "")
 			if p == nil || changedIdentity || changedAgy || changedAgyView || p.Signature() != w.signature {
 				w.lastMatched = false
 				w.mismatches++
@@ -477,7 +477,12 @@ func (h *screenPromptHub) scan(s *Server) {
 					s.pushDecisionProjection()
 				}
 				w.mismatches = 0
-				w.prompt = p
+				// Never overwrite a choice-list agy baseline prompt with a
+				// temporary Write-in editor prompt (whose clipped placeholder
+				// Total=1 would discard the list's finality, R18 P1-1).
+				if w.prompt == nil || !w.prompt.AgyQuestion || w.prompt.TextOpen || !p.TextOpen {
+					w.prompt = p
+				}
 				if agyOK {
 					bindOK := true
 					if w.decisionID != "" && w.agyIdentity == "" {
@@ -723,7 +728,7 @@ func agyDecisionMatchesPromptExact(d api.Decision, p *screenprompt.Prompt) bool 
 	if p.Params.Body != nil && strings.HasPrefix(*p.Params.Body, p.Params.Title) {
 		pText = *p.Params.Body
 	}
-	if strings.Join(strings.Fields(dText), " ") != strings.Join(strings.Fields(pText), " ") {
+	if screenprompt.NormalizeAgyExactText(dText) != screenprompt.NormalizeAgyExactText(pText) {
 		return false
 	}
 	if len(d.Options) != len(p.Params.Options) {
@@ -731,7 +736,7 @@ func agyDecisionMatchesPromptExact(d api.Decision, p *screenprompt.Prompt) bool 
 	}
 	for i, o := range d.Options {
 		po := p.Params.Options[i]
-		if o.ID != po.ID || strings.Join(strings.Fields(o.Label), " ") != strings.Join(strings.Fields(po.Label), " ") {
+		if o.ID != po.ID || screenprompt.NormalizeAgyExactText(o.Label) != screenprompt.NormalizeAgyExactText(po.Label) {
 			return false
 		}
 	}

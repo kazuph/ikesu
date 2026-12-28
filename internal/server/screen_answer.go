@@ -17,6 +17,10 @@ import (
 func screenOrigin(d api.Decision) bool { return d.Origin != nil && d.Origin.Reason == "screen_prompt" }
 
 func agyPromptMatchesView(orig *screenprompt.Prompt, fullOpts []api.DecisionOption, signature string, current *screenprompt.Prompt, editing bool) bool {
+	return agyPromptMatchesViewBound(orig, fullOpts, signature, current, editing, false)
+}
+
+func agyPromptMatchesViewBound(orig *screenprompt.Prompt, fullOpts []api.DecisionOption, signature string, current *screenprompt.Prompt, editing, boundAgy bool) bool {
 	if current == nil {
 		return false
 	}
@@ -31,6 +35,9 @@ func agyPromptMatchesView(orig *screenprompt.Prompt, fullOpts []api.DecisionOpti
 	}
 	if editing && (orig.MatchesClippedAgyEdit(current) || orig.MatchesTranscriptAgyEdit(current)) {
 		return true
+	}
+	if boundAgy {
+		return orig.MatchesBoundTruncatedAgyView(current, fullOpts)
 	}
 	return orig.MatchesTranscriptAgyView(current, fullOpts)
 }
@@ -131,9 +138,15 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 	if ok && w != nil && w.decisionID == d.DecisionID && w.waitAskRedraw(current, damaged, time.Now()) {
 		return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "質問を再確認しています。少し待ってからもう一度送ってください"}
 	}
-	agyMismatch := w != nil && w.prompt != nil && w.prompt.AgyQuestion && current != nil &&
-		!agyPromptMatchesView(w.prompt, watchDisplayOptions(w), w.signature, current, current.TextOpen)
-	if !ok || w == nil || w.decisionID != d.DecisionID || !s.cfg.ScreenPrompts() || agyMismatch || current != nil && current.Signature() != w.signature || current == nil && (!w.lastMatched || !damaged || w.freeTextAsk()) || s.sup.Get(pid) == nil || s.sup.Get(pid).Snapshot().Dead {
+	if ok && w != nil && w.decisionID == d.DecisionID && s.cfg.ScreenPrompts() && s.sup.Get(pid) != nil && !s.sup.Get(pid).Snapshot().Dead &&
+		w.prompt != nil && w.prompt.AgyQuestion && current != nil &&
+		!agyPromptMatchesViewBound(w.prompt, watchDisplayOptions(w), w.signature, current, current.TextOpen, w.agyIdentity != "") {
+		// One-off agy view mismatch must NOT cancel the pending DB decision
+		// immediately; let normal consecutive scans decide cancellation so
+		// returning to the original screen can still answer (R17 P1-A / R18 P2-1).
+		return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "screen prompt no longer matches this decision"}
+	}
+	if !ok || w == nil || w.decisionID != d.DecisionID || !s.cfg.ScreenPrompts() || current != nil && current.Signature() != w.signature || current == nil && (!w.lastMatched || !damaged || w.freeTextAsk()) || s.sup.Get(pid) == nil || s.sup.Get(pid).Snapshot().Dead {
 		if w == nil {
 			w = &screenPromptWatch{decisionID: d.DecisionID}
 		}
@@ -142,7 +155,7 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 		}
 		return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "screen prompt no longer matches this decision"}
 	}
-	if current != nil {
+	if current != nil && (w.prompt == nil || !w.prompt.AgyQuestion || w.prompt.TextOpen || !current.TextOpen) {
 		w.prompt = current
 	}
 	if d.ExpiresUnixMS != nil && w.prompt.Params.Origin != nil && w.prompt.Params.Origin.Tool != "" {
@@ -152,7 +165,8 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 	if (w.freeTextAsk() || w.prompt.Flow != "") && w.prompt.TextOpen {
 		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "Claude Codeで入力中の回答を送信するか、Escで入力を閉じてください"}
 	}
-	if (w.prompt.CodexQuestion || w.prompt.AgyQuestion) && w.prompt.TextOpen && p.Text == nil {
+	liveOpen := w.prompt.TextOpen || (current != nil && current.TextOpen)
+	if (w.prompt.CodexQuestion || w.prompt.AgyQuestion) && liveOpen && p.Text == nil {
 		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "close Codex notes before choosing a numbered option"}
 	}
 	answer, err := dispatch.ValidateDecisionAnswer(d, p)
@@ -165,10 +179,15 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 	if w.prompt.Final && w.prompt.Cursor < 0 {
 		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "final confirmation prompt has no supported cursor row"}
 	}
-	if w.prompt.AgyQuestion && w.prompt.AgyTranscriptOnly && w.agyIdentity == "" {
+	liveTranscriptOnly := w.prompt.AgyTranscriptOnly || (current != nil && current.AgyTranscriptOnly)
+	if w.prompt.AgyQuestion && liveTranscriptOnly && w.agyIdentity == "" {
 		return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "cannot verify the recorded agy question"}
 	}
-	if w.prompt.AgyQuestion && w.prompt.Cursor < 0 {
+	liveCursor := w.prompt.Cursor
+	if current != nil {
+		liveCursor = current.Cursor
+	}
+	if w.prompt.AgyQuestion && liveCursor < 0 {
 		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "agy prompt cursor is off-screen; widen the pane or answer in the pane"}
 	}
 	if d.MultiSelect && w.prompt.TextID != "" && w.prompt.Checked[w.prompt.TextID] && p.Text == nil {
@@ -320,7 +339,7 @@ func (s *Server) screenInputOnce(pid int, signature, data string, verify bool, n
 				err = fmt.Errorf("recorded agy question identity missing during input delivery")
 				return
 			}
-			if !agyPromptMatchesView(origPrompt, fullOpts, signature, p, editingAgy) {
+			if !agyPromptMatchesViewBound(origPrompt, fullOpts, signature, p, editingAgy, agyIdentity != "") {
 				err = fmt.Errorf("question changed during input delivery")
 				return
 			}
@@ -381,7 +400,7 @@ func (s *Server) screenInputOnce(pid int, signature, data string, verify bool, n
 					if live == nil || (live.AgyTranscriptOnly && wantAgyID == "") {
 						return false
 					}
-					if !agyPromptMatchesView(origCopy, fullOpts, wantSig, live, wantEditing) {
+					if !agyPromptMatchesViewBound(origCopy, fullOpts, wantSig, live, wantEditing, wantAgyID != "") {
 						return false
 					}
 					if wantCursor != nil && live.Cursor != *wantCursor {

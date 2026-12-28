@@ -355,8 +355,26 @@ func extractClippedAgyBody(lines []string) []string {
 	return trimmed[start:]
 }
 
+// NormalizeAgyExactText collapses only wrapped line breaks (trimming leading
+// and trailing ASCII spaces/tabs per line and joining non-empty lines with a
+// single ASCII space) while preserving internal consecutive ASCII spaces and
+// full-width spaces verbatim (R18 P1-3).
+func NormalizeAgyExactText(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	lines := strings.Split(s, "\n")
+	parts := make([]string, 0, len(lines))
+	for _, line := range lines {
+		trimmed := strings.Trim(line, " \t")
+		if trimmed == "" {
+			continue
+		}
+		parts = append(parts, trimmed)
+	}
+	return strings.Join(parts, " ")
+}
+
 func agyComparableLabel(s string) string {
-	return strings.Join(strings.Fields(s), " ")
+	return NormalizeAgyExactText(s)
 }
 
 func agyComparableBody(p *Prompt) string {
@@ -365,7 +383,7 @@ func agyComparableBody(p *Prompt) string {
 		text = *p.Params.Body
 	}
 	text = strings.TrimSpace(strings.TrimPrefix(text, TruncatedNotice))
-	return strings.Join(strings.Fields(text), " ")
+	return NormalizeAgyExactText(text)
 }
 
 // MatchesAgyExactView verifies that two agy prompts represent the exact same
@@ -389,6 +407,10 @@ func (p *Prompt) MatchesAgyExactView(current *Prompt) bool {
 		if p.editorSubmitAll != current.editorSubmitAll {
 			return false
 		}
+	} else if p.TextOpen && !current.TextOpen {
+		// Never treat a temporary Write-in editor view as an exact match for a
+		// choice list (prevents losing the choice list's finality, R18 P1-1).
+		return false
 	} else if !p.TextOpen && current.TextOpen {
 		if current.editorSubmitAll && (p.Total == 0 || p.Question < p.Total) {
 			return false
@@ -549,15 +571,32 @@ func agyPromptIsFinal(p *Prompt) (bool, bool) {
 // visible question numbering/finality/body when present, and every visible option
 // against the recovered full option list).
 func (p *Prompt) MatchesTranscriptAgyView(current *Prompt, fullOptions []api.DecisionOption) bool {
+	return p.matchesAgyTruncatedView(current, fullOptions, false)
+}
+
+// MatchesBoundTruncatedAgyView verifies that a shrunk/header-clipped view
+// (Truncated=true, even when enough body and option 1 remain that
+// AgyTranscriptOnly stays false) still matches a transcript-bound prompt
+// (agyIdentity != "") in finality, body suffix, and visible options (R18 P2-2).
+func (p *Prompt) MatchesBoundTruncatedAgyView(current *Prompt, fullOptions []api.DecisionOption) bool {
+	return p.matchesAgyTruncatedView(current, fullOptions, true)
+}
+
+func (p *Prompt) matchesAgyTruncatedView(current *Prompt, fullOptions []api.DecisionOption, allowBoundTruncated bool) bool {
 	if p == nil || current == nil || !p.AgyQuestion || !current.AgyQuestion {
 		return false
 	}
 	if !p.AgyTranscriptOnly && !current.AgyTranscriptOnly {
-		return false
+		if !allowBoundTruncated || (!p.Truncated && !current.Truncated) {
+			return false
+		}
 	}
 	if p.Params.AllowText != current.Params.AllowText ||
 		p.Params.MultiSelect != current.Params.MultiSelect ||
 		p.TextID != current.TextID {
+		return false
+	}
+	if p.TextOpen && !current.TextOpen {
 		return false
 	}
 	if current.TextOpen && current.editorSubmitAll && p.Total > 1 && p.Question < p.Total {

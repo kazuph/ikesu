@@ -422,7 +422,7 @@ func (s *Server) pollAgyTranscript(pid int, p *screenprompt.Prompt) (string, api
 		default:
 		}
 	}
-	signature := fmt.Sprintf("%s|%d/%d|%t|%s", p.Signature(), p.Question, p.Total, p.Truncated, agyVisibleQuestionText(p))
+	signature := agyTranscriptPollKey(p)
 	if scan.result == nil {
 		scan.result = make(chan agyTranscriptResult, 1)
 		result := scan.result
@@ -447,6 +447,17 @@ func (s *Server) pollAgyTranscript(pid int, p *screenprompt.Prompt) (string, api
 		return scan.latest.id, scan.latest.params, scan.latest.ok, false
 	}
 	return "", api.DecisionCreateParams{}, false, true
+}
+
+func agyTranscriptPollKey(p *screenprompt.Prompt) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s|%d/%d|tr=%t|to=%t|ed=%t|sa=%t|tid=%s|txt=%s",
+		p.Signature(), p.Question, p.Total, p.Truncated, p.AgyTranscriptOnly,
+		p.TextOpen, p.IsEditorSubmitAll(), p.TextID, agyVisibleQuestionText(p))
+	for _, opt := range p.Params.Options {
+		fmt.Fprintf(&b, "|%s=%s", opt.ID, opt.Label)
+	}
+	return b.String()
 }
 
 func (s *Server) waitAgyQuestion(pid int, w *screenPromptWatch, matched, pending bool) bool {
