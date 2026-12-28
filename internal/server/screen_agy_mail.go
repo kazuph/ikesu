@@ -42,6 +42,8 @@ const (
 
 type agyInheritedFloorSource struct {
 	sourceRev  uint64
+	isFooter   bool
+	footer     agyEpisodeObs
 	observedAt time.Time
 	lines      []string
 }
@@ -67,6 +69,7 @@ type agyRecordedBasis struct {
 	visual            agyVisualPrompt
 	allQuestions      []session.AgyQuestion
 	questions         []session.AgyQuestion
+	sectionFooters    []agyEpisodeObs
 	createdAt         time.Time
 	hasModTime        bool
 	modTime           time.Time
@@ -784,6 +787,90 @@ func agyFooterIsPureOtherSession(o agyEpisodeObs, sess string) bool {
 		o.hintSess == o.liveSess && o.liveSess != sess
 }
 
+// mergeFooterObsFullLocked monotonically merges all capture-time and live-FD
+// metadata from src into dst for the same footer rev (R35 Pillars 3 & 4).
+func mergeFooterObsFullLocked(dst *agyEpisodeObs, src agyEpisodeObs) bool {
+	changed := false
+	if next := agyMinNonZeroTime(dst.observedAt, src.observedAt); !next.Equal(dst.observedAt) {
+		dst.observedAt = next
+		changed = true
+	}
+	if src.seenEmptyHint && !dst.seenEmptyHint {
+		dst.seenEmptyHint = true
+		changed = true
+	}
+	if src.hintConflict && !dst.hintConflict {
+		dst.hintConflict = true
+		changed = true
+	}
+	if src.hintSess != "" {
+		if dst.hintSess == "" {
+			dst.hintSess = src.hintSess
+			changed = true
+		} else if dst.hintSess != src.hintSess && !dst.hintConflict {
+			dst.hintConflict = true
+			changed = true
+		}
+	}
+	if src.liveConflict && !dst.liveConflict {
+		dst.liveConflict = true
+		changed = true
+	}
+	if src.liveSess != "" {
+		if dst.liveSess == "" {
+			dst.liveSess = src.liveSess
+			changed = true
+		} else if dst.liveSess != src.liveSess && !dst.liveConflict {
+			dst.liveConflict = true
+			changed = true
+		}
+	}
+	return changed
+}
+
+func mergeFooterListEntryLocked(list []agyEpisodeObs, entry agyEpisodeObs) []agyEpisodeObs {
+	if !entry.isFooter || entry.rev == 0 {
+		return list
+	}
+	for i := range list {
+		if list[i].episode == entry.episode && list[i].isFooter && list[i].rev == entry.rev {
+			mergeFooterObsFullLocked(&list[i], entry)
+			return list
+		}
+	}
+	if len(list) >= maxAgyEpisodeObs {
+		return list
+	}
+	entry.lines = nil
+	return append(list, entry)
+}
+
+func mergeFooterListsLocked(dst, src []agyEpisodeObs) []agyEpisodeObs {
+	out := append([]agyEpisodeObs(nil), dst...)
+	for _, o := range src {
+		out = mergeFooterListEntryLocked(out, o)
+	}
+	return out
+}
+
+func (st *agyMailPaneState) syncRevFloorFooterMetaLocked(episode, rev uint64, updated agyEpisodeObs) {
+	if episode == 0 || rev == 0 || len(st.revFloors) == 0 {
+		return
+	}
+	for _, f := range st.revFloors {
+		if f == nil || len(f.inheritedSources) == 0 {
+			continue
+		}
+		for i := range f.inheritedSources {
+			s := &f.inheritedSources[i]
+			if s.isFooter && s.sourceRev == rev && s.footer.episode == episode {
+				mergeFooterObsFullLocked(&s.footer, updated)
+				s.observedAt = agyMinNonZeroTime(s.observedAt, s.footer.observedAt)
+			}
+		}
+	}
+}
+
 func (st *agyMailPaneState) episodeFooterLiveConfirmedLocked(episode, rev uint64) bool {
 	if episode == 0 || rev == 0 {
 		return false
@@ -792,19 +879,6 @@ func (st *agyMailPaneState) episodeFooterLiveConfirmedLocked(episode, rev uint64
 		e := st.episodeObs[i]
 		if e.episode == episode && e.isFooter && e.rev == rev {
 			return e.liveSess != ""
-		}
-	}
-	return false
-}
-
-func (st *agyMailPaneState) episodeFooterIsPureOtherForLateLocked(episode, rev uint64, capturedSess, targetSess string) bool {
-	if episode == 0 || rev == 0 || capturedSess == "" || targetSess == "" || capturedSess == targetSess {
-		return false
-	}
-	for i := len(st.episodeObs) - 1; i >= 0; i-- {
-		e := st.episodeObs[i]
-		if e.episode == episode && e.isFooter && e.rev == rev {
-			return agyFooterIsPureOtherSession(e, targetSess) && e.hintSess == capturedSess
 		}
 	}
 	return false
@@ -853,6 +927,7 @@ func (st *agyMailPaneState) recordEpisodeObsLocked(episode uint64, rev uint64, h
 			}
 			changed := mergeFooterObsMetaLocked(e, hintSess, obsAt)
 			if changed {
+				st.syncRevFloorFooterMetaLocked(episode, rev, *e)
 				st.bumpEpisodeFooterListenersLocked(episode)
 			}
 			return changed
@@ -929,11 +1004,11 @@ func (st *agyMailPaneState) recordEpisodeObsLocked(episode uint64, rev uint64, h
 		return true
 	}
 	// If a previously missing incompatible boundary arrived AFTER st.pending
-	// already absorbed pre-boundary observations, recompute st.pending and qs
-	// around st.pending.anchorRev so pre-boundary timestamps/constraints are
-	// cleanly excised (R30 P2-2).
+	// already absorbed observations across that boundary (from either the past
+	// OR future side), recompute st.pending and qs around st.pending.anchorRev
+	// so cross-boundary timestamps/constraints are cleanly excised (R30 P2-2 / R35 Pillar 4-2).
 	if st.pending.episode == episode && st.pending.questionID != 0 &&
-		st.pending.anchorRev != 0 && rev < st.pending.anchorRev &&
+		st.pending.anchorRev != 0 && rev != st.pending.anchorRev &&
 		!st.pending.compatibleWith(vis) {
 		st.recomputePendingFromEpisodeObsLocked(episode)
 	}
@@ -987,6 +1062,24 @@ func (st *agyMailPaneState) recordEpisodeFooterLiveSessionLocked(episode uint64,
 		if qs != nil && qs.episode == episode && len(qs.frozenFooters) > 0 {
 			if updateList(qs.frozenFooters) {
 				qs.gen++
+			}
+		}
+	}
+	if st.recRecordedBasis.key != "" && st.recRecordedBasis.episode == episode && len(st.recRecordedBasis.sectionFooters) > 0 {
+		updateList(st.recRecordedBasis.sectionFooters)
+	}
+	for _, f := range st.revFloors {
+		if f == nil || len(f.inheritedSources) == 0 {
+			continue
+		}
+		for i := range f.inheritedSources {
+			s := &f.inheritedSources[i]
+			if s.isFooter && s.sourceRev == rev && s.footer.episode == episode {
+				if s.footer.liveSess == "" {
+					s.footer.liveSess = liveSess
+				} else if s.footer.liveSess != liveSess && !s.footer.liveConflict {
+					s.footer.liveConflict = true
+				}
 			}
 		}
 	}
@@ -1159,7 +1252,7 @@ func (f *agyRevFloor) addInheritedSourceLocked(sourceRev uint64, obsAt time.Time
 	}
 	for i := range f.inheritedSources {
 		s := &f.inheritedSources[i]
-		if s.sourceRev != sourceRev {
+		if s.isFooter || s.sourceRev != sourceRev {
 			continue
 		}
 		if len(s.lines) == 0 && len(lines) == 0 {
@@ -1186,17 +1279,154 @@ func (f *agyRevFloor) addInheritedSourceLocked(sourceRev uint64, obsAt time.Time
 	})
 }
 
-// pruneRevFloorsByBoundaryLocked removes pre-boundary inherited rejection
-// sources (sourceRev <= boundaryRev) from any newer revFloor whose direct
-// visual is incompatible with boundaryVis, keeping direct observations intact
-// so Layer-2 P1-1 (no post-clear same-rev resurrection) and Layer-2 F (late
-// boundary r2 correction) coexist cleanly (R34 Layer-2 P1-1).
+func (f *agyRevFloor) addInheritedFooterSourceLocked(o agyEpisodeObs) {
+	if !o.isFooter || o.rev == 0 || o.observedAt.IsZero() || f.inheritedOverflowed {
+		return
+	}
+	o.lines = nil
+	for i := range f.inheritedSources {
+		s := &f.inheritedSources[i]
+		if s.isFooter && s.sourceRev == o.rev && s.footer.episode == o.episode {
+			mergeFooterObsFullLocked(&s.footer, o)
+			s.observedAt = agyMinNonZeroTime(s.observedAt, s.footer.observedAt)
+			return
+		}
+	}
+	if len(f.inheritedSources) >= maxAgyEpisodeObs {
+		f.inheritedOverflowed = true
+		return
+	}
+	f.inheritedSources = append(f.inheritedSources, agyInheritedFloorSource{
+		sourceRev:  o.rev,
+		isFooter:   true,
+		footer:     o,
+		observedAt: o.observedAt,
+	})
+}
+
+// applyRevFloorLocked computes the effective earliest timestamp, constraint
+// lines, and overflow state for rev by combining its direct revFloor with
+// any remaining boundary-pruned inherited sources (filtering footer sources
+// strictly via agyFooterIsPureOtherSession — R35 Pillar 4-1).
+func (st *agyMailPaneState) applyRevFloorLocked(rev uint64, sessionID string) (floorAt time.Time, floorLines [][]string, floorOverflow bool) {
+	if rev == 0 {
+		return time.Time{}, nil, false
+	}
+	f := st.revFloors[rev]
+	if f == nil {
+		if rev <= st.revFloorEvictedMaxRev {
+			return time.Time{}, nil, true
+		}
+		return time.Time{}, nil, false
+	}
+	floorAt = f.earliestAt
+	floorOverflow = f.overflowed || f.inheritedOverflowed
+	if len(f.lines) > 0 {
+		floorLines = append(floorLines, f.lines...)
+	}
+	for _, src := range f.inheritedSources {
+		if src.isFooter {
+			if !agyFooterIsPureOtherSession(src.footer, sessionID) {
+				floorAt = agyMinNonZeroTime(floorAt, agyMinNonZeroTime(src.observedAt, src.footer.observedAt))
+			}
+			continue
+		}
+		floorAt = agyMinNonZeroTime(floorAt, src.observedAt)
+		if len(src.lines) > 0 {
+			floorLines = append(floorLines, src.lines)
+		}
+	}
+	return floorAt, floorLines, floorOverflow
+}
+
+// syncRevFloorInheritedForSectionLocked saves same-section inherited visual
+// and footer sources from active episodeObs onto revFloors[targetRev] purely
+// in memory (independent of FD/transcript I/O success), so post-clear same-rev
+// retries preserve earlier constraints even after FD unknown or read failure
+// (R35 Pillar 4-1).
+func (st *agyMailPaneState) syncRevFloorInheritedForSectionLocked(episode uint64, targetRev uint64, targetVis agyVisualPrompt) {
+	if episode == 0 || targetRev == 0 || !targetVis.valid() || !st.screenAskActive || st.screenAskEpisode != episode {
+		return
+	}
+	f := st.revFloors[targetRev]
+	if f == nil {
+		return
+	}
+	if st.episodeObsOverflow {
+		f.inheritedOverflowed = true
+		return
+	}
+	seenVis := []agyVisualPrompt{targetVis}
+	isBoundary := func(o agyEpisodeObs) bool {
+		if o.isFooter || !o.visual.valid() {
+			return false
+		}
+		if st.recRecordedEpisode == episode && st.recRecordedSess != "" && o.rev == st.recRecordedRev && agyVisualIsDistinct(st.recRecordedVisual, targetVis) {
+			return true
+		}
+		if st.recObservedEpisode == episode && st.recObservedSess != "" && o.rev == st.recObservedRev && agyVisualIsDistinct(st.recObservedVisual, targetVis) {
+			return true
+		}
+		// Any observation incompatible with an already-collected visual in this
+		// contiguous section (e.g. revA before revFull when walking back from
+		// a weaker clipped Write-in revClip) marks a prompt boundary and stops
+		// cross-question leakage (R16 P1-2 / R35 Pillar 4-1).
+		for _, sv := range seenVis {
+			if !agyVisualCompatible(sv, o.visual) {
+				return true
+			}
+		}
+		return false
+	}
+	addObs := func(o agyEpisodeObs) {
+		if o.rev == 0 || o.rev == targetRev {
+			return
+		}
+		if o.isFooter {
+			f.addInheritedFooterSourceLocked(o)
+			return
+		}
+		if o.visual.valid() {
+			seenVis = append(seenVis, o.visual)
+			f.addInheritedSourceLocked(o.rev, o.observedAt, o.lines)
+		}
+	}
+	for i := len(st.episodeObs) - 1; i >= 0; i-- {
+		o := st.episodeObs[i]
+		if o.episode != episode {
+			break
+		}
+		if o.rev > targetRev {
+			continue
+		}
+		if isBoundary(o) {
+			break
+		}
+		addObs(o)
+	}
+	for i := 0; i < len(st.episodeObs); i++ {
+		o := st.episodeObs[i]
+		if o.episode != episode || o.rev <= targetRev {
+			continue
+		}
+		if isBoundary(o) {
+			break
+		}
+		addObs(o)
+	}
+}
+
+// pruneRevFloorsByBoundaryLocked removes cross-boundary inherited sources in
+// BOTH directions (past-side sourceRev <= boundaryRev < floorRev AND
+// future-side floorRev < boundaryRev <= sourceRev) from any revFloor whose
+// direct visual is incompatible with boundaryVis, keeping direct observations
+// intact (R34 Layer-2 P1-1 / R35 Pillar 4-2).
 func (st *agyMailPaneState) pruneRevFloorsByBoundaryLocked(boundaryRev uint64, boundaryVis agyVisualPrompt) {
 	if boundaryRev == 0 || !boundaryVis.valid() || len(st.revFloors) == 0 {
 		return
 	}
 	for floorRev, f := range st.revFloors {
-		if f == nil || floorRev <= boundaryRev || len(f.inheritedSources) == 0 {
+		if f == nil || floorRev == boundaryRev || len(f.inheritedSources) == 0 {
 			continue
 		}
 		if !f.visual.valid() || agyVisualCompatible(f.visual, boundaryVis) {
@@ -1204,7 +1434,10 @@ func (st *agyMailPaneState) pruneRevFloorsByBoundaryLocked(boundaryRev uint64, b
 		}
 		kept := f.inheritedSources[:0]
 		for _, src := range f.inheritedSources {
-			if src.sourceRev == 0 || src.sourceRev > boundaryRev {
+			separated := src.sourceRev != 0 &&
+				((floorRev > boundaryRev && src.sourceRev <= boundaryRev) ||
+					(floorRev < boundaryRev && src.sourceRev >= boundaryRev))
+			if !separated {
 				kept = append(kept, src)
 			}
 		}
@@ -1215,8 +1448,8 @@ func (st *agyMailPaneState) pruneRevFloorsByBoundaryLocked(boundaryRev uint64, b
 // recordRevFloorRejectionLocked records the cross-rev same-section evidence
 // (sourceRev != capturedRev) that participated in rejecting capturedRev so a
 // post-clear same-rev retry cannot shed that evidence unless a real
-// incompatible boundary later prunes it (R34 Layer-2 P1-1).
-func (st *agyMailPaneState) recordRevFloorRejectionLocked(episode, capturedRev, curQuestionID uint64, anchorVis agyVisualPrompt, sess string) {
+// incompatible boundary later prunes it (R34 Layer-2 P1-1 / R35 Pillar 4-1).
+func (st *agyMailPaneState) recordRevFloorRejectionLocked(episode, capturedRev, curQuestionID uint64, anchorVis agyVisualPrompt) {
 	if capturedRev == 0 || !anchorVis.valid() {
 		return
 	}
@@ -1224,57 +1457,7 @@ func (st *agyMailPaneState) recordRevFloorRejectionLocked(episode, capturedRev, 
 	if f == nil {
 		return
 	}
-	if episode != 0 && st.screenAskActive && st.screenAskEpisode == episode {
-		isBoundary := func(o agyEpisodeObs) bool {
-			if o.isFooter || !o.visual.valid() {
-				return false
-			}
-			if st.recRecordedEpisode == episode && st.recRecordedSess != "" && o.rev == st.recRecordedRev && agyVisualIsDistinct(st.recRecordedVisual, anchorVis) {
-				return true
-			}
-			if st.recObservedEpisode == episode && st.recObservedSess != "" && o.rev == st.recObservedRev && agyVisualIsDistinct(st.recObservedVisual, anchorVis) {
-				return true
-			}
-			return !agyVisualCompatible(o.visual, anchorVis)
-		}
-		addObs := func(o agyEpisodeObs) {
-			if o.rev == 0 || o.rev == capturedRev {
-				return
-			}
-			if o.isFooter {
-				if !o.observedAt.IsZero() && !agyFooterIsPureOtherSession(o, sess) {
-					f.addInheritedSourceLocked(o.rev, o.observedAt, nil)
-				}
-				return
-			}
-			if o.visual.valid() {
-				f.addInheritedSourceLocked(o.rev, o.observedAt, o.lines)
-			}
-		}
-		for i := len(st.episodeObs) - 1; i >= 0; i-- {
-			o := st.episodeObs[i]
-			if o.episode != episode {
-				break
-			}
-			if o.rev > capturedRev {
-				continue
-			}
-			if isBoundary(o) {
-				break
-			}
-			addObs(o)
-		}
-		for i := 0; i < len(st.episodeObs); i++ {
-			o := st.episodeObs[i]
-			if o.episode != episode || o.rev <= capturedRev {
-				continue
-			}
-			if isBoundary(o) {
-				break
-			}
-			addObs(o)
-		}
-	}
+	st.syncRevFloorInheritedForSectionLocked(episode, capturedRev, anchorVis)
 	if curQuestionID != 0 {
 		if qs := st.questionStates[curQuestionID]; qs != nil && (episode == 0 || qs.episode == episode) {
 			for _, sRev := range qs.inheritedRevs {
@@ -1309,9 +1492,7 @@ func (st *agyMailPaneState) recordRevFloorRejectionLocked(episode, capturedRev, 
 				if ff.rev == 0 || ff.rev == capturedRev || ff.observedAt.IsZero() {
 					continue
 				}
-				if !agyFooterIsPureOtherSession(ff, sess) {
-					f.addInheritedSourceLocked(ff.rev, ff.observedAt, nil)
-				}
+				f.addInheritedFooterSourceLocked(ff)
 			}
 		}
 	}
@@ -1526,11 +1707,44 @@ func (st *agyMailPaneState) checkLateAgainstRecordedLocked(episode uint64, captu
 	sameRev := capturedRev != 0 && capturedRev == rec.rev
 	inInherited := capturedRev != 0 && slices.Contains(rec.inheritedRevs, capturedRev)
 	sessionAllowed := capturedSess == "" || capturedSess == rec.sessionID
-	if !snapVisual.valid() {
-		// Footer-only captures use the same attribution rule before and after
-		// commit: never exclude on an unverified hint alone; exclude ONLY when
-		// already proven pure-other-session in episodeObs (R34 Layer-2 P1-2).
-		sessionAllowed = !st.episodeFooterIsPureOtherForLateLocked(episode, capturedRev, capturedSess, rec.sessionID)
+	effectiveAt := capturedAt
+	if !snapVisual.valid() && capturedRev != 0 {
+		// Merge with any existing footer metadata in active episodeObs AND
+		// post-clear recRecordedBasis.sectionFooters (R35 Pillar 3):
+		//   - preserves confirmed pure-other-session A footers across clear (Layer-2 P2-1);
+		//   - widens attribution monotonically on late empty/conflicting hint
+		//     and evaluates against the merged earliest timestamp (Layer-2 P1-1).
+		merged := newFooterEpisodeObs(episode, capturedRev, capturedSess, nil, capturedAt)
+		if st.screenAskActive && st.screenAskEpisode == episode {
+			for i := len(st.episodeObs) - 1; i >= 0; i-- {
+				o := st.episodeObs[i]
+				if o.episode == episode && o.isFooter && o.rev == capturedRev {
+					mergeFooterObsFullLocked(&merged, o)
+					break
+				}
+			}
+		}
+		for i := range st.recRecordedBasis.sectionFooters {
+			o := st.recRecordedBasis.sectionFooters[i]
+			if o.episode == episode && o.isFooter && o.rev == capturedRev {
+				mergeFooterObsFullLocked(&merged, o)
+				break
+			}
+		}
+		inSection := capturedRev < rec.rev &&
+			(rec.boundaryBeforeRev == 0 || capturedRev > rec.boundaryBeforeRev) &&
+			!st.agyHasBoundaryBetweenLocked(episode, capturedRev, rec.rev, func(v agyVisualPrompt) bool {
+				return agyVisualCompatible(rec.visual, v)
+			})
+		if sameRev || inInherited || inSection {
+			st.recRecordedBasis.sectionFooters = mergeFooterListEntryLocked(st.recRecordedBasis.sectionFooters, merged)
+		}
+		if agyFooterIsPureOtherSession(merged, rec.sessionID) {
+			sessionAllowed = false
+		} else {
+			sessionAllowed = true
+			effectiveAt = agyMinNonZeroTime(capturedAt, merged.observedAt)
+		}
 	}
 	olderSameQuestion := capturedRev != 0 && capturedRev < rec.rev &&
 		(rec.boundaryBeforeRev == 0 || capturedRev > rec.boundaryBeforeRev) &&
@@ -1542,7 +1756,7 @@ func (st *agyMailPaneState) checkLateAgainstRecordedLocked(episode uint64, captu
 	if !sameRev && !inInherited && !olderSameQuestion {
 		return false
 	}
-	timeFailed := !capturedAt.IsZero() && !agyTimeBasisAllows(rec.createdAt, rec.hasModTime, rec.modTime, rec.sameStepGeneric, rec.firstObservedAt, capturedAt)
+	timeFailed := !effectiveAt.IsZero() && !agyTimeBasisAllows(rec.createdAt, rec.hasModTime, rec.modTime, rec.sameStepGeneric, rec.firstObservedAt, effectiveAt)
 	optionFailed := false
 	if snapVisual.valid() && len(snap) > 0 && len(rec.questions) > 0 {
 		pool := rec.allQuestions
@@ -1564,30 +1778,30 @@ func (st *agyMailPaneState) checkLateAgainstRecordedLocked(episode uint64, captu
 		revToMark = capturedRev
 	}
 	st.markKeyRevokedLocked(rec.key, revToMark)
-	// Narrow current episode's screenAskFirstAt ONLY when the revoked key
-	// belongs to the currently active episode (R34 Layer-2 P2-1).
-	if !capturedAt.IsZero() && st.screenAskActive && st.screenAskEpisode == episode {
-		st.screenAskFirstAt = agyMinNonZeroTime(st.screenAskFirstAt, capturedAt)
+	// Narrow current episode's visual screenAskFirstAt ONLY for visual captures
+	// belonging to the currently active episode (R34 Layer-2 P2-1 / R35 Pillar 1-1).
+	if snapVisual.valid() && !effectiveAt.IsZero() && st.screenAskActive && st.screenAskEpisode == episode {
+		st.screenAskFirstAt = agyMinNonZeroTime(st.screenAskFirstAt, effectiveAt)
 		if !st.screenAskSessFirstAt.IsZero() {
-			st.screenAskSessFirstAt = agyMinNonZeroTime(st.screenAskSessFirstAt, capturedAt)
+			st.screenAskSessFirstAt = agyMinNonZeroTime(st.screenAskSessFirstAt, effectiveAt)
 		}
 	}
 	if rec.questionID != 0 {
 		if qs := st.questionStates[rec.questionID]; qs != nil {
 			changed := false
-			if !capturedAt.IsZero() {
-				if next := agyMinNonZeroTime(qs.firstAt, capturedAt); !next.Equal(qs.firstAt) {
+			if !effectiveAt.IsZero() {
+				if next := agyMinNonZeroTime(qs.firstAt, effectiveAt); !next.Equal(qs.firstAt) {
 					qs.firstAt = next
 					changed = true
 				}
 				if !qs.pinnedFirstAt.IsZero() {
-					if next := agyMinNonZeroTime(qs.pinnedFirstAt, capturedAt); !next.Equal(qs.pinnedFirstAt) {
+					if next := agyMinNonZeroTime(qs.pinnedFirstAt, effectiveAt); !next.Equal(qs.pinnedFirstAt) {
 						qs.pinnedFirstAt = next
 						changed = true
 					}
 				}
 				if !qs.recomputedFirstAt.IsZero() {
-					if next := agyMinNonZeroTime(qs.recomputedFirstAt, capturedAt); !next.Equal(qs.recomputedFirstAt) {
+					if next := agyMinNonZeroTime(qs.recomputedFirstAt, effectiveAt); !next.Equal(qs.recomputedFirstAt) {
 						qs.recomputedFirstAt = next
 						changed = true
 					}
@@ -1805,28 +2019,18 @@ func (st *agyMailPaneState) mergeConstraintIntoPendingLocked(vis agyVisualPrompt
 }
 
 // mergePendingObservation retains a bounded antichain of non-subsumed visual
-// constraints scoped to a monotonic questionID:
-//   - a late past observation separated from st.pending.anchorRev by an
-//     incompatible boundary (rev < anchorRev && boundary) is ignored here so
-//     pre-boundary timestamps/constraints never leak into the newer question
-//     (R29 P2);
-//   - new episode, incompatible visual, or forward boundary allocates a
-//     brand-new questionID without mutating any prior questionID's gen (R22 P2①),
-//     and carries over contiguous compatible observations anchored at rev
-//     (skipping future o.rev > rev when scanning backward so pre-registered
-//     future revs never hide r3, and also merging any contiguous compatible
-//     future revs without relaxing firstAt, R26 P1 / R29 P1-2);
-//   - compatible non-subsumed constraints/overflow or earlier firstAt bump
-//     this questionID's gen and sync into st.questionStates (which survives
-//     noteAgyAskCleared, R22 P1② / R27 P1-2).
-func (st *agyMailPaneState) mergePendingObservation(episode uint64, rev uint64, hintSess string, vis agyVisualPrompt, lines []string, obsAt time.Time) {
+// constraints scoped to a monotonic questionID. Returns pastBoundaryIgnored=true
+// when rev < st.pending.anchorRev is separated from st.pending by an
+// incompatible boundary and therefore rejected from merging into st.pending
+// (R29 P2 / R35 Pillar 4-4).
+func (st *agyMailPaneState) mergePendingObservation(episode uint64, rev uint64, hintSess string, vis agyVisualPrompt, lines []string, obsAt time.Time) bool {
 	if episode == 0 || !vis.valid() || len(lines) == 0 {
-		return
+		return false
 	}
 	samePending := st.pending.episode == episode && st.pending.visual.valid()
 	if samePending && rev != 0 && st.pending.anchorRev != 0 && rev < st.pending.anchorRev &&
 		st.agyHasBoundaryBetweenLocked(episode, rev, st.pending.anchorRev, st.pending.compatibleWith) {
-		return
+		return true
 	}
 	forwardBoundary := samePending && rev != 0 && st.pending.anchorRev != 0 && rev > st.pending.anchorRev &&
 		st.agyHasBoundaryBetweenLocked(episode, st.pending.anchorRev, rev, st.pending.compatibleWith)
@@ -1863,7 +2067,7 @@ func (st *agyMailPaneState) mergePendingObservation(episode uint64, rev uint64, 
 			}
 		}
 		st.syncQuestionStateLocked()
-		return
+		return false
 	}
 	if rev > st.pending.anchorRev {
 		st.pending.anchorRev = rev
@@ -1888,6 +2092,68 @@ func (st *agyMailPaneState) mergePendingObservation(episode uint64, rev uint64, 
 	} else if revAdded {
 		st.syncQuestionStateLocked()
 	}
+	return false
+}
+
+// applyLateToTrackedWorkerLocked checks whether a late capture matches a
+// tracked in-flight (recActive*) or queued (recPending*) worker target by
+// that target's own (episode, rev, visual, boundary) and applies it to that
+// target's questionState when compatible and boundary-free (R35 Pillar 4-3).
+func (st *agyMailPaneState) applyLateToTrackedWorkerLocked(
+	targetEp, targetRev, targetQID, targetBoundary uint64,
+	targetVis agyVisualPrompt, targetAt time.Time,
+	capturedRev uint64, capturedSess string, snap []string, snapVisual agyVisualPrompt, capturedAt time.Time,
+) (matched, sameEp, pastRev, earlier bool) {
+	if targetQID == 0 || targetRev == 0 || capturedRev == 0 {
+		return false, false, false, false
+	}
+	sameEp = st.screenAskActive && targetEp == st.screenAskEpisode
+	sameRev := capturedRev == targetRev
+	noBoundary := !sameEp || !st.agyHasBoundaryBetweenLocked(st.screenAskEpisode, capturedRev, targetRev, func(v agyVisualPrompt) bool {
+		return !targetVis.valid() || agyVisualCompatible(targetVis, v)
+	})
+	adjRev := capturedRev < targetRev &&
+		(targetBoundary == 0 || capturedRev > targetBoundary) &&
+		(!snapVisual.valid() || (targetVis.valid() && agyVisualCompatible(targetVis, snapVisual))) &&
+		noBoundary
+	if !sameRev && !adjRev {
+		return false, sameEp, false, false
+	}
+	st.applyLateToInFlightQuestionLocked(targetQID, capturedRev, capturedSess, snap, snapVisual, capturedAt)
+	earlier = !capturedAt.IsZero() && !targetAt.IsZero() && capturedAt.Before(targetAt)
+	return true, sameEp, adjRev, earlier
+}
+
+// mergePendingAndNotifySplitLocked invokes mergePendingObservation and, if the
+// observation splits st.pending onto a new questionID (e.g. r3 compatible with
+// in-flight r4 but incompatible with newer r5 that previously strengthened the
+// same questionID), still delivers the late observation to any displaced
+// in-flight/queued worker target using that target's own (rev, visual)
+// (R35 Pillar 4-3).
+func (st *agyMailPaneState) mergePendingAndNotifySplitLocked(episode uint64, capturedRev uint64, capturedSess string, snapVisual agyVisualPrompt, snap []string, capturedAt time.Time) bool {
+	prevQID := st.pending.questionID
+	pastBoundaryIgnored := st.mergePendingObservation(episode, capturedRev, capturedSess, snapVisual, snap, capturedAt)
+	if prevQID != 0 && st.pending.questionID != prevQID && capturedRev != 0 {
+		if st.recActiveQuestionID == prevQID && st.recActiveEpisode == episode {
+			st.applyLateToTrackedWorkerLocked(
+				st.recActiveEpisode, st.recActiveRev, st.recActiveQuestionID, st.recActiveBoundaryBeforeRev,
+				st.recActiveVisual, st.recActiveAt,
+				capturedRev, capturedSess, snap, snapVisual, capturedAt,
+			)
+		}
+		if st.recHasPending && st.recPendingQuestionID == prevQID && st.recPendingEpisode == episode {
+			pVis := st.recPendingStrongVisual
+			if !pVis.valid() {
+				pVis = st.recPendingVisual
+			}
+			st.applyLateToTrackedWorkerLocked(
+				st.recPendingEpisode, st.recPendingRev, st.recPendingQuestionID, st.recPendingBoundaryBeforeRev,
+				pVis, st.recPendingObservedAt,
+				capturedRev, capturedSess, snap, snapVisual, capturedAt,
+			)
+		}
+	}
+	return pastBoundaryIgnored
 }
 
 // enrichWithPendingStrong upgrades a compatible weaker observation (e.g. a
@@ -2680,6 +2946,21 @@ func (st *agyMailPaneState) clearAskStateLocked() {
 		if b := st.computeBoundaryBeforeRevLocked(st.screenAskEpisode, st.recRecordedBasis.rev, st.recRecordedBasis.visual); b > st.recRecordedBasis.boundaryBeforeRev {
 			st.recRecordedBasis.boundaryBeforeRev = b
 		}
+		// Preserve section footers (including confirmed pure-other-session A
+		// footers) on recRecordedBasis across clear (R35 Pillar 3).
+		st.recRecordedBasis.sectionFooters = mergeFooterListsLocked(
+			st.recRecordedBasis.sectionFooters,
+			st.collectSectionFootersLocked(st.screenAskEpisode, st.recRecordedBasis.rev, st.recRecordedBasis.visual),
+		)
+	}
+	// Persist same-section inherited visual & footer sources onto every visual
+	// revFloor observed in this episode BEFORE wiping episodeObs so post-clear
+	// same-rev retries retain cross-rev constraints even if FD lookup or
+	// transcript read failed before clear (R35 Pillar 4-1).
+	for _, o := range st.episodeObs {
+		if o.episode == st.screenAskEpisode && !o.isFooter && o.visual.valid() && o.rev != 0 {
+			st.syncRevFloorInheritedForSectionLocked(st.screenAskEpisode, o.rev, o.visual)
+		}
 	}
 	if st.recActiveQuestionID != 0 && st.recActiveRev != 0 && st.recActiveVisual.valid() {
 		if b := st.computeBoundaryBeforeRevLocked(st.screenAskEpisode, st.recActiveRev, st.recActiveVisual); b > st.recActiveBoundaryBeforeRev {
@@ -2821,17 +3102,12 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 		matchedSameEpPastRev := false
 		if st.recActiveQuestionID != 0 && st.recActiveRev != 0 &&
 			(!st.screenAskActive || st.recActiveEpisode != st.screenAskEpisode || st.pending.questionID != st.recActiveQuestionID) {
-			sameEpActive := st.screenAskActive && st.recActiveEpisode == st.screenAskEpisode
-			sameRev := capturedRev == st.recActiveRev
-			noBoundary := !sameEpActive || !st.agyHasBoundaryBetweenLocked(st.screenAskEpisode, capturedRev, st.recActiveRev, func(v agyVisualPrompt) bool {
-				return !st.recActiveVisual.valid() || agyVisualCompatible(st.recActiveVisual, v)
-			})
-			adjRev := capturedRev < st.recActiveRev &&
-				(st.recActiveBoundaryBeforeRev == 0 || capturedRev > st.recActiveBoundaryBeforeRev) &&
-				(!snapVisual.valid() || (st.recActiveVisual.valid() && agyVisualCompatible(st.recActiveVisual, snapVisual))) &&
-				noBoundary
-			if sameRev || adjRev {
-				st.applyLateToInFlightQuestionLocked(st.recActiveQuestionID, capturedRev, capturedSess, snap, snapVisual, capturedAt)
+			matched, sameEpActive, adjRev, earlier := st.applyLateToTrackedWorkerLocked(
+				st.recActiveEpisode, st.recActiveRev, st.recActiveQuestionID, st.recActiveBoundaryBeforeRev,
+				st.recActiveVisual, st.recActiveAt,
+				capturedRev, capturedSess, snap, snapVisual, capturedAt,
+			)
+			if matched {
 				matchedInFlight = true
 				if sameEpActive {
 					matchedSameEp = true
@@ -2841,28 +3117,23 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 				} else {
 					matchedDiffEp = true
 				}
-				if !capturedAt.IsZero() && !st.recActiveAt.IsZero() && capturedAt.Before(st.recActiveAt) {
+				if earlier {
 					earlierInFlight = true
 				}
 			}
 		}
 		if st.recHasPending && st.recPendingQuestionID != 0 && st.recPendingRev != 0 &&
 			(!st.screenAskActive || st.recPendingEpisode != st.screenAskEpisode || st.pending.questionID != st.recPendingQuestionID) {
-			sameEpPending := st.screenAskActive && st.recPendingEpisode == st.screenAskEpisode
-			sameRev := capturedRev == st.recPendingRev
 			pVis := st.recPendingStrongVisual
 			if !pVis.valid() {
 				pVis = st.recPendingVisual
 			}
-			noBoundary := !sameEpPending || !st.agyHasBoundaryBetweenLocked(st.screenAskEpisode, capturedRev, st.recPendingRev, func(v agyVisualPrompt) bool {
-				return !pVis.valid() || agyVisualCompatible(pVis, v)
-			})
-			adjRev := capturedRev < st.recPendingRev &&
-				(st.recPendingBoundaryBeforeRev == 0 || capturedRev > st.recPendingBoundaryBeforeRev) &&
-				(!snapVisual.valid() || (pVis.valid() && agyVisualCompatible(pVis, snapVisual))) &&
-				noBoundary
-			if sameRev || adjRev {
-				st.applyLateToInFlightQuestionLocked(st.recPendingQuestionID, capturedRev, capturedSess, snap, snapVisual, capturedAt)
+			matched, sameEpPending, adjRev, earlier := st.applyLateToTrackedWorkerLocked(
+				st.recPendingEpisode, st.recPendingRev, st.recPendingQuestionID, st.recPendingBoundaryBeforeRev,
+				pVis, st.recPendingObservedAt,
+				capturedRev, capturedSess, snap, snapVisual, capturedAt,
+			)
+			if matched {
 				matchedInFlight = true
 				if sameEpPending {
 					matchedSameEp = true
@@ -2872,7 +3143,7 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 				} else {
 					matchedDiffEp = true
 				}
-				if !capturedAt.IsZero() && !st.recPendingObservedAt.IsZero() && capturedAt.Before(st.recPendingObservedAt) {
+				if earlier {
 					earlierInFlight = true
 				}
 			}
@@ -2882,6 +3153,9 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 				// Record into active episodeObs while preserving any incompatible
 				// newer pending question waiting in the worker queue (R34 Layer-2 P1-3).
 				st.recordEpisodeObsLocked(st.screenAskEpisode, capturedRev, capturedSess, snapVisual, snap, capturedAt)
+				if snapVisual.valid() {
+					st.syncRevFloorInheritedForSectionLocked(st.screenAskEpisode, capturedRev, snapVisual)
+				}
 				if !snapVisual.valid() || !st.pending.compatibleWith(snapVisual) {
 					shouldEarlyReturn = true
 				}
@@ -2918,9 +3192,17 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 	if !st.screenAskActive {
 		st.screenAskActive = true
 		st.screenAskEpisode++
-		st.screenAskFirstAt = capturedAt
-		if f := st.revFloors[capturedRev]; f != nil && !f.earliestAt.IsZero() {
-			st.screenAskFirstAt = agyMinNonZeroTime(st.screenAskFirstAt, f.earliestAt)
+		// Keep screenAskFirstAt strictly for visual frames; footer-only
+		// timestamps are owned exclusively by episodeObs / frozenFooters and
+		// evaluated per conversation in episodeFooterFirstAtForSessionLocked
+		// (R35 Pillar 1-1: prevents a leading pure-A footer from pinning B).
+		if snapVisual.valid() {
+			st.screenAskFirstAt = capturedAt
+			if f := st.revFloors[capturedRev]; f != nil && !f.earliestAt.IsZero() {
+				st.screenAskFirstAt = agyMinNonZeroTime(st.screenAskFirstAt, f.earliestAt)
+			}
+		} else {
+			st.screenAskFirstAt = time.Time{}
 		}
 		st.screenAskRev = capturedRev
 		st.screenAskVisual = snapVisual
@@ -2930,8 +3212,11 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 		st.episodeObs = nil
 		st.episodeObsOverflow = false
 		episode = st.screenAskEpisode
-		st.mergePendingObservation(episode, capturedRev, capturedSess, snapVisual, snap, capturedAt)
+		st.mergePendingAndNotifySplitLocked(episode, capturedRev, capturedSess, snapVisual, snap, capturedAt)
 		st.recordEpisodeObsLocked(episode, capturedRev, capturedSess, snapVisual, snap, capturedAt)
+		if snapVisual.valid() {
+			st.syncRevFloorInheritedForSectionLocked(episode, capturedRev, snapVisual)
+		}
 		firstAt = st.screenAskFirstAt
 	} else {
 		episode = st.screenAskEpisode
@@ -2944,6 +3229,9 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			if st.checkLateAgainstRecordedLocked(episode, capturedRev, capturedSess, snap, snapVisual, capturedAt) {
 				if capturedRev != st.recRecordedRev {
 					st.recordEpisodeObsLocked(episode, capturedRev, capturedSess, snapVisual, snap, capturedAt)
+					if snapVisual.valid() {
+						st.syncRevFloorInheritedForSectionLocked(episode, capturedRev, snapVisual)
+					}
 				}
 				st.recMu.Unlock()
 				return
@@ -2962,13 +3250,19 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 				if capturedRev != st.recRecordedRev {
 					var obsChanged bool
 					if agyVisualIsDistinct(st.recRecordedVisual, snapVisual) {
-						st.mergePendingObservation(episode, capturedRev, capturedSess, snapVisual, snap, capturedAt)
+						st.mergePendingAndNotifySplitLocked(episode, capturedRev, capturedSess, snapVisual, snap, capturedAt)
 						if !st.screenAskSessFirstAt.IsZero() && !st.pending.firstAt.IsZero() && st.pending.firstAt.Before(st.screenAskSessFirstAt) {
 							st.screenAskSessFirstAt = st.pending.firstAt
 						}
 						obsChanged = st.recordEpisodeObsLocked(episode, capturedRev, capturedSess, snapVisual, snap, capturedAt)
+						if snapVisual.valid() {
+							st.syncRevFloorInheritedForSectionLocked(episode, capturedRev, snapVisual)
+						}
 					} else {
 						obsChanged = st.observeRecordedCompatLocked(episode, capturedRev, capturedSess, snapVisual, snap, capturedAt)
+						if snapVisual.valid() {
+							st.syncRevFloorInheritedForSectionLocked(episode, capturedRev, snapVisual)
+						}
 					}
 					if !snapVisual.valid() {
 						// Avoid relaunching live-FD attribution on unchanged rescans of
@@ -2993,6 +3287,9 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			if capturedRev == st.recRecordedRev || !agyVisualIsDistinct(st.recRecordedVisual, snapVisual) {
 				if capturedRev != st.recRecordedRev {
 					obsChanged := st.observeRecordedCompatLocked(episode, capturedRev, capturedSess, snapVisual, snap, capturedAt)
+					if snapVisual.valid() {
+						st.syncRevFloorInheritedForSectionLocked(episode, capturedRev, snapVisual)
+					}
 					if !snapVisual.valid() {
 						if !obsChanged && st.episodeFooterLiveConfirmedLocked(episode, capturedRev) {
 							st.recMu.Unlock()
@@ -3005,36 +3302,66 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 				st.recMu.Unlock()
 				return
 			}
-			st.mergePendingObservation(episode, capturedRev, capturedSess, snapVisual, snap, capturedAt)
-			if st.screenAskSess != capturedSess || st.screenAskSessFirstAt.IsZero() {
-				st.screenAskSess = capturedSess
-				if st.pending.episode == episode && st.pending.visual.valid() && !st.pending.firstAt.IsZero() {
+			pastBoundaryIgnored := st.mergePendingAndNotifySplitLocked(episode, capturedRev, capturedSess, snapVisual, snap, capturedAt)
+			if !pastBoundaryIgnored {
+				if st.screenAskSess != capturedSess || st.screenAskSessFirstAt.IsZero() {
+					st.screenAskSess = capturedSess
+					if st.pending.episode == episode && st.pending.visual.valid() && !st.pending.firstAt.IsZero() {
+						st.screenAskSessFirstAt = st.pending.firstAt
+					} else {
+						st.screenAskSessFirstAt = capturedAt
+					}
+				} else if st.pending.episode == episode && st.pending.visual.valid() && !st.pending.firstAt.IsZero() && st.pending.firstAt.Before(st.screenAskSessFirstAt) {
 					st.screenAskSessFirstAt = st.pending.firstAt
-				} else {
-					st.screenAskSessFirstAt = capturedAt
 				}
-			} else if st.pending.episode == episode && st.pending.visual.valid() && !st.pending.firstAt.IsZero() && st.pending.firstAt.Before(st.screenAskSessFirstAt) {
-				st.screenAskSessFirstAt = st.pending.firstAt
 			}
 			st.recordEpisodeObsLocked(episode, capturedRev, capturedSess, snapVisual, snap, capturedAt)
+			if snapVisual.valid() {
+				st.syncRevFloorInheritedForSectionLocked(episode, capturedRev, snapVisual)
+			}
+			if pastBoundaryIgnored && st.recHasPending && st.recPendingEpisode == episode && st.recPendingRev > capturedRev {
+				st.recMu.Unlock()
+				return
+			}
 			firstAt = st.screenAskSessFirstAt
 			firstAtPinned = true
 		} else {
 			// No conversation has been confirmed in this episode yet:
 			// screenAskSess is an unverified hint, so allow lagged A -> B
-			// updates to proceed while pinning the episode's screenAskFirstAt
-			// and keeping the strongest compatible observation across re-scans (R18 P1-2).
+			// updates to proceed while pinning the episode's visual-only
+			// screenAskFirstAt and keeping the strongest compatible observation
+			// across re-scans (R18 P1-2 / R35 Pillar 1-1).
 			// Footer-only captures are stored chronologically in episodeObs
-			// without baking unverified hint timestamps into st.pending.firstAt
-			// (R32 P1-2, P1-3, P1-4, P2-1).
+			// without polluting screenAskFirstAt or st.pending.firstAt.
 			if capturedSess != "" && (snapVisual.valid() || st.screenAskSess == "") {
 				st.screenAskSess = capturedSess
 			}
-			if !capturedAt.IsZero() && (st.screenAskFirstAt.IsZero() || capturedAt.Before(st.screenAskFirstAt)) {
-				st.screenAskFirstAt = capturedAt
+			pastBoundaryIgnored := st.mergePendingAndNotifySplitLocked(episode, capturedRev, capturedSess, snapVisual, snap, capturedAt)
+			if snapVisual.valid() && !pastBoundaryIgnored {
+				if !capturedAt.IsZero() && (st.screenAskFirstAt.IsZero() || capturedAt.Before(st.screenAskFirstAt)) {
+					st.screenAskFirstAt = capturedAt
+				}
+				if f := st.revFloors[capturedRev]; f != nil && !f.earliestAt.IsZero() {
+					st.screenAskFirstAt = agyMinNonZeroTime(st.screenAskFirstAt, f.earliestAt)
+				}
 			}
-			st.mergePendingObservation(episode, capturedRev, capturedSess, snapVisual, snap, capturedAt)
-			st.recordEpisodeObsLocked(episode, capturedRev, capturedSess, snapVisual, snap, capturedAt)
+			obsChanged := st.recordEpisodeObsLocked(episode, capturedRev, capturedSess, snapVisual, snap, capturedAt)
+			if snapVisual.valid() {
+				st.syncRevFloorInheritedForSectionLocked(episode, capturedRev, snapVisual)
+			}
+			// Suppress redundant live-FD worker relaunches on unchanged rescans
+			// of an already live-confirmed footer rev in unrecorded episodes too
+			// (R35 Pillar 1-2 / §4).
+			if !snapVisual.valid() && !obsChanged && st.episodeFooterLiveConfirmedLocked(episode, capturedRev) {
+				st.recMu.Unlock()
+				return
+			}
+			// Never let a boundary-rejected older capture overwrite a newer
+			// queued snapshot on the far side of the boundary (R35 Pillar 4-4).
+			if pastBoundaryIgnored && st.recHasPending && st.recPendingEpisode == episode && st.recPendingRev > capturedRev {
+				st.recMu.Unlock()
+				return
+			}
 			firstAt = st.screenAskFirstAt
 		}
 	}
@@ -3084,6 +3411,16 @@ enqueueWorker:
 		pendingQuestionID = st.pending.questionID
 		pendingQuestionGen = st.pending.gen
 	}
+	// Preserve an independently verifiable empty-hint queued full screen when
+	// a rescan of the exact same (episode, rev, parsed matching conditions)
+	// arrives carrying a stale non-empty stored hint (R35 Pillar 2 / P2-2).
+	nextPendingSess := capturedSess
+	if st.recHasPending && st.recPendingEpisode == episode && st.recPendingRev == capturedRev &&
+		st.recPendingMatchable && snapMatchable &&
+		st.recPendingSess == "" && capturedSess != "" &&
+		agyParsedScreensEquivalent(st.recPendingLines, snap) {
+		nextPendingSess = ""
+	}
 	st.recPendingLines = snap
 	st.recPendingMatchable = snapMatchable
 	st.recPendingVisual = snapVisual
@@ -3098,7 +3435,7 @@ enqueueWorker:
 	st.recPendingFirstAtPinned = firstAtPinned
 	st.recPendingObservedAt = obsAt
 	st.recPendingRev = capturedRev
-	st.recPendingSess = capturedSess
+	st.recPendingSess = nextPendingSess
 	st.recPendingBoundaryBeforeRev = 0
 	st.recHasPending = true
 	if st.recRunning {
@@ -3760,25 +4097,14 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 		if ft := st.episodeFooterFirstAtForSessionLocked(episode, capturedRev, curStrongVisual, sessionID, qs); !ft.IsZero() {
 			firstAt = agyMinNonZeroTime(firstAt, ft)
 		}
-		if f := st.revFloors[capturedRev]; f != nil {
-			if !f.earliestAt.IsZero() {
-				firstAt = agyMinNonZeroTime(firstAt, f.earliestAt)
+		if floorAt, floorLines, floorOverflow := st.applyRevFloorLocked(capturedRev, sessionID); true {
+			if !floorAt.IsZero() {
+				firstAt = agyMinNonZeroTime(firstAt, floorAt)
 			}
-			if f.overflowed || f.inheritedOverflowed {
+			if floorOverflow {
 				epOverflowed = true
 			}
-			epConstraints = append(epConstraints, f.lines...)
-			for _, src := range f.inheritedSources {
-				if !src.observedAt.IsZero() {
-					firstAt = agyMinNonZeroTime(firstAt, src.observedAt)
-				}
-				if len(src.lines) > 0 {
-					epConstraints = append(epConstraints, src.lines)
-				}
-			}
-		} else if capturedRev != 0 && capturedRev <= st.revFloorEvictedMaxRev {
-			// Previously evicted rev cannot guarantee earliest timestamp/lines -> fail closed (R33 D).
-			epOverflowed = true
+			epConstraints = append(epConstraints, floorLines...)
 		}
 		st.recMu.Unlock()
 	}
@@ -3815,7 +4141,7 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 			return
 		}
 		st.recMu.Lock()
-		st.recordRevFloorRejectionLocked(episode, capturedRev, curQuestionID, curStrongVisual, sessionID)
+		st.recordRevFloorRejectionLocked(episode, capturedRev, curQuestionID, curStrongVisual)
 		st.recMu.Unlock()
 	}
 	tryRefreshRecomputed := func() bool {
@@ -3834,22 +4160,7 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 		latestRecomputedAt := qs.recomputedFirstAt
 		latestFooterAt := st.episodeFooterFirstAtForSessionLocked(episode, capturedRev, curStrongVisual, sessionID, qs)
 		latestEpOverflow := st.screenAskActive && st.screenAskEpisode == episode && st.episodeObsOverflow
-		var floorAt time.Time
-		var floorLines [][]string
-		var floorOverflow bool
-		if f := st.revFloors[capturedRev]; f != nil {
-			floorAt = f.earliestAt
-			floorOverflow = f.overflowed || f.inheritedOverflowed
-			floorLines = append(floorLines, f.lines...)
-			for _, src := range f.inheritedSources {
-				floorAt = agyMinNonZeroTime(floorAt, src.observedAt)
-				if len(src.lines) > 0 {
-					floorLines = append(floorLines, src.lines)
-				}
-			}
-		} else if capturedRev != 0 && capturedRev <= st.revFloorEvictedMaxRev {
-			floorOverflow = true
-		}
+		floorAt, floorLines, floorOverflow := st.applyRevFloorLocked(capturedRev, sessionID)
 		st.recMu.Unlock()
 		if latestEpOverflow || floorOverflow {
 			return false
@@ -3941,31 +4252,23 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 			if ft := st.episodeFooterFirstAtForSessionLocked(episode, capturedRev, curStrongVisual, sessionID, qs); !ft.IsZero() && (firstAt.IsZero() || ft.Before(firstAt)) {
 				firstAt = ft
 				if !firstAtAllows(firstAt) {
-					st.recordRevFloorRejectionLocked(episode, capturedRev, curQuestionID, curStrongVisual, sessionID)
+					st.recordRevFloorRejectionLocked(episode, capturedRev, curQuestionID, curStrongVisual)
 					st.recMu.Unlock()
 					return
 				}
 			}
-			if f := st.revFloors[capturedRev]; f != nil {
-				if f.overflowed || f.inheritedOverflowed {
+			floorAt, _, floorOverflow := st.applyRevFloorLocked(capturedRev, sessionID)
+			if floorOverflow {
+				st.recMu.Unlock()
+				return
+			}
+			if !floorAt.IsZero() && (firstAt.IsZero() || floorAt.Before(firstAt)) {
+				firstAt = floorAt
+				if !firstAtAllows(firstAt) {
+					st.recordRevFloorRejectionLocked(episode, capturedRev, curQuestionID, curStrongVisual)
 					st.recMu.Unlock()
 					return
 				}
-				floorAt := f.earliestAt
-				for _, src := range f.inheritedSources {
-					floorAt = agyMinNonZeroTime(floorAt, src.observedAt)
-				}
-				if !floorAt.IsZero() && (firstAt.IsZero() || floorAt.Before(firstAt)) {
-					firstAt = floorAt
-					if !firstAtAllows(firstAt) {
-						st.recordRevFloorRejectionLocked(episode, capturedRev, curQuestionID, curStrongVisual, sessionID)
-						st.recMu.Unlock()
-						return
-					}
-				}
-			} else if capturedRev != 0 && capturedRev <= st.revFloorEvictedMaxRev {
-				st.recMu.Unlock()
-				return
 			}
 			if qs != nil && qs.gen != checkedGen {
 				latestLines := append([][]string(nil), qs.lines...)
@@ -3974,19 +4277,11 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 				latestRecomputed := qs.recomputed
 				latestRecomputedAt := qs.recomputedFirstAt
 				latestFooterAt := st.episodeFooterFirstAtForSessionLocked(episode, capturedRev, curStrongVisual, sessionID, qs)
-				var latestFloorAt time.Time
-				var latestFloorLines [][]string
-				if f := st.revFloors[capturedRev]; f != nil {
-					latestFloorAt = f.earliestAt
-					latestFloorLines = append(latestFloorLines, f.lines...)
-					for _, src := range f.inheritedSources {
-						latestFloorAt = agyMinNonZeroTime(latestFloorAt, src.observedAt)
-						if len(src.lines) > 0 {
-							latestFloorLines = append(latestFloorLines, src.lines)
-						}
-					}
-				}
+				latestFloorAt, latestFloorLines, latestFloorOverflow := st.applyRevFloorLocked(capturedRev, sessionID)
 				st.recMu.Unlock()
+				if latestFloorOverflow {
+					return
+				}
 				if latestRecomputed && !latestRecomputedAt.IsZero() {
 					firstAt = agyMinNonZeroTime(latestRecomputedAt, latestLimit)
 					if !latestFooterAt.IsZero() {
@@ -4045,6 +4340,12 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 			if st.recActiveQuestionID == curQuestionID && st.recActiveBoundaryBeforeRev > boundaryBefore {
 				boundaryBefore = st.recActiveBoundaryBeforeRev
 			}
+			var sectionFooters []agyEpisodeObs
+			if st.screenAskActive && st.screenAskEpisode == episode {
+				sectionFooters = mergeFooterListsLocked(nil, st.collectSectionFootersLocked(episode, capturedRev, curStrongVisual))
+			} else if qs != nil && len(qs.frozenFooters) > 0 {
+				sectionFooters = mergeFooterListsLocked(nil, qs.frozenFooters)
+			}
 			st.recRecordedEpisode = episode
 			st.recRecordedSess = sessionID
 			st.recRecordedRev = capturedRev
@@ -4061,6 +4362,7 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 				visual:            curStrongVisual,
 				allQuestions:      append([]session.AgyQuestion(nil), questions...),
 				questions:         append([]session.AgyQuestion(nil), matchedQuestions...),
+				sectionFooters:    sectionFooters,
 				createdAt:         questions[0].CreatedAt,
 				hasModTime:        hasModTime,
 				modTime:           modTime,
