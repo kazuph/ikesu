@@ -226,22 +226,23 @@ type agyMailPaneState struct {
 	// Lightweight memory-only mutex used by observeVisibleAgyAsk and
 	// noteAgyAskCleared so the app loop never blocks on slow st.mu
 	// transcript/FD I/O. Strict one-way lock order: st.mu -> st.recMu.
-	recMu                    sync.Mutex
-	obsSeq                   uint64
-	screenAskActive          bool
-	screenAskEpisode         uint64
-	screenAskFirstAt         time.Time
-	screenAskRev             uint64
-	screenAskVisual          agyVisualPrompt
-	screenAskSess            string
-	screenAskSessFirstAt     time.Time
-	screenAskLaggedSwitchObs []agyLaggedSwitchObs
-	revFloorVer              uint64
-	recRecordedEpisode       uint64
-	recRecordedSess          string
-	recRecordedRev           uint64
-	recRecordedVisual        agyVisualPrompt
-	recRecordedBasis         agyRecordedBasis
+	recMu                        sync.Mutex
+	obsSeq                       uint64
+	screenAskActive              bool
+	screenAskEpisode             uint64
+	screenAskFirstAt             time.Time
+	screenAskRev                 uint64
+	screenAskVisual              agyVisualPrompt
+	screenAskSess                string
+	screenAskSessFirstAt         time.Time
+	screenAskLaggedSwitchEpisode uint64
+	screenAskLaggedSwitchObs     []agyLaggedSwitchObs
+	revFloorVer                  uint64
+	recRecordedEpisode           uint64
+	recRecordedSess              string
+	recRecordedRev               uint64
+	recRecordedVisual            agyVisualPrompt
+	recRecordedBasis             agyRecordedBasis
 	// Bounded revocation map (key -> max revoked rev) published solely under
 	// recMu (never cleared by noteAgyAskCleared) so late-arriving earlier or
 	// contradicting captures revoke stale release keys without ever acquiring
@@ -764,9 +765,13 @@ func (st *agyMailPaneState) recordRevFloorLiveSessionLocked(capturedRev uint64, 
 	}
 }
 
-func (st *agyMailPaneState) recordLaggedSwitchObsLocked(rev uint64, firstAt time.Time, vis agyVisualPrompt, lines []string) {
-	if rev == 0 || firstAt.IsZero() || !vis.valid() {
+func (st *agyMailPaneState) recordLaggedSwitchObsLocked(episode, rev uint64, firstAt time.Time, vis agyVisualPrompt, lines []string) {
+	if episode == 0 || rev == 0 || firstAt.IsZero() || !vis.valid() {
 		return
+	}
+	if st.screenAskLaggedSwitchEpisode != episode {
+		st.screenAskLaggedSwitchEpisode = episode
+		st.screenAskLaggedSwitchObs = nil
 	}
 	matchesA := len(lines) > 0 && len(st.recRecordedBasis.allQuestions) > 0 &&
 		agyVisibleScreenMatchesAnyQuestion(lines, st.recRecordedBasis.allQuestions)
@@ -1004,7 +1009,7 @@ func (st *agyMailPaneState) snapshotStepTimeLocked(episode uint64, sessionID str
 			}
 		}
 	}
-	if len(st.screenAskLaggedSwitchObs) > 0 && (!st.screenAskActive || st.screenAskEpisode == episode) {
+	if len(st.screenAskLaggedSwitchObs) > 0 && st.screenAskLaggedSwitchEpisode == episode {
 		snap.laggedSwitchObs = append([]agyLaggedSwitchObs(nil), st.screenAskLaggedSwitchObs...)
 	}
 	if entry, ok := st.recEpisodeSessionFirstAt[agyEpisodeSessionKey{episode: episode, sessionID: sessionID}]; ok && len(entry.entries) > 0 {
@@ -4094,7 +4099,6 @@ func (st *agyMailPaneState) clearAskStateLocked() {
 	st.screenAskActive = false
 	st.screenAskSess = ""
 	st.screenAskSessFirstAt = time.Time{}
-	st.screenAskLaggedSwitchObs = nil
 	st.screenAskVisual = agyVisualPrompt{}
 	st.pending = agyPendingObservation{}
 	st.episodeObs = nil
@@ -4443,6 +4447,7 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 		st.screenAskVisual = snapVisual
 		st.screenAskSess = capturedSess
 		st.screenAskSessFirstAt = time.Time{}
+		st.screenAskLaggedSwitchEpisode = 0
 		st.screenAskLaggedSwitchObs = nil
 		st.pending = agyPendingObservation{}
 		st.episodeObs = nil
@@ -4498,7 +4503,7 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 						// step-level evaluation in recordVisibleAgyAskFromLines
 						// without baking A's own Q2 into screenAskSessFirstAt
 						// (R40 Product P1-1 / P1-2 / P2-1).
-						st.recordLaggedSwitchObsLocked(capturedRev, laggedAt, snapVisual, snap)
+						st.recordLaggedSwitchObsLocked(episode, capturedRev, laggedAt, snapVisual, snap)
 						obsChanged = st.recordEpisodeObsLocked(episode, capturedRev, capturedSess, snapVisual, snap, capturedAt)
 						if snapVisual.valid() {
 							st.syncRevFloorInheritedForSectionLocked(episode, capturedRev, snapVisual)
@@ -5437,16 +5442,28 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 				}
 			}
 		} else if qs != nil {
+			qsLimit := agyQuestionFirstAtLimit(qs)
 			if qs.recomputed && !qs.recomputedFirstAt.IsZero() {
 				firstAt = qs.recomputedFirstAt
 			} else if !firstAtPinned && !qs.pinnedFirstAt.IsZero() {
 				firstAt = qs.pinnedFirstAt
 			} else if !firstAtPinned {
 				if sessFirst := st.episodeSessionFirstAtRawLocked(episode, sessionID); !sessFirst.IsZero() {
-					firstAt = sessFirst
+					// Lift off an earlier session's episode start time to this
+					// question's own first observation; same-session earlier
+					// revs are enforced post-read by computeSameStepEarliestAt
+					// so an intermediate external boundary (e.g. r11 between
+					// r10 and fresh r12) cannot leak r10's time onto r12.
+					if !qsLimit.IsZero() {
+						if firstAt.IsZero() || qsLimit.After(firstAt) {
+							firstAt = qsLimit
+						}
+					} else {
+						firstAt = sessFirst
+					}
 				}
 			}
-			if qsLimit := agyQuestionFirstAtLimit(qs); !qsLimit.IsZero() && (firstAt.IsZero() || qsLimit.Before(firstAt)) {
+			if !qsLimit.IsZero() && (firstAt.IsZero() || qsLimit.Before(firstAt)) {
 				firstAt = qsLimit
 			}
 		}
@@ -5786,7 +5803,7 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 			st.recRecordedSess = sessionID
 			st.recRecordedRev = capturedRev
 			st.recRecordedVisual = curStrongVisual
-			if len(st.screenAskLaggedSwitchObs) > 0 {
+			if len(st.screenAskLaggedSwitchObs) > 0 && st.screenAskLaggedSwitchEpisode == episode {
 				sameSessRecommit := prevRecEp == episode && prevRecSess == sessionID
 				kept := st.screenAskLaggedSwitchObs[:0]
 				for _, obs := range st.screenAskLaggedSwitchObs {
