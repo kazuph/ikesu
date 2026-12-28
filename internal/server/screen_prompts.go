@@ -236,24 +236,39 @@ func (h *screenPromptHub) scan(s *Server) {
 		}
 		if w == nil && s.app.PaneAgentStatusKey(pid) != "blocked" {
 			if pane := s.sup.Get(pid); pane != nil && !pane.Snapshot().Dead && s.screenPromptAgent(pid, pane.Snapshot()) == "agy" {
-				askLines, screenLines, capturedAt, capturedRev, ok := agyScreenAskSnapshot(pane)
-				if ok {
-					s.observeVisibleAgyAsk(pid, pane, askLines, capturedAt, capturedRev, s.knownAgySessionOnLoop(pid))
-				} else if agyScreenLinesClearlyNonAsk(screenLines) {
-					s.noteAgyAskCleared(pid)
-				}
+				knownSess := s.knownAgySessionOnLoop(pid)
+				s.withAgyObsLock(pid, func() {
+					askLines, screenLines, capturedAt, capturedRev, ok := agyScreenAskSnapshot(pane)
+					if ok {
+						s.observeVisibleAgyAsk(pid, pane, askLines, capturedAt, capturedRev, knownSess)
+					} else if agyScreenLinesClearlyNonAsk(screenLines) {
+						s.noteAgyAskCleared(pid)
+					}
+				})
 			}
 			continue
 		}
-		p, agyObsLines, agyScreenLines, agyObsRev, agyObsAt := s.readScreenPromptObserved(pid)
-		if s.agyAfterReadPromptHook != nil {
-			s.agyAfterReadPromptHook()
-		}
+		var p *screenprompt.Prompt
+		var agyObsLines, agyScreenLines []string
+		var agyObsRev uint64
+		var agyObsAt time.Time
 		if pane := s.sup.Get(pid); pane != nil && !pane.Snapshot().Dead && s.screenPromptAgent(pid, pane.Snapshot()) == "agy" {
-			if len(agyObsLines) > 0 {
-				s.observeVisibleAgyAsk(pid, pane, agyObsLines, agyObsAt, agyObsRev, s.knownAgySessionOnLoop(pid))
-			} else if (w == nil || w.resolved || w.prompt == nil || !w.prompt.AgyQuestion) && (p == nil || !p.AgyQuestion) && agyScreenLinesClearlyNonAsk(agyScreenLines) {
-				s.noteAgyAskCleared(pid)
+			knownSess := s.knownAgySessionOnLoop(pid)
+			s.withAgyObsLock(pid, func() {
+				p, agyObsLines, agyScreenLines, agyObsRev, agyObsAt = s.readScreenPromptObserved(pid)
+				if s.agyAfterReadPromptHook != nil {
+					s.agyAfterReadPromptHook()
+				}
+				if len(agyObsLines) > 0 {
+					s.observeVisibleAgyAsk(pid, pane, agyObsLines, agyObsAt, agyObsRev, knownSess)
+				} else if (w == nil || w.resolved || w.prompt == nil || !w.prompt.AgyQuestion) && (p == nil || !p.AgyQuestion) && agyScreenLinesClearlyNonAsk(agyScreenLines) {
+					s.noteAgyAskCleared(pid)
+				}
+			})
+		} else {
+			p, agyObsLines, agyScreenLines, agyObsRev, agyObsAt = s.readScreenPromptObserved(pid)
+			if s.agyAfterReadPromptHook != nil {
+				s.agyAfterReadPromptHook()
 			}
 		}
 		if s.screenUserActive(pid) {
@@ -277,7 +292,9 @@ func (h *screenPromptHub) scan(s *Server) {
 						s.cancelScreenPrompt(w)
 						delete(h.watches, pid)
 						delete(h.agyTranscripts, pid)
-						s.noteAgyAskCleared(pid)
+						s.withAgyObsLock(pid, func() {
+							s.noteAgyAskCleared(pid)
+						})
 					}
 				} else {
 					w.clearNonAskStreak = 0
@@ -471,7 +488,9 @@ func (h *screenPromptHub) scan(s *Server) {
 				w = nil
 				if pane := s.sup.Get(pid); pane != nil && !pane.Snapshot().Dead && s.screenPromptAgent(pid, pane.Snapshot()) == "agy" &&
 					len(agyObsLines) == 0 && (p == nil || !p.AgyQuestion) && agyScreenLinesClearlyNonAsk(agyScreenLines) {
-					s.noteAgyAskCleared(pid)
+					s.withAgyObsLock(pid, func() {
+						s.noteAgyAskCleared(pid)
+					})
 				}
 			} else {
 				wasMatched := w.lastMatched

@@ -144,11 +144,18 @@ func (s *Server) mailWorker() {
 				if w.codexSession != "" {
 					status = s.app.PaneAgentStatusKey(pid)
 				}
-				blocked, askLines, capturedAt, capturedRev, knownSess := s.agyMailBlockedOnLoop(pid, w.owner)
-				if !regularMailCanSubmit(status) || blocked {
+				var blocked bool
+				s.withAgyObsLock(pid, func() {
+					var askLines []string
+					var capturedAt time.Time
+					var capturedRev uint64
+					var knownSess string
+					blocked, askLines, capturedAt, capturedRev, knownSess = s.agyMailBlockedOnLoop(pid, w.owner)
 					if len(askLines) > 0 {
 						s.observeVisibleAgyAsk(pid, w.owner, askLines, capturedAt, capturedRev, knownSess)
 					}
+				})
+				if !regularMailCanSubmit(status) || blocked {
 					deferred = true
 					return
 				}
@@ -475,8 +482,7 @@ func (s *Server) deliverMailWriteWithStart(ctx context.Context, w mailWrite, kee
 		if p.OutputRevision() != revBefore {
 			return false, nil, runtime.ErrMailInputActive
 		}
-		if askLines, capturedAt, capturedRev, ok := agyScreenHasAskLines(p); ok {
-			s.observeVisibleAgyAsk(w.pane, p, askLines, capturedAt, capturedRev, wantAgySess)
+		if s.observeAgyScreenAskLocked(w.pane, p, wantAgySess) {
 			return false, nil, runtime.ErrMailInputActive
 		}
 	}
@@ -1631,10 +1637,18 @@ func (s *Server) applyPaneMailSnapshot(pid int, target mailQueryTarget, snapshot
 		}
 		return live
 	}
-	if blocked, askLines, capturedAt, capturedRev, knownSess := s.agyMailBlockedOnLoop(pid, target.owner); blocked {
+	var agyBlocked bool
+	s.withAgyObsLock(pid, func() {
+		var askLines []string
+		var capturedAt time.Time
+		var capturedRev uint64
+		var knownSess string
+		agyBlocked, askLines, capturedAt, capturedRev, knownSess = s.agyMailBlockedOnLoop(pid, target.owner)
 		if len(askLines) > 0 {
 			s.observeVisibleAgyAsk(pid, target.owner, askLines, capturedAt, capturedRev, knownSess)
 		}
+	})
+	if agyBlocked {
 		if len(snapshot.regular) > 0 || len(snapshot.jobs) > 0 {
 			s.deferMailForPane(pid, target.owner)
 		}
