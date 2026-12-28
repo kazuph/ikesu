@@ -187,16 +187,93 @@ func (v agyVisualPrompt) clipped() bool {
 	return !v.hasHeader || v.minOptIdx > 1
 }
 
-// agyVisualTextMatches reports whether two normalized labels/headings agree
-// either identically or via explicit ellipsis truncation ("…" / "...") (P1-B).
-func agyVisualTextMatches(a, b string) bool {
-	return a == b || agyOptionLabelMatches(a, b) || agyOptionLabelMatches(b, a)
+type agyTextLangKind uint8
+
+const (
+	agyLangExact agyTextLangKind = iota
+	agyLangPrefix
+	agyLangSuffix
+	agyLangSubstr
+)
+
+type agyTextLang struct {
+	kind agyTextLangKind
+	val  string
+}
+
+func agyTextLanguage(kind string, hasHeader bool, text string) agyTextLang {
+	prefix, ell := agyStripEllipsis(text)
+	if hasHeader {
+		if ell && prefix != "" {
+			return agyTextLang{kind: agyLangPrefix, val: prefix}
+		}
+		return agyTextLang{kind: agyLangExact, val: text}
+	}
+	if ell && prefix != "" {
+		// Top-clipped AND tail-ellipsized text can originate from any full
+		// question text containing prefix as a substring (covering both
+		// single-choice and multi-select headerless ellipsis -> full header
+		// transitions such as "更新…" -> "更新対象の確認" where literal
+		// multi-select matching stays fail-closed — R22 P1① / R25 P1).
+		return agyTextLang{kind: agyLangSubstr, val: prefix}
+	}
+	if kind == "M" {
+		return agyTextLang{kind: agyLangSubstr, val: text}
+	}
+	return agyTextLang{kind: agyLangSuffix, val: text}
+}
+
+func agyTextLangsIntersect(a, b agyTextLang) bool {
+	if a.kind > b.kind {
+		a, b = b, a
+	}
+	switch a.kind {
+	case agyLangExact:
+		switch b.kind {
+		case agyLangExact:
+			return a.val == b.val
+		case agyLangPrefix:
+			return strings.HasPrefix(a.val, b.val)
+		case agyLangSuffix:
+			return strings.HasSuffix(a.val, b.val)
+		case agyLangSubstr:
+			return strings.Contains(a.val, b.val)
+		}
+	case agyLangPrefix:
+		if b.kind == agyLangPrefix {
+			return strings.HasPrefix(a.val, b.val) || strings.HasPrefix(b.val, a.val)
+		}
+		return true
+	case agyLangSuffix:
+		if b.kind == agyLangSuffix {
+			return strings.HasSuffix(a.val, b.val) || strings.HasSuffix(b.val, a.val)
+		}
+		return true
+	case agyLangSubstr:
+		return true
+	}
+	return false
+}
+
+// agyVisualTextsCompatible reports whether at least one full transcript string
+// T can produce both visual observations (kind, aHasHeader, aText) and
+// (kind, bHasHeader, bText), preserving exact matching semantics while keeping
+// top-clipped + tail-ellipsized views compatible with their expanded full
+// headers so fail-closed initial constraints are never dropped (R22 P1① / R25 P1).
+func agyVisualTextsCompatible(kind string, aHasHeader bool, aText string, bHasHeader bool, bText string) bool {
+	if aText == "" || bText == "" {
+		return true
+	}
+	return agyTextLangsIntersect(
+		agyTextLanguage(kind, aHasHeader, aText),
+		agyTextLanguage(kind, bHasHeader, bText),
+	)
 }
 
 // agyVisualCompatible reports whether a and b describe the same question
-// without contradiction, tolerating pure information loss from top-edge
-// viewport clipping or explicit ellipsis truncation while rejecting distinct
-// full headers or multi-select option-count changes (P1-1 / P1-3 / P1-B / P1-C).
+// without contradiction, using exact language intersection for body text and
+// option labels while rejecting distinct numbering, finality, multi-select
+// regular option counts, or incompatible shared options (P1-1 / P1-3 / R24 P2-B / R25 P1).
 func agyVisualCompatible(a, b agyVisualPrompt) bool {
 	if !a.valid() || !b.valid() || a.kind != b.kind {
 		return false
@@ -218,30 +295,13 @@ func agyVisualCompatible(a, b agyVisualPrompt) bool {
 			return false
 		}
 	}
-	if a.text != "" && b.text != "" {
-		switch {
-		case a.hasHeader && b.hasHeader:
-			if !agyVisualTextMatches(a.text, b.text) {
-				return false
-			}
-		case !a.hasHeader && b.hasHeader:
-			if !agyVisualTextMatches(a.text, b.text) && !strings.HasSuffix(b.text, a.text) {
-				return false
-			}
-		case a.hasHeader && !b.hasHeader:
-			if !agyVisualTextMatches(a.text, b.text) && !strings.HasSuffix(a.text, b.text) {
-				return false
-			}
-		default:
-			if !agyVisualTextMatches(a.text, b.text) && !strings.HasSuffix(a.text, b.text) && !strings.HasSuffix(b.text, a.text) {
-				return false
-			}
-		}
+	if a.text != "" && b.text != "" && !agyVisualTextsCompatible(a.kind, a.hasHeader, a.text, b.hasHeader, b.text) {
+		return false
 	}
 	shared := 0
 	for idx, albl := range a.options {
 		if blbl, ok := b.options[idx]; ok {
-			if !agyVisualTextMatches(albl, blbl) {
+			if !agyVisualTextsCompatible("Q", true, albl, true, blbl) {
 				return false
 			}
 			shared++
