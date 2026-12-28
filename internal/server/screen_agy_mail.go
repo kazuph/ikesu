@@ -21,6 +21,7 @@ type agyMailPaneState struct {
 	lastSessionID string
 	seenActiveKey string
 	cancelledKey  string
+	recording     bool
 }
 
 func (s *Server) mailAgyState(pid int) *agyMailPaneState {
@@ -157,10 +158,112 @@ func (s *Server) noteAgySeenActiveIdentity(pid int, identity string) {
 	s.noteAgySeenActive(pid, sid, int(stepF))
 }
 
-// recordVisibleAgyAsk opportunistically records the currently pending
-// transcript step as seenActive whenever an ask prompt is visibly displayed on
-// screen, even if mail arrived while the prompt was visible (P1-E).
+// recordVisibleAgyAskAsync records the visible ask_question's (session, step)
+// off the app loop whenever the app loop holds mail for a visible agy ask,
+// independent of screen_prompts config or the 3-second quiet window (重大5).
+func (s *Server) recordVisibleAgyAskAsync(pid int, pane *runtime.Pane) {
+	if pane == nil || pane.Snapshot().Dead {
+		return
+	}
+	st := s.mailAgyState(pid)
+	st.mu.Lock()
+	if st.recording {
+		st.mu.Unlock()
+		return
+	}
+	st.recording = true
+	st.mu.Unlock()
+	go func() {
+		defer func() {
+			st.mu.Lock()
+			st.recording = false
+			st.mu.Unlock()
+		}()
+		s.recordVisibleAgyAsk(pid, pane)
+	}()
+}
+
+// agyVisibleScreenMatchesPending confirms that the currently visible agy ask
+// screen (single-select, clipped, write-in editor, or multi-select) is
+// consistent with at least one pending question in transcript so stale screens
+// paired with a brand-new unseen pending step are never marked seenActive (重大5).
+func agyVisibleScreenMatchesPending(pane *runtime.Pane, questions []session.AgyQuestion) bool {
+	if pane == nil || pane.Snapshot().Dead || len(questions) == 0 {
+		return false
+	}
+	lines := pane.DetectionScreenLines()
+	parsed := screenprompt.Parse("agy", lines)
+	if parsed == nil {
+		parsed = screenprompt.ParseAgyTranscriptCandidate(lines)
+	}
+	if parsed != nil && parsed.AgyQuestion {
+		if parsed.TextOpen {
+			for i := range questions {
+				if matchAgyEditAgainstQuestion(parsed, questions[i]) {
+					return true
+				}
+			}
+			return false
+		}
+		return chooseAgyQuestion(parsed, questions) != nil
+	}
+	// Multi-select agy ask (excluded from screenprompt.Parse): match visible
+	// option rows against a Multi==true pending question.
+	hasMultiFooter := false
+	for i := len(lines) - 1; i >= 0; i-- {
+		t := strings.TrimSpace(lines[i])
+		if strings.Contains(t, "↑/↓ Navigate") && strings.Contains(t, "Toggle") && strings.Contains(t, "esc Skip") {
+			hasMultiFooter = agyview.Tail(lines[i+1:])
+			break
+		}
+	}
+	if !hasMultiFooter {
+		return false
+	}
+	visibleOpts := map[int]string{}
+	for _, line := range lines {
+		if m := agyview.OptionRow.FindStringSubmatch(line); m != nil {
+			var idx int
+			if _, err := fmt.Sscanf(m[2], "%d", &idx); err == nil && idx >= 1 {
+				lbl := strings.TrimSpace(m[3])
+				// Strip leading checkbox "[ ] " / "[x] " if present.
+				if len(lbl) >= 4 && lbl[0] == '[' && lbl[2] == ']' && lbl[3] == ' ' {
+					lbl = strings.TrimSpace(lbl[4:])
+				}
+				if lbl != "" && lbl != "Write-in..." {
+					visibleOpts[idx] = lbl
+				}
+			}
+		}
+	}
+	if len(visibleOpts) == 0 {
+		return false
+	}
+	for _, q := range questions {
+		if !q.Multi {
+			continue
+		}
+		allMatch := true
+		for idx, lbl := range visibleOpts {
+			if idx > len(q.Options) || !agyOptionLabelMatches(lbl, q.Options[idx-1]) {
+				allMatch = false
+				break
+			}
+		}
+		if allMatch {
+			return true
+		}
+	}
+	return false
+}
+
+// recordVisibleAgyAsk records the currently pending transcript step as
+// seenActive only when the visible ask screen actually matches the pending
+// transcript question (重大5).
 func (s *Server) recordVisibleAgyAsk(pid int, pane *runtime.Pane) {
+	if pane == nil || pane.Snapshot().Dead || !agyScreenHasAsk(pane) {
+		return
+	}
 	home, sessionID, _, ok := resolveAgyLiveHomeAndSessionState(pane)
 	if !ok || home == "" || sessionID == "" {
 		return
@@ -168,7 +271,7 @@ func (s *Server) recordVisibleAgyAsk(pid int, pane *runtime.Pane) {
 	st := s.mailAgyState(pid)
 	st.mu.Lock()
 	questions, pending, readOK := st.cache.ReadLatest(home, sessionID)
-	if readOK && pending && len(questions) > 0 {
+	if readOK && pending && len(questions) > 0 && agyVisibleScreenMatchesPending(pane, questions) {
 		if st.lastSessionID != sessionID {
 			st.lastSessionID = sessionID
 			st.seenActiveKey = ""
@@ -180,131 +283,202 @@ func (s *Server) recordVisibleAgyAsk(pid int, pane *runtime.Pane) {
 	st.mu.Unlock()
 }
 
-// legacyHandoffInputGuard returns a per-pane post-POLLOUT guard for raw bytes
-// carried from an older server (0.4.450 or earlier) that included unguarded
-// mail in PendingInputs. Panes without transferred mail (pure manual keystrokes)
-// return nil and keep their raw bytes untouched.
-func (s *Server) legacyHandoffInputGuard(transferredMailPanes, reportedAgyPanes map[int]bool) func(paneID int, pane *runtime.Pane) func() bool {
-	if len(transferredMailPanes) == 0 {
-		return nil
+// isUnsafeLegacyTransferredPane reports whether carrying raw unguarded
+// PendingInputs bytes from a legacy server (0.4.450 or earlier) into pane is
+// unsafe because the pane is agy (by foreground job, ScreenAgent, or reported
+// agent name) or its foreground cannot be verified as a non-agy agent (重大1/2).
+func (s *Server) isUnsafeLegacyTransferredPane(pane *runtime.Pane, reportedAgy bool) bool {
+	if pane == nil || pane.Snapshot().Dead {
+		return false
 	}
-	return func(paneID int, pane *runtime.Pane) func() bool {
-		if !transferredMailPanes[paneID] || pane == nil || pane.Snapshot().Dead {
-			return nil
-		}
-		wasReportedAgy := reportedAgyPanes[paneID]
-		return func() bool {
-			if pane.Snapshot().Dead {
-				return false
-			}
-			if isAgyMailTarget(pane) || wasReportedAgy {
-				return !s.agyAskBlockingDelivery(paneID, pane)
-			}
-			return true
-		}
+	if reportedAgy || isAgyMailTarget(pane) {
+		return true
 	}
+	fg := foregroundAgent(pane)
+	if fg == "" || fg == "agy" {
+		return true
+	}
+	job := pane.LiveForegroundJob()
+	return job.Incomplete || job.ProcessGroupID <= 0
 }
 
-// agyAskBlockingDelivery runs off the app loop (both before queueing a mail
-// write and inside the PTY writer's post-POLLOUT pre-write guard).
-func (s *Server) agyAskBlockingDelivery(pid int, pane *runtime.Pane) bool {
-	_, blocked := s.agyAskBlockingDeliveryBound(pid, pane, "", false)
-	return blocked
+// rejectUnsafeTransferredMailBeforeCommit runs in restoreLive before "ready"
+// and "commit" so any sender announcing transferred mail on an agy or
+// unverifiable pane rolls back cleanly to the old server (重大1/2).
+func (s *Server) rejectUnsafeTransferredMailBeforeCommit(transferredPanes map[int]bool) error {
+	for pid := range transferredPanes {
+		pane := s.sup.Get(pid)
+		if pane == nil || pane.Snapshot().Dead {
+			continue
+		}
+		reportedAgy := s.screenPromptAgent(pid, pane.Snapshot()) == "agy"
+		if s.isUnsafeLegacyTransferredPane(pane, reportedAgy) {
+			return fmt.Errorf("handoff rejected before commit: pane p%d has unverified transferred mail on agy or unverifiable foreground", pid)
+		}
+	}
+	return nil
+}
+
+// filterLegacyTransferredInputs inspects post-commit final.Mail/PendingInputs
+// from an older server (0.4.450 or earlier) whose PendingInputs concatenate
+// unguarded mail and keystrokes without boundaries. Panes with no Transferred
+// mail (pure manual keystrokes) and verified non-agy panes are restored
+// untouched; agy or unverifiable panes with Transferred mail drop the unverified
+// raw bytes (0 bytes written) and return ErrPTYInputStale so the durable ledger
+// retains the mail for safe post-handoff delivery (重大1/2).
+func (s *Server) filterLegacyTransferredInputs(mail []handedOffMail, pendingInputs map[int][]byte) (map[int][]byte, map[int]<-chan error) {
+	transferredMailPanes := map[int]bool{}
+	for _, m := range mail {
+		if m.Transferred {
+			transferredMailPanes[m.Pane] = true
+		}
+	}
+	if len(transferredMailPanes) == 0 {
+		return pendingInputs, nil
+	}
+	reportedAgy := map[int]bool{}
+	s.app.Do(func() {
+		for pid := range transferredMailPanes {
+			if pane := s.sup.Get(pid); pane != nil && s.screenPromptAgent(pid, pane.Snapshot()) == "agy" {
+				reportedAgy[pid] = true
+			}
+		}
+	})
+	safeInputs := make(map[int][]byte, len(pendingInputs))
+	rejectedDones := map[int]<-chan error{}
+	for pid, raw := range pendingInputs {
+		if !transferredMailPanes[pid] || len(raw) == 0 {
+			safeInputs[pid] = raw
+			continue
+		}
+		pane := s.sup.Get(pid)
+		if s.isUnsafeLegacyTransferredPane(pane, reportedAgy[pid]) {
+			fmt.Fprintf(os.Stderr, "ikesu: live handoff: dropped unverified legacy carried input on pane p%d; pending mail remains queued\n", pid)
+			ch := make(chan error, 1)
+			ch <- runtime.ErrPTYInputStale
+			rejectedDones[pid] = ch
+			continue
+		}
+		safeInputs[pid] = raw
+	}
+	return safeInputs, rejectedDones
 }
 
 // agyAskBlockingDeliveryBound verifies agy ask safety and, when enforceBound is
 // true, requires the live agy session to still match boundSession (preventing
 // body bytes written to conversation A from sending CR into conversation B).
-// It returns the observed live session ID and whether delivery must be blocked.
+// It retries at most once on unrelated OutputRevision movement (e.g. OSC/echo
+// right after writing body bytes: 重大3) and re-verifies screen, OutputRevision,
+// and transcript FileInfo AFTER the second FD check (重大4).
 func (s *Server) agyAskBlockingDeliveryBound(pid int, pane *runtime.Pane, boundSession string, enforceBound bool) (string, bool) {
 	if !isAgyMailTarget(pane) {
 		return "", enforceBound
 	}
-	revBefore := pane.OutputRevision()
-	if agyScreenHasAsk(pane) {
-		s.recordVisibleAgyAsk(pid, pane)
-		return "", true
-	}
-	strictIdle := agyScreenIsStrictlyIdle(pane)
-	jobBefore := pane.LiveForegroundJob()
-	if jobBefore.Incomplete {
-		return "", true
-	}
-	home, sessionID, state, ok := resolveAgyLiveHomeAndSessionStateFromJob(pane, jobBefore)
-	if !ok || home == "" || sessionID == "" {
-		// Only a verified AgyPresenceAbsent (brand-new idle agy with no
-		// presence lock and no conflicting launch flags) is allowed on strict
-		// idle; Unknown and Ambiguous ALWAYS fail closed even on strictIdle.
-		if enforceBound && boundSession != "" {
+	for range 2 {
+		revBefore := pane.OutputRevision()
+		if agyScreenHasAsk(pane) {
+			s.recordVisibleAgyAsk(pid, pane)
 			return "", true
 		}
-		if strictIdle && state == session.AgyPresenceAbsent && !jobBefore.Incomplete && pane.OutputRevision() == revBefore && !agyScreenHasAsk(pane) {
-			jobAfter := pane.LiveForegroundJob()
-			if !jobAfter.Incomplete && jobAfter.ProcessGroupID == jobBefore.ProcessGroupID {
-				_, _, stateAfter, okAfter := resolveAgyLiveHomeAndSessionStateFromJob(pane, jobAfter)
-				if !okAfter && stateAfter == session.AgyPresenceAbsent {
-					return "", false
-				}
+		strictIdle := agyScreenIsStrictlyIdle(pane)
+		jobBefore := pane.LiveForegroundJob()
+		if jobBefore.Incomplete {
+			return "", true
+		}
+		home, sessionID, state, ok := resolveAgyLiveHomeAndSessionStateFromJob(pane, jobBefore)
+		if !ok || home == "" || sessionID == "" {
+			if enforceBound && boundSession != "" {
+				return "", true
 			}
+			if !strictIdle || state != session.AgyPresenceAbsent || jobBefore.Incomplete || agyScreenHasAsk(pane) {
+				return "", true
+			}
+			if s.agySecondFDHook != nil {
+				s.agySecondFDHook()
+			}
+			jobAfter := pane.LiveForegroundJob()
+			if jobAfter.Incomplete || jobAfter.ProcessGroupID != jobBefore.ProcessGroupID {
+				return "", true
+			}
+			_, _, stateAfter, okAfter := resolveAgyLiveHomeAndSessionStateFromJob(pane, jobAfter)
+			if okAfter || stateAfter != session.AgyPresenceAbsent {
+				return "", true
+			}
+			// Final re-check AFTER second FD inspection (重大4).
+			if agyScreenHasAsk(pane) || !isAgyMailTarget(pane) || !agyScreenIsStrictlyIdle(pane) {
+				return "", true
+			}
+			if pane.OutputRevision() != revBefore {
+				continue // retry once on unrelated OSC/echo
+			}
+			return "", false
 		}
-		return "", true
-	}
-	if enforceBound && sessionID != boundSession {
-		return sessionID, true
-	}
-	st := s.mailAgyState(pid)
-	st.mu.Lock()
-	if st.lastSessionID != sessionID {
-		st.lastSessionID = sessionID
-		st.seenActiveKey = ""
-		st.cancelledKey = ""
-	}
-	questions, pending, _, readOK := st.cache.ReadLatestMeta(home, sessionID)
-	if !readOK {
-		st.mu.Unlock()
-		return sessionID, true
-	}
-	blocked := false
-	if pending && len(questions) > 0 {
-		key := fmt.Sprintf("%s:%d", sessionID, questions[0].StepIndex)
-		if !strictIdle {
-			st.seenActiveKey = key
+		if enforceBound && sessionID != boundSession {
+			return sessionID, true
+		}
+		st := s.mailAgyState(pid)
+		st.mu.Lock()
+		if st.lastSessionID != sessionID {
+			st.lastSessionID = sessionID
+			st.seenActiveKey = ""
 			st.cancelledKey = ""
-			blocked = true
-		} else if st.seenActiveKey == key || st.cancelledKey == key {
-			// Known ask observed while active (non-idle or visibly displayed)
-			// that subsequently returned to strict idle (user cancelled via Esc).
-			st.cancelledKey = key
-			blocked = false
-		} else {
-			// Unseen pending ask while screen is still on strict idle (e.g.
-			// brand-new ask written before its TUI redraws, even if OSC/quota
-			// output arrived): always hold until displayed or answered.
-			blocked = true
 		}
-	} else {
-		st.seenActiveKey = ""
-		st.cancelledKey = ""
-		blocked = false
+		questions, pending, snapInfo, readPath, readOK := st.cache.ReadLatestSnapshot(home, sessionID)
+		if !readOK {
+			st.mu.Unlock()
+			return sessionID, true
+		}
+		blocked := false
+		if pending && len(questions) > 0 {
+			key := fmt.Sprintf("%s:%d", sessionID, questions[0].StepIndex)
+			if strictIdle && (st.seenActiveKey == key || st.cancelledKey == key) {
+				// Known ask verified visible while active that later returned
+				// to strict idle (user cancelled via Esc).
+				st.cancelledKey = key
+				blocked = false
+			} else {
+				// Never set seenActiveKey merely from !strictIdle without
+				// matching a visible ask screen (重大5).
+				blocked = true
+			}
+		} else {
+			st.seenActiveKey = ""
+			st.cancelledKey = ""
+			blocked = false
+		}
+		st.mu.Unlock()
+		if blocked {
+			return sessionID, true
+		}
+		if s.agySecondFDHook != nil {
+			s.agySecondFDHook()
+		}
+		// Re-check foreground group and live presence after slow transcript read.
+		jobAfter := pane.LiveForegroundJob()
+		if jobAfter.Incomplete || jobAfter.ProcessGroupID != jobBefore.ProcessGroupID {
+			return sessionID, true
+		}
+		_, sessionAfter, _, okAfter := resolveAgyLiveHomeAndSessionStateFromJob(pane, jobAfter)
+		if !okAfter || sessionAfter != sessionID {
+			return sessionID, true
+		}
+		// Final re-verification AFTER the second FD check (重大4):
+		// 1. No ask appeared and pane is still agy;
+		// 2. Transcript file (path/inode/size/mtime) did not change during the
+		//    second FD check;
+		// 3. OutputRevision remained stable (retry once if only OSC/echo moved it).
+		if agyScreenHasAsk(pane) || !isAgyMailTarget(pane) {
+			return sessionID, true
+		}
+		if !transcriptSnapshotUnchanged(home, sessionID, readPath, snapInfo) {
+			continue // transcript mutated during second FD check; re-read once
+		}
+		if pane.OutputRevision() != revBefore {
+			continue // output moved (e.g. OSC/echo); re-verify once
+		}
+		return sessionID, false
 	}
-	st.mu.Unlock()
-	if blocked {
-		return sessionID, true
-	}
-	// Re-check screen revision, ask screen, foreground group, and live session
-	// identity after slow FD/file I/O so an in-flight presence switch cannot slip through.
-	if agyScreenHasAsk(pane) || pane.OutputRevision() != revBefore || !isAgyMailTarget(pane) {
-		return sessionID, true
-	}
-	jobAfter := pane.LiveForegroundJob()
-	if jobAfter.Incomplete || jobAfter.ProcessGroupID != jobBefore.ProcessGroupID {
-		return sessionID, true
-	}
-	_, sessionAfter, _, okAfter := resolveAgyLiveHomeAndSessionStateFromJob(pane, jobAfter)
-	if !okAfter || sessionAfter != sessionID {
-		return sessionID, true
-	}
-	return sessionID, false
+	return "", true
 }
 
 // resolveAgyLiveHomeAndSession is the single live-evidence identifier shared

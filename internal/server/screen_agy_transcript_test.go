@@ -1352,8 +1352,8 @@ func TestAgyFinalVerifyAbortsWhenInputOrCursorChangesDuringSlowTranscriptLock(t 
 			}
 
 			// Pause writer so deliverScreenAnswer finishes its pre-enqueue check and
-			// queues Enter, then hold st.mu before resuming so extraValid blocks inside
-			// verifyAgyTranscriptLiveForPane AFTER its initial screen/sequence checks.
+			// queues Enter, then hold st.mu before resuming and synchronize with
+			// agyVerifyBeforeLockHook so extraValid deterministically reaches st.mu.
 			_, files, err := s.sup.PauseHandoff()
 			if err != nil {
 				t.Fatal(err)
@@ -1367,10 +1367,22 @@ func TestAgyFinalVerifyAbortsWhenInputOrCursorChangesDuringSlowTranscriptLock(t 
 			go func() { ansDone <- answerScreen(s, decision, "1", nil) }()
 			waitPromptCondition(t, func() bool { return p.InputBacklog() > 0 })
 
+			enteredLockWait := make(chan struct{}, 1)
+			s.agyVerifyBeforeLockHook = func() {
+				select {
+				case enteredLockWait <- struct{}{}:
+				default:
+				}
+			}
 			st := s.mailAgyState(1)
 			st.mu.Lock()
 			s.sup.ResumeHandoff()
-			time.Sleep(50 * time.Millisecond)
+			select {
+			case <-enteredLockWait:
+			case <-time.After(3 * time.Second):
+				st.mu.Unlock()
+				t.Fatal("timed out waiting for extraValid to reach st.mu")
+			}
 
 			switch mode {
 			case "external_input":
@@ -1492,4 +1504,174 @@ func TestNonAgyScreenAnswerAllowsUnrelatedOSCAndRejectsPromptChange(t *testing.T
 			t.Fatalf("replaced non-agy prompt leaked key %q", got)
 		}
 	})
+}
+
+// Verifies 重大7: after verifyAgyTranscriptLiveForPane / verifyAgyTranscriptEditLiveForPane
+// resolves conversation A and blocks on st.mu (synchronized deterministically via
+// agyVerifyBeforeLockHook), switching ONLY the live presence lock A -> B with
+// ZERO screen output and unchanged external input sequence MUST reject both
+// selection and write-in edit/paste/submit (0 bytes written).
+func TestAgyVerifyRejectsPresenceSwitchAtoBWithZeroScreenOutputDuringMutexWait(t *testing.T) {
+	teststate.Lock(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	sessionA := "e1111111-2222-4333-8444-555555555555"
+	sessionB := "e2222222-3333-4444-8555-666666666666"
+	writeServerAgyTranscript(t, home, sessionA, []string{
+		agyTranscriptAskJSON(t, 400, []map[string]any{
+			{"question": "会話Aの質問です。", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+	writeServerAgyTranscript(t, home, sessionB, []string{
+		agyTranscriptAskJSON(t, 400, []map[string]any{
+			{"question": "会話Bの別質問です。", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+	s, p, written := screenAgyTerminalWithPresence(t, 120, 14, home, sessionA)
+	paintScreen(p, strings.Join([]string{
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n"))
+	store, err := s.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decision api.Decision
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		scanScreen(s)
+		all, err := store.Decisions("pending")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(all) == 1 {
+			decision = all[0]
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if decision.DecisionID == "" {
+		t.Fatal("timed out waiting for decision on sessionA")
+	}
+
+	presDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
+	lockA := filepath.Join(presDir, sessionA+".lock")
+	lockB := filepath.Join(presDir, sessionB+".lock")
+
+	// (1) Selection Enter path: pause writer, enqueue Enter, hold st.mu, sync on
+	// hook, then rename lockA -> lockB with ZERO screen output -> must drop Enter (0 bytes).
+	_, files, err := s.sup.PauseHandoff()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ansDone := make(chan api.Response, 1)
+	go func() { ansDone <- answerScreen(s, decision, "1", nil) }()
+	waitPromptCondition(t, func() bool { return p.InputBacklog() > 0 })
+
+	reached := make(chan struct{}, 1)
+	s.agyVerifyBeforeLockHook = func() {
+		select {
+		case reached <- struct{}{}:
+		default:
+		}
+	}
+	st := s.mailAgyState(1)
+	st.mu.Lock()
+	s.sup.ResumeHandoff()
+	select {
+	case <-reached:
+	case <-time.After(3 * time.Second):
+		st.mu.Unlock()
+		t.Fatal("timed out waiting for selection extraValid to reach st.mu")
+	}
+	// Switch ONLY presence lock A -> B (0 bytes of terminal output, same externalInputSeq).
+	if err := os.Rename(lockA, lockB); err != nil {
+		st.mu.Unlock()
+		t.Fatal(err)
+	}
+	st.mu.Unlock()
+
+	select {
+	case <-ansDone:
+	case <-time.After(4 * time.Second):
+		t.Fatal("timed out waiting for aborted selection answer")
+	}
+	waitPromptCondition(t, func() bool {
+		var finished bool
+		var derr error
+		s.app.Do(func() {
+			if w := s.screenPrompts.watches[1]; w != nil {
+				finished, derr = w.deliveryFinished, w.deliveryErr
+			}
+		})
+		return finished && derr != nil
+	})
+	if got := readTestInput(t, written); got != "" {
+		t.Fatalf("selection Enter leaked across A->B presence switch during st.mu wait: %q", got)
+	}
+
+	// (2) Write-in edit/paste/submit verification path: switch back to lockA,
+	// synchronize on agyVerifyBeforeLockHook while holding st.mu, rename lockA -> lockB
+	// with ZERO screen output -> verifyAgyTranscriptEditLiveForPane MUST return false.
+	if err := os.Rename(lockB, lockA); err != nil {
+		t.Fatal(err)
+	}
+	idA, err := json.Marshal([]any{"agy", sessionA, 400, 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	editPrompt := screenprompt.Parse("agy", []string{
+		"────────────────────────────────────────",
+		"Question 1/1: 会話Aの質問です。",
+		"",
+		"  1. はい",
+		"  2. いいえ",
+		"> 3. Write-in...",
+		"",
+		"Your answer:",
+		"自由記述",
+		"enter Submit · esc Back",
+		"esc to cancel                         auto · Gemini Neon · high",
+	})
+	if editPrompt == nil || !editPrompt.TextOpen {
+		t.Fatalf("expected editPrompt, got %+v", editPrompt)
+	}
+	reached2 := make(chan struct{}, 1)
+	s.agyVerifyBeforeLockHook = func() {
+		select {
+		case reached2 <- struct{}{}:
+		default:
+		}
+	}
+	st.mu.Lock()
+	editRes := make(chan bool, 1)
+	go func() {
+		editRes <- s.verifyAgyTranscriptEditLiveForPane(1, p, editPrompt, string(idA))
+	}()
+	select {
+	case <-reached2:
+	case <-time.After(3 * time.Second):
+		st.mu.Unlock()
+		t.Fatal("timed out waiting for edit verify to reach st.mu")
+	}
+	if err := os.Rename(lockA, lockB); err != nil {
+		st.mu.Unlock()
+		t.Fatal(err)
+	}
+	st.mu.Unlock()
+	if ok := <-editRes; ok {
+		t.Fatal("verifyAgyTranscriptEditLiveForPane returned true after A->B presence switch during st.mu wait")
+	}
 }

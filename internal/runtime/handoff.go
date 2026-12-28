@@ -504,36 +504,15 @@ func (s *Supervisor) RestorePendingInputs(inputs map[int][]byte) {
 // pane, when the carried bytes were written (nil) or why they were not. A
 // pane missing here has no entry: its carried bytes are never written.
 func (s *Supervisor) RestorePendingInputsDone(inputs map[int][]byte) map[int]<-chan error {
-	return s.RestorePendingInputsGuarded(inputs, nil)
-}
-
-// RestorePendingInputsGuarded is RestorePendingInputsDone with an optional
-// per-pane post-POLLOUT guard. Panes for which guard returns a non-nil func
-// prepend their carried bytes with started=false so legacy raw-transferred
-// mail cannot write an unverified Enter into an active agy ask prompt.
-func (s *Supervisor) RestorePendingInputsGuarded(inputs map[int][]byte, guard func(paneID int, pane *Pane) func() bool) map[int]<-chan error {
 	s.mu.Lock()
-	targets := make(map[int]*Pane, len(inputs))
-	for id := range inputs {
+	defer s.mu.Unlock()
+	dones := make(map[int]<-chan error, len(inputs))
+	for id, b := range inputs {
 		if p := s.panes[id]; p != nil {
-			targets[id] = p
-		}
-	}
-	s.mu.Unlock()
-	dones := make(map[int]<-chan error, len(targets))
-	for id, p := range targets {
-		b := inputs[id]
-		done := make(chan error, 1)
-		var valid func() bool
-		if guard != nil {
-			valid = guard(id, p)
-		}
-		if valid != nil {
-			p.writer.prependGuarded(b, done, valid)
-		} else {
+			done := make(chan error, 1)
 			p.writer.prepend(b, done)
+			dones[id] = done
 		}
-		dones[id] = done
 	}
 	return dones
 }

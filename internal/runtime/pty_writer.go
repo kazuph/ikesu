@@ -194,57 +194,28 @@ func (w *ptyWriter) prepend(data []byte, done chan error) {
 	w.signal()
 }
 
-// prependGuarded puts carried bytes from a legacy server ahead of everything
-// with started=false and a post-POLLOUT guard so unverified legacy mail bytes
-// cannot deliver an Enter into an active ask prompt. If data ends with CR and
-// has preceding body bytes, body and trailing CR are split into a linked
-// mailGroup so CR is also re-verified after the body writes.
-func (w *ptyWriter) prependGuarded(data []byte, done chan error, valid func() bool) {
-	if len(data) == 0 {
-		if done != nil {
-			done <- nil
-		}
-		return
-	}
-	if valid == nil {
-		w.prepend(data, done)
-		return
-	}
-	w.mu.Lock()
-	if w.stopped != nil {
-		err := w.stopped
-		w.mu.Unlock()
-		if done != nil {
-			done <- err
-		}
-		return
-	}
-	if len(data) > 1 && data[len(data)-1] == '\r' {
-		w.nextGrp++
-		grp := w.nextGrp
-		body := append([]byte(nil), data[:len(data)-1]...)
-		submit := []byte{'\r'}
-		w.segments = append([]ptySegment{
-			{data: body, valid: valid, mailGroup: grp},
-			{data: submit, done: done, valid: valid, mailGroup: grp, afterBody: true},
-		}, w.segments...)
-	} else {
-		w.segments = append([]ptySegment{{data: append([]byte(nil), data...), done: done, valid: valid}}, w.segments...)
-	}
-	w.queued += len(data)
-	w.mu.Unlock()
-	w.signal()
-}
-
 // hasPartialGuarded reports whether any queued guarded write has already
-// written part of its body (or is waiting to write its trailing CR).
+// written part of its body (either a started segment, or a trailing afterBody
+// segment whose preceding body segment is no longer in the queue). Unstarted
+// guarded mail (body + linked trailing CR with 0 bytes written) returns false.
 func (w *ptyWriter) hasPartialGuarded() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	unstartedGroups := map[uint64]bool{}
 	for _, s := range w.segments {
-		if s.valid != nil && (s.started || s.afterBody) {
-			return true
+		if s.valid == nil {
+			continue
 		}
+		if !s.started && !s.afterBody {
+			if s.mailGroup != 0 {
+				unstartedGroups[s.mailGroup] = true
+			}
+			continue
+		}
+		if s.afterBody && s.mailGroup != 0 && unstartedGroups[s.mailGroup] {
+			continue
+		}
+		return true
 	}
 	return false
 }

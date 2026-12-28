@@ -89,6 +89,7 @@ type handoffState struct {
 	AgentLaunches         map[int]launchTransfer
 	PluginEvents          []pluginEventWork
 	PendingClipboard      []clipboardTransfer
+	TransferredMailPanes  map[int]bool
 }
 type launchTransfer struct{ Started, ReadySince time.Time }
 type handoffImport struct {
@@ -634,7 +635,11 @@ func (s *Server) restoreLive(in *handoffImport, socket string) error {
 	s.pendingClipboard = in.State.PendingClipboard
 	s.agentLaunches = map[int]*agentLaunch{}
 	for id, l := range in.State.AgentLaunches {
-		s.agentLaunches[id] = &agentLaunch{l.Started, l.ReadySince}
+		stateLaunch := &agentLaunch{l.Started, l.ReadySince}
+		s.agentLaunches[id] = stateLaunch
+	}
+	if err := s.rejectUnsafeTransferredMailBeforeCommit(in.State.TransferredMailPanes); err != nil {
+		return err
 	}
 	if err := in.Encoder.Encode(handoffResult{State: "ready"}); err != nil {
 		return err

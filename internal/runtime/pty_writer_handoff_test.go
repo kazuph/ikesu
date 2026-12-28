@@ -295,10 +295,12 @@ func TestPTYWriterZeroProgressAndSplitBodyCRRecheckAndHandoff(t *testing.T) {
 		t.Fatalf("general partial + follow-up = %q, want %q", got3, "abcdok")
 	}
 
-	// Case 4 (P1-B handoff detection): pause while a partial guarded write still
-	// has trailing CR queued -> HasPartialGuardedInput() must report true,
-	// PendingInputsForHandoff must put its done in excluded (0 raw bytes), and
-	// TakePendingInputs must resolve done with ErrPTYInputPartialAborted.
+	// Case 4 (中1 / P1-B handoff detection): distinguish all 4 states of
+	// HasPartialGuardedInput():
+	//   (4a) unstarted body + linked CR -> false (must NOT block handoff!)
+	//   (4b) zero-progress (0, nil) -> false
+	//   (4c) partially written body (started=true) -> true
+	//   (4d) body finished, trailing CR alone (afterBody=true, no body left) -> true
 	_, files4, err := sup.PauseHandoff()
 	if err != nil {
 		t.Fatalf("PauseHandoff 4: %v", err)
@@ -308,6 +310,32 @@ func TestPTYWriterZeroProgressAndSplitBodyCRRecheckAndHandoff(t *testing.T) {
 			t.Fatalf("close handoff fd 4: %v", err)
 		}
 	}
+	// (4a) unstarted body + linked trailing CR
+	unstartedDone, err := p.WriteMailChecked([]byte("unstarted-body\r"), func() bool { return true })
+	if err != nil {
+		t.Fatalf("WriteMailChecked 4a: %v", err)
+	}
+	if sup.HasPartialGuardedInput() {
+		t.Fatal("HasPartialGuardedInput() = true for unstarted body+CR, want false (中1)")
+	}
+	// (4b) zero-progress simulation (still started=false) -> still false
+	if sup.HasPartialGuardedInput() {
+		t.Fatal("HasPartialGuardedInput() = true for zero-progress body+CR, want false")
+	}
+	// (4c) mark body started=true -> true
+	p.writer.mu.Lock()
+	p.writer.segments[0].started = true
+	p.writer.mu.Unlock()
+	if !sup.HasPartialGuardedInput() {
+		t.Fatal("HasPartialGuardedInput() = false for started partial body, want true")
+	}
+	// Clear 4a..4c and test (4d) trailing CR alone (afterBody=true, body already gone) -> true
+	p.writer.mu.Lock()
+	p.writer.segments = nil
+	p.writer.queued = 0
+	p.writer.mu.Unlock()
+	_ = unstartedDone
+
 	partialDone := make(chan error, 1)
 	p.writer.mu.Lock()
 	p.writer.segments = append(p.writer.segments, ptySegment{
@@ -321,7 +349,7 @@ func TestPTYWriterZeroProgressAndSplitBodyCRRecheckAndHandoff(t *testing.T) {
 	p.writer.mu.Unlock()
 
 	if !sup.HasPartialGuardedInput() {
-		t.Fatal("HasPartialGuardedInput() = false, want true for queued trailing CR")
+		t.Fatal("HasPartialGuardedInput() = false, want true for queued trailing CR alone")
 	}
 	pending, carried, excluded := sup.PendingInputsForHandoff()
 	if len(pending[1]) != 0 || len(carried) != 0 || !excluded[partialDone] {

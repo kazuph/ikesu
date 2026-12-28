@@ -508,14 +508,21 @@ func TestPartialAbortedMailIsNotMarkedDeliveredForSingleOrJobBatch(t *testing.T)
 	}
 }
 
-// Verifies P1-C: when importing raw PendingInputs from a legacy server (0.4.450)
-// that carries Transferred=true mail on an agy pane currently showing an ask,
-// RestorePendingInputsGuarded blocks the carried bytes (0 bytes written, DB
-// remains pending), while a pane with only manual keystrokes (no Transferred
-// mail) delivers its manual input untouched.
-func TestLegacyHandoffGuardedRestoreBlocksAgyAskAndPreservesManualInput(t *testing.T) {
+// Verifies 重大1/2:
+// (1) Pre-commit rejection (rejectUnsafeTransferredMailBeforeCommit) refuses
+//
+//	handoff whenever TransferredMailPanes includes a pane that is foreground
+//	agy, reported-only agy, or shell/unverifiable foreground, while allowing
+//	a verified non-agy (codex) pane.
+//
+// (2) Post-commit legacy filter (filterLegacyTransferredInputs) drops unverified
+//
+//	mixed PendingInputs (e.g. "typed+m1\rm2\r") with 0 bytes written and keeps
+//	DB pending on agy / reported-only agy / shell panes, while restoring pure
+//	manual-input panes (no Transferred mail) and verified non-agy panes intact.
+func TestLegacyHandoffRejectsUnsafeAgyOrUnverifiableAndPreservesManualAndNonAgy(t *testing.T) {
 	teststate.Lock(t)
-	s := newTestServer(t, "legacy-handoff-guard")
+	s := newTestServer(t, "legacy-handoff-filter")
 	s.mailInFlight = map[int64]bool{}
 	s.jobInFlight = map[string]bool{}
 	store, err := s.db()
@@ -524,61 +531,123 @@ func TestLegacyHandoffGuardedRestoreBlocksAgyAskAndPreservesManualInput(t *testi
 	}
 	defer store.Close()
 
+	// Pane 1: live agy foreground.
 	p1, cap1 := spawnAgyMailTestPane(t, s, 14)
 	defer s.sup.KillAll()
-	paintScreen(p1, strings.Join([]string{
-		"> 1. (Recommended) 進める",
-		"  2. 止める",
-		"  3. Write-in...",
-		"",
-		"  ↑/↓ Navigate · enter Select · esc Skip",
-		"esc to cancel                         auto · Gemini Neon · high",
-	}, "\n"))
-
-	cap2 := filepath.Join(t.TempDir(), "manual-pty")
-	script2 := "stty raw -echo; printf READY; exec " + agentLink(t, "agy", "/bin/cat") + " > " + cap2
-	p2, err := s.sup.SpawnWith(2, t.TempDir(), 80, 14, nil, []string{"/bin/sh", "-c", script2})
+	// Pane 2: plain shell foreground (no agent), reported as "agy" (reported-only agy).
+	cap2 := filepath.Join(t.TempDir(), "shell-rep-agy")
+	p2, err := s.sup.SpawnWith(2, t.TempDir(), 80, 14, nil, []string{"/bin/sh", "-c", "stty raw -echo; printf READY; exec /bin/cat > " + cap2})
 	if err != nil {
 		t.Fatal(err)
 	}
 	waitPromptCondition(t, func() bool { return strings.Contains(p2.ScreenText(), "READY") })
+	s.app.SetReported(2, "agy", "idle")
+	// Pane 3: plain shell foreground (unverifiable / non-agent).
+	cap3 := filepath.Join(t.TempDir(), "shell-plain")
+	p3, err := s.sup.SpawnWith(3, t.TempDir(), 80, 14, nil, []string{"/bin/sh", "-c", "stty raw -echo; printf READY; exec /bin/cat > " + cap3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitPromptCondition(t, func() bool { return strings.Contains(p3.ScreenText(), "READY") })
+	// Pane 4: verified non-agy (codex) foreground.
+	cap4 := filepath.Join(t.TempDir(), "codex-pty")
+	p4, err := s.sup.SpawnWith(4, t.TempDir(), 80, 14, nil, []string{"/bin/sh", "-c", "stty raw -echo; printf READY; exec " + agentLink(t, "codex", "/bin/cat") + " > " + cap4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitPromptCondition(t, func() bool { return strings.Contains(p4.ScreenText(), "READY") })
+	waitForegroundAgent(t, p4, "codex")
+	// Pane 5: agy pane with pure manual keystrokes (NO Transferred mail).
+	cap5 := filepath.Join(t.TempDir(), "manual-only")
+	p5, err := s.sup.SpawnWith(5, t.TempDir(), 80, 14, nil, []string{"/bin/sh", "-c", "stty raw -echo; printf READY; exec " + agentLink(t, "agy", "/bin/cat") + " > " + cap5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitPromptCondition(t, func() bool { return strings.Contains(p5.ScreenText(), "READY") })
+	_ = p1
+
+	// (1) Pre-commit rejection checks.
+	for _, pid := range []int{1, 2, 3} {
+		if err := s.rejectUnsafeTransferredMailBeforeCommit(map[int]bool{pid: true}); err == nil {
+			t.Fatalf("rejectUnsafeTransferredMailBeforeCommit allowed unsafe pane p%d", pid)
+		}
+	}
+	if err := s.rejectUnsafeTransferredMailBeforeCommit(map[int]bool{4: true}); err != nil {
+		t.Fatalf("rejectUnsafeTransferredMailBeforeCommit rejected verified codex pane p4: %v", err)
+	}
+
+	// (2) Post-commit legacy filter with app loop running.
+	appDone := make(chan struct{})
+	go func() { s.app.Run(); close(appDone) }()
+	defer func() { s.app.Stop(); <-appDone }()
 
 	gen := s.app.State().PaneGeneration(1)
-	oldMail, err := store.InsertPaneMessage("room", "", "sender", "p1", "legacy-mail", nil, false, gen)
+	m1, err := store.InsertPaneMessage("room", "", "sender", "p1", "m1", nil, false, gen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2, err := store.InsertPaneMessage("room", "", "sender", "p2", "m2", nil, false, gen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m3, err := store.InsertPaneMessage("room", "", "sender", "p3", "m3", nil, false, gen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m4, err := store.InsertPaneMessage("room", "", "sender", "p4", "m4", nil, false, gen)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	transferredPanes := map[int]bool{1: true}
-	reportedAgy := map[int]bool{1: true, 2: true}
-	dones := s.sup.RestorePendingInputsGuarded(map[int][]byte{
-		1: []byte("typed+legacy-mail\r"),
-		2: []byte("\x1b"), // pure manual Esc on pane 2 (no Transferred mail)
-	}, s.legacyHandoffInputGuard(transferredPanes, reportedAgy))
-
-	s.adoptHandedOffMail([]handedOffMail{
-		{Pane: 1, MsgID: oldMail.ID, Transferred: true},
-	}, dones)
+	handed := []handedOffMail{
+		{Pane: 1, MsgID: m1.ID, Transferred: true},
+		{Pane: 2, MsgID: m2.ID, Transferred: true},
+		{Pane: 3, MsgID: m3.ID, Transferred: true},
+		{Pane: 4, MsgID: m4.ID, Transferred: true},
+	}
+	pendingInputs := map[int][]byte{
+		1: []byte("typed+m1\rm2\r"), // mixed manual + multi-mail on live agy
+		2: []byte("rep-agy-mail\r"), // reported-only agy switched to shell
+		3: []byte("shell-mail\r"),   // unverifiable shell foreground
+		4: []byte("codex-mail\r"),   // verified non-agy codex
+		5: []byte("\x1b"),           // pure manual Esc on agy (no Transferred mail)
+	}
+	safeInputs, rejectedDones := s.filterLegacyTransferredInputs(handed, pendingInputs)
+	dones := s.sup.RestorePendingInputsDone(safeInputs)
+	for pid, ch := range rejectedDones {
+		dones[pid] = ch
+	}
+	s.adoptHandedOffMail(handed, dones)
 	s.mailAckWG.Wait()
 
-	// Pane 1 (agy ask + Transferred legacy mail): 0 bytes written, DB still pending.
-	if b, err := os.ReadFile(cap1); err != nil || len(b) != 0 {
-		t.Fatalf("legacy carried mail leaked into agy ask: %q err=%v", b, err)
+	// Unsafe panes 1, 2, 3: 0 bytes written and DB messages remain pending.
+	for i, capPath := range []string{cap1, cap2, cap3} {
+		if b, err := os.ReadFile(capPath); err != nil || len(b) != 0 {
+			t.Fatalf("unsafe legacy pane p%d wrote %q (err=%v), want 0 bytes", i+1, b, err)
+		}
 	}
-	if !queuedIDs(t, store, "p1")[oldMail.ID] {
+	if !queuedIDs(t, store, "p1")[m1.ID] || !queuedIDs(t, store, "p2")[m2.ID] || !queuedIDs(t, store, "p3")[m3.ID] {
 		t.Fatal("blocked legacy carried mail was wrongly marked delivered")
 	}
-	// Pane 2 (manual keystroke only): delivered intact.
+	// Verified non-agy pane 4: delivered & acknowledged.
+	waitPromptCondition(t, func() bool {
+		b, _ := os.ReadFile(cap4)
+		return string(b) == "codex-mail\r"
+	})
+	if queuedIDs(t, store, "p4")[m4.ID] {
+		t.Fatal("verified codex carried mail was not acknowledged")
+	}
+	// Pure manual-input pane 5 (even on agy): preserved untouched.
 	select {
-	case err := <-dones[2]:
+	case err := <-dones[5]:
 		if err != nil {
-			t.Fatalf("manual input on pane 2 failed: %v", err)
+			t.Fatalf("manual input on pane 5 failed: %v", err)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for pane 2 manual input")
+		t.Fatal("timed out waiting for pane 5 manual input")
 	}
 	waitPromptCondition(t, func() bool {
-		b, _ := os.ReadFile(cap2)
+		b, _ := os.ReadFile(cap5)
 		return string(b) == "\x1b"
 	})
 }

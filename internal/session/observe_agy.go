@@ -120,6 +120,9 @@ func ObserveAgyLiveSessionState(home string, job platform.ForegroundJob) (string
 			if detect.Identify(p.Name, firstArg(p.Argv)) != "agy" {
 				continue
 			}
+			if len(p.Argv) == 0 {
+				return "", AgyPresenceUnknown, false
+			}
 			value, _, ok := ObserveNativeResume(p)
 			if !ok {
 				return "", AgyPresenceUnknown, false

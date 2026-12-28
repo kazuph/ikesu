@@ -253,7 +253,44 @@ func TestObserveAgyLiveSessionRejectsNonAgyResumeAndConflictingAgy(t *testing.T)
 	// 4. Incomplete foreground job always fails closed.
 	jobIncomplete := jobSingleFlag
 	jobIncomplete.Incomplete = true
-	if got, ok := ObserveAgyLiveSession(home, jobIncomplete); ok || got != "" {
-		t.Fatalf("ObserveAgyLiveSession accepted incomplete job: got=%q ok=%v", got, ok)
+	if got, state, ok := ObserveAgyLiveSessionState(home, jobIncomplete); ok || got != "" || state != AgyPresenceUnknown {
+		t.Fatalf("ObserveAgyLiveSessionState accepted incomplete job: got=%q state=%v ok=%v", got, state, ok)
+	}
+
+	// 5. 重大6: Argv retrieval failure (Argv==nil) on an agy process MUST return
+	// AgyPresenceUnknown (never AgyPresenceAbsent), whereas verified flagless
+	// Argv=["agy"] returns AgyPresenceAbsent and conflicting flags return Ambiguous.
+	jobNilArgv := platform.ForegroundJob{
+		ProcessGroupID: pid,
+		Processes: []platform.ForegroundProcess{
+			{PID: pid, Name: platform.ProcName(pid), Argv: nil},
+		},
+	}
+	if got, state, ok := ObserveAgyLiveSessionState(home, jobNilArgv); ok || got != "" || state != AgyPresenceUnknown {
+		t.Fatalf("nil Argv must fail closed as Unknown: got=%q state=%v ok=%v", got, state, ok)
+	}
+	if _, _, ok := ObserveNativeResume(jobNilArgv.Processes[0]); ok {
+		t.Fatal("ObserveNativeResume returned ok=true for nil Argv")
+	}
+
+	jobFlagless := platform.ForegroundJob{
+		ProcessGroupID: pid,
+		Processes: []platform.ForegroundProcess{
+			{PID: pid, Name: platform.ProcName(pid), Argv: []string{"agy"}},
+		},
+	}
+	if got, state, ok := ObserveAgyLiveSessionState(home, jobFlagless); ok || got != "" || state != AgyPresenceAbsent {
+		t.Fatalf("verified flagless agy: got=%q state=%v ok=%v, want (\"\", Absent, false)", got, state, ok)
+	}
+
+	jobTwoAgyConflict := platform.ForegroundJob{
+		ProcessGroupID: pid,
+		Processes: []platform.ForegroundProcess{
+			{PID: pid, Name: platform.ProcName(pid), Argv: []string{"agy", "--conversation", id1}},
+			{PID: pid, Name: platform.ProcName(pid), Argv: []string{"agy", "--conversation", id2}},
+		},
+	}
+	if got, state, ok := ObserveAgyLiveSessionState(home, jobTwoAgyConflict); ok || got != "" || state != AgyPresenceAmbiguous {
+		t.Fatalf("conflicting agy flags: got=%q state=%v ok=%v, want (\"\", Ambiguous, false)", got, state, ok)
 	}
 }

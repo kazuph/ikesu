@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -193,15 +194,41 @@ func (s *Server) verifyAgyTranscriptLiveForPane(pid int, pane *runtime.Pane, pro
 	if pane == nil || pane.Snapshot().Dead || prompt == nil || expectedIdentity == "" {
 		return false
 	}
-	home, sessionID, ok := resolveAgyLiveHomeAndSession(pane)
+	jobBefore := pane.LiveForegroundJob()
+	home, sessionID, _, ok := resolveAgyLiveHomeAndSessionStateFromJob(pane, jobBefore)
 	if !ok || home == "" || sessionID == "" {
 		return false
 	}
+	startsBefore, okStarts := agentProcessStarts(jobBefore, "agy")
+	if !okStarts {
+		return false
+	}
+	if s.agyVerifyBeforeLockHook != nil {
+		s.agyVerifyBeforeLockHook()
+	}
 	st := s.mailAgyState(pid)
 	st.mu.Lock()
-	id, _, matched := readAgyTranscript(home, sessionID, prompt, &st.cache)
+	questions, pending, snapInfo, readPath, readOK := st.cache.ReadLatestSnapshot(home, sessionID)
 	st.mu.Unlock()
-	return matched && id == expectedIdentity
+	if !readOK || !pending || len(questions) == 0 {
+		return false
+	}
+	match := chooseAgyQuestion(prompt, questions)
+	if match == nil || agyQuestionIdentity(sessionID, *match) != expectedIdentity {
+		return false
+	}
+	// Re-verify live agy presence, foreground process generation, and transcript
+	// file identity AFTER releasing st.mu so a conversation A->B switch during
+	// lock wait (even with zero screen output) is rejected (重大7).
+	jobAfter := pane.LiveForegroundJob()
+	if !sameAgentProcessStarts(jobAfter, "agy", jobBefore.ProcessGroupID, startsBefore) {
+		return false
+	}
+	_, sessionAfter, _, okAfter := resolveAgyLiveHomeAndSessionStateFromJob(pane, jobAfter)
+	if !okAfter || sessionAfter != sessionID {
+		return false
+	}
+	return transcriptSnapshotUnchanged(home, sessionID, readPath, snapInfo)
 }
 
 // verifyAgyTranscriptEditLive verifies off the app loop that expectedIdentity
@@ -222,13 +249,21 @@ func (s *Server) verifyAgyTranscriptEditLiveForPane(pid int, pane *runtime.Pane,
 	if pane == nil || pane.Snapshot().Dead || current == nil || !current.AgyQuestion || !current.TextOpen || expectedIdentity == "" {
 		return false
 	}
-	home, sessionID, ok := resolveAgyLiveHomeAndSession(pane)
+	jobBefore := pane.LiveForegroundJob()
+	home, sessionID, _, ok := resolveAgyLiveHomeAndSessionStateFromJob(pane, jobBefore)
 	if !ok || home == "" || sessionID == "" {
 		return false
 	}
+	startsBefore, okStarts := agentProcessStarts(jobBefore, "agy")
+	if !okStarts {
+		return false
+	}
+	if s.agyVerifyBeforeLockHook != nil {
+		s.agyVerifyBeforeLockHook()
+	}
 	st := s.mailAgyState(pid)
 	st.mu.Lock()
-	questions, pending, readOK := st.cache.ReadLatest(home, sessionID)
+	questions, pending, snapInfo, readPath, readOK := st.cache.ReadLatestSnapshot(home, sessionID)
 	st.mu.Unlock()
 	if !readOK || !pending || len(questions) == 0 {
 		return false
@@ -241,7 +276,35 @@ func (s *Server) verifyAgyTranscriptEditLiveForPane(pid int, pane *runtime.Pane,
 			matchedID = agyQuestionIdentity(sessionID, questions[i])
 		}
 	}
-	return matchCount == 1 && matchedID == expectedIdentity
+	if matchCount != 1 || matchedID != expectedIdentity {
+		return false
+	}
+	// Re-verify live agy presence, process generation, and transcript identity
+	// after releasing st.mu (重大7).
+	jobAfter := pane.LiveForegroundJob()
+	if !sameAgentProcessStarts(jobAfter, "agy", jobBefore.ProcessGroupID, startsBefore) {
+		return false
+	}
+	_, sessionAfter, _, okAfter := resolveAgyLiveHomeAndSessionStateFromJob(pane, jobAfter)
+	if !okAfter || sessionAfter != sessionID {
+		return false
+	}
+	return transcriptSnapshotUnchanged(home, sessionID, readPath, snapInfo)
+}
+
+func transcriptSnapshotUnchanged(home, sessionID, readPath string, snapInfo os.FileInfo) bool {
+	if snapInfo == nil || readPath == "" {
+		return false
+	}
+	afterPath, ok := session.AgyTranscriptPath(home, sessionID)
+	if !ok || afterPath != readPath {
+		return false
+	}
+	afterStat, err := os.Stat(afterPath)
+	if err != nil || !afterStat.Mode().IsRegular() {
+		return false
+	}
+	return os.SameFile(snapInfo, afterStat) && afterStat.Size() == snapInfo.Size() && afterStat.ModTime().Equal(snapInfo.ModTime())
 }
 
 func matchAgyEditAgainstQuestion(current *screenprompt.Prompt, q session.AgyQuestion) bool {

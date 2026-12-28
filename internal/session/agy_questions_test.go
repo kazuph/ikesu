@@ -346,4 +346,73 @@ func TestAgyQuestionCacheEOFRaceAppendAndSameInodeSameLenCommonTail(t *testing.T
 	if !ok || pending {
 		t.Fatalf("same-inode same-len common-tail pending->non-pending missed: ok=%v pending=%v", ok, pending)
 	}
+
+	// 3. 重大8: same-inode head rewrite + extra appended GENERIC line BEFORE
+	// next ReadLatest (size grows AND old tail bytes stay intact) MUST rescan
+	// from offset 0 in BOTH directions (false->true and true->false).
+	extraLine := `{"step_index":100,"source":"MODEL","type":"GENERIC","status":"DONE","content":"extra"}`
+	rewriteAndGrow := func(head string, extraCount int, bump time.Duration) {
+		f, err := os.OpenFile(path2, os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var b strings.Builder
+		b.WriteString(head + "\n" + commonTail + "\n")
+		for range extraCount {
+			b.WriteString(extraLine + "\n")
+		}
+		if _, err := f.WriteString(b.String()); err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		mt := time.Now().Add(bump)
+		if err := os.Chtimes(path2, mt, mt); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rewriteAndGrow(askHead, 1, 6*time.Second)
+	qs, pending, ok = cache2.ReadLatest(home, id2)
+	if !ok || !pending || len(qs) != 1 {
+		t.Fatalf("same-inode rewrite+append false->true missed: ok=%v pending=%v len=%d", ok, pending, len(qs))
+	}
+	rewriteAndGrow(nonAskHead, 2, 8*time.Second)
+	_, pending, ok = cache2.ReadLatest(home, id2)
+	if !ok || pending {
+		t.Fatalf("same-inode rewrite+append true->false missed: ok=%v pending=%v", ok, pending)
+	}
+
+	// 4. 重大8: compact transcript read while transcript_full.jsonl appears mid-read
+	// must pick up the new transcript_full.jsonl on retry.
+	id3 := "66666666-7777-4888-8999-aaaaaaaaaaaa"
+	compactPath := writeAgyTranscript(t, home, id3, "transcript.jsonl", []string{baseLine})
+	fullPath := filepath.Join(filepath.Dir(compactPath), "transcript_full.jsonl")
+	var cache3 AgyQuestionCache
+	createdFull := false
+	cache3.afterReadHook = func() {
+		if createdFull {
+			return
+		}
+		createdFull = true
+		if err := os.WriteFile(fullPath, []byte(askLine+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	qs, pending, ok = cache3.ReadLatest(home, id3)
+	if !ok || !pending || len(qs) != 1 || qs[0].StepIndex != 2 {
+		t.Fatalf("new transcript_full.jsonl during compact read missed: ok=%v pending=%v qs=%+v", ok, pending, qs)
+	}
+
+	// 5. 重大8: two consecutive unstable reads must fail closed (ok=false) and
+	// NEVER return stale cached state as success.
+	cache3.afterReadHook = func() {
+		appendFile(t, fullPath, `{"step_index":9,"source":"MODEL","type":"GENERIC","status":"DONE","content":"churn"}`+"\n")
+	}
+	appendFile(t, fullPath, `{"step_index":8,"source":"MODEL","type":"GENERIC","status":"DONE","content":"trigger"}`+"\n")
+	if _, _, ok := cache3.ReadLatest(home, id3); ok {
+		t.Fatal("two consecutive unstable reads must fail closed (ok=false)")
+	}
 }

@@ -27,6 +27,11 @@ func ObserveNativeResume(pr platform.ForegroundProcess) (id string, native, ok b
 	if !native {
 		return "", false, false
 	}
+	// If process arguments could not be retrieved (len == 0), we cannot prove
+	// that --conversation / --resume was absent; fail closed.
+	if len(args) == 0 {
+		return "", true, false
+	}
 	for i, arg := range args {
 		value := ""
 		if arg == spec.Flag {

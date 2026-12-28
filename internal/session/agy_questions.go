@@ -3,7 +3,6 @@ package session
 import (
 	"bufio"
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -19,7 +18,6 @@ var agyUUIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 // maxAgyTranscriptLineBytes caps a single JSONL line to prevent unbounded
 // allocation while easily accommodating observed 80+ KiB normal lines.
 const maxAgyTranscriptLineBytes = 16 << 20
-const agyTailSampleBytes = 256
 
 var (
 	errAgyTranscriptIncomplete = errors.New("incomplete agy transcript line")
@@ -44,17 +42,15 @@ type agyQuestionState struct {
 	pending   bool
 }
 
-// AgyQuestionCache incrementally scans one agy conversation transcript and
-// retains the latest ask_question tool call so long clipped prompts recover
-// their complete text without rescanning large histories on every poll.
+// AgyQuestionCache caches the parsed ask_question state of one agy transcript.
+// Unchanged files hit the O(1) stat fast path; any size, mtime, or inode change
+// rescans cleanly from offset 0 into a temporary copy so in-place rewrites with
+// subsequent appends can never leave stale cached state behind (重大8).
 type AgyQuestionCache struct {
 	path          string
 	info          os.FileInfo
 	size          int64
 	modTime       time.Time
-	tailOffset    int64
-	tailLen       int
-	tailHash      [32]byte
 	state         agyQuestionState
 	afterReadHook func() // test hook run between readFrom EOF and post-read Stat
 }
@@ -89,129 +85,97 @@ func AgyTranscriptPath(home, sessionID string) (string, bool) {
 // ReadLatest returns the questions from the most recent PLANNER_RESPONSE
 // ask_question tool call if it is still the active turn (pending == true).
 func (c *AgyQuestionCache) ReadLatest(home, sessionID string) ([]AgyQuestion, bool, bool) {
-	qs, pending, _, ok := c.ReadLatestMeta(home, sessionID)
+	qs, pending, _, _, ok := c.ReadLatestSnapshot(home, sessionID)
 	return qs, pending, ok
 }
 
 // ReadLatestMeta behaves like ReadLatest and also returns the transcript file's
 // modification time on success.
 func (c *AgyQuestionCache) ReadLatestMeta(home, sessionID string) ([]AgyQuestion, bool, time.Time, bool) {
-	path, ok := AgyTranscriptPath(home, sessionID)
-	if !ok {
+	qs, pending, info, _, ok := c.ReadLatestSnapshot(home, sessionID)
+	if !ok || info == nil {
 		return nil, false, time.Time{}, false
 	}
-	for range 2 {
-		qs, pending, modTime, retry, readOK := c.readLatestOnce(path)
-		if readOK {
-			return qs, pending, modTime, true
-		}
-		if !retry {
-			return nil, false, time.Time{}, false
-		}
-	}
-	return nil, false, time.Time{}, false
+	return qs, pending, info.ModTime(), true
 }
 
-func (c *AgyQuestionCache) readLatestOnce(path string) ([]AgyQuestion, bool, time.Time, bool, bool) {
+// ReadLatestSnapshot returns the parsed questions, pending flag, verified
+// FileInfo (inode/size/mtime), and resolved transcript path. On any unstable
+// or corrupt read it fails closed without returning stale cache data.
+func (c *AgyQuestionCache) ReadLatestSnapshot(home, sessionID string) ([]AgyQuestion, bool, os.FileInfo, string, bool) {
+	for range 2 {
+		// Re-resolve preferred path inside the retry loop so a newly created
+		// transcript_full.jsonl supersedes compact transcript.jsonl immediately.
+		path, ok := AgyTranscriptPath(home, sessionID)
+		if !ok {
+			return nil, false, nil, "", false
+		}
+		qs, pending, info, retry, readOK := c.readLatestOnce(home, sessionID, path)
+		if readOK {
+			return qs, pending, info, path, true
+		}
+		if !retry {
+			return nil, false, nil, "", false
+		}
+	}
+	return nil, false, nil, "", false
+}
+
+func (c *AgyQuestionCache) readLatestOnce(home, sessionID, path string) ([]AgyQuestion, bool, os.FileInfo, bool, bool) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, false, time.Time{}, false, false
+		return nil, false, nil, false, false
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return nil, false, time.Time{}, false, false
+		return nil, false, nil, false, false
 	}
 	beforePathInfo, err := os.Stat(path)
 	if err != nil || !os.SameFile(info, beforePathInfo) {
-		return nil, false, time.Time{}, true, false
+		return nil, false, nil, true, false
 	}
 	sameFile := c.path == path && c.info != nil && os.SameFile(c.info, info)
 	if sameFile && c.size == info.Size() && c.modTime.Equal(info.ModTime()) {
-		return cloneAgyQuestions(c.state.questions), c.state.pending, c.modTime, false, true
+		return cloneAgyQuestions(c.state.questions), c.state.pending, c.info, false, true
 	}
 
-	// Build into a temporary copy so partial/unparseable/I/O failures never
-	// corrupt the committed cache state. Resume incrementally only when the
-	// file strictly grew on the same inode with an intact tail sample; any
-	// same-length or shorter rewrite with changed mtime rescans from offset 0.
+	// Always rescan from offset 0 into a temporary copy on any change so
+	// same-inode rewrites combined with appends never reuse stale state.
 	var next agyQuestionState
-	canResume := sameFile && info.Size() > c.state.offset && c.state.offset > 0 && verifyTailSample(f, c.tailOffset, c.tailLen, c.tailHash)
-	if canResume {
-		next = agyQuestionState{
-			offset:    c.state.offset,
-			questions: cloneAgyQuestions(c.state.questions),
-			pending:   c.state.pending,
-		}
-		if _, err := f.Seek(next.offset, io.SeekStart); err != nil {
-			return nil, false, time.Time{}, false, false
-		}
-	} else if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return nil, false, time.Time{}, false, false
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, false, nil, false, false
 	}
-
 	if err := next.readFrom(f); err != nil {
-		return nil, false, time.Time{}, false, false
+		return nil, false, nil, false, false
 	}
 	if c.afterReadHook != nil {
 		c.afterReadHook()
 	}
-	// Re-stat both the open FD and the path after reading. Any size growth
-	// between EOF and Stat (afterInfo.Size() != next.offset), mtime change, or
-	// path replacement must never be cached as consumed.
+	// Re-stat both the open FD and the preferred path after reading. Any size
+	// change, mtime change, path replacement, or newly appearing full transcript
+	// must retry rather than caching a partial/stale view.
+	afterBestPath, bestOK := AgyTranscriptPath(home, sessionID)
+	if !bestOK || afterBestPath != path {
+		return nil, false, nil, true, false
+	}
 	afterInfo, err := f.Stat()
 	if err != nil || !afterInfo.Mode().IsRegular() || !os.SameFile(info, afterInfo) {
-		return nil, false, time.Time{}, true, false
+		return nil, false, nil, true, false
 	}
 	afterPathInfo, err := os.Stat(path)
 	if err != nil || !os.SameFile(info, afterPathInfo) {
-		return nil, false, time.Time{}, true, false
+		return nil, false, nil, true, false
 	}
 	if afterInfo.Size() != next.offset || !afterInfo.ModTime().Equal(info.ModTime()) {
-		return nil, false, time.Time{}, true, false
-	}
-	tailOffset, tailLen, tailHash, err := computeTailSample(f, next.offset)
-	if err != nil {
-		return nil, false, time.Time{}, false, false
+		return nil, false, nil, true, false
 	}
 	c.path = path
 	c.info = afterInfo
 	c.size = next.offset
 	c.modTime = afterInfo.ModTime()
-	c.tailOffset = tailOffset
-	c.tailLen = tailLen
-	c.tailHash = tailHash
 	c.state = next
-	return cloneAgyQuestions(c.state.questions), c.state.pending, c.modTime, false, true
-}
-
-func verifyTailSample(f *os.File, tailOffset int64, tailLen int, want [32]byte) bool {
-	if tailLen <= 0 {
-		return tailOffset == 0
-	}
-	buf := make([]byte, tailLen)
-	n, err := f.ReadAt(buf, tailOffset)
-	if err != nil || n != tailLen {
-		return false
-	}
-	return sha256.Sum256(buf) == want
-}
-
-func computeTailSample(f *os.File, endOffset int64) (int64, int, [32]byte, error) {
-	if endOffset <= 0 {
-		return 0, 0, [32]byte{}, nil
-	}
-	sampleLen := int(min(endOffset, int64(agyTailSampleBytes)))
-	start := endOffset - int64(sampleLen)
-	buf := make([]byte, sampleLen)
-	n, err := f.ReadAt(buf, start)
-	if err != nil {
-		return 0, 0, [32]byte{}, err
-	}
-	if n != sampleLen {
-		return 0, 0, [32]byte{}, io.ErrUnexpectedEOF
-	}
-	return start, sampleLen, sha256.Sum256(buf), nil
+	return cloneAgyQuestions(c.state.questions), c.state.pending, c.info, false, true
 }
 
 func (s *agyQuestionState) readFrom(src io.Reader) error {
