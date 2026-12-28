@@ -2750,19 +2750,20 @@ func TestAgyDecisionAndAnswerCommonHistoryRecoveryAndZeroOptionFailClosed(t *tes
 	gotZeroOnly := parseAgyPromptFromSnapshot(zeroOptOnly, zeroOptOnly, zeroOptOnly)
 	qReal := session.AgyQuestion{StepIndex: 51, Index: 1, Total: 1, Question: "本物のWrite-in質問", Options: []string{"本物の案A", "本物の案B"}}
 	qConflict := session.AgyQuestion{StepIndex: 52, Index: 1, Total: 1, Question: "矛盾する別の質問", Options: []string{"別の案1", "本物の案B"}}
-	if gotZeroOnly != nil {
-		if origPrompt.MatchesTranscriptAgyEdit(gotZeroOnly) || otherOrigPrompt.MatchesTranscriptAgyEdit(gotZeroOnly) {
-			t.Fatal("0-regular-option Write-in without history passed MatchesTranscriptAgyEdit (R13 P1-4)")
-		}
-		if origPrompt.MatchesTranscriptAgyView(gotZeroOnly, nil) || otherOrigPrompt.MatchesTranscriptAgyView(gotZeroOnly, nil) {
-			t.Fatal("0-regular-option Write-in without history passed MatchesTranscriptAgyView (R13 P1-4)")
-		}
-		if matchAgyQuestion(gotZeroOnly, qReal) || matchAgyQuestion(gotZeroOnly, qConflict) {
-			t.Fatal("0-regular-option Write-in without history passed matchAgyQuestion (R13 P1-4)")
-		}
-		if matchAgyEditAgainstQuestion(gotZeroOnly, qReal) || matchAgyEditAgainstQuestion(gotZeroOnly, qConflict) {
-			t.Fatal("0-regular-option Write-in without history passed matchAgyEditAgainstQuestion (R13 P1-4)")
-		}
+	if gotZeroOnly == nil {
+		t.Fatal("expected ParseAgyTranscriptCandidate to produce 0-regular-option prompt for fail-closed verification")
+	}
+	if origPrompt.MatchesTranscriptAgyEdit(gotZeroOnly) || otherOrigPrompt.MatchesTranscriptAgyEdit(gotZeroOnly) {
+		t.Fatal("0-regular-option Write-in without history passed MatchesTranscriptAgyEdit (R13 P1-4)")
+	}
+	if origPrompt.MatchesTranscriptAgyView(gotZeroOnly, nil) || otherOrigPrompt.MatchesTranscriptAgyView(gotZeroOnly, nil) {
+		t.Fatal("0-regular-option Write-in without history passed MatchesTranscriptAgyView (R13 P1-4)")
+	}
+	if matchAgyQuestion(gotZeroOnly, qReal) || matchAgyQuestion(gotZeroOnly, qConflict) {
+		t.Fatal("0-regular-option Write-in without history passed matchAgyQuestion (R13 P1-4)")
+	}
+	if matchAgyEditAgainstQuestion(gotZeroOnly, qReal) || matchAgyEditAgainstQuestion(gotZeroOnly, qConflict) {
+		t.Fatal("0-regular-option Write-in without history passed matchAgyEditAgainstQuestion (R13 P1-4)")
 	}
 
 	// Real runtime.Pane end-to-end check for readScreenPromptObserved,
@@ -2848,5 +2849,459 @@ func TestAgyDecisionAndAnswerCommonHistoryRecoveryAndZeroOptionFailClosed(t *tes
 				t.Fatalf("verifyAgyTranscriptEditLiveForPane accepted conflicting transcript for rows=%d", htc.rows)
 			}
 		})
+	}
+}
+
+// Verifies R14 P1-D: when visible rows alone require transcript verification
+// (AgyTranscriptOnly), recovering the full heading and option 1 from scrollback
+// MUST preserve AgyTranscriptOnly=true so:
+//   - a conflicting live transcript creates 0 decisions and writes 0 bytes;
+//   - a matching live transcript creates an agyIdentity-bound decision and
+//     answers option 2 with "\r".
+func TestAgyHistoryRecoveryPreservesTranscriptOnlyAndBlocksConflictingDecisionAndAnswer(t *testing.T) {
+	fullChoice := strings.Join([]string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 1/1: 旧質問",
+		"",
+		"  1. 旧案",
+		"> 2. 保留",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+
+	t.Run("conflicting_transcript_creates_no_decision_and_zero_bytes", func(t *testing.T) {
+		teststate.Lock(t)
+		home, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		sess := "eccccccc-1111-4aaa-8111-111111111101"
+		writeServerAgyTranscript(t, home, sess, []string{
+			agyTranscriptAskJSON(t, 70, []map[string]any{
+				{"question": "新質問", "options": []string{"新案", "保留"}, "is_multi_select": false},
+			}),
+		})
+		// 5-row viewport: history holds "Question 1/1: 旧質問" + "  1. 旧案";
+		// visible rows start at "> 2. 保留", "  3. Write-in...", blank, footer, status.
+		s, p, written := screenAgyTerminalWithPresence(t, 120, 5, home, sess)
+		s.app.Do(func() {
+			s.app.SetReported(1, "agy", "blocked")
+			s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sess, Source: "observed:file"})
+		})
+		paintScreen(p, fullChoice)
+		p.ReplayHistory("")
+
+		// Confirm visible alone is clipped at option 2 while recovery retains AgyTranscriptOnly=true.
+		var obs *screenprompt.Prompt
+		s.app.Do(func() { obs, _, _, _, _ = s.readScreenPromptObserved(1) })
+		if obs == nil || !obs.AgyTranscriptOnly || len(obs.Params.Options) != 2 {
+			t.Fatalf("expected AgyTranscriptOnly=true with 2 recovered options, got %+v", obs)
+		}
+
+		// Scan past agyTranscriptWait: must NEVER create an unverified decision!
+		for range 8 {
+			scanScreen(s)
+			time.Sleep(85 * time.Millisecond)
+		}
+		store, err := s.db()
+		if err != nil {
+			t.Fatal(err)
+		}
+		all, err := store.Decisions("pending")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(all) != 0 {
+			t.Fatalf("conflicting history-recovered prompt created %d decision(s) without transcript match (R14 P1-D)", len(all))
+		}
+		if got := readTestInput(t, written); got != "" {
+			t.Fatalf("expected 0 PTY bytes on conflicting transcript, got %q", got)
+		}
+	})
+
+	t.Run("matching_transcript_creates_bound_decision_and_answers", func(t *testing.T) {
+		teststate.Lock(t)
+		home, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		sess := "eccccccc-2222-4bbb-8222-222222222202"
+		writeServerAgyTranscript(t, home, sess, []string{
+			agyTranscriptAskJSON(t, 71, []map[string]any{
+				{"question": "旧質問", "options": []string{"旧案", "保留"}, "is_multi_select": false},
+			}),
+		})
+		s, p, written := screenAgyTerminalWithPresence(t, 120, 5, home, sess)
+		s.app.Do(func() {
+			s.app.SetReported(1, "agy", "blocked")
+			s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sess, Source: "observed:file"})
+		})
+		paintScreen(p, fullChoice)
+		p.ReplayHistory("")
+
+		store, err := s.db()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decision api.Decision
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			scanScreen(s)
+			all, err := store.Decisions("pending")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(all) == 1 {
+				decision = all[0]
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if decision.DecisionID == "" {
+			t.Fatal("matching history-recovered prompt did not create decision (R14 P1-D)")
+		}
+		var boundID string
+		s.app.Do(func() {
+			if w := s.screenPrompts.watches[1]; w != nil {
+				boundID = w.agyIdentity
+			}
+		})
+		if boundID == "" {
+			t.Fatal("history-recovered decision missing agyIdentity binding (R14 P1-D)")
+		}
+		ans := answerScreen(s, decision, "2", nil)
+		if ans.Err != nil {
+			t.Fatalf("answer option 2 failed: %+v", ans.Err)
+		}
+		waitPromptCondition(t, func() bool { return readTestInput(t, written) == "\r" })
+	})
+}
+
+// Verifies R14 P1-E:
+//   - Stale "> 1. 本物の案A" left in scrollback history while visible viewport
+//     shows "  2. 本物の案B" + "> 3. Write-in..." + empty editor MUST be
+//     sanitized so mail, decision scanning, and pre-write answer re-checks
+//     ALL recover option 1 & heading, rejecting a conflicting prompt sharing
+//     option 2 and accepting only the real prompt;
+//   - Existing offscreen-cursor rejection (cursor ONLY in history, none in
+//     visible rows -> Cursor == -1 -> screen_prompt_unsupported, 0 bytes) is
+//     preserved;
+//   - Contiguous prior option in broken unrecoverable history fails closed.
+func TestAgyHistoryStaleCursorSanitizedForRecoveryWhilePreservingOffscreenCursorReject(t *testing.T) {
+	staleCursorExpanded := []string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 1/1: 本物のWrite-in質問",
+		"",
+		"> 1. 本物の案A",
+		"  2. 本物の案B",
+		"> 3. Write-in...",
+		"",
+		"Your answer:",
+		"",
+		"enter Submit · esc Back",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}
+	visibleEmptyEditor := staleCursorExpanded[5:]
+
+	qReal := session.AgyQuestion{StepIndex: 80, Index: 1, Total: 1, Question: "本物のWrite-in質問", Options: []string{"本物の案A", "本物の案B"}}
+	qConflict := session.AgyQuestion{StepIndex: 81, Index: 1, Total: 1, Question: "矛盾する別質問", Options: []string{"別案1", "本物の案B"}}
+	origReal := screenprompt.Parse("agy", []string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 1/1: 本物のWrite-in質問",
+		"",
+		"> 1. 本物の案A",
+		"  2. 本物の案B",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	})
+	origConflict := screenprompt.Parse("agy", []string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 1/1: 矛盾する別質問",
+		"",
+		"> 1. 別案1",
+		"  2. 本物の案B",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	})
+
+	// 1. Mail selection recovers option 1 & heading past stale history cursor.
+	sel, ok := agySelectAskLines(visibleEmptyEditor, staleCursorExpanded)
+	if !ok || !agyVisibleScreenMatchesPendingLines(sel, []session.AgyQuestion{qReal}) {
+		t.Fatalf("mail selection failed to recover past stale history cursor (R14 P1-E): ok=%v sel=%q", ok, sel)
+	}
+	if agyVisibleScreenMatchesPendingLines(sel, []session.AgyQuestion{qConflict}) {
+		t.Fatal("mail selection falsely matched conflicting prompt past stale history cursor (R14 P1-E)")
+	}
+
+	// 2. Shared snapshot parser + real pane readScreenPromptObserved / parseLiveAgyPromptForPane /
+	//    verifyAgyTranscriptEditLiveForPane / agyPromptMatchesView.
+	t.Run("real_pane_stale_history_cursor_empty_editor", func(t *testing.T) {
+		teststate.Lock(t)
+		home, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		realSess := "eddddddd-1111-4aaa-8111-111111111101"
+		conflictSess := "eddddddd-2222-4bbb-8222-222222222202"
+		writeServerAgyTranscript(t, home, realSess, []string{
+			agyTranscriptAskJSON(t, 80, []map[string]any{
+				{"question": "本物のWrite-in質問", "options": []string{"本物の案A", "本物の案B"}, "is_multi_select": false},
+			}),
+		})
+		writeServerAgyTranscript(t, home, conflictSess, []string{
+			agyTranscriptAskJSON(t, 81, []map[string]any{
+				{"question": "矛盾する別質問", "options": []string{"別案1", "本物の案B"}, "is_multi_select": false},
+			}),
+		})
+		// 7-row viewport holds visibleEmptyEditor (7 lines) while the top 5 lines
+		// including stale "> 1. 本物の案A" sit in scrollback history.
+		s, p, _ := screenAgyTerminalWithPresence(t, 120, 7, home, realSess)
+		paintScreen(p, strings.Join(staleCursorExpanded, "\n"))
+		p.ReplayHistory("")
+
+		var obs *screenprompt.Prompt
+		s.app.Do(func() { obs, _, _, _, _ = s.readScreenPromptObserved(1) })
+		if obs == nil || len(obs.Params.Options) != 2 || obs.Params.Options[0].Label != "本物の案A" {
+			t.Fatalf("readScreenPromptObserved failed past stale history cursor (R14 P1-E): %+v", obs)
+		}
+		live := parseLiveAgyPromptForPane(p)
+		if live == nil || len(live.Params.Options) != 2 || live.Params.Options[0].Label != "本物の案A" {
+			t.Fatalf("parseLiveAgyPromptForPane failed past stale history cursor (R14 P1-E): %+v", live)
+		}
+		if !agyPromptMatchesView(origReal, nil, origReal.Signature(), live, true) {
+			t.Fatal("agyPromptMatchesView rejected real prompt after stale cursor sanitization")
+		}
+		if agyPromptMatchesView(origConflict, nil, origConflict.Signature(), live, true) {
+			t.Fatal("agyPromptMatchesView accepted conflicting prompt sharing option 2 (R14 P1-E)")
+		}
+		realIDBytes, err := json.Marshal([]any{"agy", realSess, 80, 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !s.verifyAgyTranscriptEditLiveForPane(1, p, live, string(realIDBytes)) {
+			t.Fatal("verifyAgyTranscriptEditLiveForPane rejected real prompt after stale cursor sanitization")
+		}
+		presDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
+		if err := os.Rename(filepath.Join(presDir, realSess+".lock"), filepath.Join(presDir, conflictSess+".lock")); err != nil {
+			t.Fatal(err)
+		}
+		conflictIDBytes, err := json.Marshal([]any{"agy", conflictSess, 81, 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.verifyAgyTranscriptEditLiveForPane(1, p, live, string(conflictIDBytes)) {
+			t.Fatal("verifyAgyTranscriptEditLiveForPane accepted conflicting prompt sharing option 2 (R14 P1-E)")
+		}
+	})
+
+	// 3. History-only cursor (no cursor in visible rows) MUST still keep Cursor == -1
+	//    and refuse answering with screen_prompt_unsupported (0 bytes).
+	t.Run("history_only_cursor_still_refuses_answer", func(t *testing.T) {
+		teststate.Lock(t)
+		home, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		sess := "eddddddd-3333-4ccc-8333-333333333303"
+		writeServerAgyTranscript(t, home, sess, []string{
+			agyTranscriptAskJSON(t, 82, []map[string]any{
+				{"question": "履歴カーソルのみの質問", "options": []string{"案A", "案B"}, "is_multi_select": false},
+			}),
+		})
+		s, p, written := screenAgyTerminalWithPresence(t, 120, 5, home, sess)
+		s.app.Do(func() {
+			s.app.SetReported(1, "agy", "blocked")
+			s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sess, Source: "observed:file"})
+		})
+		paintScreen(p, strings.Join([]string{
+			"Question",
+			"────────────────────────────────────────",
+			"Question 1/1: 履歴カーソルのみの質問",
+			"",
+			"> 1. 案A",
+			"  2. 案B",
+			"  3. Write-in...",
+			"",
+			"  ↑/↓ Navigate · enter Select · esc Skip",
+			"esc to cancel                         auto · Gemini Neon · high",
+		}, "\n"))
+		p.ReplayHistory("")
+
+		live := parseLiveAgyPromptForPane(p)
+		if live == nil || live.Cursor != -1 {
+			t.Fatalf("history-only cursor leaked into live.Cursor (R14 P1-E): %+v", live)
+		}
+		store, err := s.db()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decision api.Decision
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			scanScreen(s)
+			all, err := store.Decisions("pending")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(all) == 1 {
+				decision = all[0]
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if decision.DecisionID == "" {
+			t.Fatal("expected decision for history-only cursor question")
+		}
+		ans := answerScreen(s, decision, "2", nil)
+		if ans.Err == nil || ans.Err.Code != "screen_prompt_unsupported" {
+			t.Fatalf("expected screen_prompt_unsupported for offscreen cursor, got %+v", ans.Err)
+		}
+		if got := readTestInput(t, written); got != "" {
+			t.Fatalf("expected 0 bytes for offscreen cursor, got %q", got)
+		}
+	})
+
+	// 4. Contiguous prior option under a broken header recovers option 1 to
+	//    reject conflicting prompts; truly unparseable contiguous option 1
+	//    (e.g. checkbox-like row inside single-select) MUST fail closed rather
+	//    than falling back to visible option 2 alone.
+	brokenHeaderContiguous := []string{
+		"Question 2/1: 壊れたヘッダー",
+		"",
+		"  1. 本物の案A",
+		"  2. 本物の案B",
+		"> 3. Write-in...",
+		"",
+		"Your answer:",
+		"",
+		"enter Submit · esc Back",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}
+	brokenHeaderVisible := brokenHeaderContiguous[3:]
+	if got := parseAgyPromptFromSnapshot(brokenHeaderVisible, brokenHeaderVisible, brokenHeaderContiguous); got == nil || !got.AgyTranscriptOnly || len(got.Params.Options) != 2 || got.Params.Options[0].Label != "本物の案A" {
+		t.Fatalf("broken header contiguous history did not recover option 1 safely (R14 P1-E): %+v", got)
+	} else if agyPromptMatchesView(origConflict, nil, origConflict.Signature(), got, true) {
+		t.Fatal("broken header contiguous history falsely matched conflicting prompt (R14 P1-E)")
+	}
+
+	unparseableContiguous := []string{
+		"  1. [ ] 壊れたチェック行",
+		"  2. 本物の案B",
+		"> 3. Write-in...",
+		"",
+		"Your answer:",
+		"",
+		"enter Submit · esc Back",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}
+	unparseableVisible := unparseableContiguous[1:]
+	if got := parseAgyPromptFromSnapshot(unparseableVisible, unparseableVisible, unparseableContiguous); got != nil {
+		t.Fatalf("unparseable contiguous history fell back to visible option 2 alone (R14 P1-E): %+v", got)
+	}
+	selBroken, okBroken := agySelectAskLines(unparseableVisible, unparseableContiguous)
+	if !okBroken {
+		t.Fatal("unparseable contiguous history must still block mail")
+	}
+	if agyVisibleScreenMatchesPendingLines(selBroken, []session.AgyQuestion{qConflict}) {
+		t.Fatal("unparseable contiguous history matched conflicting prompt via visible option 2 alone (R14 P1-E)")
+	}
+}
+
+// Verifies R14 P2-A: confirming the original same question during UserActive
+// resets general w.mismatches (while keeping clearNonAskStreak isolated), so a
+// single partial-redraw miss right after returning to normal scanning does NOT
+// cancel the watch.
+func TestScreenPromptUserActiveSameQuestionResetsGeneralMismatchesOnReturn(t *testing.T) {
+	teststate.Lock(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	sessionID := "eeeeeeee-1111-4aaa-8111-111111111101"
+	t33 := time.Now().Add(-5 * time.Second)
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		agyTranscriptAskJSONAt(t, 33, t33, []map[string]any{
+			{"question": "通常走査復帰のmismatchesリセット確認", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+
+	s, p, _ := screenAgyTerminalWithPresence(t, 120, 14, home, sessionID)
+	s.app.Do(func() {
+		s.app.SetReported(1, "agy", "blocked")
+		s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sessionID, Source: "observed:file"})
+	})
+	askScreen := strings.Join([]string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 1/1: 通常走査復帰のmismatchesリセット確認",
+		"",
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+	partialHeadingOnly := "Question 1/1: 通常走査復帰のmismatchesリセット確認\n"
+	paintScreen(p, askScreen)
+	p.ReplayHistory("")
+
+	waitPromptCondition(t, func() bool {
+		scanScreen(s)
+		var ok bool
+		s.app.Do(func() {
+			w := s.screenPrompts.watches[1]
+			ok = w != nil && !w.resolved && w.prompt != nil && w.prompt.AgyQuestion
+		})
+		return ok
+	})
+
+	// Seed general w.mismatches=1 from a normal scan, then enter UserActive.
+	s.app.Do(func() { s.screenPrompts.watches[1].mismatches = 1 })
+	p.RecordKeyInput()
+
+	// Re-observe the exact same full question while UserActive -> MUST reset w.mismatches to 0.
+	scanScreen(s)
+	var mismatchesAfterConfirm int
+	s.app.Do(func() {
+		if w := s.screenPrompts.watches[1]; w != nil {
+			mismatchesAfterConfirm = w.mismatches
+		}
+	})
+	if mismatchesAfterConfirm != 0 {
+		t.Fatalf("same question re-confirmed during UserActive did not reset general w.mismatches (R14 P2-A): got %d", mismatchesAfterConfirm)
+	}
+
+	// Wait for UserActive to expire and return to normal scanning, then observe
+	// ONE partial redraw frame -> watch MUST survive (mismatches goes 0 -> 1, not 2).
+	waitPromptCondition(t, func() bool { return !p.UserActive() })
+	paintScreen(p, partialHeadingOnly)
+	p.ReplayHistory("")
+	scanScreen(s)
+	var watchPresent bool
+	var mismatchesAfterPartial int
+	s.app.Do(func() {
+		if w := s.screenPrompts.watches[1]; w != nil {
+			watchPresent = true
+			mismatchesAfterPartial = w.mismatches
+		}
+	})
+	if !watchPresent || mismatchesAfterPartial != 1 {
+		t.Fatalf("single partial redraw right after returning from UserActive canceled watch (R14 P2-A): present=%v mismatches=%d", watchPresent, mismatchesAfterPartial)
 	}
 }

@@ -281,6 +281,9 @@ func (h *screenPromptHub) scan(s *Server) {
 					}
 				} else {
 					w.clearNonAskStreak = 0
+					if p != nil && p.AgyQuestion && p.Signature() == w.prompt.Signature() {
+						w.mismatches = 0
+					}
 				}
 			}
 			continue
