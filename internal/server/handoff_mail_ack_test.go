@@ -616,3 +616,161 @@ func TestHandoffConsecutiveABCAndRollbackDeliversAndAcksOnce(t *testing.T) {
 		t.Fatal("C left mailInFlight marker after acknowledgement")
 	}
 }
+
+// Verifies P1-5: when two independent messages (M1, M2) from a legacy server
+// share one restored done channel on server B and the segment completes right
+// after B->C acquires mailDelivery, B MUST resolve BOTH M1 and M2 before
+// blocking on completeMailWrite's mailDelivery lock so M2 is handed off as
+// already-written (not omitted and re-delivered by C).
+func TestHandoffSharedDoneTwoMessagesResolveBothBeforeBlockingAck(t *testing.T) {
+	teststate.Lock(t)
+	sB, paneB, store := newMailGateServer(t, "handoff-shared-done-p1-5", agentCatArgv(t, "codex"))
+	waitForegroundAgent(t, paneB, "codex")
+	gen := sB.app.State().PaneGeneration(1)
+
+	m1, err := store.InsertPaneMessage("room", "", "sender", "p1", "msg-one", nil, false, gen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2, err := store.InsertPaneMessage("room", "", "sender", "p1", "msg-two", nil, false, gen)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sharedDone := make(chan error, 1)
+	sB.adoptHandedOffMail([]handedOffMail{
+		{Pane: 1, MsgID: m1.ID, Transferred: true},
+		{Pane: 1, MsgID: m2.ID, Transferred: true},
+	}, map[int]<-chan error{1: sharedDone})
+
+	// B->C handoff acquires mailDelivery FIRST, then sharedDone reports nil
+	// (segment finished writing on B right before writer pause). M1's
+	// completeMailWrite blocks on mailDelivery, yet BOTH M1 and M2 must be
+	// resolved immediately so handOffMailWithCarriedLocked carries both as
+	// Transferred:false (already written) instead of dropping M2.
+	sB.mailDelivery.Lock()
+	sharedDone <- nil
+	// Empty carriedDones reflects that the segment already finished writing.
+	mailBC, _ := sB.handOffMailWithCarriedLocked(200*time.Millisecond, map[<-chan error]bool{}, map[<-chan error]bool{})
+	sB.mailDelivery.Unlock()
+	sB.mailAckWG.Wait()
+
+	if len(mailBC) != 2 {
+		t.Fatalf("B->C dropped a shared-done message (P1-5): got %+v, want both m1 and m2", mailBC)
+	}
+	gotIDs := map[int64]bool{}
+	for _, hm := range mailBC {
+		if hm.Transferred {
+			t.Fatalf("already-written shared-done message marked Transferred=true: %+v", hm)
+		}
+		gotIDs[hm.MsgID] = true
+	}
+	if !gotIDs[m1.ID] || !gotIDs[m2.ID] {
+		t.Fatalf("missing message in B->C handoff: %+v", mailBC)
+	}
+	// B saw mailHandedOff=true and left DB acknowledgement to C.
+	queuedBeforeC := queuedIDs(t, store, "p1")
+	if !queuedBeforeC[m1.ID] || !queuedBeforeC[m2.ID] {
+		t.Fatalf("B wrongly acknowledged handed-off messages: %v", queuedBeforeC)
+	}
+
+	// Server C adopts mailBC (Transferred=false for both) and acknowledges both
+	// in DB without typing any extra bytes.
+	sC := newTestServer(t, sB.session)
+	sC.store = store
+	sC.mailInFlight = map[int64]bool{}
+	sC.jobInFlight = map[string]bool{}
+	sC.adoptHandedOffMail(mailBC, map[int]<-chan error{})
+	sC.mailAckWG.Wait()
+
+	queuedAfterC := queuedIDs(t, store, "p1")
+	if queuedAfterC[m1.ID] || queuedAfterC[m2.ID] {
+		t.Fatalf("C failed to acknowledge both shared-done messages: %v", queuedAfterC)
+	}
+}
+
+// Verifies P1-4: when a mail write is in pre-write check inside mailWorker,
+// provisional handoff sets closing=2 causing deliverMailWriteWithStart to return
+// without enqueueing, and the final handoff send fails and rolls back closing
+// back to 0, mailWorker MUST keep the write at the head of pending[pid] so it
+// is delivered exactly once after rollback rather than stranded in mailInFlight.
+func TestMailWorkerProvisionalHandoffRollbackDeliversStrandedWriteOnce(t *testing.T) {
+	teststate.Lock(t)
+	s := newTestServer(t, "mail-worker-handoff-rollback-p1-4")
+	s.mailCh = make(chan mailWrite, 8)
+	s.mailInFlight = map[int64]bool{}
+	s.jobInFlight = map[string]bool{}
+	cap1 := filepath.Join(t.TempDir(), "p1-rollback")
+	p1, err := s.sup.SpawnWith(1, t.TempDir(), 80, 24, nil, []string{"/bin/sh", "-c", "stty raw -echo; printf READY; exec " + agentLink(t, "codex", "/bin/cat") + " > " + cap1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.sup.KillAll()
+	waitPromptCondition(t, func() bool { return strings.Contains(p1.ScreenText(), "READY") })
+	waitForegroundAgent(t, p1, "codex")
+	s.app.SetReported(1, "codex", "idle")
+
+	store, err := s.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	msg, err := store.InsertPaneMessage("default", "", "sender", "p1", "after-rollback-once", nil, false, s.app.State().PaneGeneration(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	firstCall := true
+	s.mailDeliverBeforeCheck = func(_ context.Context, _ mailWrite) error {
+		if firstCall {
+			firstCall = false
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			<-release
+		}
+		return nil
+	}
+
+	appDone := make(chan struct{})
+	go func() { s.app.Run(); close(appDone) }()
+	workerDone := make(chan struct{})
+	go func() { s.mailWorker(); close(workerDone) }()
+
+	s.mailInFlight[msg.ID] = true
+	s.mailCh <- mailWrite{pane: 1, owner: p1, rawBody: "after-rollback-once", hasRawBody: true, msgID: msg.ID}
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for pre-write check to start")
+	}
+
+	// Simulate provisional handoff (closing=2) while pre-write check returns,
+	// let mailWorker process the result under closing=2, then roll back closing=0.
+	prev := s.closing.Swap(2)
+	close(release)
+	time.Sleep(80 * time.Millisecond)
+	s.closing.Store(prev)
+
+	waitPromptCondition(t, func() bool {
+		b, _ := os.ReadFile(cap1)
+		return string(b) == "after-rollback-once\r" && !queuedIDs(t, store, "p1")[msg.ID]
+	})
+	time.Sleep(150 * time.Millisecond)
+	b, err := os.ReadFile(cap1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != "after-rollback-once\r" {
+		t.Fatalf("expected exactly one delivery after handoff rollback, got %q", b)
+	}
+
+	close(s.mailCh)
+	<-workerDone
+	s.mailAckWG.Wait()
+	s.app.Stop()
+	<-appDone
+}

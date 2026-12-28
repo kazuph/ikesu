@@ -247,12 +247,14 @@ type Server struct {
 	mailAgyMu       sync.Mutex
 	mailAgyCaches   map[int]*agyMailPaneState // map guarded by mailAgyMu; each entry guarded by its own mu/recMu
 	// Test-only synchronization hooks (nil in production).
-	agySecondFDHook         func()
-	agyAfterSecondFDHook    func()
-	agyAfterFinalStatHook   func()
-	agyVerifyBeforeLockHook func()
-	agyRecordFDHook         func()
-	mailDeliverBeforeCheck  func(context.Context, mailWrite) error
+	agySecondFDHook             func()
+	agyAfterSecondFDHook        func()
+	agyAfterFinalStatHook       func()
+	agyVerifyBeforeLockHook     func()
+	agyRecordFDHook             func()
+	agyPollTranscriptHook       func()
+	mailDeliverBeforeCheck      func(context.Context, mailWrite) error
+	mailDeliverBeforeDBFailHook func()
 
 	jobProcs jobProcsT // local job numbering and cancellation monitors
 	jobCache jobCache
@@ -720,9 +722,11 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 		s.stopMailQueries()
 		s.stopDecisions()
 		if s.restarting {
+			s.mailDelivery.Lock()
 			s.closing.Store(2)
+			s.mailDelivery.Unlock()
 		} else {
-			s.closing.Store(1)
+			s.beginNormalShutdown()
 		}
 		s.saveSession()
 		if s.restarting {
@@ -1015,6 +1019,15 @@ func (s *Server) cleanup() {
 	if s.graphicsFiles.source != nil {
 		s.graphicsFiles.source.close()
 	}
+}
+
+// beginNormalShutdown serializes the transition to closing==1 with mailDelivery
+// so no new PTY enqueue or Codex FailMessage DB update can slip past shutdown
+// while already-accepted mail acknowledgements continue cleanly (P2-1).
+func (s *Server) beginNormalShutdown() {
+	s.mailDelivery.Lock()
+	s.closing.CompareAndSwap(0, 1)
+	s.mailDelivery.Unlock()
 }
 
 // hasClient reports whether a display client is attached.

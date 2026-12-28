@@ -34,6 +34,7 @@ type AgyQuestion struct {
 	Question  string
 	Options   []string
 	Multi     bool
+	CreatedAt time.Time
 }
 
 type agyQuestionState struct {
@@ -229,6 +230,7 @@ func (s *agyQuestionState) consumeLine(line []byte) error {
 		StepIndex int    `json:"step_index"`
 		Type      string `json:"type"`
 		Content   string `json:"content"`
+		CreatedAt string `json:"created_at"`
 	}
 	if err := json.Unmarshal(line, &head); err != nil {
 		return errAgyTranscriptCorrupt
@@ -240,6 +242,7 @@ func (s *agyQuestionState) consumeLine(line []byte) error {
 		if !bytes.Contains(line, []byte(`"ask_question"`)) {
 			return nil
 		}
+		createdAt := parseAgyTimestamp(head.CreatedAt)
 		var resp struct {
 			ToolCalls []struct {
 				Name string          `json:"name"`
@@ -275,6 +278,7 @@ func (s *agyQuestionState) consumeLine(line []byte) error {
 					Question:  q.Question,
 					Options:   opts,
 					Multi:     q.IsMultiSelect,
+					CreatedAt: createdAt,
 				})
 			}
 			s.questions = qs
@@ -290,6 +294,20 @@ func (s *agyQuestionState) consumeLine(line []byte) error {
 		}
 	}
 	return nil
+}
+
+func parseAgyTimestamp(raw string) time.Time {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return time.Time{}
+	}
+	if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return t
+	}
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		return t
+	}
+	return time.Time{}
 }
 
 func cloneAgyQuestions(src []AgyQuestion) []AgyQuestion {

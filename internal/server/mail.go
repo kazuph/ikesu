@@ -27,6 +27,11 @@ type mailWrite struct {
 	pane    int
 	owner   *runtime.Pane
 	payload []byte
+	// rawBody (when hasRawBody is true) is re-encoded against the pane's live
+	// terminal mode right before WriteMailCheckedStart so a 0-byte stale retry
+	// never reuses stale bracketed-paste / flattened bytes (P2-2).
+	rawBody    string
+	hasRawBody bool
 	// regular mail: mark this dispatch delivered on write completion.
 	msgID        int64
 	codexSession string
@@ -87,6 +92,12 @@ func (s *Server) readyDeferredMailPanes() []int {
 // pre-write checks to finish after mailCh closes (P2-3).
 var mailWorkerShutdownWait = 2 * time.Second
 
+// errMailHandoffPaused reports that delivery stopped because a provisional
+// live handoff (closing == 2) was active; mailWorker keeps the write at the
+// head of pending[pid] with its reservation so a rolled-back handoff delivers
+// it cleanly once closing returns to 0 (P1-4).
+var errMailHandoffPaused = errors.New("mail delivery paused for provisional handoff")
+
 type mailDeliverResult struct {
 	pane    int
 	w       mailWrite
@@ -133,10 +144,10 @@ func (s *Server) mailWorker() {
 				if w.codexSession != "" {
 					status = s.app.PaneAgentStatusKey(pid)
 				}
-				blocked, askLines := s.agyMailBlockedOnLoop(pid, w.owner)
+				blocked, askLines, capturedAt, capturedRev, knownSess := s.agyMailBlockedOnLoop(pid, w.owner)
 				if !regularMailCanSubmit(status) || blocked {
 					if len(askLines) > 0 {
-						s.recordVisibleAgyAskAsync(pid, w.owner, askLines, time.Now())
+						s.recordVisibleAgyAskAsync(pid, w.owner, askLines, capturedAt, capturedRev, knownSess)
 					}
 					deferred = true
 					return
@@ -182,8 +193,11 @@ func (s *Server) mailWorker() {
 	}
 
 	finish := func(w mailWrite, written bool, err error) bool {
-		if workerCtx.Err() != nil || s.closing.Load() != 0 {
+		if workerCtx.Err() != nil || s.closing.Load() == 1 {
 			return true
+		}
+		if s.closing.Load() == 2 || errors.Is(err, errMailHandoffPaused) {
+			return false
 		}
 		if errors.Is(err, runtime.ErrMailInputActive) {
 			s.deferMailForPane(w.pane, w.owner)
@@ -245,12 +259,22 @@ func (s *Server) mailWorker() {
 				}
 			}
 		case <-tick.C:
+			if s.closing.Load() != 0 {
+				continue
+			}
 			s.mailDelivery.Lock()
+			if s.closing.Load() != 0 {
+				s.mailDelivery.Unlock()
+				continue
+			}
 			hadPending := len(s.mailAwaitingAck) > 0
 			err := s.retryMailAcknowledgementsLocked()
 			s.mailDelivery.Unlock()
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "ikesu mail acknowledgement: %v\n", err)
+			}
+			if s.closing.Load() != 0 {
+				continue
 			}
 			for pane, writes := range pending {
 				if running[pane] || len(writes) == 0 {
@@ -318,16 +342,22 @@ func (s *Server) deliverMailWrite(w mailWrite) (bool, error) {
 }
 
 func (s *Server) deliverMailWriteWithStart(ctx context.Context, w mailWrite, keepInFlightOnStale bool) (bool, <-chan error, error) {
-	if ctx.Err() != nil || s.closing.Load() != 0 {
+	if ctx.Err() != nil || s.closing.Load() == 1 {
 		return false, nil, nil
+	}
+	if s.closing.Load() == 2 {
+		return false, nil, errMailHandoffPaused
 	}
 	if s.mailDeliverBeforeCheck != nil {
 		if err := s.mailDeliverBeforeCheck(ctx, w); err != nil {
 			return false, nil, nil
 		}
 	}
-	if ctx.Err() != nil || s.closing.Load() != 0 {
+	if ctx.Err() != nil || s.closing.Load() == 1 {
 		return false, nil, nil
+	}
+	if s.closing.Load() == 2 {
+		return false, nil, errMailHandoffPaused
 	}
 	p := s.sup.Get(w.pane)
 	if p == nil || p != w.owner {
@@ -341,10 +371,16 @@ func (s *Server) deliverMailWriteWithStart(ctx context.Context, w mailWrite, kee
 			return false, nil, runtime.ErrMailInputActive
 		}
 		if current != w.codexSession {
+			if s.mailDeliverBeforeDBFailHook != nil {
+				s.mailDeliverBeforeDBFailHook()
+			}
 			s.mailDelivery.Lock()
 			defer s.mailDelivery.Unlock()
-			if ctx.Err() != nil || s.closing.Load() != 0 {
+			if ctx.Err() != nil || s.closing.Load() == 1 {
 				return false, nil, nil
+			}
+			if s.closing.Load() == 2 {
+				return false, nil, errMailHandoffPaused
 			}
 			store, err := s.db()
 			if err != nil {
@@ -390,15 +426,21 @@ func (s *Server) deliverMailWriteWithStart(ctx context.Context, w mailWrite, kee
 		}
 		wantAgySess = sid
 	}
-	if ctx.Err() != nil || s.closing.Load() != 0 {
+	if ctx.Err() != nil || s.closing.Load() == 1 {
 		return false, nil, nil
+	}
+	if s.closing.Load() == 2 {
+		return false, nil, errMailHandoffPaused
 	}
 
 	s.mailDelivery.Lock()
 	defer s.mailDelivery.Unlock()
-	if ctx.Err() != nil || s.closing.Load() != 0 {
+	if ctx.Err() != nil || s.closing.Load() == 1 {
 		return false, nil, nil
-	} // shutting down or importer owns the still-queued notice
+	} // shutting down cleanly (synchronized with beginNormalShutdown via mailDelivery)
+	if s.closing.Load() == 2 {
+		return false, nil, errMailHandoffPaused
+	} // provisional or committed handoff
 	if s.sup.Get(w.pane) != p || p.Snapshot().Dead {
 		return false, nil, fmt.Errorf("mail destination missing")
 	}
@@ -408,8 +450,8 @@ func (s *Server) deliverMailWriteWithStart(ctx context.Context, w mailWrite, kee
 		if p.OutputRevision() != revBefore {
 			return false, nil, runtime.ErrMailInputActive
 		}
-		if askLines, ok := agyScreenHasAskLines(p); ok {
-			s.recordVisibleAgyAskAsync(w.pane, p, askLines, time.Now())
+		if askLines, capturedAt, capturedRev, ok := agyScreenHasAskLines(p); ok {
+			s.recordVisibleAgyAskAsync(w.pane, p, askLines, capturedAt, capturedRev, wantAgySess)
 			return false, nil, runtime.ErrMailInputActive
 		}
 	}
@@ -452,7 +494,8 @@ func (s *Server) deliverMailWriteWithStart(ctx context.Context, w mailWrite, kee
 		}
 		return !wasAgy
 	}
-	startCh, done, err := p.WriteMailCheckedStart(w.payload, valid)
+	payload := encodeMailPayload(p, w)
+	startCh, done, err := p.WriteMailCheckedStart(payload, valid)
 	if err != nil {
 		return false, nil, err
 	}
@@ -680,6 +723,8 @@ func (s *Server) adoptHandedOffMail(mail []handedOffMail, dones map[int]<-chan e
 			}
 			for _, e := range entries {
 				e.u.resolve(err)
+			}
+			for _, e := range entries {
 				s.completeMailWrite(e.w, err, e.u)
 			}
 		}()
@@ -1417,9 +1462,9 @@ func (s *Server) applyPaneMailSnapshot(pid int, target mailQueryTarget, snapshot
 		}
 		return live
 	}
-	if blocked, askLines := s.agyMailBlockedOnLoop(pid, target.owner); blocked {
+	if blocked, askLines, capturedAt, capturedRev, knownSess := s.agyMailBlockedOnLoop(pid, target.owner); blocked {
 		if len(askLines) > 0 {
-			s.recordVisibleAgyAskAsync(pid, target.owner, askLines, time.Now())
+			s.recordVisibleAgyAskAsync(pid, target.owner, askLines, capturedAt, capturedRev, knownSess)
 		}
 		if len(snapshot.regular) > 0 || len(snapshot.jobs) > 0 {
 			s.deferMailForPane(pid, target.owner)
@@ -1443,11 +1488,9 @@ func (s *Server) applyPaneMailSnapshot(pid int, target mailQueryTarget, snapshot
 				s.deferMailForPane(pid, target.owner)
 				return false
 			}
-			body := m.Body
-			if m.CodexSession != "" && target.owner != nil && !target.owner.BracketedPasteMode() {
-				body = strings.NewReplacer("\n", " / ", "\t", " ").Replace(body)
-			}
-			ok, stale := s.enqueueMailAtEpoch(mailWrite{pane: pid, owner: target.owner, payload: s.encodeMailFor(pid, body), msgID: m.ID, codexSession: m.CodexSession}, &snapshot.epoch)
+			w := mailWrite{pane: pid, owner: target.owner, rawBody: m.Body, hasRawBody: true, msgID: m.ID, codexSession: m.CodexSession}
+			w.payload = encodeMailPayload(target.owner, w)
+			ok, stale := s.enqueueMailAtEpoch(w, &snapshot.epoch)
 			if !ok {
 				return stale
 			}
@@ -1477,7 +1520,9 @@ func (s *Server) applyPaneMailSnapshot(pid int, target mailQueryTarget, snapshot
 		s.deferMailForPane(pid, target.owner)
 		return false
 	}
-	ok, stale := s.enqueueMailAtEpoch(mailWrite{pane: pid, owner: target.owner, payload: s.encodeMailFor(pid, strings.Join(bodies, "\n")), msgIDs: ids, room: dispatch.JobsRoom, toAgent: fmtPaneID(pid)}, &snapshot.epoch)
+	jw := mailWrite{pane: pid, owner: target.owner, rawBody: strings.Join(bodies, "\n"), hasRawBody: true, msgIDs: ids, room: dispatch.JobsRoom, toAgent: fmtPaneID(pid)}
+	jw.payload = encodeMailPayload(target.owner, jw)
+	ok, stale := s.enqueueMailAtEpoch(jw, &snapshot.epoch)
 	if ok && delivered != nil {
 		*delivered = true
 	}
@@ -1543,12 +1588,18 @@ func encodeMailBody(body string, bracketed bool) []byte {
 	return b.Bytes()
 }
 
-// encodeMailFor encodes a body for the pane's negotiated input mode.
-func (s *Server) encodeMailFor(pid int, body string) []byte {
-	if p := s.sup.Get(pid); p != nil {
-		return encodeMailBody(body, p.BracketedPasteMode())
+// encodeMailPayload encodes w against the pane's current negotiated input mode
+// when w carries rawBody, ensuring 0-byte stale retries reflect mode changes (P2-2).
+func encodeMailPayload(p *runtime.Pane, w mailWrite) []byte {
+	if !w.hasRawBody {
+		return w.payload
 	}
-	return encodeMailBody(body, false)
+	body := w.rawBody
+	bracketed := p != nil && p.BracketedPasteMode()
+	if w.codexSession != "" && !bracketed {
+		body = strings.NewReplacer("\n", " / ", "\t", " ").Replace(body)
+	}
+	return encodeMailBody(body, bracketed)
 }
 
 func (s *Server) failJobQueue(n dispatch.PendingNudge, reason string) {

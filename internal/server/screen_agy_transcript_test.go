@@ -75,7 +75,12 @@ func writeServerAgyTranscript(t *testing.T, home, sessionID string, lines []stri
 
 func agyTranscriptAskJSON(t *testing.T, step int, questions []map[string]any) string {
 	t.Helper()
-	b, err := json.Marshal(map[string]any{
+	return agyTranscriptAskJSONAt(t, step, time.Time{}, questions)
+}
+
+func agyTranscriptAskJSONAt(t *testing.T, step int, createdAt time.Time, questions []map[string]any) string {
+	t.Helper()
+	payload := map[string]any{
 		"step_index": step,
 		"source":     "MODEL",
 		"type":       "PLANNER_RESPONSE",
@@ -83,7 +88,11 @@ func agyTranscriptAskJSON(t *testing.T, step int, questions []map[string]any) st
 		"tool_calls": []map[string]any{
 			{"name": "ask_question", "args": map[string]any{"questions": questions}},
 		},
-	})
+	}
+	if !createdAt.IsZero() {
+		payload["created_at"] = createdAt.UTC().Format(time.RFC3339Nano)
+	}
+	b, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1918,5 +1927,101 @@ func TestAgyAnswerFinalStatHookCatchesScreenChange(t *testing.T) {
 	}
 	if got := readTestInput(t, written); got != "" {
 		t.Fatalf("screen change after final Stat leaked answer bytes: %q", got)
+	}
+}
+
+// Verifies P1-1 (decision pollAgyTranscript path): delaying pollAgyTranscript's
+// async goroutine while step 33 disappears from screen (Esc -> idle) and a
+// newer step 34 with identical wording (created_at > scan start) is appended to
+// transcript MUST NOT mark unseen step 34 as seenActiveKey or release mail.
+func TestPollAgyTranscriptDelayedScanNeverMarksUnseenNewerStep(t *testing.T) {
+	teststate.Lock(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	sessionID := "e5555555-6666-4777-8888-999999999999"
+	t33 := time.Now().Add(-5 * time.Second)
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		agyTranscriptAskJSONAt(t, 33, t33, []map[string]any{
+			{"question": "同文面の遅延スキャン質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+
+	s, p, _ := screenAgyTerminalWithPresence(t, 120, 14, home, sessionID)
+	s.app.Do(func() {
+		s.app.SetReported(1, "agy", "blocked")
+		s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sessionID, Source: "observed:file"})
+	})
+	askScreen := strings.Join([]string{
+		"────────────────────────────────────────",
+		"Question 1/1: 同文面の遅延スキャン質問",
+		"",
+		"> 1. はい",
+		"  2. いいえ",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+	idleScreen := "────────────────────────────────────────\n>\n────────────────────────────────────────\n? for shortcuts   auto · Gemini Neon · high\n"
+	paintScreen(p, askScreen)
+
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	s.agyPollTranscriptHook = func() {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+	}
+
+	// Start async pollAgyTranscript while step 33 is visible on screen.
+	scanScreen(s)
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for pollAgyTranscript goroutine")
+	}
+
+	// Step 33 disappears (Esc -> strict idle) and newer step 34 with identical
+	// wording is appended AFTER scan started.
+	paintScreen(p, idleScreen)
+	p.ReplayHistory("")
+	t34 := time.Now().Add(2 * time.Second)
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		agyTranscriptAskJSONAt(t, 33, t33, []map[string]any{
+			{"question": "同文面の遅延スキャン質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+		`{"step_index":33,"source":"USER","type":"GENERIC","status":"DONE","content":"cancelled"}`,
+		agyTranscriptAskJSONAt(t, 34, t34, []map[string]any{
+			{"question": "同文面の遅延スキャン質問", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+	close(release)
+
+	// Wait until the delayed goroutine finishes sending its result.
+	waitPromptCondition(t, func() bool {
+		var ready bool
+		s.app.Do(func() {
+			if scan := s.screenPrompts.agyTranscripts[1]; scan != nil && scan.result != nil {
+				ready = len(scan.result) > 0
+			}
+		})
+		return ready
+	})
+	scanScreen(s)
+
+	st := s.mailAgyState(1)
+	st.mu.Lock()
+	seenKey := st.seenActiveKey
+	st.mu.Unlock()
+	if seenKey == sessionID+":34" {
+		t.Fatal("delayed pollAgyTranscript falsely recorded unseen step 34 as seenActiveKey (P1-1)")
+	}
+	if _, blocked := s.agyAskBlockingDeliveryBound(1, p, 0, nil, "", false); !blocked {
+		t.Fatal("unseen step 34 was falsely released on strict idle after delayed pollAgyTranscript (P1-1)")
 	}
 }
