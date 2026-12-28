@@ -455,21 +455,6 @@ func (s *Supervisor) PendingInputs() map[int][]byte {
 	return inputs
 }
 
-// HasPartialGuardedInput reports whether any pane has a guarded write that
-// already wrote part of its body and still has unverified remaining bytes (such
-// as a trailing CR). Handoff refuses before commit while this holds so neither
-// server can lose or double-own partial mail.
-func (s *Supervisor) HasPartialGuardedInput() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, p := range s.panes {
-		if p.writer.hasPartialGuarded() {
-			return true
-		}
-	}
-	return false
-}
-
 // PendingInputsForHandoff atomically computes the raw bytes transferred per
 // pane, the exact set of writer completion channels carried with them, and the
 // exact set of guarded completion channels excluded from transfer.

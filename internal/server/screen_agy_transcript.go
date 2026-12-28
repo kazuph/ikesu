@@ -218,14 +218,22 @@ func (s *Server) verifyAgyTranscriptLiveForPane(pid int, pane *runtime.Pane, pro
 		return false
 	}
 	// Re-verify live agy presence, foreground process generation, and transcript
-	// file identity AFTER releasing st.mu so a conversation A->B switch during
-	// lock wait (even with zero screen output) is rejected (重大7).
+	// file identity AFTER releasing st.mu, and re-check live foreground again
+	// AFTER the slow FD check so a foreground switch during FD enumeration (with
+	// the original agy still alive in background) is rejected (P1-6 / 重大7).
 	jobAfter := pane.LiveForegroundJob()
 	if !sameAgentProcessStarts(jobAfter, "agy", jobBefore.ProcessGroupID, startsBefore) {
 		return false
 	}
 	_, sessionAfter, _, okAfter := resolveAgyLiveHomeAndSessionStateFromJob(pane, jobAfter)
 	if !okAfter || sessionAfter != sessionID {
+		return false
+	}
+	if s.agyAfterSecondFDHook != nil {
+		s.agyAfterSecondFDHook()
+	}
+	jobFinal := pane.LiveForegroundJob()
+	if !sameAgentProcessStarts(jobFinal, "agy", jobBefore.ProcessGroupID, startsBefore) {
 		return false
 	}
 	return transcriptSnapshotUnchanged(home, sessionID, readPath, snapInfo)
@@ -280,13 +288,20 @@ func (s *Server) verifyAgyTranscriptEditLiveForPane(pid int, pane *runtime.Pane,
 		return false
 	}
 	// Re-verify live agy presence, process generation, and transcript identity
-	// after releasing st.mu (重大7).
+	// after releasing st.mu, plus final foreground check after FD enumeration (P1-6).
 	jobAfter := pane.LiveForegroundJob()
 	if !sameAgentProcessStarts(jobAfter, "agy", jobBefore.ProcessGroupID, startsBefore) {
 		return false
 	}
 	_, sessionAfter, _, okAfter := resolveAgyLiveHomeAndSessionStateFromJob(pane, jobAfter)
 	if !okAfter || sessionAfter != sessionID {
+		return false
+	}
+	if s.agyAfterSecondFDHook != nil {
+		s.agyAfterSecondFDHook()
+	}
+	jobFinal := pane.LiveForegroundJob()
+	if !sameAgentProcessStarts(jobFinal, "agy", jobBefore.ProcessGroupID, startsBefore) {
 		return false
 	}
 	return transcriptSnapshotUnchanged(home, sessionID, readPath, snapInfo)

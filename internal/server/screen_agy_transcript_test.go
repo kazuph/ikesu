@@ -1675,3 +1675,101 @@ func TestAgyVerifyRejectsPresenceSwitchAtoBWithZeroScreenOutputDuringMutexWait(t
 		t.Fatal("verifyAgyTranscriptEditLiveForPane returned true after A->B presence switch during st.mu wait")
 	}
 }
+
+// Verifies P1-6 (answer side): if the foreground switches away AFTER the second
+// slow FD enumeration while an agy process remains alive in background holding
+// the lock FD, both verifyAgyTranscriptLiveForPane and
+// verifyAgyTranscriptEditLiveForPane reject with false (0 bytes written).
+func TestAgyVerifyRejectsForegroundSwitchAfterSecondFDWithOriginalAlive(t *testing.T) {
+	teststate.Lock(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	sessionID := "e3333333-4444-4555-8666-777777777777"
+	writeServerAgyTranscript(t, home, sessionID, []string{
+		agyTranscriptAskJSON(t, 500, []map[string]any{
+			{"question": "前面交代検証の質問です。", "options": []string{"はい", "いいえ"}, "is_multi_select": false},
+		}),
+	})
+	presDir := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
+	if err := os.MkdirAll(presDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(presDir, sessionID+".lock")
+	if err := os.WriteFile(lockPath, []byte("lock"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	idBytes, err := json.Marshal([]any{"agy", sessionID, 500, 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, mode := range []string{"select", "edit"} {
+		t.Run(mode, func(t *testing.T) {
+			s := newTestServer(t, "agy-p1-6-answer-"+mode)
+			capture := filepath.Join(t.TempDir(), "keys")
+			triggerFile := filepath.Join(t.TempDir(), "trigger")
+			switchedFile := filepath.Join(t.TempDir(), "switched")
+			agyCat := agentLink(t, "agy", "/bin/cat")
+			script := fmt.Sprintf(
+				"stty raw -echo; printf READY; exec 9<%q; while [ ! -f %q ]; do sleep 0.02; done; (%q </dev/null >/dev/null 2>&1 &); touch %q; exec /bin/cat > %q",
+				lockPath, triggerFile, agyCat, switchedFile, capture,
+			)
+			p, err := s.sup.SpawnWith(1, t.TempDir(), 120, 24, []string{"HOME=" + home}, []string{agentLink(t, "agy", "/bin/sh"), "-c", script})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.sup.KillAll()
+			waitPromptCondition(t, func() bool { return strings.Contains(p.ScreenText(), "READY") })
+			waitForegroundAgent(t, p, "agy")
+
+			s.agyAfterSecondFDHook = func() {
+				if err := os.WriteFile(triggerFile, []byte("go"), 0o600); err != nil {
+					t.Errorf("write trigger: %v", err)
+					return
+				}
+				deadline := time.Now().Add(3 * time.Second)
+				for time.Now().Before(deadline) {
+					if _, err := os.Stat(switchedFile); err == nil {
+						time.Sleep(60 * time.Millisecond)
+						return
+					}
+					time.Sleep(15 * time.Millisecond)
+				}
+			}
+
+			if mode == "select" {
+				cand := screenprompt.ParseAgyTranscriptCandidate([]string{
+					"> 1. はい",
+					"  2. いいえ",
+					"  3. Write-in...",
+					"",
+					"  ↑/↓ Navigate · enter Select · esc Skip",
+					"esc to cancel                         auto · Gemini Neon · high",
+				})
+				if s.verifyAgyTranscriptLiveForPane(1, p, cand, string(idBytes)) {
+					t.Fatal("verifyAgyTranscriptLiveForPane accepted after foreground switch (P1-6)")
+				}
+			} else {
+				editPrompt := screenprompt.Parse("agy", []string{
+					"────────────────────────────────────────",
+					"Question 1/1: 前面交代検証の質問です。",
+					"",
+					"  1. はい",
+					"  2. いいえ",
+					"> 3. Write-in...",
+					"",
+					"Your answer:",
+					"自由記述",
+					"enter Submit · esc Back",
+					"esc to cancel                         auto · Gemini Neon · high",
+				})
+				if s.verifyAgyTranscriptEditLiveForPane(1, p, editPrompt, string(idBytes)) {
+					t.Fatal("verifyAgyTranscriptEditLiveForPane accepted after foreground switch (P1-6)")
+				}
+			}
+		})
+	}
+}

@@ -242,14 +242,16 @@ type Server struct {
 	jobInFlight     map[string]bool // job-mail batch keys staged for PTY write
 	mailDeferred    map[int]mailDeferredPane
 	mailDeferredSeq uint64
-	mailPartialHold map[int]mailPartialHoldState // guarded by mailMu; blocks full body replay after partial abort (重大3)
-	mailEpoch       map[int]uint64               // per-pane delivery and inbox changes invalidate snapshots
+	mailEpoch       map[int]uint64 // per-pane delivery and inbox changes invalidate snapshots
 	mailSendPending map[int64]*bool
 	mailAgyMu       sync.Mutex
-	mailAgyCaches   map[int]*agyMailPaneState // map guarded by mailAgyMu; each entry guarded by its own mu
+	mailAgyCaches   map[int]*agyMailPaneState // map guarded by mailAgyMu; each entry guarded by its own mu/recMu
 	// Test-only synchronization hooks (nil in production).
 	agySecondFDHook         func()
+	agyAfterSecondFDHook    func()
 	agyVerifyBeforeLockHook func()
+	agyRecordFDHook         func()
+	mailDeliverBeforeCheck  func(context.Context, mailWrite) error
 
 	jobProcs jobProcsT // local job numbering and cancellation monitors
 	jobCache jobCache
@@ -749,7 +751,6 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 		delete(s.lastAgent, pid)
 		delete(s.notifyLast, pid)
 		s.deleteMailAgyCache(pid)
-		s.clearMailPartialHold(pid)
 	})
 	s.app.SetWarningsHook(s.agentSessionWarnings)
 	s.app.SetClosedSpaceHooks(s.recordClosedSpace, s.listClosedSpaces, s.reopenClosedSpace)
@@ -880,12 +881,12 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 			}
 		}
 		releaseGuardPruning()
-		safeInputs, rejectedDones := s.filterLegacyTransferredInputs(final.Mail, final.PendingInputs)
-		dones := s.sup.RestorePendingInputsDone(safeInputs)
-		for pid, ch := range rejectedDones {
-			dones[pid] = ch
-		}
-		s.adoptHandedOffMail(final.Mail, dones)
+		// v0.4.451+ senders exclude unstarted guarded mail from PendingInputs
+		// so guarded mail never mixes with manual keystrokes and is re-verified
+		// from the durable ledger after handoff. Older (<= v0.4.450) senders
+		// concatenate inputs without boundaries, so preserve carried inputs
+		// intact without discarding manual keystrokes.
+		s.adoptHandedOffMail(final.Mail, s.sup.RestorePendingInputsDone(final.PendingInputs))
 		s.sup.StartImported()
 		s.sup.RestoreMailInputTimes(final.MailInputTimes)
 		s.sup.RestoreIdleActivities(final.IdleActivities)

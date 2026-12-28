@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -33,85 +34,9 @@ type mailWrite struct {
 	// written. Marking by room+recipient would race a completion that
 	// arrives between payload assembly and write completion — it would
 	// be flagged delivered without ever reaching the pane.
-	msgIDs          []int64
-	room            string
-	toAgent         string
-	boundAgySession string
-}
-
-// mailPartialHoldState records a pane whose guarded mail wrote part of its body
-// before aborting (ErrPTYInputPartialAborted). Automatic full-body redelivery
-// stays paused for that pane until manual user input clears the input box and
-// the target returns to a safe state (or the pane closes/replaces), preventing
-// duplicate body text or cross-conversation rebinding (重大3).
-type mailPartialHoldState struct {
-	owner       *runtime.Pane
-	msgID       int64
-	msgIDs      []int64
-	externalSeq uint64
-	agySession  string
-}
-
-func (s *Server) setMailPartialHold(w mailWrite) {
-	if w.owner == nil {
-		return
-	}
-	s.mailMu.Lock()
-	if s.mailPartialHold == nil {
-		s.mailPartialHold = make(map[int]mailPartialHoldState)
-	}
-	s.mailPartialHold[w.pane] = mailPartialHoldState{
-		owner:       w.owner,
-		msgID:       w.msgID,
-		msgIDs:      append([]int64(nil), w.msgIDs...),
-		externalSeq: w.owner.ExternalInputSequence(),
-		agySession:  w.boundAgySession,
-	}
-	s.mailMu.Unlock()
-}
-
-func (s *Server) clearMailPartialHold(pid int) {
-	s.mailMu.Lock()
-	delete(s.mailPartialHold, pid)
-	s.mailMu.Unlock()
-}
-
-// mailPartialHoldActive reports whether automatic mail delivery for pid must
-// remain paused after a partial guarded write abort. It clears the hold only
-// when the pane closed/was replaced, or when manual user input advanced
-// ExternalInputSequence and the pane is back in a safe idle state without
-// switching an agy hold onto a different conversation (重大3).
-func (s *Server) mailPartialHoldActive(pid int, pane *runtime.Pane, status string) bool {
-	s.mailMu.Lock()
-	hold, ok := s.mailPartialHold[pid]
-	s.mailMu.Unlock()
-	if !ok {
-		return false
-	}
-	if pane == nil || hold.owner != pane || pane.Snapshot().Dead {
-		s.clearMailPartialHold(pid)
-		return false
-	}
-	if pane.ExternalInputSequence() == hold.externalSeq {
-		return true
-	}
-	if hold.agySession != "" {
-		if agyScreenHasAsk(pane) || !agyScreenIsStrictlyIdle(pane) {
-			return true
-		}
-		_, liveSession, _, liveOK := resolveAgyLiveHomeAndSessionState(pane)
-		if !liveOK || liveSession != hold.agySession {
-			// Never auto-rebind a partially-written conversation A message onto B.
-			return true
-		}
-		s.clearMailPartialHold(pid)
-		return false
-	}
-	if status != "" && !regularMailCanSubmit(status) {
-		return true
-	}
-	s.clearMailPartialHold(pid)
-	return false
+	msgIDs  []int64
+	room    string
+	toAgent string
 }
 
 type mailDeferredPane struct {
@@ -158,6 +83,10 @@ func (s *Server) readyDeferredMailPanes() []int {
 	return ready
 }
 
+// mailWorkerShutdownWait bounds how long mailWorker waits for in-flight
+// pre-write checks to finish after mailCh closes (P2-3).
+var mailWorkerShutdownWait = 2 * time.Second
+
 type mailDeliverResult struct {
 	pane    int
 	w       mailWrite
@@ -168,28 +97,67 @@ type mailDeliverResult struct {
 // mailWorker preserves strict FIFO order within each pane while running slow
 // pre-write foreground/FD/transcript checks concurrently across independent
 // panes so one slow pane never stalls another pane's delivery or ack retries (中2).
+// Every queued item after the first (and every retry) re-verifies app-loop
+// blocked/status eligibility before starting (P1-9), and shutdown cancels
+// in-flight checks with a bounded drain timeout (P2-3).
 func (s *Server) mailWorker() {
 	tick := time.NewTicker(jobActiveRefresh)
 	defer tick.Stop()
+	workerCtx, workerCancel := context.WithCancel(context.Background())
+	defer workerCancel()
+
 	pending := make(map[int][]mailWrite)
 	running := make(map[int]bool)
 	results := make(chan mailDeliverResult, 32)
+	drainDone := make(chan struct{})
 	active := 0
 
-	startHead := func(pid int) {
-		if running[pid] || len(pending[pid]) == 0 {
+	canStartOnLoop := func(pid int, w mailWrite) bool {
+		if s.sup.Get(pid) == w.owner && w.owner != nil && w.owner.MailInputActive() {
+			return false
+		}
+		var allowed bool
+		s.app.Do(func() {
+			if s.sup.Get(pid) == w.owner {
+				status := s.app.PaneStatusKey(pid)
+				if w.codexSession != "" {
+					status = s.app.PaneAgentStatusKey(pid)
+				}
+				if !regularMailCanSubmit(status) || s.agyMailBlockedOnLoop(pid, w.owner) {
+					if s.agyMailBlockedOnLoop(pid, w.owner) {
+						s.recordVisibleAgyAskAsync(pid, w.owner, w.owner.DetectionScreenLines())
+					}
+					return
+				}
+			}
+			allowed = true
+		})
+		return allowed
+	}
+
+	startHead := func(pid int, recheckLoop bool) {
+		if running[pid] || len(pending[pid]) == 0 || workerCtx.Err() != nil {
 			return
 		}
 		w := pending[pid][0]
+		if recheckLoop && !canStartOnLoop(pid, w) {
+			return
+		}
 		running[pid] = true
 		active++
 		go func() {
-			written, err := s.deliverMailWrite(w)
-			results <- mailDeliverResult{pane: pid, w: w, written: written, err: err}
+			written, err := s.deliverMailWriteCtx(workerCtx, w)
+			select {
+			case results <- mailDeliverResult{pane: pid, w: w, written: written, err: err}:
+			case <-drainDone:
+			}
 		}()
 	}
 
 	finish := func(w mailWrite, written bool, err error) bool {
+		if workerCtx.Err() != nil {
+			return true
+		}
 		if errors.Is(err, runtime.ErrMailInputActive) {
 			s.deferMailForPane(w.pane, w.owner)
 			return false
@@ -209,11 +177,21 @@ func (s *Server) mailWorker() {
 	}
 
 	drainActive := func() {
+		workerCancel()
+		defer close(drainDone)
+		if active == 0 {
+			return
+		}
+		timer := time.NewTimer(mailWorkerShutdownWait)
+		defer timer.Stop()
 		for active > 0 {
-			r := <-results
-			active--
-			running[r.pane] = false
-			finish(r.w, r.written, r.err)
+			select {
+			case r := <-results:
+				active--
+				running[r.pane] = false
+			case <-timer.C:
+				return
+			}
 		}
 	}
 
@@ -224,8 +202,11 @@ func (s *Server) mailWorker() {
 				drainActive()
 				return
 			}
+			hadPending := len(pending[w.pane]) > 0
 			pending[w.pane] = append(pending[w.pane], w)
-			startHead(w.pane)
+			// If older writes were already queued on this pane, re-verify
+			// app-loop status before starting the head (P1-9).
+			startHead(w.pane, hadPending)
 		case r := <-results:
 			active--
 			running[r.pane] = false
@@ -236,7 +217,9 @@ func (s *Server) mailWorker() {
 				if len(pending[r.pane]) == 0 {
 					delete(pending, r.pane)
 				} else {
-					startHead(r.pane)
+					// Re-verify blocked/status on the app loop before starting
+					// the next queued write on this pane (P1-9).
+					startHead(r.pane, true)
 				}
 			}
 		case <-tick.C:
@@ -251,32 +234,7 @@ func (s *Server) mailWorker() {
 				if running[pane] || len(writes) == 0 {
 					continue
 				}
-				w := writes[0]
-				if s.sup.Get(pane) == w.owner && w.owner.MailInputActive() {
-					continue
-				}
-				var allowed bool
-				s.app.Do(func() {
-					if s.sup.Get(pane) == w.owner {
-						status := s.app.PaneStatusKey(pane)
-						if w.codexSession != "" {
-							status = s.app.PaneAgentStatusKey(pane)
-						}
-						if s.mailPartialHoldActive(pane, w.owner, status) {
-							return
-						}
-						if !regularMailCanSubmit(status) || s.agyMailBlockedOnLoop(pane, w.owner) {
-							if s.agyMailBlockedOnLoop(pane, w.owner) {
-								s.recordVisibleAgyAskAsync(pane, w.owner)
-							}
-							return
-						}
-					}
-					allowed = true
-				})
-				if allowed {
-					startHead(pane)
-				}
+				startHead(pane, true)
 			}
 			if hadPending && err == nil {
 				s.app.Do(s.flushAllMail)
@@ -333,15 +291,24 @@ func sameAgentProcessStarts(job platform.ForegroundJob, agent string, expectedPG
 // mailDelivery so a slow pane cannot stall other panes or live handoff; the
 // fence re-verifies ownership and screen state right before queueing.
 func (s *Server) deliverMailWrite(w mailWrite) (bool, error) {
-	if s.closing.Load() == 2 {
+	return s.deliverMailWriteCtx(context.Background(), w)
+}
+
+func (s *Server) deliverMailWriteCtx(ctx context.Context, w mailWrite) (bool, error) {
+	if ctx.Err() != nil || s.closing.Load() == 2 {
+		return false, nil
+	}
+	if s.mailDeliverBeforeCheck != nil {
+		if err := s.mailDeliverBeforeCheck(ctx, w); err != nil {
+			return false, nil
+		}
+	}
+	if ctx.Err() != nil || s.closing.Load() == 2 {
 		return false, nil
 	}
 	p := s.sup.Get(w.pane)
 	if p == nil || p != w.owner {
 		return false, fmt.Errorf("mail destination missing")
-	}
-	if s.mailPartialHoldActive(w.pane, p, "") {
-		return false, runtime.ErrMailInputActive
 	}
 	if w.codexSession != "" {
 		// Generation alone cannot distinguish two Codex conversations in one pane.
@@ -351,6 +318,9 @@ func (s *Server) deliverMailWrite(w mailWrite) (bool, error) {
 			return false, runtime.ErrMailInputActive
 		}
 		if current != w.codexSession {
+			if ctx.Err() != nil || s.closing.Load() != 0 {
+				return false, nil
+			}
 			store, err := s.db()
 			if err != nil {
 				return false, err
@@ -387,23 +357,20 @@ func (s *Server) deliverMailWrite(w mailWrite) (bool, error) {
 	}
 	// Hold mail/nudges whenever an agy pane is displaying or awaiting an
 	// ask_question so Enter cannot auto-confirm the highlighted choice.
-	var boundAgySession string
-	enforceAgyBound := false
 	if isAgy {
-		sid, blocked := s.agyAskBlockingDeliveryBound(w.pane, p, "", false)
-		if blocked {
+		if _, blocked := s.agyAskBlockingDeliveryBound(w.pane, p, expectedPGID, expectedStarts); blocked {
 			return false, runtime.ErrMailInputActive
 		}
-		boundAgySession = sid
-		enforceAgyBound = true
-		w.boundAgySession = sid
+	}
+	if ctx.Err() != nil || s.closing.Load() == 2 {
+		return false, nil
 	}
 
 	s.mailDelivery.Lock()
 	defer s.mailDelivery.Unlock()
-	if s.closing.Load() == 2 {
+	if ctx.Err() != nil || s.closing.Load() == 2 {
 		return false, nil
-	} // importer owns the still-queued notice
+	} // shutting down or importer owns the still-queued notice
 	if s.sup.Get(w.pane) != p || p.Snapshot().Dead {
 		return false, fmt.Errorf("mail destination missing")
 	}
@@ -412,13 +379,12 @@ func (s *Server) deliverMailWrite(w mailWrite) (bool, error) {
 	if isAgy && (p.OutputRevision() != revBefore || agyScreenHasAsk(p)) {
 		return false, runtime.ErrMailInputActive
 	}
-	// Every mail write re-verifies foreground process generation, agent kind,
-	// and bound agy/codex session right after POLLOUT (before body bytes and
-	// again before trailing CR) so a conversation/process switch or newly
-	// appeared ask never receives stray bytes or CR.
+	// Pre-start (0-byte) post-POLLOUT guard: verify foreground process
+	// generation, agent kind, and agy/codex prompt safety right before the
+	// single atomic segment begins writing.
 	paneID, paneRef, codexSess := w.pane, p, w.codexSession
 	wantAgent, wantPGID, wantStarts, checkIdentity := expectedAgent, expectedPGID, expectedStarts, hasProcessIdentity
-	wantAgySess, checkAgyBound := boundAgySession, enforceAgyBound
+	wasAgy := isAgy
 	valid := func() bool {
 		if paneRef.Snapshot().Dead {
 			return false
@@ -443,14 +409,14 @@ func (s *Server) deliverMailWrite(w mailWrite) (bool, error) {
 			}
 		}
 		if isAgyMailTarget(paneRef) {
-			if !checkAgyBound {
+			if !wasAgy {
 				// Target switched into agy after enqueue: reject immediately.
 				return false
 			}
-			_, blocked := s.agyAskBlockingDeliveryBound(paneID, paneRef, wantAgySess, true)
+			_, blocked := s.agyAskBlockingDeliveryBound(paneID, paneRef, wantPGID, wantStarts)
 			return !blocked
 		}
-		return !checkAgyBound
+		return !wasAgy
 	}
 	done, err := p.WriteMailChecked(w.payload, valid)
 	if err != nil {
@@ -694,18 +660,6 @@ func (s *Server) completeMailWrite(w mailWrite, err error, u *unackedMailWrite) 
 			fmt.Fprintf(os.Stderr, "ikesu mail acknowledgement: %v\n", ackErr)
 			return
 		}
-		s.mailDone(w)
-		return
-	}
-	if errors.Is(err, runtime.ErrPTYInputPartialAborted) {
-		// Remaining bytes (such as trailing CR) were aborted because the guard
-		// invalidated mid-write. Never mark undelivered messages delivered, and
-		// place a partial hold on the pane instead of auto-replaying the full
-		// body into an occupied input box or switched conversation (重大3).
-		fmt.Fprintf(os.Stderr, "ikesu mail: partial guarded write aborted on pane p%d; holding automatic redelivery\n", w.pane)
-		s.setMailPartialHold(w)
-		s.untrackUnackedMail(u)
-		s.failMissingJobWrite(w)
 		s.mailDone(w)
 		return
 	}
@@ -1413,11 +1367,8 @@ func (s *Server) applyPaneMailSnapshot(pid int, target mailQueryTarget, snapshot
 		}
 		return live
 	}
-	if s.mailPartialHoldActive(pid, target.owner, status) {
-		return false
-	}
 	if s.agyMailBlockedOnLoop(pid, target.owner) {
-		s.recordVisibleAgyAskAsync(pid, target.owner)
+		s.recordVisibleAgyAskAsync(pid, target.owner, target.owner.DetectionScreenLines())
 		if len(snapshot.regular) > 0 || len(snapshot.jobs) > 0 {
 			s.deferMailForPane(pid, target.owner)
 		}

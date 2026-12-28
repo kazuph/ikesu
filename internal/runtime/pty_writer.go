@@ -33,24 +33,16 @@ var ErrPTYInputStale = errors.New("pane input dropped: it was no longer valid wh
 // handoff; that server writes it first.
 var ErrPTYInputTransferred = errors.New("pane input transferred to the next server")
 
-// ErrPTYInputPartialAborted reports a guarded write whose body was partially or
-// wholly written when its guard became invalid or handoff intervened, so its
-// remaining guarded bytes (such as trailing CR) were aborted immediately rather
-// than blocking subsequent user input or sending an unverified CR.
-var ErrPTYInputPartialAborted = errors.New("pane input partially written; remaining guarded bytes aborted")
-
 var errPaneClosed = errors.New("pane closed: input not accepted")
 var errHandedOff = errors.New("pane handed off: input not accepted by this server")
 
 // ptySegment is one accepted write. done, when set, receives nil once every
 // byte is written, or the reason it was not.
 type ptySegment struct {
-	data      []byte
-	done      chan error
-	valid     func() bool
-	started   bool
-	mailGroup uint64
-	afterBody bool
+	data    []byte
+	done    chan error
+	valid   func() bool
+	started bool
 }
 
 // ptyWriter is the only writer of a pane's PTY. Every input path (keys,
@@ -64,7 +56,6 @@ type ptyWriter struct {
 	segments  []ptySegment
 	queued    int
 	reserved  int
-	nextGrp   uint64
 	stopped   error
 	paused    bool
 	ready     chan struct{}
@@ -135,41 +126,6 @@ func (w *ptyWriter) enqueueReserved(data []byte, done chan error, valid func() b
 	return nil
 }
 
-// enqueueGuardedMail appends a guarded mail body and its trailing submit CR as
-// two linked segments under one lock acquisition so the CR is always rechecked
-// after POLLOUT even if the body completed in one write, while an unstarted
-// body drop cancels the trailing CR cleanly as a single unit.
-func (w *ptyWriter) enqueueGuardedMail(body, submit []byte, done chan error, valid func() bool) error {
-	total := len(body) + len(submit)
-	if total == 0 {
-		if done != nil {
-			done <- nil
-		}
-		return nil
-	}
-	w.mu.Lock()
-	switch {
-	case w.stopped != nil:
-		err := w.stopped
-		w.mu.Unlock()
-		return err
-	case w.queued+w.reserved+total > ptyInputLimit:
-		w.dropped += total
-		w.mu.Unlock()
-		return ErrPTYInputFull
-	}
-	w.nextGrp++
-	grp := w.nextGrp
-	w.segments = append(w.segments,
-		ptySegment{data: append([]byte(nil), body...), valid: valid, mailGroup: grp},
-		ptySegment{data: append([]byte(nil), submit...), done: done, valid: valid, mailGroup: grp, afterBody: true},
-	)
-	w.queued += total
-	w.mu.Unlock()
-	w.signal()
-	return nil
-}
-
 // prepend puts input carried from a previous server ahead of everything.
 // done, when set, receives nil once the carried bytes are written, or why not.
 func (w *ptyWriter) prepend(data []byte, done chan error) {
@@ -194,37 +150,13 @@ func (w *ptyWriter) prepend(data []byte, done chan error) {
 	w.signal()
 }
 
-// hasPartialGuarded reports whether any queued guarded write has already
-// written part of its body (either a started segment, or a trailing afterBody
-// segment whose preceding body segment is no longer in the queue). Unstarted
-// guarded mail (body + linked trailing CR with 0 bytes written) returns false.
-func (w *ptyWriter) hasPartialGuarded() bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	unstartedGroups := map[uint64]bool{}
-	for _, s := range w.segments {
-		if s.valid == nil {
-			continue
-		}
-		if !s.started && !s.afterBody {
-			if s.mailGroup != 0 {
-				unstartedGroups[s.mailGroup] = true
-			}
-			continue
-		}
-		if s.afterBody && s.mailGroup != 0 && unstartedGroups[s.mailGroup] {
-			continue
-		}
-		return true
-	}
-	return false
-}
-
 // pendingForHandoff returns:
-//   - the raw bytes eligible for handoff transfer (unguarded segments only),
+//   - the raw bytes eligible for handoff transfer (unguarded segments and any
+//     already-started short-write remainder so partial writes finish atomically),
 //   - the exact set of completion channels carried with those bytes, and
 //   - the exact set of completion channels excluded from transfer because they
-//     belong to guarded segments.
+//     belong to unstarted guarded segments (0 bytes written; re-verified from
+//     the durable ledger after handoff).
 func (w *ptyWriter) pendingForHandoff() ([]byte, map[<-chan error]bool, map[<-chan error]bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -232,7 +164,7 @@ func (w *ptyWriter) pendingForHandoff() ([]byte, map[<-chan error]bool, map[<-ch
 	carried := map[<-chan error]bool{}
 	excluded := map[<-chan error]bool{}
 	for _, s := range w.segments {
-		if s.valid != nil {
+		if !s.started && s.valid != nil {
 			if s.done != nil {
 				excluded[s.done] = true
 			}
@@ -248,36 +180,20 @@ func (w *ptyWriter) pendingForHandoff() ([]byte, map[<-chan error]bool, map[<-ch
 
 // finish removes every segment and reports err to their waiters. When handing
 // off (ErrPTYInputTransferred), it uses the exact same classification as
-// pendingForHandoff: guarded segments are never transferred raw. Unstarted
-// guarded mail/input fails with ErrPTYInputStale (keeping durable mail queued),
-// while partially written guarded mail (body started or trailing CR left) fails
-// with ErrPTYInputPartialAborted so the already-written body is not replayed.
+// pendingForHandoff: unstarted guarded segments (0 bytes written) are omitted
+// from raw transfer and resolved with ErrPTYInputStale so durable mail stays
+// queued for safe post-handoff re-verification, while already-started bytes and
+// unguarded input transfer cleanly.
 func (w *ptyWriter) finish(err error) []byte {
 	w.mu.Lock()
 	segments := w.segments
 	w.segments, w.queued = nil, 0
 	w.mu.Unlock()
 	var bytes []byte
-	unstartedGroups := map[uint64]bool{}
 	for _, s := range segments {
-		if s.valid != nil && errors.Is(err, ErrPTYInputTransferred) {
-			if !s.started && !s.afterBody {
-				if s.mailGroup != 0 {
-					unstartedGroups[s.mailGroup] = true
-				}
-				if s.done != nil {
-					s.done <- ErrPTYInputStale
-				}
-				continue
-			}
-			if s.afterBody && s.mailGroup != 0 && unstartedGroups[s.mailGroup] {
-				if s.done != nil {
-					s.done <- ErrPTYInputStale
-				}
-				continue
-			}
+		if !s.started && s.valid != nil && errors.Is(err, ErrPTYInputTransferred) {
 			if s.done != nil {
-				s.done <- ErrPTYInputPartialAborted
+				s.done <- ErrPTYInputStale
 			}
 			continue
 		}
@@ -355,11 +271,13 @@ func (p *Pane) startPTYWriter() {
 					break
 				}
 				head := &w.segments[0]
-				if head.valid != nil {
+				// Strict pre-start (0-byte) guard only: once written > 0, the
+				// single segment completes atomically so bracketed paste or
+				// body+CR is never severed mid-write. Zero-progress (0, nil)
+				// leaves started=false so valid() re-runs on the next loop.
+				if !head.started && head.valid != nil {
 					valid := head.valid
 					done := head.done
-					grp := head.mailGroup
-					afterBody := head.afterBody
 					// Run valid outside w.mu so checks that inspect pane screen
 					// state (p.mu) cannot invert the p.mu -> w.mu lock order.
 					w.mu.Unlock()
@@ -370,34 +288,17 @@ func (p *Pane) startPTYWriter() {
 						break
 					}
 					head = &w.segments[0]
-					if head.done != done || head.mailGroup != grp || head.afterBody != afterBody {
+					if head.done != done || head.started {
 						w.mu.Unlock()
 						continue
 					}
 					if !ok {
-						// Always remove the invalidated segment (and any linked
-						// trailing CR) immediately so subsequent user Esc, answer
-						// keys, or interactive input are never blocked at head-of-line.
-						reportErr := ErrPTYInputStale
-						if head.started || head.afterBody {
-							reportErr = ErrPTYInputPartialAborted
-						}
 						dropped := *head
 						w.segments = w.segments[1:]
 						w.queued -= len(dropped.data)
-						var linkedDone chan error
-						if dropped.mailGroup != 0 && len(w.segments) > 0 && w.segments[0].mailGroup == dropped.mailGroup && w.segments[0].afterBody {
-							linked := w.segments[0]
-							w.segments = w.segments[1:]
-							w.queued -= len(linked.data)
-							linkedDone = linked.done
-						}
 						w.mu.Unlock()
 						if dropped.done != nil {
-							dropped.done <- reportErr
-						}
-						if linkedDone != nil {
-							linkedDone <- reportErr
+							dropped.done <- ErrPTYInputStale
 						}
 						continue
 					}

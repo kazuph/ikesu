@@ -116,18 +116,15 @@ func TestPTYWriterGuardedMailDroppedOnTransitionWhileQueuedAndOnHandoff(t *testi
 	}
 }
 
-// Verifies P1-A / P1-B / P1-1 fixes:
-//  1. A zero-progress (0, nil) write leaves the segment unstarted so a subsequent
-//     valid()==false drops both body and trailing CR with ErrPTYInputStale and 0 bytes.
-//  2. After body bytes are written, valid()==false immediately aborts the remaining
-//     trailing CR with ErrPTYInputPartialAborted (never blocking head-of-line), so
-//     subsequent user Esc and answer keys reach the PTY immediately without deadlock.
-//  3. Partial write of general guarded input (e.g. QueueExternalInput whose
-//     manualInputSeq advances mid-write) also aborts immediately so subsequent
-//     interactive input is never wedged.
-//  4. Handoff while a guarded segment is partially written (CR left) reports
-//     HasPartialGuardedInput()==true and excludes it from raw transfer.
-func TestPTYWriterZeroProgressAndSplitBodyCRRecheckAndHandoff(t *testing.T) {
+// Verifies R5 single-segment pre-start contract:
+//  1. A zero-progress (0, nil) write leaves started=false so a subsequent
+//     valid()==false drops the entire segment with ErrPTYInputStale and 0 bytes,
+//     never blocking subsequent Esc/interactive input.
+//  2. Once written > 0 (started=true), a short write finishes the remaining bytes
+//     of the single segment atomically without severing bracketed paste or CR.
+//  3. Handoff excludes unstarted guarded segments (0 raw bytes, ErrPTYInputStale,
+//     in excluded) while carrying already-started short-write remainders intact.
+func TestPTYWriterZeroProgressAtomicShortWriteAndHandoff(t *testing.T) {
 	t.Parallel()
 	sup := NewSupervisor()
 	defer sup.KillAll()
@@ -174,7 +171,8 @@ func TestPTYWriterZeroProgressAndSplitBodyCRRecheckAndHandoff(t *testing.T) {
 	p.writer.mu.Unlock()
 
 	// Case 1: first write returns (0, nil); valid() flips to false right after the
-	// first check so the second iteration must drop with ErrPTYInputStale and 0 bytes.
+	// first check so the second iteration drops with ErrPTYInputStale and 0 bytes,
+	// and subsequent Esc flows immediately without deadlock.
 	zeroOnce.Store(true)
 	var checks atomic.Int32
 	done1, err := p.WriteMailChecked([]byte("zero-progress-body\r"), func() bool {
@@ -182,6 +180,10 @@ func TestPTYWriterZeroProgressAndSplitBodyCRRecheckAndHandoff(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("WriteMailChecked case 1: %v", err)
+	}
+	escDone := make(chan error, 1)
+	if err := p.writer.enqueue([]byte("\x1b"), escDone, nil); err != nil {
+		t.Fatalf("enqueue Esc: %v", err)
 	}
 	sup.ResumeHandoff()
 	select {
@@ -192,20 +194,28 @@ func TestPTYWriterZeroProgressAndSplitBodyCRRecheckAndHandoff(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for zero-progress stale drop")
 	}
+	select {
+	case err := <-escDone:
+		if err != nil {
+			t.Fatalf("Esc failed: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Esc blocked behind dropped guarded mail")
+	}
 	mu.Lock()
 	got1 := captured.String()
 	captured.Reset()
 	mu.Unlock()
-	if got1 != "" {
-		t.Fatalf("zero-progress dropped mail wrote %q, want empty", got1)
+	if got1 != "\x1b" {
+		t.Fatalf("zero-progress dropped mail + Esc wrote %q, want %q", got1, "\x1b")
 	}
 
-	// Case 2 (P1-A deadlock prevention): body writes, hook flips allow=false
-	// simulating an ask appearing before CR. CR must abort IMMEDIATELY with
-	// ErrPTYInputPartialAborted (0 extra bytes) so subsequent Esc + answer keys
-	// flow through unobstructed without external allow restoration.
+	// Case 2: once written > 0 (short write of 5 bytes), even if allow flips to
+	// false after the first chunk (e.g. body echo "> hello"), the remaining bytes
+	// of the single segment finish atomically without severing paste or CR.
 	var allow atomic.Bool
 	allow.Store(true)
+	maxBytes.Store(5)
 	mu.Lock()
 	afterWriteHook = func() {
 		allow.Store(false)
@@ -215,7 +225,7 @@ func TestPTYWriterZeroProgressAndSplitBodyCRRecheckAndHandoff(t *testing.T) {
 	}
 	mu.Unlock()
 
-	done2, err := p.WriteMailChecked([]byte("split-body\r"), func() bool {
+	done2, err := p.WriteMailChecked([]byte("hello-world\r"), func() bool {
 		return allow.Load()
 	})
 	if err != nil {
@@ -223,148 +233,70 @@ func TestPTYWriterZeroProgressAndSplitBodyCRRecheckAndHandoff(t *testing.T) {
 	}
 	select {
 	case err := <-done2:
-		if !errors.Is(err, ErrPTYInputPartialAborted) {
-			t.Fatalf("aborted CR after body = %v, want ErrPTYInputPartialAborted", err)
+		if err != nil {
+			t.Fatalf("atomic short-write completion failed: %v", err)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for immediate CR abort (head-of-line deadlock)")
-	}
-	// Follow-up Esc MUST reach PTY immediately even while allow==false.
-	escDone := make(chan error, 1)
-	if err := p.writer.enqueue([]byte("\x1b"), escDone, nil); err != nil {
-		t.Fatalf("enqueue Esc: %v", err)
-	}
-	select {
-	case err := <-escDone:
-		if err != nil {
-			t.Fatalf("Esc failed: %v", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Esc blocked behind aborted guarded mail")
+		t.Fatal("timed out waiting for atomic short-write completion")
 	}
 	mu.Lock()
 	got2 := captured.String()
 	captured.Reset()
 	mu.Unlock()
-	if got2 != "split-body\x1b" {
-		t.Fatalf("captured = %q, want %q (no stray CR, Esc delivered)", got2, "split-body\x1b")
+	if got2 != "hello-world\r" {
+		t.Fatalf("atomic short-write captured = %q, want %q", got2, "hello-world\r")
 	}
 
-	// Case 3 (P1-A general guarded input): partial write of manualInputSeq-guarded
-	// input interrupted by RecordExternalInput must abort immediately instead of
-	// permanently wedging subsequent interactive input.
-	seq := p.ManualInputSequence()
-	maxBytes.Store(4)
-	mu.Lock()
-	afterWriteHook = func() {
-		p.RecordExternalInput()
-		mu.Lock()
-		afterWriteHook = nil
-		mu.Unlock()
-	}
-	mu.Unlock()
-	genDone := make(chan error, 1)
-	if err := p.writer.enqueue([]byte("abcdefgh"), genDone, func() bool { return p.ManualInputSequence() == seq }); err != nil {
-		t.Fatalf("enqueue general guarded: %v", err)
-	}
-	select {
-	case err := <-genDone:
-		if !errors.Is(err, ErrPTYInputPartialAborted) {
-			t.Fatalf("general partial abort = %v, want ErrPTYInputPartialAborted", err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("general guarded input wedged after manualInputSeq advance")
-	}
-	afterGenDone := make(chan error, 1)
-	if err := p.writer.enqueue([]byte("ok"), afterGenDone, nil); err != nil {
-		t.Fatalf("enqueue post-abort input: %v", err)
-	}
-	select {
-	case err := <-afterGenDone:
-		if err != nil {
-			t.Fatalf("post-abort input failed: %v", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("post-abort input blocked")
-	}
-	mu.Lock()
-	got3 := captured.String()
-	captured.Reset()
-	mu.Unlock()
-	if got3 != "abcdok" {
-		t.Fatalf("general partial + follow-up = %q, want %q", got3, "abcdok")
-	}
-
-	// Case 4 (中1 / P1-B handoff detection): distinguish all 4 states of
-	// HasPartialGuardedInput():
-	//   (4a) unstarted body + linked CR -> false (must NOT block handoff!)
-	//   (4b) zero-progress (0, nil) -> false
-	//   (4c) partially written body (started=true) -> true
-	//   (4d) body finished, trailing CR alone (afterBody=true, no body left) -> true
-	_, files4, err := sup.PauseHandoff()
+	// Case 3: handoff excludes unstarted guarded segments (0 raw bytes, in
+	// excluded, ErrPTYInputStale) while carrying already-started remainder bytes.
+	_, files3, err := sup.PauseHandoff()
 	if err != nil {
-		t.Fatalf("PauseHandoff 4: %v", err)
+		t.Fatalf("PauseHandoff 3: %v", err)
 	}
-	for _, f := range files4 {
+	for _, f := range files3 {
 		if err := f.Close(); err != nil {
-			t.Fatalf("close handoff fd 4: %v", err)
+			t.Fatalf("close handoff fd 3: %v", err)
 		}
 	}
-	// (4a) unstarted body + linked trailing CR
-	unstartedDone, err := p.WriteMailChecked([]byte("unstarted-body\r"), func() bool { return true })
-	if err != nil {
-		t.Fatalf("WriteMailChecked 4a: %v", err)
-	}
-	if sup.HasPartialGuardedInput() {
-		t.Fatal("HasPartialGuardedInput() = true for unstarted body+CR, want false (中1)")
-	}
-	// (4b) zero-progress simulation (still started=false) -> still false
-	if sup.HasPartialGuardedInput() {
-		t.Fatal("HasPartialGuardedInput() = true for zero-progress body+CR, want false")
-	}
-	// (4c) mark body started=true -> true
-	p.writer.mu.Lock()
-	p.writer.segments[0].started = true
-	p.writer.mu.Unlock()
-	if !sup.HasPartialGuardedInput() {
-		t.Fatal("HasPartialGuardedInput() = false for started partial body, want true")
-	}
-	// Clear 4a..4c and test (4d) trailing CR alone (afterBody=true, body already gone) -> true
-	p.writer.mu.Lock()
-	p.writer.segments = nil
-	p.writer.queued = 0
-	p.writer.mu.Unlock()
-	_ = unstartedDone
-
-	partialDone := make(chan error, 1)
+	startedDone := make(chan error, 1)
 	p.writer.mu.Lock()
 	p.writer.segments = append(p.writer.segments, ptySegment{
-		data:      []byte("\r"),
-		done:      partialDone,
-		valid:     func() bool { return true },
-		mailGroup: 99,
-		afterBody: true,
+		data:    []byte("tail\r"),
+		done:    startedDone,
+		valid:   func() bool { return true },
+		started: true,
 	})
-	p.writer.queued++
+	p.writer.queued += 5
 	p.writer.mu.Unlock()
 
-	if !sup.HasPartialGuardedInput() {
-		t.Fatal("HasPartialGuardedInput() = false, want true for queued trailing CR alone")
+	unstartedDone, err := p.WriteMailChecked([]byte("unstarted\r"), func() bool { return true })
+	if err != nil {
+		t.Fatalf("WriteMailChecked 3: %v", err)
 	}
+
 	pending, carried, excluded := sup.PendingInputsForHandoff()
-	if len(pending[1]) != 0 || len(carried) != 0 || !excluded[partialDone] {
-		t.Fatalf("partial guarded CR classification wrong: pending=%q carried=%d excluded=%v", pending[1], len(carried), excluded[partialDone])
+	if string(pending[1]) != "tail\r" || !carried[startedDone] || carried[unstartedDone] || !excluded[unstartedDone] {
+		t.Fatalf("handoff classification wrong: pending=%q carriedStarted=%v carriedUnstarted=%v excludedUnstarted=%v",
+			pending[1], carried[startedDone], carried[unstartedDone], excluded[unstartedDone])
 	}
 	taken := sup.TakePendingInputs()
-	if len(taken[1]) != 0 {
-		t.Fatalf("partial guarded CR leaked into TakePendingInputs: taken=%q", taken[1])
+	if string(taken[1]) != "tail\r" {
+		t.Fatalf("TakePendingInputs = %q, want %q", taken[1], "tail\r")
 	}
 	select {
-	case err := <-partialDone:
-		if !errors.Is(err, ErrPTYInputPartialAborted) {
-			t.Fatalf("handoff partial CR done = %v, want ErrPTYInputPartialAborted", err)
+	case err := <-startedDone:
+		if !errors.Is(err, ErrPTYInputTransferred) {
+			t.Fatalf("started remainder done = %v, want ErrPTYInputTransferred", err)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for partialDone abort")
+		t.Fatal("timed out waiting for startedDone")
+	}
+	select {
+	case err := <-unstartedDone:
+		if !errors.Is(err, ErrPTYInputStale) {
+			t.Fatalf("unstarted guarded done = %v, want ErrPTYInputStale", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for unstartedDone")
 	}
 }
