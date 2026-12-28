@@ -64,6 +64,7 @@ type agyPendingObservation struct {
 	episode     uint64
 	questionID  uint64
 	gen         uint64
+	anchorRev   uint64
 	visual      agyVisualPrompt
 	lines       []string
 	constraints []agyVisualConstraint
@@ -72,12 +73,14 @@ type agyPendingObservation struct {
 }
 
 type agyMailPaneState struct {
-	mu            sync.Mutex
-	cache         session.AgyQuestionCache
-	lastSessionID string
-	seenActiveKey string
-	seenEpisode   uint64
-	cancelledKey  string
+	mu                  sync.Mutex
+	cache               session.AgyQuestionCache
+	lastSessionID       string
+	seenActiveKey       string
+	seenActiveCreatedAt time.Time
+	seenActiveRev       uint64
+	seenEpisode         uint64
+	cancelledKey        string
 
 	// Lightweight memory-only mutex used by observeVisibleAgyAsk and
 	// noteAgyAskCleared so the app loop never blocks on slow st.mu
@@ -94,6 +97,7 @@ type agyMailPaneState struct {
 	recRecordedSess      string
 	recRecordedRev       uint64
 	recRecordedVisual    agyVisualPrompt
+	recRecordedCreatedAt time.Time
 	// Live-FD-confirmed session/frame guard decoupled from seenActiveKey so
 	// an unrecorded or aborted A observation still blocks same-frame B reuse
 	// without granting mail release authority (R22 P1③).
@@ -660,21 +664,82 @@ func (st *agyMailPaneState) recordEpisodeObsLocked(episode uint64, rev uint64, v
 	st.episodeObs[ins] = entry
 }
 
+// agyHasBoundaryBetweenLocked reports whether st.episodeObs contains a
+// recorded-A rev or an observation incompatible with check strictly between
+// revA and revB within episode (R29 P2 / P1-1 / P1-3).
+func (st *agyMailPaneState) agyHasBoundaryBetweenLocked(episode, revA, revB uint64, check func(agyVisualPrompt) bool) bool {
+	if episode == 0 || revA == revB {
+		return false
+	}
+	lo, hi := revA, revB
+	if lo > hi {
+		lo, hi = hi, lo
+	}
+	hasRec := st.recRecordedEpisode == episode && st.recRecordedSess != ""
+	for _, o := range st.episodeObs {
+		if o.episode != episode || o.rev <= lo || o.rev >= hi {
+			continue
+		}
+		if hasRec && o.rev == st.recRecordedRev {
+			return true
+		}
+		if check != nil && !check(o.visual) {
+			return true
+		}
+	}
+	return false
+}
+
 // observeRecordedCompatLocked handles a new-rev observation that is compatible
 // with recorded A: it never starts B's recording worker on its own, but if an
-// already-pending distinct question B exists and is compatible with vis, it
-// merges vis (constraints + earliest timestamp) into B's pending/questionState
-// before recording into episodeObs (R27 P1-1 / P1-2).
+// already-pending distinct question B exists, is compatible with vis, and has
+// no incompatible boundary between rev and B's anchorRev, it merges vis
+// (constraints + earliest timestamp) into B's pending/questionState before
+// recording into episodeObs (R27 P1-1,P1-2 / R29 P2).
 func (st *agyMailPaneState) observeRecordedCompatLocked(episode uint64, rev uint64, vis agyVisualPrompt, lines []string, obsAt time.Time) {
 	if st.pending.episode == episode && st.pending.visual.valid() &&
 		!st.pending.compatibleWith(st.recRecordedVisual) &&
-		st.pending.compatibleWith(vis) {
-		st.mergePendingObservation(episode, vis, lines, obsAt)
+		st.pending.compatibleWith(vis) &&
+		!(rev != 0 && st.pending.anchorRev != 0 && st.agyHasBoundaryBetweenLocked(episode, rev, st.pending.anchorRev, st.pending.compatibleWith)) {
+		st.mergePendingObservation(episode, rev, vis, lines, obsAt)
 		if !st.screenAskSessFirstAt.IsZero() && !st.pending.firstAt.IsZero() && st.pending.firstAt.Before(st.screenAskSessFirstAt) {
 			st.screenAskSessFirstAt = st.pending.firstAt
 		}
 	}
 	st.recordEpisodeObsLocked(episode, rev, vis, lines, obsAt)
+}
+
+// canRevokeRecordedLocked reports whether a late-arriving earlier capture
+// (capturedAt < recRecordedCreatedAt) at or before recRecordedRev contradicts
+// the recorded step's timestamp barrier without crossing an incompatible
+// boundary or a different recorded session (R29 P1-3).
+func (st *agyMailPaneState) canRevokeRecordedLocked(episode uint64, capturedRev uint64, capturedSess string, snapVisual agyVisualPrompt, capturedAt time.Time) bool {
+	if episode == 0 || capturedAt.IsZero() ||
+		st.recRecordedEpisode != episode || st.recRecordedSess == "" ||
+		st.recRecordedCreatedAt.IsZero() || !capturedAt.Before(st.recRecordedCreatedAt) {
+		return false
+	}
+	if capturedRev == st.recRecordedRev {
+		return true
+	}
+	if capturedRev > st.recRecordedRev {
+		return false
+	}
+	if capturedSess != "" && capturedSess != st.recRecordedSess {
+		return false
+	}
+	if !snapVisual.valid() {
+		// Footer-only older rev: allow revocation only when the episode has
+		// not switched to a different session (avoid revoking B using A's footer).
+		if !st.screenAskSessFirstAt.IsZero() {
+			return false
+		}
+	} else if !agyVisualCompatible(st.recRecordedVisual, snapVisual) {
+		return false
+	}
+	return !st.agyHasBoundaryBetweenLocked(episode, capturedRev, st.recRecordedRev, func(v agyVisualPrompt) bool {
+		return agyVisualCompatible(st.recRecordedVisual, v)
+	})
 }
 
 func (st *agyMailPaneState) mergeConstraintIntoPendingLocked(vis agyVisualPrompt, lines []string, obsAt time.Time) bool {
@@ -718,35 +783,51 @@ func (st *agyMailPaneState) mergeConstraintIntoPendingLocked(vis agyVisualPrompt
 
 // mergePendingObservation retains a bounded antichain of non-subsumed visual
 // constraints scoped to a monotonic questionID:
-//   - new episode or clearly distinct question (!compatibleWith) allocates a
+//   - a late past observation separated from st.pending.anchorRev by an
+//     incompatible boundary (rev < anchorRev && boundary) is ignored here so
+//     pre-boundary timestamps/constraints never leak into the newer question
+//     (R29 P2);
+//   - new episode, incompatible visual, or forward boundary allocates a
 //     brand-new questionID without mutating any prior questionID's gen (R22 P2①),
-//     and carries over any contiguous compatible trailing observations from
-//     st.episodeObs (stopping at recorded A's rev, a distinct live-observed rev,
-//     or any incompatible observation) so non-transitive 3-screen transitions
-//     preserve t1's earliest timestamp and candidate constraints (R26 P1);
-//   - compatible non-subsumed constraints/overflow bump this questionID's gen
-//     and sync into st.questionStates (which survives noteAgyAskCleared, R22 P1②).
-func (st *agyMailPaneState) mergePendingObservation(episode uint64, vis agyVisualPrompt, lines []string, obsAt time.Time) {
+//     and carries over contiguous compatible observations anchored at rev
+//     (skipping future o.rev > rev when scanning backward so pre-registered
+//     future revs never hide r3, and also merging any contiguous compatible
+//     future revs without relaxing firstAt, R26 P1 / R29 P1-2);
+//   - compatible non-subsumed constraints/overflow or earlier firstAt bump
+//     this questionID's gen and sync into st.questionStates (which survives
+//     noteAgyAskCleared, R22 P1② / R27 P1-2).
+func (st *agyMailPaneState) mergePendingObservation(episode uint64, rev uint64, vis agyVisualPrompt, lines []string, obsAt time.Time) {
 	if episode == 0 || !vis.valid() || len(lines) == 0 {
 		return
 	}
-	if st.pending.episode != episode || !st.pending.visual.valid() || !st.pending.compatibleWith(vis) {
+	samePending := st.pending.episode == episode && st.pending.visual.valid()
+	if samePending && rev != 0 && st.pending.anchorRev != 0 && rev < st.pending.anchorRev &&
+		st.agyHasBoundaryBetweenLocked(episode, rev, st.pending.anchorRev, st.pending.compatibleWith) {
+		return
+	}
+	forwardBoundary := samePending && rev != 0 && st.pending.anchorRev != 0 && rev > st.pending.anchorRev &&
+		st.agyHasBoundaryBetweenLocked(episode, st.pending.anchorRev, rev, st.pending.compatibleWith)
+	if !samePending || !st.pending.compatibleWith(vis) || forwardBoundary {
 		st.questionSeq++
 		st.pending = agyPendingObservation{
 			episode:     episode,
 			questionID:  st.questionSeq,
 			gen:         1,
+			anchorRev:   rev,
 			visual:      vis,
 			lines:       lines,
 			constraints: []agyVisualConstraint{{visual: vis, lines: lines}},
 			overflowed:  st.episodeObsOverflow,
 			firstAt:     obsAt,
 		}
-		var carry []agyEpisodeObs
+		var carryBack []agyEpisodeObs
 		for i := len(st.episodeObs) - 1; i >= 0; i-- {
 			o := st.episodeObs[i]
 			if o.episode != episode {
 				break
+			}
+			if rev != 0 && o.rev > rev {
+				continue
 			}
 			if st.recRecordedEpisode == episode && st.recRecordedSess != "" && o.rev == st.recRecordedRev {
 				break
@@ -757,13 +838,34 @@ func (st *agyMailPaneState) mergePendingObservation(episode uint64, vis agyVisua
 			if !agyVisualCompatible(o.visual, vis) {
 				break
 			}
-			carry = append(carry, o)
+			carryBack = append(carryBack, o)
 		}
-		for i := len(carry) - 1; i >= 0; i-- {
-			st.mergeConstraintIntoPendingLocked(carry[i].visual, carry[i].lines, carry[i].observedAt)
+		for i := len(carryBack) - 1; i >= 0; i-- {
+			st.mergeConstraintIntoPendingLocked(carryBack[i].visual, carryBack[i].lines, carryBack[i].observedAt)
+		}
+		if rev != 0 {
+			for i := 0; i < len(st.episodeObs); i++ {
+				o := st.episodeObs[i]
+				if o.episode != episode || o.rev <= rev {
+					continue
+				}
+				if st.recRecordedEpisode == episode && st.recRecordedSess != "" && o.rev == st.recRecordedRev {
+					break
+				}
+				if st.recObservedEpisode == episode && st.recObservedSess != "" && o.rev == st.recObservedRev && agyVisualIsDistinct(st.recObservedVisual, vis) {
+					break
+				}
+				if !agyVisualCompatible(o.visual, vis) {
+					break
+				}
+				st.mergeConstraintIntoPendingLocked(o.visual, o.lines, o.observedAt)
+			}
 		}
 		st.syncQuestionStateLocked()
 		return
+	}
+	if rev > st.pending.anchorRev {
+		st.pending.anchorRev = rev
 	}
 	changed := st.mergeConstraintIntoPendingLocked(vis, lines, obsAt)
 	if st.episodeObsOverflow && !st.pending.overflowed {
@@ -1623,13 +1725,42 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 		st.episodeObs = nil
 		st.episodeObsOverflow = false
 		episode = st.screenAskEpisode
-		st.mergePendingObservation(episode, snapVisual, snap, capturedAt)
+		st.mergePendingObservation(episode, capturedRev, snapVisual, snap, capturedAt)
 		st.recordEpisodeObsLocked(episode, capturedRev, snapVisual, snap, capturedAt)
 		firstAt = st.screenAskFirstAt
 	} else {
 		episode = st.screenAskEpisode
 		sameEpisodeRecorded := st.recRecordedEpisode == episode && st.recRecordedSess != ""
 		if sameEpisodeRecorded {
+			// If an earlier capture (capturedAt < recRecordedCreatedAt) arrives
+			// AFTER the step was already committed, revoke the stale
+			// seenActiveKey under strict one-way lock order (st.mu -> st.recMu)
+			// while keeping recRecordedSess/Rev/Visual intact (R29 P1-3).
+			if st.canRevokeRecordedLocked(episode, capturedRev, capturedSess, snapVisual, capturedAt) {
+				st.recMu.Unlock()
+				st.mu.Lock()
+				st.recMu.Lock()
+				if st.screenAskEpisode == episode &&
+					st.seenEpisode == episode && st.seenActiveKey != "" &&
+					(st.seenActiveRev == 0 || capturedRev <= st.seenActiveRev) &&
+					!st.seenActiveCreatedAt.IsZero() && capturedAt.Before(st.seenActiveCreatedAt) &&
+					st.canRevokeRecordedLocked(episode, capturedRev, capturedSess, snapVisual, capturedAt) {
+					if st.cancelledKey == st.seenActiveKey {
+						st.cancelledKey = ""
+					}
+					st.seenActiveKey = ""
+					st.seenActiveCreatedAt = time.Time{}
+					st.seenActiveRev = 0
+					st.recRecordedCreatedAt = time.Time{}
+					st.screenAskFirstAt = agyMinNonZeroTime(st.screenAskFirstAt, capturedAt)
+					if !st.screenAskSessFirstAt.IsZero() {
+						st.screenAskSessFirstAt = agyMinNonZeroTime(st.screenAskSessFirstAt, capturedAt)
+					}
+				}
+				st.recMu.Unlock()
+				st.mu.Unlock()
+				return
+			}
 			// Already recorded for this exact (episode, session): never mutate
 			// recRecordedRev/recRecordedVisual, but pin the first observation
 			// time and strongest source lines of any genuinely distinct
@@ -1640,7 +1771,7 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			if capturedSess == "" || st.recRecordedSess == capturedSess {
 				if capturedRev != st.recRecordedRev {
 					if agyVisualIsDistinct(st.recRecordedVisual, snapVisual) {
-						st.mergePendingObservation(episode, snapVisual, snap, capturedAt)
+						st.mergePendingObservation(episode, capturedRev, snapVisual, snap, capturedAt)
 						if !st.screenAskSessFirstAt.IsZero() && !st.pending.firstAt.IsZero() && st.pending.firstAt.Before(st.screenAskSessFirstAt) {
 							st.screenAskSessFirstAt = st.pending.firstAt
 						}
@@ -1665,7 +1796,7 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 				st.recMu.Unlock()
 				return
 			}
-			st.mergePendingObservation(episode, snapVisual, snap, capturedAt)
+			st.mergePendingObservation(episode, capturedRev, snapVisual, snap, capturedAt)
 			if st.screenAskSess != capturedSess || st.screenAskSessFirstAt.IsZero() {
 				st.screenAskSess = capturedSess
 				if st.pending.episode == episode && st.pending.visual.valid() && !st.pending.firstAt.IsZero() {
@@ -1690,7 +1821,22 @@ func (s *Server) observeVisibleAgyAsk(pid int, pane *runtime.Pane, lines []strin
 			if !capturedAt.IsZero() && (st.screenAskFirstAt.IsZero() || capturedAt.Before(st.screenAskFirstAt)) {
 				st.screenAskFirstAt = capturedAt
 			}
-			st.mergePendingObservation(episode, snapVisual, snap, capturedAt)
+			if !snapVisual.valid() && !capturedAt.IsZero() &&
+				st.pending.episode == episode && st.pending.questionID != 0 {
+				// Late-arriving options-less ask frame (e.g. footer-only) in the
+				// same session shortens the active question's firstAt & bumps gen
+				// without overwriting queued matchable snapshots (R29 P1-1).
+				otherSession := st.hasPriorOtherSessionLocked(episode, capturedSess) ||
+					(st.recObservedEpisode == episode && st.recObservedSess != "" && st.screenAskSess != "" && st.recObservedSess != st.screenAskSess)
+				bounded := capturedRev != 0 && st.pending.anchorRev != 0 && capturedRev < st.pending.anchorRev &&
+					st.agyHasBoundaryBetweenLocked(episode, capturedRev, st.pending.anchorRev, st.pending.compatibleWith)
+				if !otherSession && !bounded && (st.pending.firstAt.IsZero() || capturedAt.Before(st.pending.firstAt)) {
+					st.pending.firstAt = capturedAt
+					st.pending.gen++
+					st.syncQuestionStateLocked()
+				}
+			}
+			st.mergePendingObservation(episode, capturedRev, snapVisual, snap, capturedAt)
 			st.recordEpisodeObsLocked(episode, capturedRev, snapVisual, snap, capturedAt)
 			firstAt = st.screenAskFirstAt
 		}
@@ -2265,7 +2411,7 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 			if st.screenAskActive && st.screenAskEpisode == episode &&
 				st.recRecordedEpisode == episode && st.recRecordedSess != "" && st.recRecordedSess != sessionID &&
 				capturedRev != st.recRecordedRev && agyVisualIsDistinct(st.recRecordedVisual, curStrongVisual) {
-				st.mergePendingObservation(episode, curStrongVisual, curStrongLines, obs)
+				st.mergePendingObservation(episode, capturedRev, curStrongVisual, curStrongLines, obs)
 			}
 			st.recMu.Unlock()
 		}
@@ -2429,6 +2575,7 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 			st.recRecordedSess = sessionID
 			st.recRecordedRev = capturedRev
 			st.recRecordedVisual = curStrongVisual
+			st.recRecordedCreatedAt = questions[0].CreatedAt
 			st.recObservedEpisode = episode
 			st.recObservedSess = sessionID
 			st.recObservedRev = capturedRev
@@ -2448,7 +2595,7 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 						if obs.IsZero() {
 							obs = st.recPendingFirstAt
 						}
-						st.mergePendingObservation(episode, queuedStrong, queuedStrongLines, obs)
+						st.mergePendingObservation(episode, st.recPendingRev, queuedStrong, queuedStrongLines, obs)
 					} else {
 						st.pending = agyPendingObservation{}
 					}
@@ -2470,10 +2617,14 @@ func (s *Server) recordVisibleAgyAskFromLines(pid int, pane *runtime.Pane, snapL
 	if st.lastSessionID != sessionID {
 		st.lastSessionID = sessionID
 		st.seenActiveKey = ""
+		st.seenActiveCreatedAt = time.Time{}
+		st.seenActiveRev = 0
 		st.seenEpisode = 0
 		st.cancelledKey = ""
 	}
 	st.seenActiveKey = key
+	st.seenActiveCreatedAt = questions[0].CreatedAt
+	st.seenActiveRev = capturedRev
 	st.seenEpisode = episode
 	st.cancelledKey = ""
 }
@@ -2563,6 +2714,8 @@ func (s *Server) agyAskBlockingDeliveryBound(pid int, pane *runtime.Pane, expect
 	if st.lastSessionID != sessionID {
 		st.lastSessionID = sessionID
 		st.seenActiveKey = ""
+		st.seenActiveCreatedAt = time.Time{}
+		st.seenActiveRev = 0
 		st.seenEpisode = 0
 		st.cancelledKey = ""
 	}
@@ -2582,6 +2735,8 @@ func (s *Server) agyAskBlockingDeliveryBound(pid int, pane *runtime.Pane, expect
 		}
 	} else {
 		st.seenActiveKey = ""
+		st.seenActiveCreatedAt = time.Time{}
+		st.seenActiveRev = 0
 		st.seenEpisode = 0
 		st.cancelledKey = ""
 		blocked = false
