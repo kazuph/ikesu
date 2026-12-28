@@ -261,6 +261,7 @@ type Server struct {
 	agyVerifyBeforeLockHook       func()
 	agyRecordFDHook               func()
 	agyRecordAfterFDHook          func()
+	agyRecordBeforeReadHook       func()
 	agyPollTranscriptHook         func()
 	agyAfterReadPromptHook        func()
 	mailDeliverBeforeCheck        func(context.Context, mailWrite) error
@@ -1540,7 +1541,7 @@ func (s *Server) attach(conn net.Conn) {
 			})
 		case "decision_answer":
 			tries := 0
-			answer := func() (unread screenTranscriptRefresh) {
+			answer := func(agyVerify *agyAcceptVerification) (unread screenTranscriptRefresh) {
 				s.app.Do(func() {
 					if m.DecisionAnswer == nil {
 						c.post(clientMsg{Type: "error", Reason: "decision_answer missing"})
@@ -1552,7 +1553,7 @@ func (s *Server) attach(conn net.Conn) {
 					if _, start, err := guard.ApprovalProcess(peer.PID); peerStart != "" && start == peerStart && err == nil && latency.PeerIdentityOf(conn) == peer {
 						req.PeerPID, req.PeerStart = peer.PID, peerStart
 					}
-					resp := s.decisionRequestFromDisplay(req, c)
+					resp := s.decisionRequestWithVerify(req, c, agyVerify)
 					tries++
 					if unread = s.unreadScreenTranscript(req, resp); unread.pid != 0 && tries < claudeTranscriptTries {
 						return
@@ -1565,7 +1566,7 @@ func (s *Server) attach(conn net.Conn) {
 				})
 				return unread
 			}
-			if unread := answer(); unread.pid != 0 {
+			if unread := answer(nil); unread.pid != 0 {
 				// Reading may take seconds; this client's keys must not wait.
 				go s.answerAfterReading(unread, answer)
 			}

@@ -255,10 +255,14 @@ func (s *Server) completeBriefList(req *api.Request, store *dispatch.Store, ds [
 }
 
 func (s *Server) decisionRequest(req *api.Request) api.Response {
-	return s.decisionRequestFromDisplay(req, nil)
+	return s.decisionRequestWithVerify(req, nil, nil)
 }
 
 func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientConn) api.Response {
+	return s.decisionRequestWithVerify(req, display, nil)
+}
+
+func (s *Server) decisionRequestWithVerify(req *api.Request, display *clientConn, agyVerify *agyAcceptVerification) api.Response {
 	s.initDecisionHub()
 	store, err := s.db()
 	if err != nil {
@@ -406,7 +410,7 @@ func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientCon
 			}
 			lateText, err = lateCodexAnswerText(before, answer)
 		} else {
-			watch, pid, err = s.validateScreenAnswer(before, p)
+			watch, pid, err = s.validateScreenAnswer(before, p, agyVerify)
 			if err == nil && watch == nil && pid != 0 {
 				d, e := s.queueCodexAnswer(pid, before, &p)
 				if e != nil {

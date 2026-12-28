@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -6095,6 +6096,175 @@ func TestAgyBoundShrunkStartUpgradesSignatureOnFullHeaderRecovery(t *testing.T) 
 				if got := readTestInput(t, written); got != "" {
 					t.Fatalf("%s: old 2/2 decision leaked PTY bytes %q into 1/2 screen (R20 P2-2)", tc.name, got)
 				}
+			}
+		})
+	}
+}
+
+// Verifies R21 P2: an off-loop live transcript verification result is strictly
+// request-local and NEVER stored on the shared watch. When an initial answer
+// request is interrupted by pane_user_active (RecordKeyInput during
+// agyVerifyBeforeLockHook, leaving OutputRevision unchanged), a subsequent
+// answer request after UserActive expires MUST run a fresh live verification:
+//   - if the transcript advanced to a new same-wording step, the 2nd request
+//     returns ErrDecisionStale with DB pending, Answer==nil, !watch.resolved,
+//     and 0 PTY bytes;
+//   - if the step did not change, the 2nd request re-verifies and sends CR once.
+func TestAgyAcceptLiveVerifyNeverLeaksAcrossInterruptedRequest(t *testing.T) {
+	full1of3 := strings.Join([]string{
+		"Question",
+		"────────────────────────────────────────",
+		"Question 1/3: 最初の確認です",
+		"",
+		"  1. 案A",
+		"> 2. 案B",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · → Next · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+	shrunk1of3 := strings.Join([]string{
+		"最初の確認です",
+		"",
+		"  1. 案A",
+		"> 2. 案B",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · → Next · esc Skip",
+		"esc to cancel                         auto · Gemini Neon · high",
+	}, "\n")
+
+	for _, tc := range []struct {
+		name        string
+		advanceStep bool
+	}{
+		{name: "step_changed_after_user_active_rejected", advanceStep: true},
+		{name: "same_step_after_user_active_reverified_and_sends_CR", advanceStep: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			teststate.Lock(t)
+			home, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", home)
+			sess := "f0aaaaaa-1111-4aaa-8111-111111111101"
+			qs := []map[string]any{
+				{"question": "最初の確認です", "options": []string{"案A", "案B"}, "is_multi_select": false},
+				{"question": "2番目", "options": []string{"C", "D"}, "is_multi_select": false},
+				{"question": "3番目", "options": []string{"E", "F"}, "is_multi_select": false},
+			}
+			writeServerAgyTranscript(t, home, sess, []string{
+				agyTranscriptAskJSON(t, 190, qs),
+			})
+
+			s, p, written := screenAgyTerminalWithPresence(t, 120, 14, home, sess)
+			s.app.Do(func() {
+				s.app.SetReported(1, "agy", "blocked")
+				s.app.RecordSession(1, tui.AgentRecord{Agent: "agy", Kind: "id", Value: sess, Source: "observed:file"})
+			})
+			paintScreen(p, full1of3)
+			p.ReplayHistory("")
+
+			store, err := s.db()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var dec api.Decision
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				scanScreen(s)
+				all, err := store.Decisions("pending")
+				if err != nil {
+					t.Fatal(err)
+				}
+				var agyID string
+				s.app.Do(func() {
+					if w := s.screenPrompts.watches[1]; w != nil {
+						agyID = w.agyIdentity
+					}
+				})
+				if len(all) == 1 && agyID != "" {
+					dec = all[0]
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if dec.DecisionID == "" {
+				t.Fatalf("%s: timed out creating bound 1/3 decision", tc.name)
+			}
+
+			// Clip ONLY the header (alt-screen, no history).
+			p.WithEmu(func(e *vt.Emulator) {
+				_, _ = e.Write([]byte("\x1b[?1049h\x1b[2J\x1b[H" + strings.ReplaceAll(shrunk1of3, "\n", "\r\n")))
+			})
+			p.ReplayHistory("")
+
+			// Inject external input (no PTY output -> OutputRevision unchanged)
+			// during the 1st request's live verification, and count live verify calls.
+			var verifyCalls atomic.Int32
+			var injectOnce sync.Once
+			s.agyVerifyBeforeLockHook = func() {
+				verifyCalls.Add(1)
+				injectOnce.Do(func() {
+					p.RecordKeyInput()
+				})
+			}
+
+			resp1 := answerScreen(s, dec, "2", nil)
+			if resp1.Err == nil || resp1.Err.Code != "pane_user_active" {
+				t.Fatalf("%s: expected 1st answer to abort with pane_user_active, got %+v (R21 P2)", tc.name, resp1.Err)
+			}
+			if verifyCalls.Load() < 1 {
+				t.Fatalf("%s: expected 1st answer to run live verify at least once", tc.name)
+			}
+
+			if tc.advanceStep {
+				// Advance transcript to a new same-wording step 191 without touching the screen.
+				writeServerAgyTranscript(t, home, sess, []string{
+					agyTranscriptAskJSON(t, 190, qs),
+					`{"step_index":190,"source":"USER","type":"GENERIC","status":"DONE","content":"cancelled"}`,
+					agyTranscriptAskJSON(t, 191, qs),
+				})
+			}
+
+			// Wait for UserActive to expire WITHOUT running a normal scanScreen.
+			waitPromptCondition(t, func() bool { return !p.UserActive() })
+			callsBeforeSecond := verifyCalls.Load()
+
+			resp2 := answerScreen(s, dec, "2", nil)
+			if verifyCalls.Load() <= callsBeforeSecond {
+				t.Fatalf("%s: 2nd answer reused stale verification without running fresh live verify (R21 P2)", tc.name)
+			}
+
+			if tc.advanceStep {
+				if resp2.Err == nil || resp2.Err.Code != api.ErrDecisionStale {
+					t.Fatalf("%s: 2nd answer unexpectedly succeeded against new step 191: %+v (R21 P2)", tc.name, resp2.Err)
+				}
+				after, err := store.Decision(dec.DecisionID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if after.Status != "pending" || after.Answer != nil {
+					t.Fatalf("%s: DB mutated on stale 2nd answer (R21 P2): status=%q answer=%+v", tc.name, after.Status, after.Answer)
+				}
+				var resolved bool
+				s.app.Do(func() {
+					if w := s.screenPrompts.watches[1]; w != nil {
+						resolved = w.resolved
+					}
+				})
+				if resolved {
+					t.Fatalf("%s: watch marked resolved on stale 2nd answer (R21 P2)", tc.name)
+				}
+				if got := readTestInput(t, written); got != "" {
+					t.Fatalf("%s: stale 2nd answer leaked PTY bytes %q (R21 P2)", tc.name, got)
+				}
+			} else {
+				if resp2.Err != nil {
+					t.Fatalf("%s: 2nd answer failed when step was unchanged: %+v (R21 P2)", tc.name, resp2.Err)
+				}
+				waitPromptCondition(t, func() bool { return readTestInput(t, written) == "\r" })
 			}
 		})
 	}

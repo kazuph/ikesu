@@ -252,10 +252,10 @@ func (s *Server) dispatchContext(ctx context.Context, req *api.Request) (respons
 	if strings.HasPrefix(req.Method, "decision.") {
 		var resp api.Response
 		var delivery <-chan error
-		request := func() (unread screenTranscriptRefresh) {
+		request := func(agyVerify *agyAcceptVerification) (unread screenTranscriptRefresh) {
 			resp = api.Response{} // a stopped server gives no answer, also after a first try
 			s.app.DoContext(ctx, func() {
-				resp = s.decisionRequest(req)
+				resp = s.decisionRequestWithVerify(req, nil, agyVerify)
 				unread = s.unreadScreenTranscript(req, resp)
 				if req.Method == api.MethodDecisionAnswer && resp.Err == nil {
 					var p api.DecisionAnswerParams
@@ -270,7 +270,7 @@ func (s *Server) dispatchContext(ctx context.Context, req *api.Request) (respons
 			})
 			return unread
 		}
-		s.answerAfterReading(request(), request)
+		s.answerAfterReading(request(nil), request)
 		if delivery != nil {
 			select {
 			case err := <-delivery:

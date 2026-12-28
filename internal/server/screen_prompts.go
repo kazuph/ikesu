@@ -57,10 +57,6 @@ type screenPromptWatch struct {
 	claudeSessionStart  time.Time
 	claudeSessionGroup  int
 	agyIdentity         string
-	agyAcceptVerifyKey  string
-	agyAcceptVerifyRev  uint64
-	agyAcceptVerifyID   string
-	agyAcceptVerifyOK   bool
 	displayParams       *api.DecisionCreateParams
 	decisionID          string
 	prompt              *screenprompt.Prompt
