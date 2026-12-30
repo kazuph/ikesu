@@ -210,7 +210,7 @@ func (s *Server) startScreenAnswer(pid int, w *screenPromptWatch, answer api.Dec
 	signature := w.signature
 	recorded := w.transcriptID != "" || w.retyping
 	w.keysSent.Store(false)
-	w.editingText = (prompt.Params.MultiSelect || prompt.CodexQuestion || prompt.AgyQuestion || prompt.Params.Origin != nil && prompt.Params.Origin.Tool != "") && answer.Text != nil
+	w.editingText = answer.Text != nil
 	go func() {
 		err := s.deliverScreenAnswer(pid, signature, prompt, answer, recorded)
 		w.keysSent.Store(err == nil)
@@ -327,6 +327,11 @@ func (s *Server) screenInputOnce(pid int, signature, data string, verify bool, n
 				return
 			}
 		}
+		if !verify && check != nil {
+			if err = check(s.readScreenPrompt(pid)); err != nil {
+				return
+			}
+		}
 		if paste {
 			if pane.BracketedPasteMode() {
 				data = "\x1b[200~" + data + "\x1b[201~"
@@ -338,6 +343,9 @@ func (s *Server) screenInputOnce(pid int, signature, data string, verify bool, n
 		watch := s.screenPrompts.watches[pid]
 		sequence := watch.answerInputSequence
 		_, err = pane.WriteScreenPrompt([]byte(data), &sequence, watch.permissionDeadline)
+		if err == nil && watch.prompt.CodexQuestion && data == "\r" {
+			watch.keysSent.Store(true) // submits the notes; the delivery only waits after it
+		}
 	})
 	return unread, err
 }
@@ -482,7 +490,13 @@ func (s *Server) deliverScreenAnswer(pid int, signature string, prompt *screenpr
 			return nil
 		}
 		for index, data := range []string{prompt.TextID, *answer.Text, "\r"} {
-			if err := s.screenInput(pid, signature, data, recorded && index == 0, nil); err != nil {
+			var err error
+			if index == 0 {
+				err = s.screenInput(pid, signature, data, recorded, nil)
+			} else {
+				err = s.screenInputCheckedPaste(pid, signature, data, false, nil, nil, false, nil, func(current *screenprompt.Prompt) error { return stillAsks(prompt, current) })
+			}
+			if err != nil {
 				return err
 			}
 			if index < 2 {
@@ -575,6 +589,15 @@ func (s *Server) deliverScreenAnswer(pid int, signature string, prompt *screenpr
 		}
 		return nil
 	})
+}
+
+// stillAsks reports an error unless current is the question of prompt. While
+// its free input is edited, how much of the question fits on screen changes.
+func stillAsks(prompt, current *screenprompt.Prompt) error {
+	if current == nil || current.Signature() != prompt.Signature() && !sameClaudeAsk(current, prompt) && !sameClaudeAsk(prompt, current) {
+		return fmt.Errorf("question changed while its free input was typed")
+	}
+	return nil
 }
 
 // inputOnRow sends data only while the cursor is on row; the cursor is checked

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
+	"github.com/kazuph/ikesu/internal/screenprompt"
 	"github.com/kazuph/ikesu/internal/teststate"
 )
 
@@ -281,5 +282,88 @@ func TestClosedConfirmationStillRefusesAnUnknownOption(t *testing.T) {
 	s.app.Do(func() { s.cancelScreenPrompt(s.screenPrompts.watches[1]) })
 	if r := answerScreen(s, d, "no such option", nil); r.Err == nil {
 		t.Fatal("unknown option accepted")
+	}
+}
+
+func TestRetypedAnswerIsNotLeftToTheNextServer(t *testing.T) {
+	teststate.Lock(t)
+	f := newReview2Fixture(t)
+	d := f.asked(t)
+	f.pane.RecordExternalInput()
+	if r := answerScreen(f.s, d, "1", nil); r.Err != nil {
+		t.Fatal(r.Err)
+	}
+	f.s.app.Do(func() {
+		// The last key is accepted, its callback has not run yet.
+		f.s.screenPrompts.retrying[d.DecisionID].w.keysSent.Store(true)
+		f.s.stopDecisions()
+	})
+	if got := mailedAnswers(t, f.s); len(got) != 0 {
+		t.Fatalf("mail %q", got)
+	}
+}
+
+// The question goes away after its free input was opened: neither the text nor
+// Enter may reach what the screen shows then.
+func TestFreeInputStopsWhenTheQuestionChanges(t *testing.T) {
+	for _, after := range []string{"3", "3自由な回答"} {
+		t.Run(after, func(t *testing.T) {
+			teststate.Lock(t)
+			f := newReview2Fixture(t)
+			d := f.create(t, "")
+			text := "自由な回答"
+			done := make(chan api.Response, 1)
+			go func() { done <- answerScreen(f.s, d, "", &text) }()
+			waitPromptCondition(t, func() bool { return f.typed(t) == after })
+			paintScreen(f.pane, strings.ReplaceAll(f.picture, d.Title, "A completely different question?"))
+			if r := <-done; r.Err != nil {
+				t.Fatal(r.Err)
+			}
+			if got := f.typed(t); got != after {
+				t.Fatalf("typed %q into another question", got)
+			}
+		})
+	}
+}
+
+// A second answer replaces the first one while that still waits, so that the
+// first cannot lose the conversation it is bound to.
+func TestLaterAnswerReplacesAWaitingCodexAnswer(t *testing.T) {
+	s, pane, _, _ := codexRolloutTerminal(t)
+	d := screenRecord(t, s)
+	paintScreen(pane, "Working (esc to interrupt)")
+	for _, id := range []string{d.Options[0].ID, d.Options[1].ID} { // no mail worker: both would wait
+		if r := answerScreen(s, d, id, nil); r.Err != nil {
+			t.Fatal(r.Err)
+		}
+	}
+	waiting, err := s.store.PendingForAgentCreationOrder("p1")
+	if err != nil || len(waiting) != 1 || !strings.HasSuffix(waiting[0].Body, d.Options[1].Label) {
+		t.Fatalf("waiting %+v %v", waiting, err)
+	}
+}
+
+// The real screen of an open free input, before and after text is typed into it.
+func TestOpenFreeInputIsStillItsQuestion(t *testing.T) {
+	for _, name := range []string{"claude-ask-tabs-writein-wide", "claude-ask-tabs-writein-narrow"} {
+		open := screenpromptLines(t, name)
+		typed := screenprompt.ParseWithTextID("claude", open, "")
+		if typed == nil || !typed.TextOpen {
+			t.Fatal(name, typed)
+		}
+		var before []string
+		for _, line := range open {
+			if i := strings.Index(line, typed.TextID+". "); i >= 0 {
+				line = strings.Repeat(" ", i) + typed.TextID + ". Type something else"
+			}
+			before = append(before, line)
+		}
+		closed := screenprompt.Parse("claude", before)
+		if closed == nil {
+			t.Fatal(name, before)
+		}
+		if err := stillAsks(closed, screenprompt.ParseWithTextID("claude", open, closed.TextID)); err != nil {
+			t.Error(name, err)
+		}
 	}
 }

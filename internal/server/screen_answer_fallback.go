@@ -445,7 +445,9 @@ func (s *Server) noteMailed(id string) {
 func (s *Server) mailUntypedAnswers() {
 	ids := map[string]int{}
 	for id, r := range s.screenPrompts.retrying {
-		ids[id] = r.pid
+		if !r.w.keysSent.Load() {
+			ids[id] = r.pid
+		}
 	}
 	for pid, w := range s.screenPrompts.answering {
 		if !w.keysSent.Load() {

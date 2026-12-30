@@ -128,7 +128,12 @@ func (s *Store) QueueAnswerMail(id string, p *api.DecisionAnswerParams, now time
 		}
 		d.Delivery.Status, d.Delivery.Reason = "failed", failure
 	}
-	// The decision shows the delivery of its latest message.
+	// The decision shows the delivery of its latest message. An earlier answer
+	// still waiting is replaced: only this link holds its conversation.
+	if err = s.execLocked(`UPDATE dispatches SET status='failed',completion='後の回答に置き換えました'
+ WHERE status='queued' AND id=(SELECT dispatch_id FROM codex_question_mail WHERE decision_id=?)`, id); err != nil {
+		return d, err
+	}
 	if err = s.execLocked(`INSERT INTO codex_question_mail(decision_id,session_id,dispatch_id) VALUES(?,'',?)
  ON CONFLICT(decision_id) DO UPDATE SET session_id='',dispatch_id=excluded.dispatch_id`, id, m.ID); err != nil {
 		return d, err
