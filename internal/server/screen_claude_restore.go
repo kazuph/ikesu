@@ -163,7 +163,7 @@ func (s *Server) claudeDecisionMatchesIdentity(pid int, decisionID, identity str
 		return false
 	}
 	d, err := s.store.Decision(decisionID)
-	if err != nil || d.Status != "pending" {
+	if err != nil || d.Status != "pending" && s.screenPrompts.retrying[decisionID] == nil {
 		return false
 	}
 	id, currentStart, ok := observedClaudeSession(pane)
@@ -245,6 +245,18 @@ func (s *Server) scanRestoredClaudeQuestions() {
 			delete(s.screenPrompts.claudeRestore, id)
 			continue
 		}
+		if s.screenPrompts.watches[pid] == nil {
+			since := s.screenPrompts.claudeRestoreGone[id]
+			gone := s.claudeQuestionGone(pid, &since, s.readScreenPrompt(pid))
+			if s.screenPrompts.claudeRestoreGone == nil {
+				s.screenPrompts.claudeRestoreGone = map[string]time.Time{}
+			}
+			s.screenPrompts.claudeRestoreGone[id] = since
+			if gone {
+				s.cancelScreenPrompt(&screenPromptWatch{decisionID: id})
+				continue
+			}
+		}
 		identity, err := s.store.ScreenQuestionIdentity(id)
 		if err == nil {
 			r := record{id: id, identity: identity, pid: pid, pane: pane, decision: d}
@@ -263,6 +275,11 @@ func (s *Server) scanRestoredClaudeQuestions() {
 				r.sessionID, r.processStart = sessionID, start
 			}
 			records = append(records, r)
+		}
+	}
+	for id := range s.screenPrompts.claudeRestoreGone {
+		if _, ok := s.screenPrompts.claudeRestore[id]; !ok {
+			delete(s.screenPrompts.claudeRestoreGone, id)
 		}
 	}
 	// Caches live as long as their decision is being restored. Only the one

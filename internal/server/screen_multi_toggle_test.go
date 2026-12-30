@@ -49,7 +49,7 @@ func (ts *toggleScreen) picture(base string) string {
 }
 
 // A free input already checked on screen would be submitted with the answer,
-// so an answer without text is refused and no key is sent.
+// so an answer without text is accepted but no key is sent.
 func TestScreenPromptSpaceToggleRefusesCheckedFreeInput(t *testing.T) {
 	teststate.Lock(t)
 	s, p, input := screenTerminal(t, "claude-multi-toggle", "claude")
@@ -59,14 +59,14 @@ func TestScreenPromptSpaceToggleRefusesCheckedFreeInput(t *testing.T) {
 	resp := s.dispatch(&api.Request{ID: "answer", Method: api.MethodDecisionAnswer, Params: api.MarshalParams(api.DecisionAnswerParams{
 		DecisionID: d.DecisionID, OptionIDs: []string{"1"},
 	})})
-	if resp.Err == nil {
-		t.Fatal("answer submitted with a checked free input")
+	if resp.Err != nil {
+		t.Fatal("answer refused", resp.Err)
 	}
 	if keys, _ := os.ReadFile(input); len(keys) != 0 {
 		t.Fatalf("keys sent: %q", keys)
 	}
-	if got, err := s.store.Decision(d.DecisionID); err != nil || got.Status != "pending" {
-		t.Fatalf("decision after refusal: %+v %v", got, err)
+	if got, err := s.store.Decision(d.DecisionID); err != nil || got.Status != "answered" {
+		t.Fatalf("decision after the answer: %+v %v", got, err)
 	}
 }
 

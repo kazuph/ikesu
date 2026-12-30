@@ -43,6 +43,7 @@ func (s *Server) initDecisionHub() {
 func (s *Server) stopDecisions() {
 	s.stopScreenPromptTimer()
 	s.decisions.close.Do(func() {
+		s.mailUntypedAnswers()
 		if s.decisions.stopped != nil {
 			close(s.decisions.stopped)
 		}
@@ -389,8 +390,14 @@ func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientCon
 			}
 		}
 		// Retries after a lost CLI response return the original delivery.
-		if sameCodexAnswer(before, p) {
+		if sameCodexAnswer(before, p) || sameAnswer(before, p) {
 			return decisionResult(req.ID, before)
+		}
+		if d, handled, err := s.answerResolved(before, p); handled {
+			if err != nil {
+				return decisionFailure(req.ID, err)
+			}
+			return decisionResult(req.ID, d)
 		}
 		var watch *screenPromptWatch
 		var pid int
@@ -409,11 +416,22 @@ func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientCon
 			watch, pid, err = s.validateScreenAnswer(before, p)
 			if err == nil && watch == nil && pid != 0 {
 				d, e := s.queueCodexAnswer(pid, before, &p)
-				if e != nil {
-					return decisionFailure(req.ID, e)
+				if e == nil {
+					_ = s.expireDecisions(store)
+					return decisionResult(req.ID, d)
 				}
-				_ = s.expireDecisions(store)
-				return decisionResult(req.ID, d)
+				err = e
+			}
+			var refused *api.Error
+			// An unread transcript is read off the loop first, and then asked again.
+			if err != nil && (req.LastTry || !errors.As(err, &refused) || refused.Code != errClaudeTranscriptUnread) {
+				if d, handled, e := s.answerLater(before, p, err); handled {
+					if e != nil {
+						return decisionFailure(req.ID, e)
+					}
+					_ = s.expireDecisions(store)
+					return decisionResult(req.ID, d)
+				}
 			}
 		}
 		if err != nil {

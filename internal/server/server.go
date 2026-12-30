@@ -1489,8 +1489,9 @@ func (s *Server) attach(conn net.Conn) {
 					if _, start, err := guard.ApprovalProcess(peer.PID); peerStart != "" && start == peerStart && err == nil && latency.PeerIdentityOf(conn) == peer {
 						req.PeerPID, req.PeerStart = peer.PID, peerStart
 					}
-					resp := s.decisionRequestFromDisplay(req, c)
 					tries++
+					req.LastTry = tries == claudeTranscriptTries
+					resp := s.decisionRequestFromDisplay(req, c)
 					if unread = s.unreadClaudeTranscript(req, resp); unread != 0 && tries < claudeTranscriptTries {
 						return
 					}

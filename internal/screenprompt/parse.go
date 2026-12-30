@@ -61,6 +61,9 @@ var tabs = regexp.MustCompile(`([☐☒☑✔])\s*([^☐☒☑✔←→]+)`)
 var toolCall = regexp.MustCompile(`^⏺\s*[[:alnum:]_]+\(`)
 var glued = regexp.MustCompile(`\S( {2,})\S`)
 
+// FinalLabel names the review screen that submits the answers of several questions.
+const FinalLabel = "最終確認"
+
 // A damaged partial read still has option rows; an idle/empty screen is not a prompt.
 func HasOptionRows(lines []string) bool {
 	for _, line := range lines {
@@ -426,7 +429,7 @@ func (p *Prompt) SetAskQuestion(question int) {
 		return
 	}
 	p.Question = question
-	label := "最終確認"
+	label := FinalLabel
 	if question >= 0 {
 		label = "質問 " + strconv.Itoa(question+1) + "/" + strconv.Itoa(len(names)) + " " + names[question]
 	}
@@ -560,7 +563,7 @@ func questionLabel(line string) *string {
 	if len(names) == 0 {
 		return nil
 	}
-	label := "最終確認"
+	label := FinalLabel
 	if current >= 0 {
 		label = "質問 " + strconv.Itoa(current+1) + "/" + strconv.Itoa(len(names)) + " " + names[current]
 	}

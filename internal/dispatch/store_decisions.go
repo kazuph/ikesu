@@ -277,6 +277,11 @@ func (s *Store) BindScreenQuestion(decisionID, paneID, identity string) error {
 	return nil
 }
 
+// ReleaseScreenQuestion lets a question that is still open be recorded anew.
+func (s *Store) ReleaseScreenQuestion(decisionID string) error {
+	return s.exec(`DELETE FROM screen_question_identities WHERE decision_id=?`, decisionID)
+}
+
 func (s *Store) decisionLocked(id string) (api.Decision, error) {
 	var d api.Decision
 	st, err := s.queryLocked(decisionSelect+` WHERE d.decision_id=?`, id)

@@ -85,6 +85,66 @@ func (s *Store) QueueCodexAnswer(id string, answer *api.DecisionAnswerParams, no
 	return d, nil
 }
 
+// QueueAnswerMail sends an answer to the pane that asked, bound to no
+// conversation. p answers a pending decision in the same transaction; without
+// it the decision stays as it was resolved. A failure records an answer that
+// cannot be delivered instead of sending it.
+func (s *Store) QueueAnswerMail(id string, p *api.DecisionAnswerParams, now time.Time, generation, body, failure string) (api.Decision, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var d api.Decision
+	if generation == "" && failure == "" || body == "" {
+		return d, fmt.Errorf("missing answer destination or body")
+	}
+	if err := s.execLocked("BEGIN IMMEDIATE"); err != nil {
+		return d, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = s.execLocked("ROLLBACK")
+		}
+	}()
+	var err error
+	if p != nil {
+		d, err = s.resolveDecisionLocked(id, "answered", p, now)
+	} else {
+		d, err = s.decisionLocked(id)
+	}
+	if err != nil {
+		return d, err
+	}
+	if d.Status == "pending" || d.Origin == nil || !IsGlobalPaneID(d.Origin.PaneID) {
+		return d, fmt.Errorf("not an answered question of a pane")
+	}
+	m, err := s.insertMessageLocked(DefaultRoom, "", "ikesu", d.Origin.PaneID, body, nil, false, generation)
+	if err != nil {
+		return d, err
+	}
+	d.Delivery = &api.DecisionDelivery{Status: "pending", Text: body}
+	if failure != "" {
+		if err = s.execLocked(`UPDATE dispatches SET status='failed',completion=? WHERE id=?`, failure, m.ID); err != nil {
+			return d, err
+		}
+		d.Delivery.Status, d.Delivery.Reason = "failed", failure
+	}
+	// The decision shows the delivery of its latest message. An earlier answer
+	// still waiting is replaced: only this link holds its conversation.
+	if err = s.execLocked(`UPDATE dispatches SET status='failed',completion='後の回答に置き換えました'
+ WHERE status='queued' AND id=(SELECT dispatch_id FROM codex_question_mail WHERE decision_id=?)`, id); err != nil {
+		return d, err
+	}
+	if err = s.execLocked(`INSERT INTO codex_question_mail(decision_id,session_id,dispatch_id) VALUES(?,'',?)
+ ON CONFLICT(decision_id) DO UPDATE SET session_id='',dispatch_id=excluded.dispatch_id`, id, m.ID); err != nil {
+		return d, err
+	}
+	if err = s.execLocked("COMMIT"); err != nil {
+		return d, err
+	}
+	committed = true
+	return d, nil
+}
+
 // Read delivery state together with the decision, including after a restart.
 const decisionSelect = `SELECT d.record,m.status,m.body,m.completion FROM decisions d
  LEFT JOIN codex_question_mail c ON c.decision_id=d.decision_id

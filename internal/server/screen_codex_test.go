@@ -113,21 +113,21 @@ func TestUnboundCodexQuestionRemainsPendingWhenScreenChanges(t *testing.T) {
 		}
 		choice := old.Options[0].ID
 		response := s.decisionRequest(&api.Request{ID: "answer", Method: api.MethodDecisionAnswer, Params: api.MarshalParams(api.DecisionAnswerParams{DecisionID: old.DecisionID, OptionID: &choice})})
-		if response.Err == nil || response.Err.Code != api.ErrDecisionStale {
-			t.Errorf("unverified original answer accepted: %+v", response.Err)
+		if response.Err != nil {
+			t.Errorf("answer refused: %+v", response.Err)
 		}
 	})
 	for i := 0; i < 3; i++ {
 		scanScreen(s)
 	}
 	s.app.Do(func() {
-		if previous := s.screenPrompts.verifying[old.DecisionID]; previous == nil || previous.w.codexResult != nil {
-			t.Error("unanchored old question started another transcript scan")
+		if previous := s.screenPrompts.verifying[old.DecisionID]; previous != nil {
+			t.Error("the answered question is still being looked for")
 		}
 	})
 	got, err := s.store.Decision(old.DecisionID)
-	if err != nil || got.Status != "pending" {
-		t.Fatalf("original decision changed: %+v %v", got, err)
+	if err != nil || got.Status != "answered" || got.Delivery == nil || got.Delivery.Status != "pending" {
+		t.Fatalf("the answer is not on its way: %+v %v", got, err)
 	}
 	if keys, err := os.ReadFile(input); err != nil || len(keys) != 0 {
 		t.Fatalf("observation wrote PTY input: %q %v", keys, err)

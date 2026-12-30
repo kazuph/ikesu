@@ -275,8 +275,8 @@ func TestAnswerRefusesWhatChangedAfterReading(t *testing.T) {
 			if err := f.s.screenInput(1, signature, "1", true, nil); err == nil {
 				t.Error("a key was sent for the question that was read")
 			}
-			if r := answerScreen(f.s, d, "1", nil); r.Err == nil || r.Err.Code != api.ErrDecisionStale {
-				t.Errorf("answered the question that was read: %+v", r)
+			if r := answerScreen(f.s, d, "1", nil); r.Err != nil {
+				t.Errorf("answer refused: %+v", r)
 			}
 			if got := f.typed(t); got != "" {
 				t.Errorf("typed %q", got)
@@ -369,8 +369,8 @@ func TestAnswerDoesNotTrustAFailedBackgroundRead(t *testing.T) {
 		return failed
 	})
 	f.transcript(t, f.recorded(t, d, "tool", before), f.result("tool", time.Now()))
-	if r := answerScreen(f.s, d, "1", nil); r.Err == nil {
-		t.Error("an answered question took another answer")
+	if r := answerScreen(f.s, d, "1", nil); r.Err != nil {
+		t.Error("answer refused", r.Err)
 	}
 	if got := f.typed(t); got != "" {
 		t.Errorf("typed %q", got)
@@ -471,7 +471,7 @@ func TestAnswerNoticesASecondTranscriptAtOnce(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(other, f.id+".jsonl"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if r := answerScreen(f.s, d, "1", nil); r.Err == nil || f.typed(t) != "" {
+	if r := answerScreen(f.s, d, "1", nil); r.Err != nil || f.typed(t) != "" {
 		t.Errorf("answered from one of two transcripts: %+v, typed %q", r, f.typed(t))
 	}
 }
@@ -484,16 +484,10 @@ func TestPaneTakesOneAnswerAtATime(t *testing.T) {
 	d := f.asked(t)
 	first := &screenPromptWatch{decisionID: "dec-before"}
 	f.s.app.Do(func() { f.s.screenPrompts.answering = map[int]*screenPromptWatch{1: first} })
-	if r := answerScreen(f.s, d, "1", nil); r.Err == nil || r.Err.Code != api.ErrDecisionStale || f.typed(t) != "" {
-		t.Fatalf("a second answer started: %+v, typed %q", r, f.typed(t))
-	}
-	if got, err := f.s.store.Decision(d.DecisionID); err != nil || got.Status != "pending" {
-		t.Fatalf("the refused answer changed the decision: %+v %v", got, err)
+	if r := answerScreen(f.s, d, "1", nil); r.Err != nil || f.typed(t) != "" {
+		t.Fatalf("a second answer was refused or started: %+v, typed %q", r, f.typed(t))
 	}
 	f.s.app.Do(func() { f.s.screenAnswerTyped(1, first) })
-	if r := answerScreen(f.s, d, "1", nil); r.Err != nil {
-		t.Fatal(r.Err)
-	}
 	waitPromptCondition(t, func() bool { return f.typed(t) == "1" })
 }
 

@@ -390,6 +390,42 @@ func (s *Server) claudeTranscriptPrompt(pid int, p *screenprompt.Prompt) (id str
 	return id, params, ok, unverified, resolved, false
 }
 
+// claudeQuestionAnswered looks the question up by its tool call. The same
+// question asked twice reads alike, so its words cannot tell which was answered
+// (2026-12-31: a question asked again after a restart stayed pending forever).
+func (s *Server) claudeQuestionAnswered(pid int, identity string) bool {
+	toolID, index, ok := claudeIdentityParts(identity)
+	scan := s.screenPrompts.transcripts[pid]
+	if !ok || scan == nil || scan.read == nil || !scan.read.readable || scan.read.pane != s.sup.Get(pid) {
+		return false
+	}
+	for _, q := range scan.read.questions {
+		if q.Answered && q.ToolID == toolID && q.Index == index {
+			own, err := json.Marshal([]any{scan.read.sessionID, toolID, index})
+			return err == nil && string(own) == identity
+		}
+	}
+	return false
+}
+
+// claudeGoneAfter is how long a question may be off the screen of an agent that
+// is at its prompt or at work before it counts as over.
+const claudeGoneAfter = 15 * time.Second
+
+// claudeQuestionGone closes a recorded question whose end the transcript never
+// tells. One that is still open after all comes back when it is seen again.
+func (s *Server) claudeQuestionGone(pid int, since *time.Time, p *screenprompt.Prompt) bool {
+	status := s.app.PaneAgentStatusKey(pid)
+	if p != nil || status != "idle" && status != "done" && status != "working" || s.hasScreenOptions(pid) {
+		*since = time.Time{}
+		return false
+	}
+	if since.IsZero() {
+		*since = time.Now()
+	}
+	return time.Since(*since) >= claudeGoneAfter
+}
+
 func (s *Server) claudeTranscriptScan(pid int) *claudeTranscriptScan {
 	if s.screenPrompts.transcripts == nil {
 		s.screenPrompts.transcripts = map[int]*claudeTranscriptScan{}
