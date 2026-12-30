@@ -282,7 +282,10 @@ func (s *Server) dispatchContext(ctx context.Context, req *api.Request) (respons
 			timer := time.NewTimer(answerRetryFor)
 			defer timer.Stop()
 			select {
-			case _ = <-delivery: // logged and taken over by answerTyped
+			case err := <-delivery:
+				if err != nil { // only while the server stops: mailUntypedAnswers has it
+					fmt.Fprintln(os.Stderr, "ikesu: answer left to the next server:", err)
+				}
 			case <-timer.C:
 			case <-s.decisions.stopped:
 			case <-ctx.Done():
