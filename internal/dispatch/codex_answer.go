@@ -85,6 +85,54 @@ func (s *Store) QueueCodexAnswer(id string, answer *api.DecisionAnswerParams, no
 	return d, nil
 }
 
+// QueueAnswerMail sends an answer to the pane that asked, bound to no
+// conversation. p answers a pending decision in the same transaction; without
+// it the decision stays as it was resolved.
+func (s *Store) QueueAnswerMail(id string, p *api.DecisionAnswerParams, now time.Time, generation, body string) (api.Decision, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var d api.Decision
+	if generation == "" || body == "" {
+		return d, fmt.Errorf("missing answer destination or body")
+	}
+	if err := s.execLocked("BEGIN IMMEDIATE"); err != nil {
+		return d, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = s.execLocked("ROLLBACK")
+		}
+	}()
+	var err error
+	if p != nil {
+		d, err = s.resolveDecisionLocked(id, "answered", p, now)
+	} else {
+		d, err = s.decisionLocked(id)
+	}
+	if err != nil {
+		return d, err
+	}
+	if d.Status == "pending" || d.Origin == nil || !IsGlobalPaneID(d.Origin.PaneID) {
+		return d, fmt.Errorf("not an answered question of a pane")
+	}
+	m, err := s.insertMessageLocked(DefaultRoom, "", "ikesu", d.Origin.PaneID, body, nil, false, generation)
+	if err != nil {
+		return d, err
+	}
+	// The decision shows the delivery of its first message.
+	if err = s.execLocked(`INSERT INTO codex_question_mail(decision_id,session_id,dispatch_id) VALUES(?,'',?)
+ ON CONFLICT(decision_id) DO UPDATE SET session_id='',dispatch_id=excluded.dispatch_id WHERE dispatch_id IS NULL`, id, m.ID); err != nil {
+		return d, err
+	}
+	if err = s.execLocked("COMMIT"); err != nil {
+		return d, err
+	}
+	committed = true
+	d.Delivery = &api.DecisionDelivery{Status: "pending", Text: body}
+	return d, nil
+}
+
 // Read delivery state together with the decision, including after a restart.
 const decisionSelect = `SELECT d.record,m.status,m.body,m.completion FROM decisions d
  LEFT JOIN codex_question_mail c ON c.decision_id=d.decision_id

@@ -25,6 +25,8 @@ type screenPromptHub struct {
 	late            map[string]*lateCodexQuestion
 	verifying       map[string]*lateCodexQuestion
 	mailed          map[string]bool // decisions whose delivery has moved to the store
+	mailedText      map[string]string
+	retrying        map[string]*answerRetry // accepted answers not typed yet
 	claudeRestore   map[string]int
 	// claudeRestoreCaches: transcript caches per restored decision id.
 	claudeRestoreCaches map[string]*session.ClaudeQuestionCache
@@ -63,6 +65,7 @@ type screenPromptWatch struct {
 	mismatches          int
 	redrawUntil         time.Time
 	lastMatched         bool
+	goneSince           time.Time // the agent went on without the question
 	resolved            bool
 	preview             *screenPreviewScan
 	previews            map[string]*string
@@ -269,6 +272,11 @@ func (h *screenPromptHub) scan(s *Server) {
 				}
 				delete(h.watches, pid)
 			}
+			continue
+		}
+		if w != nil && !w.resolved && (s.claudeQuestionAnswered(pid, w.transcriptID) || s.claudeQuestionGone(pid, w, p)) {
+			s.cancelScreenPrompt(w)
+			delete(h.watches, pid)
 			continue
 		}
 		if w != nil && w.prompt != nil && w.prompt.CodexQuestion && w.decisionID != "" && !w.resolved && p != nil && p.Signature() != w.signature {

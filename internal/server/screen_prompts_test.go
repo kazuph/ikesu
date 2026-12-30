@@ -198,18 +198,18 @@ func TestScreenPromptPendingReuseAndDisable(t *testing.T) {
 	})
 }
 
-func TestScreenPromptUnsupportedMultiSelectKeepsPending(t *testing.T) {
+func TestScreenPromptUnsupportedMultiSelectIsNotTyped(t *testing.T) {
 	teststate.Lock(t)
 	s, p, input := screenTerminal(t, "claude-multi-wide", "claude")
 	paintScreen(p, strings.ReplaceAll(screenDialog(t, "claude-multi-wide"), "     Next\n", ""))
 	scanScreen(s)
 	d := screenRecord(t, s)
 	resp := answerScreen(s, d, "1", nil)
-	if resp.Err == nil || resp.Err.Code != "screen_prompt_unsupported" {
+	if resp.Err != nil {
 		t.Fatal(resp)
 	}
 	got, err := s.store.Decision(d.DecisionID)
-	if err != nil || got.Status != "pending" {
+	if err != nil || got.Status != "answered" {
 		t.Fatal(got, err)
 	}
 	if keys, _ := os.ReadFile(input); len(keys) != 0 {

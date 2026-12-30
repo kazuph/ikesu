@@ -60,8 +60,8 @@ func TestClaudePermissionChangedVisibleCommandSendsNoKeys(t *testing.T) {
 	d := screenRecord(t, s)
 	changed := strings.Replace(picture, " echo one\n echo two", " echo one echo two", 1)
 	paintScreen(pane, changed)
-	if response := answerScreen(s, d, "1", nil); response.Err == nil {
-		t.Fatal("old answer was accepted")
+	if response := answerScreen(s, d, "1", nil); response.Err != nil {
+		t.Fatal("answer refused", response.Err)
 	}
 	keys, _ := os.ReadFile(input)
 	if len(keys) != 0 {

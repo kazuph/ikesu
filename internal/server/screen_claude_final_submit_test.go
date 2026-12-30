@@ -273,8 +273,8 @@ func TestScreenClaudeFinalConfirmSafetyBoundaries(t *testing.T) {
 		q1Decision := screenRecord(t, f.s)
 		paintScreen(f.pane, screenDialog(t, "claude-ask-tabs-narrow-submit"))
 		resp := answerScreen(f.s, q1Decision, "1", nil)
-		if resp.Err == nil || resp.Err.Code != "decision_stale" {
-			t.Fatalf("answering Q1 while Final is on screen must fail with decision_stale, got %+v", resp)
+		if resp.Err != nil || readTestInput(t, f.input) != "" {
+			t.Fatalf("answering Q1 while Final is on screen must be accepted without a key, got %+v", resp)
 		}
 	})
 
@@ -328,8 +328,8 @@ func TestScreenClaudeFinalConfirmSafetyBoundaries(t *testing.T) {
 				}
 				if name == "no cursor" {
 					resp := answerScreen(f.s, d, "1", nil)
-					if resp.Err == nil || resp.Err.Code != "screen_prompt_unsupported" {
-						t.Fatalf("manual Final answer without cursor must be unsupported, got %+v", resp)
+					if resp.Err != nil {
+						t.Fatalf("manual Final answer without cursor must be accepted without a key, got %+v", resp)
 					}
 					if got := readTestInput(t, f.input); got != "" {
 						t.Fatalf("manual Final answer without cursor wrote keys: %q", got)
@@ -392,8 +392,8 @@ func TestScreenClaudeFinalConfirmSafetyBoundaries(t *testing.T) {
 			f.s.screenPrompts.watches[1].claudeSessionID = "other-session-id"
 		})
 		resp := answerScreen(f.s, d, "1", nil)
-		if resp.Err == nil || resp.Err.Code != "decision_stale" {
-			t.Fatalf("manual Final with mismatched watch session must fail with decision_stale, got %+v", resp)
+		if resp.Err != nil || readTestInput(t, f.input) != "" {
+			t.Fatalf("manual Final with mismatched watch session must be accepted without a key, got %+v", resp)
 		}
 	})
 
@@ -480,8 +480,8 @@ func TestScreenClaudeFinalConfirmSafetyBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp := answerScreen(f.s, d, "1", nil)
-		if resp.Err == nil || resp.Err.Code != "decision_stale" {
-			t.Fatalf("unbound Final without watch/DB session context must fail with decision_stale, got %+v", resp)
+		if resp.Err != nil || readTestInput(t, f.input) != "" {
+			t.Fatalf("unbound Final without watch/DB session context must be accepted without a key, got %+v", resp)
 		}
 	})
 }

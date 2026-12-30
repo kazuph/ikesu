@@ -134,8 +134,8 @@ func TestClaudeSameTextNextQuestionCannotBindOldWatch(t *testing.T) {
 					return d.Status != "pending" || identity != ""
 				})
 			} else {
-				if r := answerScreen(f.s, old, "1", nil); r.Err == nil {
-					t.Error("old decision accepted for next question")
+				if r := answerScreen(f.s, old, "1", nil); r.Err != nil {
+					t.Error("answer refused", r.Err)
 				}
 			}
 			identity, err := f.s.store.ScreenQuestionIdentity(old.DecisionID)
@@ -260,8 +260,8 @@ func TestClaudeDifferentSessionOrProcessCannotBindOldDecision(t *testing.T) {
 			})
 			after := review2After(t, old.CreatedUnixMS)
 			f.transcript(t, f.question(old, "next", after, old.Title))
-			if r := answerScreen(f.s, old, "1", nil); r.Err == nil {
-				t.Error("answer accepted with mismatched context")
+			if r := answerScreen(f.s, old, "1", nil); r.Err != nil {
+				t.Error("answer refused", r.Err)
 			}
 			identity, err := f.s.store.ScreenQuestionIdentity(old.DecisionID)
 			if err != nil || identity != "" {

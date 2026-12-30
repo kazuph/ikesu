@@ -957,7 +957,8 @@ func (r *DecisionRegistry) submitSteps(ctx context.Context, entry *decisionEntry
 	if err != nil {
 		return nil, err
 	}
-	if before.Status != "pending" {
+	// The server still brings an answer to a closed question of an agent to its pane.
+	if before.Status != "pending" && (before.Status == "answered" || before.Kind != "agent_prompt" && before.Kind != "ask") {
 		if work.HasImages && slices.Contains([]string{"answered", "cancelled", "expired"}, before.Status) && r.Rich != nil {
 			_ = r.Rich.Resolve(ctx, entry.MachineID, id, before.Status, time.Now().UnixMilli())
 		}
@@ -1018,6 +1019,9 @@ func (r *DecisionRegistry) checkOutcome(ctx context.Context, machineID, decision
 	}
 	if saved.Status == "cancelled" || saved.Status == "expired" {
 		r.onResolved(ctx, machineID, saved)
+		if out != nil && out.Code == 0 {
+			return map[string]any{"status": "answered"}
+		}
 		return map[string]any{"status": saved.Status}
 	}
 	failMsg := "回答を保存できませんでした"

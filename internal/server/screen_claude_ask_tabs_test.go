@@ -78,17 +78,17 @@ func assertAskTabsDecision(t *testing.T, d api.Decision, label, title string, op
 }
 
 // While the pane is writing an answer in "Type something else", a number key
-// would be typed into that answer: the choice is refused and stays pending.
+// would be typed into that answer: the choice is accepted but not typed.
 func TestScreenClaudeAskTabsWriteInRefusesChoice(t *testing.T) {
 	teststate.Lock(t)
 	s, _, input := screenTerminal(t, "claude-ask-tabs-writein-wide", "claude")
 	scanScreen(s)
 	d := screenRecord(t, s)
 	resp := answerScreen(s, d, "1", nil)
-	if resp.Err == nil || resp.Err.Code != "screen_prompt_unsupported" {
+	if resp.Err != nil {
 		t.Fatal(resp)
 	}
-	if got, err := s.store.Decision(d.DecisionID); err != nil || got.Status != "pending" {
+	if got, err := s.store.Decision(d.DecisionID); err != nil || got.Status != "answered" {
 		t.Fatal(got, err)
 	}
 	if keys, _ := os.ReadFile(input); len(keys) != 0 {

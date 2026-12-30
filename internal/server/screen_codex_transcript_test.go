@@ -138,7 +138,7 @@ func TestAcceptedCodexAnswerRecoversOnlyConfirmedEmptyResult(t *testing.T) {
 	}{
 		{"empty", `[]`, "pending", false},
 		{"answered", `["Plain text"]`, "delivered", false},
-		{"different", `["JSON"]`, "failed", false},
+		{"different", `["JSON"]`, "pending", false},
 		{"pending", "", "pending", false},
 		{"text", `["free answer"]`, "delivered", true},
 	} {
@@ -207,15 +207,18 @@ func TestAcceptedCodexAnswerRecoversOnlyConfirmedEmptyResult(t *testing.T) {
 			})
 			s.app.Do(func() {
 				got := s.withLateDelivery(d)
+				if tc.name == "different" { // sent as a message instead
+					var err error
+					if got, err = s.store.Decision(d.DecisionID); err != nil || s.screenPrompts.late[d.DecisionID] != nil {
+						t.Fatal("still held", err)
+					}
+				}
 				wantText := "Plain text"
 				if tc.text {
 					wantText = "free answer"
 				}
 				if got.Delivery == nil || got.Delivery.Status != tc.want || !strings.Contains(got.Delivery.Text, wantText) {
 					t.Fatalf("delivery=%+v", got.Delivery)
-				}
-				if tc.name == "different" && (s.screenPrompts.late[d.DecisionID].sent || got.Delivery.Reason == "") {
-					t.Fatal("different answer was sent or missing reason")
 				}
 			})
 		})
@@ -640,8 +643,8 @@ func TestLegacyRestoreRejectsProcessStartedAfterDecision(t *testing.T) {
 	s.app.Do(func() {
 		response = s.decisionRequest(&api.Request{ID: "answer", Method: api.MethodDecisionAnswer, Params: api.MarshalParams(api.DecisionAnswerParams{DecisionID: decision.DecisionID, OptionID: &choice})})
 	})
-	if response.Err == nil || response.Err.Code != api.ErrDecisionStale {
-		t.Fatalf("unbound decision accepted: %+v", response.Err)
+	if response.Err != nil {
+		t.Fatalf("answer refused: %+v", response.Err)
 	}
 	if keys, err := os.ReadFile(input); err != nil || len(keys) != 0 {
 		t.Fatalf("input reached terminal: %q, %v", keys, err)

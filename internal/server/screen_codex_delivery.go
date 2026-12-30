@@ -18,6 +18,14 @@ func (s *Server) setLateDelivery(id, status, reason string) {
 	if late == nil || late.delivery == nil || late.delivery.Status != "pending" {
 		return
 	}
+	if status == "failed" && s.store.Opened() {
+		// Another way remains: a message to the pane, whatever conversation it holds.
+		if d, err := s.store.Decision(id); err == nil && d.Answer != nil && d.Delivery == nil && answerTakesMail(d) {
+			if d, err = s.mailAnswer(d, *d.Answer, nil); err == nil && d.Delivery.Status != "failed" {
+				return
+			}
+		}
+	}
 	late.delivery.Status, late.delivery.Reason = status, reason
 	if status == "failed" && late.recoveryText != "" {
 		s.app.ShowToast("画面への回答送信に失敗", reason, "info", late.pid)

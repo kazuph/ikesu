@@ -147,7 +147,9 @@ type Request struct {
 	// DesktopApp は、この接続の相手を Ikesu.app と確かめてあり、要求がその合言葉を付けていること。
 	DesktopApp bool `json:"-"`
 	// GuardWaits は、返事を待っている guard 自身からの要求で、選ばれた返事をそのまま返してよいこと。
-	GuardWaits   bool            `json:"-"`
+	GuardWaits bool `json:"-"`
+	// LastTry は、会話記録を読み直して同じ回答をやり直す最後の回であること。読めなくても回答を受け取る。
+	LastTry      bool            `json:"-"`
 	ID           string          `json:"id"`
 	Method       string          `json:"method"`
 	Params       json.RawMessage `json:"params"`

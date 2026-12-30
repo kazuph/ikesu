@@ -24,8 +24,8 @@ func TestAgyQuestionPTYAnswerAndStale(t *testing.T) {
 	}
 	// A changed question must refuse input, even if its options are identical.
 	paintScreen(pane, strings.Replace(screenDialog(t, "agy-question"), "Question 1/4:", "Question 2/4:", 1))
-	if r := answerScreen(s, d, "1", nil); r.Err == nil {
-		t.Fatal("stale answer accepted")
+	if r := answerScreen(s, d, "1", nil); r.Err != nil {
+		t.Fatal("answer refused", r.Err)
 	}
 	if b, _ := os.ReadFile(input); len(b) != 0 {
 		t.Fatalf("stale answer wrote %q", b)
@@ -93,8 +93,8 @@ func TestAgyRejectsUnsafeWriteIn(t *testing.T) {
 			s, _, input := screenTerminal(t, "agy-question", "agy")
 			scanScreen(s)
 			d := screenRecord(t, s)
-			if r := answerScreen(s, d, "", &text); r.Err == nil {
-				t.Fatal("unsafe write-in accepted")
+			if r := answerScreen(s, d, "", &text); (r.Err != nil) != (text == "") {
+				t.Fatal("only an empty write-in is refused", r.Err)
 			}
 			if b, _ := os.ReadFile(input); len(b) != 0 {
 				t.Fatalf("unexpected input %q", b)
@@ -107,8 +107,8 @@ func TestAgyRejectsUnsafeWriteIn(t *testing.T) {
 		scanScreen(s)
 		d := screenRecord(t, s)
 		text := "custom"
-		if r := answerScreen(s, d, "1", &text); r.Err == nil {
-			t.Fatal("option and write-in accepted together")
+		if r := answerScreen(s, d, "1", &text); r.Err != nil {
+			t.Fatal("answer refused", r.Err)
 		}
 		if b, _ := os.ReadFile(input); len(b) != 0 {
 			t.Fatalf("unexpected input %q", b)
@@ -208,7 +208,7 @@ func TestAgyWriteInPTY(t *testing.T) {
 			}
 			select {
 			case r := <-done:
-				if (r.Err != nil) != tc.fail {
+				if r.Err != nil {
 					t.Fatalf("response: %+v", r.Err)
 				}
 			case <-time.After(4 * time.Second):
@@ -278,7 +278,7 @@ func TestAgyWriteInScrolledViewportPTY(t *testing.T) {
 
 			select {
 			case r := <-done:
-				if (r.Err != nil) != tc.fail {
+				if r.Err != nil {
 					t.Fatalf("response: %+v", r.Err)
 				}
 			case <-time.After(5 * time.Second):
@@ -323,8 +323,8 @@ func TestAgyStaleQuestionLaterScreenPTYNoInput(t *testing.T) {
 			scanScreen(s)
 			d := screenRecord(t, s)
 			paintScreen(pane, screenDialog(t, "agy-question")+"\n"+suffix)
-			if r := answerScreen(s, d, "1", nil); r.Err == nil {
-				t.Fatal("stale answer accepted")
+			if r := answerScreen(s, d, "1", nil); r.Err != nil {
+				t.Fatal("answer refused", r.Err)
 			}
 			if b, _ := os.ReadFile(input); len(b) > 0 {
 				t.Fatalf("unexpected input %q", b)

@@ -124,7 +124,7 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 		if w == nil {
 			w = &screenPromptWatch{decisionID: d.DecisionID}
 		}
-		if w.decisionID == d.DecisionID {
+		if w.decisionID == d.DecisionID && !answerTakesMail(d) {
 			s.cancelScreenPrompt(w)
 		}
 		return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "screen prompt no longer matches this decision"}
@@ -185,7 +185,7 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 
 func (s *Server) startScreenAnswer(pid int, w *screenPromptWatch, answer api.DecisionAnswer) {
 	result := make(chan error, 1)
-	w.delivery = result
+	w.delivery, w.deliveryFinished, w.deliveryErr = result, false, nil
 	if s.screenPrompts.answering == nil {
 		s.screenPrompts.answering = map[int]*screenPromptWatch{}
 	}
@@ -225,15 +225,13 @@ func (s *Server) startScreenAnswer(pid int, w *screenPromptWatch, answer api.Dec
 				}
 			}
 			s.finishScreenFlowAnswer(pid, w, prompt, err)
+			if err != nil && !recovering {
+				fmt.Fprintf(os.Stderr, "ikesu: screen prompt input failed: decision=%s pane=%s: %v\n", w.decisionID, fmtPaneID(pid), err)
+			}
+			if recovering || s.answerTyped(pid, w, err) {
+				err = nil
+			}
 		})
-		if err != nil && !recovering {
-			message := fmt.Sprintf("screen prompt input failed: decision=%s pane=%s: %v", w.decisionID, fmtPaneID(pid), err)
-			fmt.Fprintln(os.Stderr, "ikesu: "+message)
-			s.app.Do(func() {
-				s.app.SetConfigWarning(message)
-				s.app.ShowToast("画面への回答送信に失敗", fmt.Sprintf("ペイン %s: %v", fmtPaneID(pid), err), "info", pid)
-			})
-		}
 		result <- err
 	}()
 }

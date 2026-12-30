@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/dispatch"
@@ -252,7 +253,10 @@ func (s *Server) dispatchContext(ctx context.Context, req *api.Request) (respons
 	if strings.HasPrefix(req.Method, "decision.") {
 		var resp api.Response
 		var delivery <-chan error
+		tries := 0
 		request := func() (unread int) {
+			tries++
+			req.LastTry = tries == claudeTranscriptTries
 			resp = api.Response{} // a stopped server gives no answer, also after a first try
 			s.app.DoContext(ctx, func() {
 				resp = s.decisionRequest(req)
@@ -272,15 +276,16 @@ func (s *Server) dispatchContext(ctx context.Context, req *api.Request) (respons
 		}
 		s.answerAfterReading(request(), request)
 		if delivery != nil {
+			// The answer is accepted: whatever happens to its keys, retryAnswer
+			// or mailUntypedAnswers brings it to the pane. Do not keep a dialog
+			// waiting for a slow screen.
+			timer := time.NewTimer(answerRetryFor)
+			defer timer.Stop()
 			select {
-			case err := <-delivery:
-				if err != nil {
-					return api.Failure(req.ID, "screen_prompt_input_failed", err.Error())
-				}
+			case <-delivery:
+			case <-timer.C:
 			case <-s.decisions.stopped:
-				return api.Failure(req.ID, "screen_prompt_input_failed", "server stopped during input delivery")
 			case <-ctx.Done():
-				return api.Failure(req.ID, "screen_prompt_input_failed", "request canceled while waiting for delivery")
 			}
 		}
 		return resp

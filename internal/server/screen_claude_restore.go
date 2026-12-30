@@ -163,7 +163,7 @@ func (s *Server) claudeDecisionMatchesIdentity(pid int, decisionID, identity str
 		return false
 	}
 	d, err := s.store.Decision(decisionID)
-	if err != nil || d.Status != "pending" {
+	if err != nil || d.Status != "pending" && s.screenPrompts.retrying[decisionID] == nil {
 		return false
 	}
 	id, currentStart, ok := observedClaudeSession(pane)
