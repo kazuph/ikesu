@@ -282,7 +282,7 @@ func (s *Server) dispatchContext(ctx context.Context, req *api.Request) (respons
 			timer := time.NewTimer(answerRetryFor)
 			defer timer.Stop()
 			select {
-			case <-delivery:
+			case _ = <-delivery: // logged and taken over by answerTyped
 			case <-timer.C:
 			case <-s.decisions.stopped:
 			case <-ctx.Done():
