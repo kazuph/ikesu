@@ -1019,7 +1019,8 @@ func (r *DecisionRegistry) checkOutcome(ctx context.Context, machineID, decision
 	}
 	if saved.Status == "cancelled" || saved.Status == "expired" {
 		r.onResolved(ctx, machineID, saved)
-		if out != nil && out.Code == 0 {
+		// Sent to the pane as a message; without one, nothing took the answer.
+		if out != nil && out.Code == 0 && saved.Delivery != nil && saved.Delivery.Status != "failed" {
 			return map[string]any{"status": "answered"}
 		}
 		return map[string]any{"status": saved.Status}

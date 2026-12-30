@@ -18,7 +18,7 @@ import (
 // (2026-12-31 decision of the user). One that cannot be typed into its question
 // is tried again, and then sent to the pane as a message, as ikesu send does.
 const (
-	answerRetryEvery = 250 * time.Millisecond
+	answerRetryEvery = 500 * time.Millisecond
 	// answerRetryFor outlasts the quiet period after someone types in the pane.
 	answerRetryFor = 5 * time.Second
 	// answerRetryLimit ends the wait for someone who keeps typing in the pane.
@@ -80,12 +80,16 @@ func (s *Server) answerResolved(d api.Decision, p api.DecisionAnswerParams) (api
 	if d.Status == "pending" || !screenOrigin(d) && (d.Kind != "ask" || d.Status == "answered") {
 		return d, false, nil // the one answer of an "ask" went to the command that waits
 	}
-	if !answerTakesMail(d) {
-		return d, screenOrigin(d), nil // its screen is gone: nothing is left to answer
-	}
 	answer, err := dispatch.ValidateDecisionAnswer(d, p)
 	if err != nil {
 		return d, true, err
+	}
+	if !answerTakesMail(d) {
+		// Its screen is gone: the state of the decision says that nothing took the answer.
+		if d.Status != "answered" {
+			s.app.ShowToast("回答は届いていません", "確認画面はもう閉じています", "info", 0)
+		}
+		return d, true, nil
 	}
 	d, err = s.mailAnswer(d, answer, nil)
 	return d, true, err
@@ -279,6 +283,7 @@ func (s *Server) retryAnswerStep(r *answerRetry) (done, unread bool) {
 	verified, unread := s.questionVerified(r.pid, r.w)
 	if verified && r.types < answerRetypes && r.escapes == 0 && r.w.typable(*d.Answer) {
 		r.types++
+		r.w.retyping = true
 		s.startScreenAnswer(r.pid, r.w, *d.Answer) // goes on here if it fails
 		return true, false
 	}
@@ -325,15 +330,29 @@ func (s *Server) showQuestionAgain(r *answerRetry) {
 
 func (s *Server) mailRetried(r *answerRetry, d api.Decision) {
 	delete(s.screenPrompts.retrying, d.DecisionID)
-	if _, err := s.mailAnswer(d, *d.Answer, nil); err != nil {
+	d, err := s.mailAnswer(d, *d.Answer, nil)
+	if err != nil {
 		s.dropAnswer(r, err.Error())
 		return
+	}
+	if d.Delivery != nil && d.Delivery.Status == "failed" {
+		return // said by mailAnswer
 	}
 	s.app.ShowToast("回答をメッセージで送りました", fmt.Sprintf("ペイン %s の質問に直接入力できなかったため", fmtPaneID(r.pid)), "info", r.pid)
 }
 
 func (s *Server) dropAnswer(r *answerRetry, reason string) {
 	delete(s.screenPrompts.retrying, r.w.decisionID)
+	if d, err := s.store.Decision(r.w.decisionID); err == nil && d.Answer != nil {
+		text, err := lateCodexAnswerText(d, *d.Answer)
+		if err == nil {
+			_, err = s.store.QueueAnswerMail(d.DecisionID, nil, time.Now(), "", plainAnswer(text), reason)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "ikesu: recording the failed answer %s: %v\n", d.DecisionID, err)
+		}
+		s.noteMailed(d.DecisionID)
+	}
 	fmt.Fprintf(os.Stderr, "ikesu: answer not delivered: decision=%s pane=%s: %s\n", r.w.decisionID, fmtPaneID(r.pid), reason)
 	s.app.ShowToast("回答は届いていません", reason, "info", r.pid)
 }
@@ -350,6 +369,7 @@ func (s *Server) answerTyped(pid int, w *screenPromptWatch, err error) bool {
 		return false
 	default:
 	}
+	delete(s.screenPrompts.verifying, w.decisionID) // nothing was typed that a transcript could confirm
 	s.retryAnswer(pid, w)
 	return true
 }
@@ -376,32 +396,30 @@ func (s *Server) mailAnswer(d api.Decision, answer api.DecisionAnswer, p *api.De
 	pid, _, _, ok := s.findPane(d.Origin.PaneID)
 	pane := s.sup.Get(pid)
 	if !ok || pane == nil || pane.Snapshot().Dead {
+		if d, err = s.store.QueueAnswerMail(d.DecisionID, p, time.Now(), "", text, "ペインが閉じました"); err != nil {
+			return d, err
+		}
+		s.noteMailed(d.DecisionID)
 		if p != nil {
-			if d, err = s.store.AnswerDecision(*p, time.Now()); err != nil {
-				return d, err
-			}
 			s.decisionChanged("decision_resolved", d)
 		}
-		d.Delivery = &api.DecisionDelivery{Status: "failed", Text: text, Reason: "ペインが閉じました"}
 		s.app.ShowToast("回答は届いていません", "質問したペインが閉じています", "info", 0)
 		return d, nil
 	}
-	if s.screenPrompts.mailedText[d.DecisionID] == text {
-		d.Delivery = &api.DecisionDelivery{Status: "pending", Text: text}
+	if d.Delivery != nil && d.Delivery.Text == text && d.Delivery.Status != "failed" {
 		return d, nil // the same answer again, such as after a lost reply
 	}
 	if codexScreenQuestion(d) && (p != nil || d.Status == "answered" && d.Delivery == nil) {
 		// Keep an answer to its own Codex conversation where that is known.
 		if queued, err := s.queueCodexAnswer(pid, d, p); err == nil {
-			s.noteMailed(d.DecisionID, text)
 			return queued, nil
 		}
 	}
-	d, err = s.store.QueueAnswerMail(d.DecisionID, p, time.Now(), s.app.State().PaneGeneration(pid), text)
+	d, err = s.store.QueueAnswerMail(d.DecisionID, p, time.Now(), s.app.State().PaneGeneration(pid), text, "")
 	if err != nil {
 		return d, err
 	}
-	s.noteMailed(d.DecisionID, text)
+	s.noteMailed(d.DecisionID)
 	delete(s.screenPrompts.verifying, d.DecisionID)
 	delete(s.screenPrompts.late, d.DecisionID)
 	if w := s.screenPrompts.watches[pid]; w != nil && w.decisionID == d.DecisionID {
@@ -415,14 +433,11 @@ func (s *Server) mailAnswer(d api.Decision, answer api.DecisionAnswer, p *api.De
 	return d, nil
 }
 
-func (s *Server) noteMailed(id, text string) {
+func (s *Server) noteMailed(id string) {
 	if s.screenPrompts.mailed == nil {
 		s.screenPrompts.mailed = map[string]bool{}
 	}
-	if s.screenPrompts.mailedText == nil {
-		s.screenPrompts.mailedText = map[string]string{}
-	}
-	s.screenPrompts.mailed[id], s.screenPrompts.mailedText[id] = true, text
+	s.screenPrompts.mailed[id] = true
 }
 
 // mailUntypedAnswers leaves the accepted answers that are not typed yet to the
@@ -433,16 +448,22 @@ func (s *Server) mailUntypedAnswers() {
 		ids[id] = r.pid
 	}
 	for pid, w := range s.screenPrompts.answering {
-		ids[w.decisionID] = pid
+		if !w.keysSent.Load() {
+			ids[w.decisionID] = pid
+		}
 	}
 	for id, pid := range ids {
 		d, err := s.store.Decision(id)
-		if err != nil || d.Answer == nil || !answerTakesMail(d) || s.screenPrompts.mailedText[id] != "" {
+		if err != nil || d.Answer == nil || !answerTakesMail(d) || d.Delivery != nil {
 			continue
+		}
+		// The next server must be able to show the question if it is still open.
+		if err := s.store.ReleaseScreenQuestion(id); err != nil {
+			fmt.Fprintf(os.Stderr, "ikesu: answer %s at shutdown: %v\n", id, err)
 		}
 		text, err := lateCodexAnswerText(d, *d.Answer)
 		if err == nil {
-			_, err = s.store.QueueAnswerMail(id, nil, time.Now(), s.app.State().PaneGeneration(pid), plainAnswer(text))
+			_, err = s.store.QueueAnswerMail(id, nil, time.Now(), s.app.State().PaneGeneration(pid), plainAnswer(text), "")
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "ikesu: answer %s at shutdown: %v\n", id, err)

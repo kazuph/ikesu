@@ -414,16 +414,16 @@ const claudeGoneAfter = 15 * time.Second
 
 // claudeQuestionGone closes a recorded question whose end the transcript never
 // tells. One that is still open after all comes back when it is seen again.
-func (s *Server) claudeQuestionGone(pid int, w *screenPromptWatch, p *screenprompt.Prompt) bool {
+func (s *Server) claudeQuestionGone(pid int, since *time.Time, p *screenprompt.Prompt) bool {
 	status := s.app.PaneAgentStatusKey(pid)
-	if w.transcriptID == "" || p != nil || status != "idle" && status != "done" && status != "working" || s.hasScreenOptions(pid) {
-		w.goneSince = time.Time{}
+	if p != nil || status != "idle" && status != "done" && status != "working" || s.hasScreenOptions(pid) {
+		*since = time.Time{}
 		return false
 	}
-	if w.goneSince.IsZero() {
-		w.goneSince = time.Now()
+	if since.IsZero() {
+		*since = time.Now()
 	}
-	return time.Since(w.goneSince) >= claudeGoneAfter
+	return time.Since(*since) >= claudeGoneAfter
 }
 
 func (s *Server) claudeTranscriptScan(pid int) *claudeTranscriptScan {

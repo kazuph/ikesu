@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/charmbracelet/x/vt"
@@ -24,12 +25,12 @@ type screenPromptHub struct {
 	agyTranscripts  map[int]*agyTranscriptScan
 	late            map[string]*lateCodexQuestion
 	verifying       map[string]*lateCodexQuestion
-	mailed          map[string]bool // decisions whose delivery has moved to the store
-	mailedText      map[string]string
+	mailed          map[string]bool         // decisions whose delivery has moved to the store
 	retrying        map[string]*answerRetry // accepted answers not typed yet
 	claudeRestore   map[string]int
 	// claudeRestoreCaches: transcript caches per restored decision id.
 	claudeRestoreCaches map[string]*session.ClaudeQuestionCache
+	claudeRestoreGone   map[string]time.Time // since when a restored question is off the screen
 	claudeRestoring     bool
 	claudeCapturing     map[string]bool
 	timer               *time.Timer
@@ -74,6 +75,8 @@ type screenPromptWatch struct {
 	deliveryErr         error
 	answerInputSequence uint64
 	editingText         bool
+	retyping            bool        // typed again: the screen is checked at the write
+	keysSent            atomic.Bool // every key of the answer was accepted by the pane
 }
 
 func (s *Server) screenPromptAgent(pid int, sn runtime.Snapshot) string {
@@ -274,7 +277,7 @@ func (h *screenPromptHub) scan(s *Server) {
 			}
 			continue
 		}
-		if w != nil && !w.resolved && (s.claudeQuestionAnswered(pid, w.transcriptID) || s.claudeQuestionGone(pid, w, p)) {
+		if w != nil && !w.resolved && (s.claudeQuestionAnswered(pid, w.transcriptID) || w.transcriptID != "" && s.claudeQuestionGone(pid, &w.goneSince, p)) {
 			s.cancelScreenPrompt(w)
 			delete(h.watches, pid)
 			continue

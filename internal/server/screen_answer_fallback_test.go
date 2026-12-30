@@ -186,4 +186,100 @@ func TestUntypedAnswerIsLeftToTheNextServer(t *testing.T) {
 	if got := mailedAnswers(t, f.s); len(got) != 1 || f.typed(t) != "" {
 		t.Fatalf("mail %q, typed %q", got, f.typed(t))
 	}
+	// The next server finds the question still open and shows it again.
+	next := f.create(t, `["`+f.id+`","tool",0]`)
+	if next.DecisionID == "" || next.DecisionID == d.DecisionID || next.Status != "pending" {
+		t.Fatalf("the open question is not shown again: %+v", next)
+	}
+}
+
+func TestTypedAnswerIsNotLeftToTheNextServer(t *testing.T) {
+	teststate.Lock(t)
+	f := newReview2Fixture(t)
+	d := f.asked(t)
+	if r := answerScreen(f.s, d, "1", nil); r.Err != nil {
+		t.Fatal(r.Err)
+	}
+	waitPromptCondition(t, func() bool { return f.typed(t) == "1" })
+	f.s.app.Do(f.s.stopDecisions)
+	if got := mailedAnswers(t, f.s); len(got) != 0 {
+		t.Fatalf("mail %q", got)
+	}
+}
+
+// A repeated answer to a cancelled question is known from the store, as after
+// a restart, and the record tells a failed delivery.
+func TestAnswerMailIsKnownFromTheStore(t *testing.T) {
+	teststate.Lock(t)
+	f := newReview2Fixture(t)
+	d := f.create(t, "")
+	f.s.app.Do(func() { f.s.cancelScreenPrompt(f.s.screenPrompts.watches[1]) })
+	for range 2 {
+		if r := answerScreen(f.s, d, "1", nil); r.Err != nil {
+			t.Fatal(r.Err)
+		}
+		f.s.app.Do(func() { f.s.screenPrompts.mailed = nil })
+	}
+	if got := mailedAnswers(t, f.s); len(got) != 1 {
+		t.Fatalf("mail %q", got)
+	}
+	f.s.app.Do(func() { f.s.sup.Kill(1) })
+	if r := answerScreen(f.s, d, "2", nil); r.Err != nil {
+		t.Fatal(r.Err)
+	}
+	got, err := f.s.store.Decision(d.DecisionID)
+	if err != nil || got.Delivery == nil || got.Delivery.Status != "failed" || got.Delivery.Reason == "" {
+		t.Fatal(got.Delivery, err)
+	}
+}
+
+// A question restored from the last server has no watch while it is gone.
+func TestRestoredQuestionGoneFromTheScreenCloses(t *testing.T) {
+	teststate.Lock(t)
+	f := newReview2Fixture(t)
+	d := f.asked(t)
+	paintScreen(f.pane, "⏺ Going on.")
+	f.s.app.Do(func() {
+		f.s.app.SetReported(1, "claude", "idle")
+		f.s.screenPrompts.watches = nil
+		f.s.screenPrompts.claudeRestore = map[string]int{d.DecisionID: 1}
+	})
+	scanScreen(f.s)
+	if got, err := f.s.store.Decision(d.DecisionID); err != nil || got.Status != "pending" {
+		t.Fatal("closed at once", got, err)
+	}
+	f.s.app.Do(func() { f.s.screenPrompts.claudeRestoreGone[d.DecisionID] = time.Now().Add(-claudeGoneAfter) })
+	waitPromptCondition(t, func() bool { // a read of the transcript may be under way
+		scanScreen(f.s)
+		got, err := f.s.store.Decision(d.DecisionID)
+		return err == nil && got.Status == "cancelled"
+	})
+}
+
+// Codex: keys that failed are not left waiting for its transcript.
+func TestCodexAnswerInterruptedOnItsQuestionIsTypedAgain(t *testing.T) {
+	s, pane, _, keys := codexRolloutTerminal(t)
+	d := screenRecord(t, s)
+	s.app.Do(func() {
+		choice := d.Options[0].ID
+		got, err := s.store.AnswerDecision(api.DecisionAnswerParams{DecisionID: d.DecisionID, OptionID: &choice}, time.Now())
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		pane.RecordExternalInput()
+		s.startScreenAnswer(1, s.screenPrompts.watches[1], *got.Answer)
+	})
+	waitPromptCondition(t, func() bool { b, _ := os.ReadFile(keys); return len(b) > 0 })
+}
+
+func TestClosedConfirmationStillRefusesAnUnknownOption(t *testing.T) {
+	teststate.Lock(t)
+	s, _, _ := screenTerminal(t, "claude-permission", "claude")
+	scanScreen(s)
+	d := screenRecord(t, s)
+	s.app.Do(func() { s.cancelScreenPrompt(s.screenPrompts.watches[1]) })
+	if r := answerScreen(s, d, "no such option", nil); r.Err == nil {
+		t.Fatal("unknown option accepted")
+	}
 }

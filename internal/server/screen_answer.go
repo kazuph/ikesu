@@ -205,14 +205,15 @@ func (s *Server) startScreenAnswer(pid int, w *screenPromptWatch, answer api.Dec
 			}
 		}
 	}
-	recovering := s.screenPrompts.verifying[w.decisionID] != nil && s.screenPrompts.verifying[w.decisionID].delivery != nil
 	s.beginScreenFlowAnswer(pid, w)
 	prompt := w.prompt
 	signature := w.signature
-	recorded := w.transcriptID != ""
+	recorded := w.transcriptID != "" || w.retyping
+	w.keysSent.Store(false)
 	w.editingText = (prompt.Params.MultiSelect || prompt.CodexQuestion || prompt.AgyQuestion || prompt.Params.Origin != nil && prompt.Params.Origin.Tool != "") && answer.Text != nil
 	go func() {
 		err := s.deliverScreenAnswer(pid, signature, prompt, answer, recorded)
+		w.keysSent.Store(err == nil)
 		s.app.Do(func() {
 			w.editingText = false
 			w.deliveryFinished = true
@@ -225,10 +226,10 @@ func (s *Server) startScreenAnswer(pid int, w *screenPromptWatch, answer api.Dec
 				}
 			}
 			s.finishScreenFlowAnswer(pid, w, prompt, err)
-			if err != nil && !recovering {
+			if err != nil {
 				fmt.Fprintf(os.Stderr, "ikesu: screen prompt input failed: decision=%s pane=%s: %v\n", w.decisionID, fmtPaneID(pid), err)
 			}
-			if recovering || s.answerTyped(pid, w, err) {
+			if s.answerTyped(pid, w, err) {
 				err = nil
 			}
 		})
