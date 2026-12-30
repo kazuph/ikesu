@@ -3511,6 +3511,13 @@
       {
         "kind": "discarded-error",
         "path": "internal/dispatch/codex_answer.go",
+        "decl": "Store.QueueAnswerMail",
+        "ordinal": 1,
+        "text": "s.execLocked(\"ROLLBACK\")"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/dispatch/codex_answer.go",
         "decl": "Store.QueueCodexAnswer",
         "ordinal": 1,
         "text": "s.execLocked(\"ROLLBACK\")"
@@ -4640,6 +4647,13 @@
         "path": "internal/server/decisions.go",
         "decl": "Server.decisionRequestFromDisplay",
         "ordinal": 3,
+        "text": "s.expireDecisions(store)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/decisions.go",
+        "decl": "Server.decisionRequestFromDisplay",
+        "ordinal": 4,
         "text": "s.expireDecisions(store)"
       },
       {
@@ -12955,6 +12969,27 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/server/screen_answer_fallback_test.go",
+        "decl": "TestAnswerClosesAQuestionItCannotTypeInto",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadFile(input)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_answer_fallback_test.go",
+        "decl": "TestCodexAnswerInterruptedOnItsQuestionIsTypedAgain",
+        "ordinal": 2,
+        "text": "result 2 of os.ReadFile(keys)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_answer_fallback_test.go",
+        "decl": "TestLatePermissionIsNeitherTypedNorMailed",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadFile(input)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/server/screen_answer_investigation_test.go",
         "decl": "TestScreenAnswerInvestigation",
         "ordinal": 1,
@@ -13453,7 +13488,7 @@
       {
         "kind": "discarded-result",
         "path": "internal/server/screen_failures_test.go",
-        "decl": "TestScreenPromptMissingPaneCancelsBeforeAnswer",
+        "decl": "TestScreenPromptMissingPaneKeepsAnswer",
         "ordinal": 2,
         "text": "result 2 of os.ReadFile(input)"
       },
@@ -13537,7 +13572,7 @@
       {
         "kind": "discarded-result",
         "path": "internal/server/screen_prompts_test.go",
-        "decl": "TestScreenPromptUnsupportedMultiSelectKeepsPending",
+        "decl": "TestScreenPromptUnsupportedMultiSelectIsNotTyped",
         "ordinal": 1,
         "text": "result 2 of os.ReadFile(input)"
       },
@@ -19950,6 +19985,27 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/server/screen_answer_fallback_test.go",
+        "decl": "TestAnswerClosesAQuestionItCannotTypeInto",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadFile(input)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_answer_fallback_test.go",
+        "decl": "TestCodexAnswerInterruptedOnItsQuestionIsTypedAgain",
+        "ordinal": 2,
+        "text": "result 2 of os.ReadFile(keys)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_answer_fallback_test.go",
+        "decl": "TestLatePermissionIsNeitherTypedNorMailed",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadFile(input)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/server/screen_answer_investigation_test.go",
         "decl": "TestScreenAnswerInvestigation",
         "ordinal": 1,
@@ -20427,7 +20483,7 @@
       {
         "kind": "discarded-result",
         "path": "internal/server/screen_failures_test.go",
-        "decl": "TestScreenPromptMissingPaneCancelsBeforeAnswer",
+        "decl": "TestScreenPromptMissingPaneKeepsAnswer",
         "ordinal": 2,
         "text": "result 2 of os.ReadFile(input)"
       },
@@ -20511,7 +20567,7 @@
       {
         "kind": "discarded-result",
         "path": "internal/server/screen_prompts_test.go",
-        "decl": "TestScreenPromptUnsupportedMultiSelectKeepsPending",
+        "decl": "TestScreenPromptUnsupportedMultiSelectIsNotTyped",
         "ordinal": 1,
         "text": "result 2 of os.ReadFile(input)"
       },
@@ -28131,6 +28187,22 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server.answerLater",
+        "fingerprint": "0dbb3aaa13012ea2",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `watches` lacking guarding; accessed field `delivery` via the assignment(s): - `s.screenPrompts.watches[pid]` to `w` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server.answerLater",
+        "fingerprint": "4302b8449991ead6",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `watches` lacking guarding; accessed field `resolved` via the assignment(s): - `s.screenPrompts.watches[pid]` to `w` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
         "function": "Server.decisionRequestFromDisplay",
         "fingerprint": "0ebcf15b718b81d0",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `late` lacking guarding; accessed field `delivery` via the assignment(s): - `s.screenPrompts.late[...]` to `late` at \u003c位置\u003e",
@@ -28158,6 +28230,14 @@
         "function": "Server.finishScreenFlowAnswer",
         "fingerprint": "c1b3ae6711782256",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `flows` lacking guarding; accessed field `total` via the assignment(s): - `s.screenPrompts.flows[pid]` to `f` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server.retryAnswer",
+        "fingerprint": "26d69f67f97de9bb",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `watches` lacking guarding; passed as arg `w` to `retryAnswer()` via the assignment(s): - `s.screenPrompts.watches[pid]` to `w` at \u003c位置\u003e - \u003c位置\u003e: function parameter `w` accessed field `decisionID` (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -28230,6 +28310,14 @@
         "function": "TestAPIPeerMonitoringSharesPoller",
         "fingerprint": "e85cdb0730516f2b",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `server` called `Close()`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "TestAnswerClosesAQuestionItCannotTypeInto",
+        "fingerprint": "d555d77304e028fd",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `bodies` returned from `mailedAnswers()` in position 0 - \u003c位置\u003e: result 0 of `mailedAnswers()` sliced into",
         "count": 1
       },
       {
@@ -28486,6 +28574,14 @@
         "function": "handoffTimes.write",
         "fingerprint": "92b56a643194304f",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `names` sliced into",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "parseAgy",
+        "fingerprint": "77b15de64dae9075",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `before` passed as arg `screen` to `Parse()` - \u003c位置\u003e: function parameter `screen` passed as arg `screen` to `ParseWithTextID()` - \u003c位置\u003e: function parameter `screen` passed as arg `screen` to `parseAgy()` - \u003c位置\u003e: function parameter `screen` sliced into",
         "count": 1
       },
       {
@@ -35437,6 +35533,22 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server.answerLater",
+        "fingerprint": "0dbb3aaa13012ea2",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `watches` lacking guarding; accessed field `delivery` via the assignment(s): - `s.screenPrompts.watches[pid]` to `w` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server.answerLater",
+        "fingerprint": "4302b8449991ead6",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `watches` lacking guarding; accessed field `resolved` via the assignment(s): - `s.screenPrompts.watches[pid]` to `w` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
         "function": "Server.decisionRequestFromDisplay",
         "fingerprint": "0ebcf15b718b81d0",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `late` lacking guarding; accessed field `delivery` via the assignment(s): - `s.screenPrompts.late[...]` to `late` at \u003c位置\u003e",
@@ -35464,6 +35576,14 @@
         "function": "Server.finishScreenFlowAnswer",
         "fingerprint": "c1b3ae6711782256",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `flows` lacking guarding; accessed field `total` via the assignment(s): - `s.screenPrompts.flows[pid]` to `f` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server.retryAnswer",
+        "fingerprint": "26d69f67f97de9bb",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `watches` lacking guarding; passed as arg `w` to `retryAnswer()` via the assignment(s): - `s.screenPrompts.watches[pid]` to `w` at \u003c位置\u003e - \u003c位置\u003e: function parameter `w` accessed field `decisionID` (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -35536,6 +35656,14 @@
         "function": "TestAPIPeerMonitoringSharesPoller",
         "fingerprint": "e85cdb0730516f2b",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `server` called `Close()`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "TestAnswerClosesAQuestionItCannotTypeInto",
+        "fingerprint": "d555d77304e028fd",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `bodies` returned from `mailedAnswers()` in position 0 - \u003c位置\u003e: result 0 of `mailedAnswers()` sliced into",
         "count": 1
       },
       {
@@ -35792,6 +35920,14 @@
         "function": "handoffTimes.write",
         "fingerprint": "92b56a643194304f",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `names` sliced into",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "parseAgy",
+        "fingerprint": "77b15de64dae9075",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `before` passed as arg `screen` to `Parse()` - \u003c位置\u003e: function parameter `screen` passed as arg `screen` to `ParseWithTextID()` - \u003c位置\u003e: function parameter `screen` passed as arg `screen` to `parseAgy()` - \u003c位置\u003e: function parameter `screen` sliced into",
         "count": 1
       },
       {
@@ -38091,6 +38227,8 @@
         "internal/server/screen_agy_transcript_test.go",
         "internal/server/screen_agy_upgrade_test.go",
         "internal/server/screen_answer.go",
+        "internal/server/screen_answer_fallback.go",
+        "internal/server/screen_answer_fallback_test.go",
         "internal/server/screen_answer_investigation_test.go",
         "internal/server/screen_ask_overlay_test.go",
         "internal/server/screen_claude_ask_tabs_test.go",
@@ -40217,6 +40355,8 @@
         "internal/server/screen_agy_transcript_test.go",
         "internal/server/screen_agy_upgrade_test.go",
         "internal/server/screen_answer.go",
+        "internal/server/screen_answer_fallback.go",
+        "internal/server/screen_answer_fallback_test.go",
         "internal/server/screen_answer_investigation_test.go",
         "internal/server/screen_ask_overlay_test.go",
         "internal/server/screen_claude_ask_tabs_test.go",
