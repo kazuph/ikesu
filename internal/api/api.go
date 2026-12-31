@@ -58,6 +58,7 @@ const (
 	MethodPaneSendKeys            = "pane.send_keys"
 	MethodPaneSendInput           = "pane.send_input"
 	MethodPaneReportAgent         = "pane.report_agent"
+	MethodPaneReportAgentSession  = "pane.report_agent_session"
 	MethodPaneLayout              = "pane.layout"
 	MethodPaneNeighbor            = "pane.neighbor"
 	MethodPaneEdges               = "pane.edges"

@@ -197,6 +197,12 @@ func (s *Server) dispatchOnLoop(req *api.Request) api.Response {
 			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
 		}
 		return s.paneReportAgent(req.ID, p)
+	case api.MethodPaneReportAgentSession:
+		var p api.PaneReportAgentSessionParams
+		if err := req.DecodeParams(&p); err != nil {
+			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
+		}
+		return s.paneReportAgentSession(req.ID, p)
 
 	case api.MethodPaneLayout:
 		var p api.PaneLayoutParams

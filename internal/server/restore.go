@@ -18,6 +18,7 @@ import (
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/dispatch"
 	"github.com/kazuph/ikesu/internal/model"
+	"github.com/kazuph/ikesu/internal/platform"
 	"github.com/kazuph/ikesu/internal/runtime"
 	"github.com/kazuph/ikesu/internal/session"
 	"github.com/kazuph/ikesu/internal/tui"
@@ -505,7 +506,9 @@ func (s *Server) prepareSessionObservation(pid int) (sessionObservation, bool) {
 		return sessionObservation{}, false
 	}
 	rec, hasRec := s.app.SessionRecord(pid)
-	if agent != "agy" && hasRec && rec.Value != "" && strings.HasPrefix(rec.Source, "report:") {
+	// A report speaks for the agent that sent it, not for one started later in
+	// the same pane.
+	if agent != "agy" && hasRec && rec.Value != "" && strings.EqualFold(rec.Agent, agent) && strings.HasPrefix(rec.Source, "report:") {
 		return sessionObservation{}, false
 	}
 	conflict := hasRec && rec.Agent == "codex" && rec.Kind == "id" && s.codexSessionIDTaken(pid, rec.Value)
@@ -565,9 +568,13 @@ func (o *sessionObservation) observe() {
 			return
 		}
 	}
+	o.observeCommandLine(job)
+}
+
+func (o *sessionObservation) observeCommandLine(job platform.ForegroundJob) {
 	// cmdline is only a launch-shape fallback: it never overwrites a
 	// file-observed or reported current session id.
-	if o.hasRecord && o.record.Value != "" {
+	if o.hasRecord && o.record.Value != "" && strings.EqualFold(o.record.Agent, o.snapshot.ScreenAgent()) {
 		return
 	}
 	if id, ok2 := session.ObserveCmdline(job); ok2 {

@@ -7,7 +7,7 @@ import (
 	"github.com/kazuph/ikesu/internal/api"
 )
 
-const paneUsage = "usage: ikesu pane <list|current|get|layout|neighbor|edges|focus|resize|zoom|rename|read|snapshot|split|swap|move|close|send-text|send-keys|report-agent|report-metadata|run> ...\n  Without --pane/--workspace, commands act on the calling pane and its space (never the active space)."
+const paneUsage = "usage: ikesu pane <list|current|get|layout|neighbor|edges|focus|resize|zoom|rename|read|snapshot|split|swap|move|close|send-text|send-keys|report-agent|report-agent-session|report-metadata|run> ...\n  Without --pane/--workspace, commands act on the calling pane and its space (never the active space)."
 
 func (r *runner) pane(args []string) int {
 	if len(args) == 0 {
@@ -58,6 +58,8 @@ func (r *runner) pane(args []string) int {
 		return r.paneSendKeys(args[1:])
 	case "report-agent":
 		return r.paneReportAgent(args[1:])
+	case "report-agent-session":
+		return r.paneReportAgentSession(args[1:])
 	case "run":
 		return r.paneRun(args[1:])
 	default:
@@ -699,6 +701,45 @@ func (r *runner) paneReportAgent(args []string) int {
 		return usageErr(r, "usage: ikesu pane report-agent <pane_id> --source ID --agent LABEL --state idle|working|blocked|unknown [--message TEXT] [--custom-status TEXT] [--seq N] [--title TEXT] [--session-id ID] [--agent-session-id ID] [--agent-session-path PATH] [--model NAME]")
 	}
 	return r.sendOK(api.MethodPaneReportAgent, params)
+}
+
+func (r *runner) paneReportAgentSession(args []string) int {
+	const usage = "usage: ikesu pane report-agent-session <pane_id> --source ID --agent LABEL [--seq N] [--agent-session-id ID] [--agent-session-path PATH]"
+	if len(args) < 1 {
+		return usageErr(r, usage)
+	}
+	params := api.PaneReportAgentSessionParams{PaneID: args[0]}
+	for i := 1; i < len(args); {
+		flag := args[i]
+		v, ok := flagValue(args, &i)
+		if !ok {
+			return usageErr(r, fmt.Sprintf("missing value for %s", flag))
+		}
+		switch flag {
+		case "--source":
+			params.Source = v
+		case "--agent":
+			params.Agent = v
+		case "--seq":
+			n, err := parseU64Flag("--seq", v)
+			if err != nil {
+				fmt.Fprintln(r.errOut(), err)
+				return 2
+			}
+			params.Seq = &n
+		case "--agent-session-id":
+			params.AgentSessionID = &v
+		case "--agent-session-path":
+			params.AgentSessionPath = &v
+		default:
+			fmt.Fprintf(r.errOut(), "unknown option: %s\n", flag)
+			return 2
+		}
+	}
+	if params.Source == "" || params.Agent == "" || params.AgentSessionID == nil && params.AgentSessionPath == nil {
+		return usageErr(r, usage)
+	}
+	return r.sendOK(api.MethodPaneReportAgentSession, params)
 }
 
 func joinArgs(args []string) string {

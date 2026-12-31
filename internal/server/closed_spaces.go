@@ -165,6 +165,10 @@ func (s *Server) reopenClosedSpace(id string) (int, error) {
 			if !dirIsPresent(p.Cwd) {
 				p.Cwd = ws.Cwd
 			}
+			if p.Agent == "pi" && s.sessionIsLive("pi", p.SessionID, 0) {
+				s.app.ShowToast("reopen space", "pi の会話 "+p.SessionID+" はほかのペインで動いているため、シェルだけを開きました", "warning", -1)
+				p.SessionID, p.SessionKind, p.SessionStartSource = "", "", ""
+			}
 			if p.Agent != "claude" || p.SessionID == "" {
 				continue
 			}
