@@ -1,0 +1,530 @@
+import XCTest
+import SwiftUI
+import UIKit
+import PhotosUI
+@testable import Ikesu
+import IkesuCore
+import IkesuLink
+import IkesuProtocol
+import IkesuFeatures
+
+/// 判断待ちのパネル・詳細の画面の試験。偽の接続・偽の音声は IkesuKit の試験と同じ物。
+/// SwiftUI の識別子は見えないので、見る物は、目印（mark.decisions.answer の枠）・UITextView の実体・presentedViewController・モデルの値・link.sent。
+@MainActor final class DecisionDetailViewTests: XCTestCase {
+    private var folder: URL!
+
+    override func setUp() async throws {
+        folder = try makeTempFolder()
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// 判断待ちの1件（一覧の項目）。選択肢は2つ。allowText・locked・readOnly は、項目の値で決める
+    private func decisionItem(_ id: String, allowText: Bool = true, locked: Bool = false, readOnly: Bool = false) -> JSONValue {
+        .object([
+            "id": .string(id), "title": .string("題 \(id)"), "notify": .bool(true),
+            "options": .array([.object(["id": .string("o1"), "label": .string("L1")]),
+                               .object(["id": .string("o2"), "label": .string("L2")])]),
+            "allow_text": .bool(allowText), "multi_select": .bool(false), "media_items": .array([]),
+            "location": .string("場所 \(id)"), "kind": .string("agent_prompt"),
+            "locked": .bool(locked), "offline_readonly": .bool(readOnly),
+        ])
+    }
+
+    /// 起動して、判断待ちを入れ、パネルを作る。items の先頭を開く用の id も返す
+    private func fixture(_ items: [JSONValue]) async throws -> (AppModel, World, FakeLink, DecisionsPanelModel, VoiceModel) {
+        let (app, w) = startedApp()
+        let link = try await addOperable(app, w, machineOf("A"))
+        link.emit(.message(jmsg("snapshot", ["decisions": .array(items)])))
+        try await waitFor { app.store.items.count == items.count }
+        return (app, w, link, DecisionsPanelModel(app: app), VoiceModel(app: app))
+    }
+
+    /// 窓の中から UITextView を探す（深さ優先）
+    private func findTextView(in window: UIWindow) -> UITextView? {
+        var stack: [UIView] = window.subviews
+        while let view = stack.popLast() {
+            if let text = view as? UITextView { return text }
+            stack.append(contentsOf: view.subviews)
+        }
+        return nil
+    }
+
+    /// 出ている写真の選ぶ画面を、提示の鎖（presentedViewController と子）から探す
+    private func findPicker(_ window: UIWindow) -> PHPickerViewController? {
+        var stack: [UIViewController] = window.rootViewController.map { [$0] } ?? []
+        while let vc = stack.popLast() {
+            if let picker = vc as? PHPickerViewController { return picker }
+            if let presented = vc.presentedViewController { stack.append(presented) }
+            stack.append(contentsOf: vc.children)
+        }
+        return nil
+    }
+
+    private func presentedIsNil(_ window: UIWindow) -> Bool {
+        window.rootViewController?.presentedViewController == nil
+    }
+
+    /// 詳細の回答の目印の、窓の中での上端（y）。無ければ nil
+    private func answerMarkMinY(_ window: UIWindow) async -> CGFloat? {
+        guard let mark = await testMarkAppears("mark.decisions.answer", in: window) else { return nil }
+        return mark.convert(mark.bounds, to: window).minY
+    }
+
+    // MARK: 一覧・詳細の出し方と文中の URL
+
+    /// 文中の URL: http・https だけがリンクになる
+    func testLinkifiedOnlyWebSchemes() {
+        let text = "a https://example.com/x b ftp://example.com/y c javascript:alert(1)"
+        let linked = DecisionDetailView.linkified(text)
+        let links = linked.runs.compactMap { run -> String? in
+            guard let url = run.link else { return nil }
+            return "\(url.absoluteString)|\(String(linked[run.range].characters))"
+        }
+        XCTAssertEqual(links, ["https://example.com/x|https://example.com/x"], "リンクの範囲も、URL の文字と同じ")
+    }
+
+    /// 撮った写真は JPEG にできる（撮る画面の load が使う）
+    func testCameraJPEGEncodesImage() async {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        let data = await CameraJPEG.encode(image)
+        XCTAssertEqual(data?.prefix(2), Data([0xFF, 0xD8]))
+    }
+
+    /// 添付の残りの枚数だけ、写真を選ぶ画面の上限になる（2枚付いていれば、2枚まで）
+    func testPickerLimitIsRemainingSlots() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+        defer { window.isHidden = true }
+        _ = await answerMarkMinY(window)
+        let detail = try XCTUnwrap(panel.detail)
+        detail.draft = Draft(options: [], text: "", images: [Data([1]), Data([2])])
+        detail.onPickPhoto?()
+        let presented = await settle { self.findPicker(window) != nil }
+        XCTAssertTrue(presented)
+        XCTAssertEqual(findPicker(window)?.configuration.selectionLimit, 2)
+        window.rootViewController?.presentedViewController?.dismiss(animated: false)
+    }
+
+    /// 一覧だけでは回答の目印が出ず、詳細を開くと出る
+    func testAnswerMarkOnlyWhenDetailOpen() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+        defer { window.isHidden = true }
+        let noMark = await answerMarkMinY(window)
+        XCTAssertNil(noMark, "対照: 一覧だけでは出ない")
+        panel.open(id: app.store.items[0].id)
+        let mark = await answerMarkMinY(window)
+        XCTAssertNotNil(mark)
+    }
+
+    /// 文字を最大の大きさにしても載る（目印が出る）。iPhone 幅と iPad 幅の両方
+    func testDetailFitsAtLargestTextAndBothWidths() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        for width in [CGFloat(375), CGFloat(1024)] {
+            let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice)
+                .frame(width: width, height: 800)
+                .environment(\.dynamicTypeSize, .accessibility5))
+            defer { window.isHidden = true }
+            let mark = await answerMarkMinY(window)
+            XCTAssertNotNil(mark, "幅 \(width)")
+        }
+    }
+
+    // MARK: 選ぶ画面を詳細から出す
+
+    /// 「写真を選ぶ」の閉包を呼ぶと、選ぶ画面が出て、pickerShown が true になる
+    func testPickPhotoFromDetailShowsPicker() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+        defer { window.isHidden = true }
+        _ = await answerMarkMinY(window)
+        panel.detail?.onPickPhoto?()
+        let shown = await settle { app.ui.pickerShown }
+        XCTAssertTrue(shown)
+        let presented = await settle { window.rootViewController?.presentedViewController != nil }
+        XCTAssertTrue(presented)
+        window.rootViewController?.presentedViewController?.dismiss(animated: false)
+    }
+
+    /// 添付が4枚のとき、閉包を呼んでも選ぶ画面は出ない（対照は、上の試験）
+    func testFourAttachmentsBlockPicker() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+        defer { window.isHidden = true }
+        _ = await answerMarkMinY(window)
+        let detail = try XCTUnwrap(panel.detail)
+        detail.draft = Draft(options: [], text: "", images: [Data([1]), Data([2]), Data([3]), Data([4])])
+        detail.onPickPhoto?()
+        let never = await staysFalse { app.ui.pickerShown }
+        XCTAssertTrue(never)
+        XCTAssertTrue(presentedIsNil(window))
+    }
+
+    /// 選ぶ画面を出したまま別の判断待ちを開くと、選ぶ画面が閉じ、pickerShown が false。同じ判断待ちを開き直しても出ない
+    func testOpeningAnotherDecisionClosesPicker() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0"), decisionItem("d1")])
+        let (first, second) = (app.store.items[0].id, app.store.items[1].id)
+        panel.open(id: first)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+        defer { window.isHidden = true }
+        _ = await answerMarkMinY(window)
+        panel.detail?.onPickPhoto?()
+        let presented = await settle { window.rootViewController?.presentedViewController != nil }
+        XCTAssertTrue(presented)
+        panel.open(id: second)
+        let closed = await settle { presentedIsNil(window) && !app.ui.pickerShown }
+        XCTAssertTrue(closed)
+        panel.open(id: first)
+        _ = await answerMarkMinY(window)
+        let stays = await staysFalse { !presentedIsNil(window) || app.ui.pickerShown }
+        XCTAssertTrue(stays, "開き直しても、また出ない")
+    }
+
+    // MARK: コメント（UITextView の実体で見る）
+
+    /// コメントに入れた文字は、判断待ちの下書きに入る。一覧が変わっても、同じ UITextView の実体・同じ文字のまま
+    func testCommentTextSurvivesSnapshotChange() async throws {
+        let (app, _, link, panel, voice) = try await fixture([decisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+        defer { window.isHidden = true }
+        _ = await answerMarkMinY(window)
+        let view = try XCTUnwrap(findTextView(in: window), "コメントの欄がある（対照）")
+        view.insertText("ほげ")
+        let typed = await settle { panel.detail?.draft.text == "ほげ" }
+        XCTAssertTrue(typed)
+        let detail = panel.detail
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([decisionItem("d0"), decisionItem("d1")])])))
+        try await waitFor { app.store.items.count == 2 }
+        let same = findTextView(in: window)
+        XCTAssertTrue(same === view, "同じ UITextView の実体のまま")
+        XCTAssertEqual(same?.text, "ほげ")
+        XCTAssertTrue(panel.detail === detail)
+        XCTAssertEqual(panel.detail?.draft.text, "ほげ")
+    }
+
+    /// コメントの欄にフォーカスがあると commentFocused が true。詳細を閉じると false
+    func testCommentFocusReportsToApp() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+        defer { window.isHidden = true }
+        _ = await answerMarkMinY(window)
+        window.makeKeyAndVisible()
+        let view = try XCTUnwrap(findTextView(in: window))
+        _ = view.becomeFirstResponder()
+        let focused = await settle { app.ui.commentFocused }
+        XCTAssertTrue(focused)
+        panel.closeDetail()
+        let unfocused = await settle { !app.ui.commentFocused }
+        XCTAssertTrue(unfocused)
+    }
+
+    /// allow_text が false の項目には、コメントの欄が無い（対照: ふつうの項目では在る）
+    func testNoCommentAreaWhenTextNotAllowed() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0", allowText: false), decisionItem("d1")])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+        defer { window.isHidden = true }
+        _ = await answerMarkMinY(window)
+        XCTAssertNil(findTextView(in: window))
+        panel.open(id: app.store.items[1].id)
+        _ = await settle { findTextView(in: window) != nil }
+        XCTAssertNotNil(findTextView(in: window), "対照")
+    }
+
+    /// 鍵をかけた後に、前の回答の失敗の文（PC が返した文）は、詳細を開き直しても画面に出ない。解除しても出ない。
+    /// 失敗の文の行には目印（mark.decisions.failure）を付けてあり、その目印が出ないことで「出ていない」を見る（文字の中身は SwiftUI の Text から読めない）
+    func testFailedTextFromPCIsNotShownAfterLock() async throws {
+        let (app, w, link, panel, voice) = try await fixture([decisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+        defer { window.isHidden = true }
+        let secret = "PC だけが知る失敗の文 d0"
+        let detail = try XCTUnwrap(panel.detail)
+        detail.answer(voiceBusy: false)
+        try await waitFor { link.sent.contains { $0["type"]?.stringValue == "answer" } }
+        let sequence = try XCTUnwrap(link.sent.last { $0["type"]?.stringValue == "answer" }?["sequence"]?.stringValue)
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(sequence), "status": .string("failed"), "message": .string(secret)])))
+        try await waitFor { detail.status == .failed(secret) }
+        let shownBefore = await testMarkAppears("mark.decisions.failure", in: window)
+        XCTAssertNotNil(shownBefore, "対照: 鍵がかかる前は、失敗の文の行が出ている")
+
+        link.emit(.message(jmsg("operate_expired")))
+        try await waitFor { app.connections.sources["A"]?.auth == .headingsOnly }
+        panel.open(id: app.store.items[0].id)
+        let reopened = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+        defer { reopened.isHidden = true }
+        let lockedMark = await testMarkAppears("mark.decisions.locked", in: reopened)
+        XCTAssertNotNil(lockedMark, "対照: 開き直した詳細は、鍵の表示が出ている")
+        let failureGone = await testMarkDisappears("mark.decisions.failure", in: reopened)
+        XCTAssertTrue(failureGone, "鍵の間は、失敗の文の行を出さない")
+        XCTAssertEqual(try XCTUnwrap(panel.detail).status, .idle, "モデルにも、失敗の文が残らない")
+
+        let signed = w.key.signing.calls
+        app.unlockTapped()
+        try await waitFor { w.key.signing.calls == signed + 1 && link.sent.contains { $0["type"]?.stringValue == "operate" } }
+        link.emit(.message(jmsg("operate_ok")))
+        try await waitFor { app.connections.sources["A"]?.auth == .operable }
+        let stillGone = await testMarkDisappears("mark.decisions.failure", in: reopened)
+        XCTAssertTrue(stillGone, "解除した後も、失敗の文は戻らない")
+    }
+
+    /// 鍵がかかっている（見出しだけ）項目には、コメントの欄が無い
+    func testNoCommentAreaWhenLocked() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0", locked: true)])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+        defer { window.isHidden = true }
+        let note = await testMarkAppears("mark.decisions.locked", in: window)
+        XCTAssertNotNil(note, "鍵の表示が出る")
+        XCTAssertTrue(panel.detail?.locked ?? false)
+        XCTAssertNil(findTextView(in: window))
+    }
+
+    /// 鍵がかかっている間は「回答する」「あとで」を出さない。かかっていなければ出し、鍵の表示は出さない
+    func testAnswerControlsAreHiddenWhileLocked() async throws {
+        for locked in [true, false] {
+            let (app, _, _, panel, voice) = try await fixture([decisionItem("d0", locked: locked)])
+            panel.open(id: app.store.items[0].id)
+            let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+            defer { window.isHidden = true }
+            let expected = await testMarkAppears(locked ? "mark.decisions.locked" : "mark.decisions.answer", in: window)
+            XCTAssertNotNil(expected, "locked = \(locked)")
+            let other = await testMarkDisappears(locked ? "mark.decisions.answer" : "mark.decisions.locked", in: window)
+            XCTAssertTrue(other, "locked = \(locked)")
+        }
+    }
+
+    /// 閲覧のみの項目では、欄は在るが書けない（下書きは変わらない。UITextView の編集の印は SwiftUI の .disabled では変わらないので見ない）
+    func testReadOnlyCommentCannotBeTyped() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0", readOnly: true)])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+        defer { window.isHidden = true }
+        _ = await answerMarkMinY(window)
+        let view = try XCTUnwrap(findTextView(in: window))
+        // SwiftUI の .disabled は UITextView の isEditable・isUserInteractionEnabled を変えない（実物で確かめた）。
+        // 書けないのは、モデルの下書きの setter が canEdit で止めることと、タッチを通さないこと（allowsHitTesting）による
+        XCTAssertTrue(view.isEditable)
+        view.insertText("x")
+        let untouched = await staysFalse { panel.detail?.draft.text == "x" }
+        XCTAssertTrue(untouched)
+    }
+
+    /// 回答を送っている間（.sending）も、欄は書けない
+    func testCommentCannotBeTypedWhileSending() async throws {
+        let (app, _, link, panel, voice) = try await fixture([decisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+        defer { window.isHidden = true }
+        _ = await answerMarkMinY(window)
+        let detail = try XCTUnwrap(panel.detail)
+        detail.answer(voiceBusy: false)
+        XCTAssertTrue(link.sent.contains { $0.string("type") == "answer" }, "対照: 送った")
+        let view = try XCTUnwrap(findTextView(in: window))
+        view.insertText("x")
+        let untouched = await staysFalse { detail.draft.text == "x" }
+        XCTAssertTrue(untouched)
+    }
+
+    /// コメントの録音: FakeSpeech で始めて止める → 認識した文字が、下書きと UITextView に出る
+    func testCommentVoiceFillsTextView() async throws {
+        let (app, w, _, panel, voice) = try await fixture([decisionItem("d0")])
+        w.speech.text = "話した"
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+        defer { window.isHidden = true }
+        _ = await answerMarkMinY(window)
+        let detail = try XCTUnwrap(panel.detail)
+        voice.startForComment(detail)
+        let recording = await settle { voice.state == .recording }
+        XCTAssertTrue(recording)
+        await voice.stop()
+        let filled = await settle { detail.draft.text.contains("話した") }
+        XCTAssertTrue(filled)
+        let shown = await settle { findTextView(in: window)?.text.contains("話した") ?? false }
+        XCTAssertTrue(shown)
+    }
+
+    // MARK: 文中の URL（日本語・絵文字・結合文字を挟んでも、リンクの範囲と飛び先が1つずつ合う）
+
+    /// 字を、スカラーの16進の並びで書く（Swift の == は結合文字の並びを同じと見るので、比べるのは必ずこれ）
+    private func scalarText(_ text: String) -> String {
+        text.unicodeScalars.map { String($0.value, radix: 16, uppercase: true) }.joined(separator: " ")
+    }
+
+    /// リンクの1つごとに「範囲の字（スカラー）|飛び先」を、順に並べる
+    private func linkDescriptions(_ linked: AttributedString) -> [String] {
+        linked.runs.compactMap { run -> String? in
+            guard let url = run.link else { return nil }
+            return "\(scalarText(String(linked[run.range].characters)))|\(url.absoluteString)"
+        }
+    }
+
+    /// 日本語・絵文字・結合文字を挟んだ本文で、リンクの範囲と飛び先が、本文の URL と1つずつ合う。文の字は1字も変わらない
+    func testLinkRangesAndTargetsMatchAcrossJapaneseEmojiAndCombining() {
+        let urls = ["https://a.example/p?q=1", "https://b.example/z", "https://c.example/w"]
+        let text = "日本語の前置き \(urls[0]) と 😀e\u{301} \(urls[1]) 終わり 😀\(urls[2])。"
+        let linked = DecisionDetailView.linkified(text)
+        XCTAssertEqual(scalarText(String(linked.characters)), scalarText(text), "表示の字は元の本文のまま")
+        let expected = urls.map { "\(scalarText($0))|\(URL(string: $0)!.absoluteString)" }
+        XCTAssertEqual(linkDescriptions(linked), expected)
+    }
+
+    /// 短い URL を日本語の間に交互に並べた本文の、リンクを作る時間（CPU の時間で測る。壁時計は、Mac が混んでいると上限を超える）
+    func testLinkifyTimeGrowsLinearlyWithManyShortUrls() {
+        func body(_ count: Int) -> String {
+            (0..<count).map { "日本語 https://example.com/p\($0)" }.joined(separator: " ")
+        }
+        /// 3回のうち一番短い時間（秒）
+        func seconds(_ count: Int) -> Double {
+            let text = body(count)
+            var best = Double.infinity
+            for _ in 0..<3 {
+                let start = cpuTime()
+                _ = DecisionDetailView.linkified(text)
+                best = min(best, cpuTime() - start)
+            }
+            return best
+        }
+        let small = seconds(1000)
+        let large = seconds(2000)
+        XCTAssertLessThan(large, 1.0, "2000 個の URL で1秒を超えない")
+        XCTAssertLessThan(large / small, 3.0, "数が2倍で、時間は2倍近く（4倍は2乗の走査）")
+    }
+
+    /// このプロセスの CPU の時間（秒。全部のスレッドの合計。待ちを含まない）。IkesuKit の試験の cpuNow() と同じ読み方
+    private func cpuTime() -> Double {
+        Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)) / 1e9
+    }
+
+    // MARK: 同じ見え方の組・選択肢（é と e + 結合アクセント は、別の組・別の選択肢）
+
+    private let precomposed = "\u{E9}"      // é
+    private let decomposed = "e\u{301}"    // e + 結合アクセント（見え方は同じ）
+
+    /// 開いている組は、UTF-16 の並びで比べる。見え方が同じ片方を開くと、両方が開いたことにしない
+    func testOpenGroupIsExactNotCanonical() {
+        XCTAssertTrue(OptionRows.groupIsOpen(precomposed, precomposed))
+        XCTAssertTrue(OptionRows.groupIsOpen(decomposed, decomposed))
+        XCTAssertFalse(OptionRows.groupIsOpen(precomposed, decomposed), "開いたのが é なら、e + 結合の組は開かない")
+        XCTAssertFalse(OptionRows.groupIsOpen(decomposed, precomposed))
+        XCTAssertFalse(OptionRows.groupIsOpen(nil, precomposed))
+    }
+
+    /// 組の中の、見え方が同じ2つの選択肢は、2つの行になる（識別子が重ならない）
+    func testSameLookingGroupChoicesHaveDistinctIdentities() {
+        let row = OptionRow(id: precomposed, heading: "h", supplement: "", group: "g",
+                            choices: [.init(id: precomposed, text: "A"), .init(id: decomposed, text: "B")],
+                            checked: false)
+        let ids = OptionRows.indexedChoices(row).map(\.id)
+        XCTAssertEqual(ids.count, 2)
+        XCTAssertEqual(Set(ids).count, 2, "見え方が同じでも、識別子は別々")
+    }
+
+    /// 行の下に出す選択肢は、その行の組が開いている時だけ。見え方が同じ別の組が開いていれば、出さない
+    func testOpenChoicesShowOnlyWhenOwnGroupIsOpen() {
+        let row = OptionRow(id: precomposed, heading: "h", supplement: "", group: precomposed,
+                            choices: [.init(id: precomposed, text: "A"), .init(id: decomposed, text: "B")],
+                            checked: false)
+        XCTAssertEqual(OptionRows.openChoices(row, openGroup: precomposed).count, 2)
+        XCTAssertEqual(OptionRows.openChoices(row, openGroup: decomposed).count, 0, "別の組が開いている")
+        XCTAssertEqual(OptionRows.openChoices(row, openGroup: nil).count, 0, "何も開いていない")
+        let plain = OptionRow(id: "p", heading: "h", supplement: "", group: nil, choices: [], checked: false)
+        XCTAssertEqual(OptionRows.openChoices(plain, openGroup: "p").count, 0, "組の行でなければ出さない")
+    }
+
+    /// 判断待ちで、見え方が同じ2つの組・同じ組の中の2つの選択肢を送る。押した方だけが選ばれる（組の行は、選択肢の数の分だけ出る）
+    func testSameLookingGroupsAndChoicesSelectExactlyThePressedOne() async throws {
+        let options: JSONValue = .array([
+            .object(["id": .string(precomposed), "label": .string("A"), "group": .string(precomposed), "group_label": .string("任せる"), "choice_label": .string("A")]),
+            .object(["id": .string(decomposed), "label": .string("B"), "group": .string(precomposed), "group_label": .string("任せる"), "choice_label": .string("B")]),
+            .object(["id": .string("x1"), "label": .string("X"), "group": .string(decomposed), "group_label": .string("別"), "choice_label": .string("X")]),
+            .object(["id": .string("x2"), "label": .string("Y"), "group": .string(decomposed), "group_label": .string("別"), "choice_label": .string("Y")]),
+        ])
+        var item = decisionItem("d0")
+        if case .object(var fields) = item {
+            fields["options"] = options
+            item = .object(fields)
+        }
+        let (app, _, _, panel, _) = try await fixture([item])
+        panel.open(id: app.store.items[0].id)
+        let detail = try XCTUnwrap(panel.detail)
+
+        let rows = detail.optionRows
+        XCTAssertEqual(rows.count, 2, "2つの組は、それぞれ1行")
+        let firstChoices = rows[0].choices.map { scalarText($0.id) }
+        XCTAssertEqual(firstChoices, [scalarText(precomposed), scalarText(decomposed)], "同じ組の2つの選択肢は、両方とも出る")
+
+        detail.toggleGroup(precomposed)
+        XCTAssertTrue(OptionRows.groupIsOpen(detail.openGroup, precomposed))
+        XCTAssertFalse(OptionRows.groupIsOpen(detail.openGroup, decomposed), "見え方が同じ組は、開いていない")
+        detail.choose(group: precomposed, option: decomposed)
+        XCTAssertEqual(detail.draft.options.map(scalarText), [scalarText(decomposed)], "押した e + 結合だけが選ばれる")
+        XCTAssertNil(detail.openGroup)
+
+        detail.toggleGroup(precomposed)
+        detail.choose(group: precomposed, option: precomposed)
+        XCTAssertEqual(detail.draft.options.map(scalarText), [scalarText(precomposed)], "今度は é だけが選ばれる")
+    }
+
+    // MARK: 帯（エラーの帯）
+
+    /// 回答でない種類の帯も、詳細のいちばん上に出る。出ると、目印の枠が下がる（帯の入れ物には目印を付けない）
+    func testBannerPushesDetailDown() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+        defer { window.isHidden = true }
+        let before = await answerMarkMinY(window)
+        app.ui.banner = UIState.Banner(text: "鍵が合いません", source: nil, kind: .other)
+        let after = await settle {
+            guard let before, let now = answerMarkMinYSync(window) else { return false }
+            return now > before
+        }
+        XCTAssertTrue(after)
+        app.ui.banner = nil
+    }
+
+    /// 目印の上端（同期版。読んだ時点の位置）
+    private func answerMarkMinYSync(_ window: UIWindow) -> CGFloat? {
+        var stack: [UIView] = window.subviews
+        while let view = stack.popLast() {
+            if view.accessibilityIdentifier == "mark.decisions.answer" {
+                return view.convert(view.bounds, to: window).minY
+            }
+            stack.append(contentsOf: view.subviews)
+        }
+        return nil
+    }
+
+    // MARK: 🎤 の理由の文（VoiceButton を単体で載せる）
+
+    /// 始められなかった理由の文が出ると、🎤 の部品の幅が広がる。出ていない時は広がらない
+    func testVoiceMessageWidensButton() async throws {
+        let (app, w, _, panel, voice) = try await fixture([decisionItem("d0")])
+        w.speech.accessGranted = false
+        panel.open(id: app.store.items[0].id)
+        let detail = try XCTUnwrap(panel.detail)
+        let host = UIHostingController(rootView: VoiceButton(voice: voice, owner: .comment(decisionId: detail.decisionId),
+                                                             canStart: true, start: { voice.startForComment(detail) }))
+        let before = host.sizeThatFits(in: CGSize(width: 2000, height: 2000)).width
+        XCTAssertGreaterThan(before, 0)
+        voice.startForComment(detail)
+        let failed = await settle { voice.message != nil }
+        XCTAssertTrue(failed)
+        let after = await settle { host.sizeThatFits(in: CGSize(width: 2000, height: 2000)).width > before }
+        XCTAssertTrue(after, "理由の文が出て、幅が広がる")
+    }
+}

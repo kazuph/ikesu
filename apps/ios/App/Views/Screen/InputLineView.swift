@@ -1,0 +1,96 @@
+import SwiftUI
+import IkesuCore
+import IkesuFeatures
+/// 下の1行（ESC・入力欄・🎤・⏎）。文字が大きい時（stacked）は、入力欄だけの段と、ESC・🎤・⏎ の段に分ける（1行のままだと、ESC が「E…」になり、入力欄がほとんど残らない）。
+/// 入力欄は、どちらの形でも同じ場所（内側の HStack）に置く（作り直されると、打っている途中でキーボードが閉じる）。
+/// ⏎ は1つだけで、押すと ExtraKeysModel の onAction(.submit) へ行く（ここから input.submit() を呼ばない。ScreenModels がつなぐ）。
+/// 入力欄の Return（onSubmit）だけが、input.submit() のあとにフォーカスを入れ直す。⏎ のキーは、フォーカスに触らない。
+/// TextField は input.text に直接つなぎ、.onChange(of: input.text) から input.changed(_:) を呼ぶ。フォーカスは ScreenView が持つ（focus で受ける）。
+/// 識別子: screen.key.ESC（ESC）・screen.input（欄）・screen.enter（⏎）。🎤 の識別子と中身は、voice を渡す側が付ける（VoiceButton）。
+/// enabled が false の間は、入力欄と ⏎ を出したまま無効にする（ScreenView が screen.inputFieldEnabled を渡す）。
+struct InputLineView<Voice: View>: View {
+    @Bindable var input: InputLineModel
+    let keys: ExtraKeysModel
+    let placeholder: String
+    let enabled: Bool
+    var stacked = false
+    var focus: FocusState<Bool>.Binding
+    @ViewBuilder let voice: () -> Voice
+
+    var body: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 4) {
+                if !stacked { SideKey { escape } }
+                field
+                if !stacked {
+                    voice()
+                    SideKey { submit }
+                }
+            }
+            if stacked {
+                HStack(spacing: 4) {
+                    escape
+                    voice()
+                        .dynamicTypeSize(...ExtraKeyButton.largestType)   // 横のキーと同じ上限（これより大きいと、段からはみ出してキーボードに隠れる）
+                        .frame(maxWidth: .infinity)
+                    submit
+                }
+            }
+        }
+    }
+
+    private var escape: some View {
+        ExtraKeyButton(key: Self.key(labeled: "ESC"), keys: keys, identifier: "screen.key.ESC")
+    }
+
+    private var submit: some View {
+        ExtraKeyButton(key: Self.submitKey, keys: keys, identifier: "screen.enter")
+            .disabled(!enabled)
+    }
+
+    private var field: some View {
+        TextField(placeholder, text: $input.text)
+            .textFieldStyle(.roundedBorder)
+            .focused(focus)
+            .onChange(of: input.text) { _, newText in
+                input.changed(newText)
+            }
+            .onSubmit {
+                input.submit()
+                focus.wrappedValue = true
+            }
+            .onKeyPress(.tab, phases: .down) { press in
+                guard ForwardedTab.accepts(press.modifiers) else { return .ignored }
+                input.hardwareKeyOnce(usage: 43, characters: "\t", charactersIgnoringModifiers: "\t", mods: .ctrl)
+                return .handled
+            }
+            .accessibilityIdentifier("screen.input")
+            .disabled(!enabled)
+            .frame(maxWidth: .infinity)
+    }
+
+    /// 固定の段のキーを、ラベルで探す（ESC）
+    private static func key(labeled label: String) -> ExtraKey {
+        ExtraKeys.fixedRow.first { $0.label == label } ?? ExtraKey(label: label, main: .code(.escape, mods: []))
+    }
+
+    /// 固定の段の ⏎（送信のキー）
+    private static var submitKey: ExtraKey {
+        ExtraKeys.fixedRow.first { if case .action(.submit) = $0.main { return true } else { return false } }
+            ?? ExtraKey(label: "⏎", main: .action(.submit))
+    }
+}
+
+/// 入力欄の横のキーの幅。文字の大きさに合わせて広げる（決まった幅のままだと、大きな文字で名前が欠ける）
+private struct SideKey<Key: View>: View {
+    @ScaledMetric(relativeTo: .callout) private var width = 52.0
+    @ViewBuilder let key: () -> Key
+    var body: some View { key().frame(width: width) }
+}
+
+/// 入力欄から PC へ送るのは、Ctrl だけを付けた Tab（Shift・Option・⌘ が付いた物は送らない。Caps Lock は見ない）
+enum ForwardedTab {
+    static func accepts(_ modifiers: EventModifiers) -> Bool {
+        modifiers.intersection([.control, .shift, .option, .command]) == .control
+    }
+}
