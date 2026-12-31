@@ -2,9 +2,11 @@ package server
 
 import (
 	"testing"
+	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/platform"
+	"github.com/kazuph/ikesu/internal/session"
 	"github.com/kazuph/ikesu/internal/teststate"
 	"github.com/kazuph/ikesu/internal/tui"
 )
@@ -192,5 +194,34 @@ func TestReportedPiSessionDoesNotHideAnotherAgent(t *testing.T) {
 	s.sup.Get(pid).SetAgent("codex")
 	if _, ok := s.prepareSessionObservation(pid); !ok {
 		t.Fatal("codex is not observed after pi")
+	}
+}
+
+// A closed space must not open a conversation that another pane shows now.
+func TestReopenedSpaceDoesNotOpenALivePiSessionAgain(t *testing.T) {
+	teststate.Lock(t)
+	s := newTestServer(t, "pi-session-closed")
+	p := startPiPanes(t, s)
+	if r := reportPiSession(s, fmtPaneID(p[0]), "session-a"); r.Err != nil {
+		t.Fatal(r.Err)
+	}
+	ws := s.app.State().Snapshot().Workspaces[0]
+	cwd := s.sup.Get(p[0]).SpawnCwd()
+	ws.ID, ws.Cwd, ws.Tabs = 91, cwd, ws.Tabs[:1]
+	tab := &ws.Tabs[0]
+	tab.ID, tab.Layout, tab.Order, tab.Focused = 91, &session.Node{Leaf: 91}, []int{91}, 91
+	tab.Panes = []session.Pane{{ID: 91, Cwd: cwd, Agent: "pi", SessionKind: "id", SessionID: "session-a"}}
+	s.closedSpaces.loaded = true
+	s.closedSpaces.entries = []closedSpaceEntry{{ID: "entry", ClosedAt: time.Now(), Reason: "closed", Workspace: ws}}
+	index, err := s.reopenClosedSpace("entry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := s.app.State().Workspaces[index].Tabs[0].Layout.PaneIDs()[0]
+	if v := s.resolvePaneSession(pid); v.safe {
+		t.Fatalf("opened twice: %+v", v)
+	}
+	if v := s.resolvePaneSession(p[0]); !v.safe || v.value != "session-a" {
+		t.Fatalf("the live pane lost it: %+v", v)
 	}
 }
