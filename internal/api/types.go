@@ -143,6 +143,18 @@ type PaneReportAgentParams struct {
 	Model            *string `json:"model,omitempty"`
 }
 
+// PaneReportAgentSessionParams names the conversation a pane's agent is in
+// without saying anything about the agent's state.
+type PaneReportAgentSessionParams struct {
+	PaneID             string  `json:"pane_id"`
+	Source             string  `json:"source"`
+	Agent              string  `json:"agent"`
+	Seq                *uint64 `json:"seq,omitempty"`
+	AgentSessionID     *string `json:"agent_session_id,omitempty"`
+	AgentSessionPath   *string `json:"agent_session_path,omitempty"`
+	SessionStartSource *string `json:"session_start_source,omitempty"`
+}
+
 // Result types. Each envelope carries a "type" discriminator first, matching
 // the herdr ResponseResult wire shape.
 

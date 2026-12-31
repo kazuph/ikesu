@@ -48,12 +48,16 @@ func (s *Server) observeClaudeSessions() {
 // closed space does not open it a second time: a server before 0.4.433 may have
 // given it to the closed pane by mistake. Call after
 // observeClaudeSessions.
-func (s *Server) claudeSessionIsLive(id string) bool {
+func (s *Server) claudeSessionIsLive(id string) bool { return s.sessionIsLive("claude", id, 0) }
+
+// sessionIsLive reports whether a pane other than except (0 for none) that
+// records this conversation is running that agent now.
+func (s *Server) sessionIsLive(agent, id string, except int) bool {
 	for pid, rec := range s.app.SessionRecords() {
-		if rec.Agent != "claude" || rec.Value != id {
+		if pid == except || rec.Agent != agent || rec.Value != id {
 			continue
 		}
-		if pane := s.sup.Get(pid); pane != nil && pane.Snapshot().ScreenAgent() == "claude" {
+		if pane := s.sup.Get(pid); pane != nil && pane.Snapshot().ScreenAgent() == agent {
 			return true
 		}
 	}

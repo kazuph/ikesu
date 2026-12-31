@@ -531,6 +531,73 @@ func (s *Server) paneReportAgent(id string, p api.PaneReportAgentParams) api.Res
 	return api.Success(id, api.OkResult{Type: "ok"})
 }
 
+// paneReportAgentSession records the exact conversation of a pane's agent and
+// nothing else: the agent label and its working/idle/blocked state keep coming
+// from detection. pane.report_agent cannot do this, because the state it
+// carries overrides the detected one.
+func (s *Server) paneReportAgentSession(id string, p api.PaneReportAgentSessionParams) api.Response {
+	pid, _, _, ok := s.findPane(p.PaneID)
+	if !ok {
+		return s.paneNotFound(id, p.PaneID)
+	}
+	if p.Source == "" || p.Agent == "" {
+		return api.Failure(id, api.ErrInvalidRequest, "source and agent are required")
+	}
+	var kind, value string
+	switch {
+	case p.AgentSessionID != nil && *p.AgentSessionID != "":
+		kind, value = "id", *p.AgentSessionID
+	case p.AgentSessionPath != nil && *p.AgentSessionPath != "":
+		kind, value = "path", *p.AgentSessionPath
+	}
+	if kind == "" || !session.SafeSessionValue(kind, value) {
+		return api.Failure(id, api.ErrInvalidRequest, "a safe agent_session_id or agent_session_path is required")
+	}
+	if _, native := session.NativeResumeAgents[p.Agent]; native && kind != "id" {
+		return api.Failure(id, api.ErrInvalidRequest, p.Agent+" resumes by agent_session_id only")
+	}
+	rec, _ := s.app.SessionRecord(pid)
+	if kind == "id" && s.sessionIDTaken(pid, p.Agent, value) {
+		if s.sessionIsLive(p.Agent, value, pid) {
+			// Two panes show one conversation. This one has left its previous
+			// conversation, so that must not come back after a restart.
+			rec.Agent, rec.Kind, rec.Value, rec.Title = p.Agent, "", "", ""
+			s.app.RecordSession(pid, rec)
+			s.ledgerDel(pid)
+			return api.Failure(id, "duplicate_session_id", "session ID is already open in another pane")
+		}
+		s.withdrawSession(pid, p.Agent, value)
+	}
+	if rec.Agent != p.Agent || rec.Value != value {
+		rec.Title = "" // it named the previous conversation
+	}
+	rec.Agent, rec.Kind, rec.Value, rec.Source = p.Agent, kind, value, "report:"+p.Source
+	rec.SessionStartSource = ""
+	if p.SessionStartSource != nil {
+		rec.SessionStartSource = *p.SessionStartSource
+	}
+	s.app.RecordSession(pid, rec)
+	s.ledgerPut(pid, rec)
+	return api.Success(id, api.OkResult{Type: "ok"})
+}
+
+// withdrawSession takes a conversation away from the other panes that still
+// record it although their agent has ended: it is now open in pane keep.
+func (s *Server) withdrawSession(keep int, agent, id string) {
+	for pid, rec := range s.app.SessionRecords() {
+		if pid != keep && rec.Agent == agent && rec.Kind == "id" && rec.Value == id {
+			rec.Kind, rec.Value, rec.Title = "", "", ""
+			s.app.RecordSession(pid, rec)
+			s.ledgerDel(pid) // also when its row is still waiting to be written
+		}
+	}
+	for pid, row := range s.ledgerEntries() {
+		if pid != keep && row.Agent == agent && row.SessionKind == "id" && row.SessionID == id {
+			s.ledgerDel(pid)
+		}
+	}
+}
+
 // --- pane info methods ---
 
 // resolvePane defaults an empty pane ref to the calling pane, never to the UI's

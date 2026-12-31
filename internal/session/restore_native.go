@@ -6,13 +6,19 @@ import (
 	"strings"
 )
 
-type NativeResumeSpec struct{ Flag, Source string }
+type NativeResumeSpec struct {
+	Flag, Source string
+	// ReportOnly means the launch flag also takes a shortened id, so it is no
+	// evidence of the exact conversation. Only the agent's own report is.
+	ReportOnly bool
+}
 
 var NativeResumeAgents = map[string]NativeResumeSpec{
 	"grok":  {Flag: "--resume", Source: "ikesu:grok"},
 	"qwen":  {Flag: "--resume", Source: "ikesu:qwen"},
 	"agy":   {Flag: "--conversation", Source: "ikesu:antigravity_cli"},
 	"letta": {Flag: "--conversation", Source: "ikesu:letta"},
+	"pi":    {Flag: "--session", Source: "ikesu:pi", ReportOnly: true},
 }
 
 // Only the documented native launch flag is session evidence for these agents.
@@ -26,6 +32,9 @@ func ObserveNativeResume(pr platform.ForegroundProcess) (id string, native, ok b
 	spec, native := NativeResumeAgents[agent]
 	if !native {
 		return "", false, false
+	}
+	if spec.ReportOnly {
+		return "", true, true
 	}
 	for i, arg := range args {
 		value := ""

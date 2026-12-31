@@ -19,6 +19,7 @@ var builtinRestoreTemplates = map[string]string{
 	"qwen":   "qwen --resume {session_id}",
 	"agy":    "agy --conversation {session_id}",
 	"letta":  "letta --conversation {session_id}",
+	"pi":     "pi --session {session_id}",
 }
 
 // resumeArgsFor is the per-agent argv suffix appended to a configured

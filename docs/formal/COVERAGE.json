@@ -5035,6 +5035,81 @@
       ]
     },
     {
+      "id": "AGENT-SESSION-REPORT",
+      "area": "エージェント同定",
+      "packages": [
+        "internal/server",
+        "internal/session"
+      ],
+      "entry": [
+        "internal/server.(*Server).paneReportAgentSession"
+      ],
+      "api": [
+        "pane.report_agent_session"
+      ],
+      "state_change": "報告された会話の ID だけをペインのセッション記録と台帳に書く。ほかのペインで agent が終わっていれば、そのペインの同じ記録を消す",
+      "properties": [
+        "エージェントの状態の表示を上書きしない",
+        "使えない ID・pi のパスだけの報告・存在しないペインは断り、記録を変えない",
+        "ほかの動いているペインで開いている会話は断り、報告したペインの前の会話も復元しない",
+        "agent が終わったペインの記録は、台帳の書き込み待ちも含めて新しいペインへ移す",
+        "動いている会話は、閉じたスペースを開き直しても二重に開かない",
+        "pi の報告は、同じペインで後から動いた別の agent の観測を止めない",
+        "pi の起動引数の ID は短縮形があり得るので、観測に使わない"
+      ],
+      "class": "tested",
+      "evidence": [
+        {
+          "kind": "go-test",
+          "ref": "internal/server.TestReportAgentSessionRecordsOnlyTheSession"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/server.TestReportAgentSessionRejectsUnusableSessions"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/server.TestReportAgentSessionDuplicateForgetsThePreviousSession"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/server.TestReportAgentSessionMovesFromAnEndedPane"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/server.TestReportAgentSessionMovesToAReopenedPane"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/server.TestReopenedSpaceDoesNotOpenALivePiSessionAgain"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/server.TestReportedPiSessionDoesNotHideAnotherAgent"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/server.TestPiRecordDoesNotHideQwenArguments"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/server.TestPiLaunchArgumentsAreNotObserved"
+        }
+      ],
+      "limits": [
+        "internal/server の試験は CI ではなく Mac mini（scripts/test-go.py）でのみ走る",
+        "本物の pi と拡張を通す確認は手元で行い、自動の試験には入れていない"
+      ],
+      "alternatives": [
+        "報告列の property テスト"
+      ],
+      "residual_risk": "報告者の検証がない（どのペインからでも任意のペインを報告できる）。seq は受け取るが比べない。ID の分からない別の agent を後から起動したペインには、前の会話の記録が残る",
+      "configs": [
+        "darwin/arm64-mini",
+        "linux/amd64"
+      ]
+    },
+    {
       "id": "AGENT-QUERY",
       "area": "エージェント操作",
       "packages": [
